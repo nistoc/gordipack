@@ -34,10 +34,11 @@
   заново, множество не прошедших обязано совпасть с записанным ожидаемым.
 
 ⛔ Живого контура НЕ касается: копия базы и копия каталога инструментов во временном месте.
+Среда каждого запуска испытуемого закреплена за стендом (mezo_stand.stand_env, карточка 837):
+MEZO_CONTAINER вызывающего инструментам стенда не достаётся.
 """
 from __future__ import annotations
 
-import os
 import shutil
 import sqlite3
 import subprocess
@@ -63,8 +64,18 @@ def case(title, ok, detail, differ=False):
     return ok
 
 
-def run(argv, role=None, cwd=None, testmode=True):
-    env = dict(os.environ)
+STAND_ROOT = None    # корень стенда приёмки (над .mezosync); ставит main() сразу после mezo_stand.new
+
+
+def _stand_root():
+    """Корень стенда для среды запуска. До создания стенда запускать испытуемое нельзя."""
+    if STAND_ROOT is None:
+        raise AssertionError("запуск испытуемого до создания стенда: STAND_ROOT не поставлен")
+    return STAND_ROOT
+
+
+def _lease_keys(env, role, testmode=True):
+    """Ключи механизма объявлений поверх готовой среды стенда — общие для run и _popen."""
     env.pop("MEZO_LEASE_BYPASS", None)
     # Приёмка работает на КОПИИ базы, а объявления действуют в живом контуре — без этой
     # договорённости испытывать механизм было бы не на чем. testmode=False нужен случаю ⑪,
@@ -77,6 +88,13 @@ def run(argv, role=None, cwd=None, testmode=True):
         env["MEZO_ROLE"] = role
     else:
         env.pop("MEZO_ROLE", None)
+
+
+def run(argv, role=None, cwd=None, testmode=True):
+    # Среда закреплена за стендом (карточка 837): MEZO_CONTAINER вызывающего испытуемым не достаётся.
+    # Раньше инструмент стенда наследовал его — с ключом живого контура --db направлял только базу.
+    env = mezo_stand.stand_env(_stand_root())
+    _lease_keys(env, role, testmode)
     r = subprocess.run([sys.executable, *argv], capture_output=True, text=True,
                        encoding="utf-8", timeout=120, env=env, cwd=cwd)
     return (r.stdout or "") + (r.stderr or ""), r.returncode
@@ -101,13 +119,9 @@ def _count(db, query, args=()):
 
 
 def _popen(argv, role=None):
-    env = dict(os.environ)
-    env.pop("MEZO_LEASE_BYPASS", None)
-    env["MEZO_LEASE_TEST"] = "1"
-    if role:
-        env["MEZO_ROLE"] = role
-    else:
-        env.pop("MEZO_ROLE", None)
+    # Та же закреплённая среда, что у run: второй процесс случая ㉔ идёт в том же стенде.
+    env = mezo_stand.stand_env(_stand_root())
+    _lease_keys(env, role)
     return subprocess.Popen([sys.executable, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", env=env)
 
@@ -392,7 +406,9 @@ def run_breaks(scripts, root, template_db, body, report):
 
 
 def main() -> int:
+    global STAND_ROOT
     d = mezo_stand.new("bite-lease-")
+    STAND_ROOT = d    # среда каждого запуска испытуемого закрепляется за этим стендом (run, _popen)
     # Стенд — НАСТОЯЩАЯ раскладка контура: .mezosync/scripts рядом с .mezosync/mezosync.db.
     # Иначе механизмы не находят корень и отказывают (громкая редакция помощника, 20.08).
     контур = d / ".mezosync"
