@@ -352,7 +352,7 @@ def _cli() -> int:
             else:
                 wait_line = ("   🫱 Твоё ожидание записано: роль, снимающая объявление, "
                              "увидит твоё имя.\n")
-            ask =f"python {Path(__file__).resolve().as_posix()} status"
+            ask = f"python {Path(__file__).resolve().as_posix()} status"
             for r, shared in clashes:
                 print(f"🔒 ОТКАЗ: на {', '.join(shared)} уже есть живое объявление #{r[0]} "
                       f"роли {r[1]} — до {r[5]} UTC\n"
