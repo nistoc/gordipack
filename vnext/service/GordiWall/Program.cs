@@ -82,6 +82,11 @@ public static class Program
         }
         else mode = wantsHelp ? HelpMode : ServeMode;
 
+        // Режим «body» — служба сама исполняет тело инструмента (см. Bodies.cs). Он НЕ в перечне Modes намеренно:
+        // справка и отказ «режима нет» остаются прежними, а договору и манифесту контуров телу обращаться незачем.
+        if (mode == BodyMode)
+            return RunBodyMode(args);
+
         // Справку по вызову берут режимы help и run (run <вызов> --help); у остальных режимов справка общая
         var modeTakesTool = mode is RunMode or HelpMode;
         if (wantsHelp && Modes.Any(m => m.Name == mode))
@@ -162,6 +167,30 @@ public static class Program
             RunMode => await RunOnceAsync(contract, runner, args, asJson),
             _ => await UnknownModeAsync(mode),
         };
+    }
+
+    private const string BodyMode = "body";
+
+    /// <summary>body &lt;имя&gt; --request &lt;файл.json&gt;: вывод тела — прямо в потоки процесса, код выхода — код тела.</summary>
+    private static int RunBodyMode(List<string> args)
+    {
+        string? name = null, request = null;
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] == "--request" && i + 1 < args.Count) request = args[++i];
+            else if (name is null && !args[i].StartsWith('-')) name = args[i];
+            else
+            {
+                Console.Error.Write($"тело {name ?? "?"}: лишний или неполный аргумент «{args[i]}»; ждут: body <имя> --request <файл.json>\n");
+                return Bodies.BadRequestCode;
+            }
+        }
+        if (name is null)
+        {
+            Console.Error.Write("тело ?: не названо имя; ждут: body <имя> --request <файл.json>\n");
+            return Bodies.BadRequestCode;
+        }
+        return Bodies.Run(name, request);
     }
 
     /// <summary>Где в договоре объявлен аргумент с именем «json» (общий или аргумент вызова); нет такого — null.</summary>

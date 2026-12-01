@@ -675,7 +675,7 @@ def cmd_find(conn, a):
     rows = conn.execute(
         f"SELECT *, ({FOLD}(text_verbatim) LIKE {FOLD}(?)) AS in_text,"
         f" ({FOLD}(note) LIKE {FOLD}(?)) AS in_note FROM owner_words"
-        f" WHERE in_text OR in_note ORDER BY said_at DESC",
+        f" WHERE in_text OR in_note ORDER BY said_at DESC, id DESC",
         (f'%{a.word}%', f'%{a.word}%')).fetchall()
     if not rows:
         if total == 0:
@@ -698,7 +698,7 @@ def cmd_find(conn, a):
 
 
 def cmd_list(conn, a):
-    rows = conn.execute("SELECT * FROM owner_words ORDER BY said_at DESC LIMIT ?",
+    rows = conn.execute("SELECT * FROM owner_words ORDER BY said_at DESC, id DESC LIMIT ?",
                         (a.limit,)).fetchall()
     total = conn.execute("SELECT COUNT(*) FROM owner_words").fetchone()[0]
     print(f'слов владельца в хранилище: {total}'
