@@ -9,6 +9,9 @@ namespace GordiWall;
 /// </summary>
 internal static class CaseFold
 {
+    /// <summary>Имя функции свёртки в базе — одной строкой, чтобы запрос и регистрация не разошлись.</summary>
+    public const string SqlName = "fold";
+
     public static string Apply(string text)
     {
         var sb = new StringBuilder(text.Length);

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 
 namespace GordiWall;
@@ -7,14 +8,14 @@ namespace GordiWall;
 internal sealed class BodyRequestException(string message) : Exception(message);
 
 /// <summary>
-/// Тело «owner-word»: перенос с Python (vnext/prototype/owner-word.py) команд show, list и find.
+/// Тело «owner-word»: перенос с Python (vnext/prototype/owner-word.py) команд show, list, find, add и source.
 /// Вывод совпадает с прежним скриптом знак в знак: поток вывода, поток ошибок, код выхода.
-/// Команды add и source сюда НЕ входят — для них тело отказывает кодом 64.
+/// Читающие команды — здесь, пишущие add и source — в OwnerWordWrite.cs.
 /// </summary>
-internal static class OwnerWordBody
+internal static partial class OwnerWordBody
 {
     // Имя функции свёртки в базе — одной строкой, чтобы запрос и регистрация не разошлись (как FOLD у скрипта)
-    private const string FoldName = "fold";
+    private const string FoldName = CaseFold.SqlName;
 
     // Куда попал кусок: два поля поиска и три названия находки
     private const string InText = "дословный текст", InNote = "пояснение";
@@ -33,14 +34,16 @@ internal static class OwnerWordBody
 
         // Разбор команды идёт ДО базы: у скрипта разбор аргументов тоже раньше подключения
         string? word = null;
-        long number = 0, limit = 10;
+        BigInteger number = 0, limit = 10;
+        AddArgs? add = null;
+        SourceArgs? source = null;
         switch (cmd)
         {
             case "show": number = RequireInteger(request, "number"); break;
             case "list": limit = OptionalInteger(request, "limit", 10); break;
             case "find": word = RequireString(request, "word"); break;
-            case "add" or "source":
-                throw new BodyRequestException($"команда «{cmd}» ещё не перенесена");
+            case "add": add = ParseAdd(request); break;
+            case "source": source = ParseSource(request); break;
             default:
                 throw new BodyRequestException($"команда «{cmd}» неизвестна");
         }
@@ -50,17 +53,29 @@ internal static class OwnerWordBody
             return Exit(io, $"⛔ базы нет: {db}");
 
         using var conn = SqliteDb.OpenExisting(db);
+        // Во всех соединениях пишущих команд — функция, по которой позже триггеры узнают запись службы
+        if (add is not null || source is not null) conn.RegisterWritesOnlyFunction();
         var tables = conn.Query("SELECT name FROM sqlite_master WHERE type='table'").Select(r => r[0] as string).ToHashSet();
         if (!tables.Contains("owner_words"))
             return Exit(io, "⛔ таблицы owner_words нет — сначала шаг схемы "
                             + "migrations/20261114-owner-words.py (карточка #554, часть ①)");
 
-        return cmd switch
+        try
         {
-            "show" => Show(conn, io, number),
-            "list" => List(conn, io, limit),
-            _ => Find(conn, io, word!),
-        };
+            return cmd switch
+            {
+                "show" => Show(conn, io, number),
+                "list" => List(conn, io, limit),
+                "add" => Add(conn, io, add!),
+                "source" => Source(conn, io, source!),
+                _ => Find(conn, io, word!),
+            };
+        }
+        catch (ScriptExit e)
+        {
+            // sys.exit(код) после печати: вывод уже ушёл, остаётся вернуть код
+            return e.Code;
+        }
     }
 
     // sys.exit('текст') у Python: текст и перевод строки в поток ошибок, код 1
@@ -77,15 +92,29 @@ internal static class OwnerWordBody
         return v.GetString()!;
     }
 
-    private static long RequireInteger(JsonElement request, string key)
+    private static BigInteger RequireInteger(JsonElement request, string key)
     {
-        if (!request.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var n))
+        if (!request.TryGetProperty(key, out var v) || !TryJsonInteger(v, out var n))
             throw new BodyRequestException($"в запросе нужен ключ «{key}» (целое число)");
         return n;
     }
 
+    /// <summary>Целое JSON любого размера и знака (у скрипта целые аргументы — int Python без предела). Дробь, строка, булево — нет.</summary>
+    private static bool TryJsonInteger(JsonElement v, out BigInteger n)
+    {
+        n = default;
+        return v.ValueKind == JsonValueKind.Number
+               && BigInteger.TryParse(v.GetRawText(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n);
+    }
+
+    /// <summary>Целое — базе: у Python шире 64 бит это OverflowError при передаче параметра, у тела — отказ кодом 70.</summary>
+    private static long ToDbInt(BigInteger n) =>
+        n >= long.MinValue && n <= long.MaxValue
+            ? (long)n
+            : throw new InvalidOperationException("целое не помещается в 64 бита: у скрипта здесь OverflowError при передаче базе");
+
     // Предел у скрипта по умолчанию 10; ключ есть, но не целое — отказ, молча подменять нельзя
-    private static long OptionalInteger(JsonElement request, string key, long fallback) =>
+    private static BigInteger OptionalInteger(JsonElement request, string key, BigInteger fallback) =>
         request.TryGetProperty(key, out _) ? RequireInteger(request, key) : fallback;
 
     private static string TextOf(SqliteRow row) =>
@@ -118,9 +147,9 @@ internal static class OwnerWordBody
     private static long Count(SqliteDb conn) =>
         (long)conn.Query("SELECT COUNT(*) FROM owner_words")[0][0]!;
 
-    private static int Show(SqliteDb conn, BodyOutput io, long number)
+    private static int Show(SqliteDb conn, BodyOutput io, BigInteger number)
     {
-        var rows = conn.Query("SELECT * FROM owner_words WHERE id=?", number);
+        var rows = conn.Query("SELECT * FROM owner_words WHERE id=?", ToDbInt(number));
         if (rows.Count == 0)
         {
             io.Print($"🔴 слова #{number.ToString(CultureInfo.InvariantCulture)} нет. Слов в хранилище: {Count(conn)}");
@@ -166,9 +195,9 @@ internal static class OwnerWordBody
         return 0;
     }
 
-    private static int List(SqliteDb conn, BodyOutput io, long limit)
+    private static int List(SqliteDb conn, BodyOutput io, BigInteger limit)
     {
-        var rows = conn.Query("SELECT * FROM owner_words ORDER BY said_at DESC, id DESC LIMIT ?", limit);
+        var rows = conn.Query("SELECT * FROM owner_words ORDER BY said_at DESC, id DESC LIMIT ?", ToDbInt(limit));
         var total = Count(conn);
         io.Print($"слов владельца в хранилище: {total}"
                  + (total > rows.Count ? $" · показаны последние {rows.Count}" : ""));

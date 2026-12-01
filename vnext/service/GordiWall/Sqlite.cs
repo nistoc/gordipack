@@ -62,6 +62,8 @@ internal static class SqliteNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int sqlite3_busy_timeout(IntPtr db, int ms);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int sqlite3_exec(IntPtr db, byte[] sql, IntPtr cb, IntPtr arg, out IntPtr err);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr sqlite3_libversion();
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int sqlite3_changes(IntPtr db);
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern long sqlite3_last_insert_rowid(IntPtr db);
 
     /// <summary>Значение SQLITE_TRANSIENT: библиотека сама копирует переданные байты, не полагаясь на то, что они доживут.</summary>
     public static readonly IntPtr Transient = new(-1);
@@ -154,8 +156,26 @@ internal sealed class SqliteDb : IDisposable
 
     private SqliteDb(IntPtr handle) => _handle = handle;
 
+    /// <summary>
+    /// Имя функции без аргументов, возвращающей 1. Её регистрируют все соединения пишущих команд: позже по ней
+    /// триггеры базы смогут узнавать запись службы. Сегодня её никто не зовёт. Имя — одной константой.
+    /// </summary>
+    public const string WritesOnlyFunctionName = "gordi_wall_writes_only";
+
     /// <summary>Открыть СУЩЕСТВУЮЩИЙ файл на чтение и запись. Создания нет: нет файла — отказ, а не пустая база.</summary>
     public static SqliteDb OpenExisting(string path) => Open(path, OpenReadWrite);
+
+    /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
+    public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);
+
+    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: функция без аргументов, всегда 1.</summary>
+    public void RegisterWritesOnlyFunction() => RegisterIntFunction(WritesOnlyFunctionName, () => 1);
+
+    /// <summary>Сколько строк изменил последний завершённый INSERT, UPDATE или DELETE (как cursor.rowcount у Python).</summary>
+    public long Changes() => SqliteNative.sqlite3_changes(_handle);
+
+    /// <summary>Номер строки последнего INSERT (как cursor.lastrowid у Python).</summary>
+    public long LastInsertRowId() => SqliteNative.sqlite3_last_insert_rowid(_handle);
 
     /// <summary>База в памяти — для проверок самой библиотеки (версия, FTS5).</summary>
     public static SqliteDb OpenMemory() => Open(":memory:", OpenReadWrite | OpenCreate);

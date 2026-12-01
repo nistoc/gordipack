@@ -18,6 +18,8 @@ internal static class Bodies
     {
         ["owner-word"] = OwnerWordBody.Run,
         ["fold"] = FoldBody,
+        ["text-op"] = TextOpBody,
+        ["self-check"] = SelfCheckBody,
         ["sqlite-info"] = SqliteInfoBody,
     };
 
@@ -68,6 +70,135 @@ internal static class Bodies
         var text = new UTF8Encoding(false, true).GetString(File.ReadAllBytes(input));
         File.WriteAllBytes(output, new UTF8Encoding(false).GetBytes(CaseFold.Apply(text)));
         return 0;
+    }
+
+    /// <summary>
+    /// Тело «text-op»: запрос {"op": "casefold"|"lower"|"upper"|"strip-spaces", "in": путь, "out": путь} — прочесть
+    /// строгий UTF-8, применить операцию ко всему тексту, записать результат. Служит сверке таблиц с Python по всем знакам.
+    /// «lower» считает конечную сигму по правилу Python (Σ → «ς» или «σ» по соседним знакам).
+    /// «strip-spaces» убирает из текста все знаки, для которых PyText.IsSpace истинно.
+    /// </summary>
+    private static int TextOpBody(JsonElement request, BodyOutput io)
+    {
+        var op = RequirePath(request, "op");
+        if (op is not ("casefold" or "lower" or "upper" or "strip-spaces"))
+            throw new BodyRequestException($"операция «{op}» неизвестна; есть: casefold, lower, strip-spaces, upper");
+        var input = RequirePath(request, "in");
+        var output = RequirePath(request, "out");
+        var text = SqliteNative.StrictUtf8.GetString(File.ReadAllBytes(input));
+        var result = op switch
+        {
+            "casefold" => CaseFold.Apply(text),
+            "lower" => PyText.Lower(text),
+            "upper" => PyText.Upper(text),
+            _ => StripSpaces(text),
+        };
+        File.WriteAllBytes(output, new UTF8Encoding(false).GetBytes(result));
+        return 0;
+    }
+
+    private static string StripSpaces(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length;)
+        {
+            var cp = PyText.CodePointAt(text, i, out var width);
+            if (!PyText.IsSpace(cp)) sb.Append(text, i, width);
+            i += width;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Тело «self-check»: запрос {"dir": существующий каталог}. Шаг 1 — функции в базе в памяти переживают сборку мусора.
+    /// Шаг 2 — база в подкаталоге с кириллицей и пробелом, строка с кириллицей и знаком вне основной плоскости.
+    /// По строке на шаг и версия SQLite; код 0 — всё сошлось, 1 — нет.
+    /// </summary>
+    private static int SelfCheckBody(JsonElement request, BodyOutput io)
+    {
+        var dir = RequirePath(request, "dir");
+        if (!Directory.Exists(dir)) throw new BodyRequestException($"каталога нет: {dir}");
+        var allOk = true;
+
+        allOk &= RunStep(io, 1, "функции fold и gordi_wall_writes_only после сборки мусора, 1000 запросов", () =>
+        {
+            using var db = SqliteDb.OpenMemory();
+            db.RegisterTextFunction(CaseFold.SqlName, CaseFold.Apply);
+            db.RegisterWritesOnlyFunction();
+            // Делегаты функций держит сама база: после сборки мусора обратный вызов обязан остаться живым
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            for (var i = 0; i < 1000; i++)
+            {
+                var input = $"Слово {i} ПРИВЕТ ẞ ǅ";
+                var rows = db.Query($"SELECT {CaseFold.SqlName}(?), {SqliteDb.WritesOnlyFunctionName}()", input);
+                var expected = $"слово {i} привет ss ǆ";
+                if (rows.Count != 1 || rows[0][0] as string != expected)
+                    return $"запрос {i}: fold дала {rows[0][0]}, ждали {expected}";
+                if (rows[0][1] is not long one || one != 1)
+                    return $"запрос {i}: {SqliteDb.WritesOnlyFunctionName} дала {rows[0][1]}, ждали 1";
+            }
+            return null;
+        });
+
+        allOk &= RunStep(io, 2, "база в подкаталоге с кириллицей и пробелом, строка с кириллицей и знаком вне основной плоскости", () =>
+        {
+            var sub = Path.Combine(dir, "папка проверки службы " + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(sub);
+            try
+            {
+                var file = Path.Combine(sub, "база слов.db");
+                const string value = "Привет, мир 😀 𝒜 конец";
+                using (var created = SqliteDb.CreateNew(file))
+                {
+                    created.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT)");
+                    created.Query("INSERT INTO t (text) VALUES (?)", value);
+                }
+                using (var opened = SqliteDb.OpenExisting(file))
+                {
+                    var rows = opened.Query("SELECT text FROM t");
+                    if (rows.Count != 1 || !string.Equals(rows[0][0] as string, value, StringComparison.Ordinal))
+                        return $"прочитано «{(rows.Count > 0 ? rows[0][0] : "ничего")}», записано «{value}»";
+                }
+                // обычное открытие не создаёт файл
+                var missing = Path.Combine(sub, "нет такой базы.db");
+                try
+                {
+                    using var _ = SqliteDb.OpenExisting(missing);
+                    return "открытие несуществующей базы не отказало";
+                }
+                catch (SqliteException)
+                {
+                    if (File.Exists(missing)) return "открытие несуществующей базы создало файл";
+                }
+                return null;
+            }
+            finally
+            {
+                // подкаталог заведён этим шагом — им же и убирается
+                try { Directory.Delete(sub, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        });
+
+        io.Print($"версия SQLite: {SqliteNative.Version()}");
+        return allOk ? 0 : 1;
+    }
+
+    // Шаг проверки: печатает «шаг N: … — сошлось» или «… — НЕ СОШЛОСЬ: причина»; исключение — тоже «не сошлось»
+    private static bool RunStep(BodyOutput io, int number, string title, Func<string?> body)
+    {
+        string? failure;
+        try
+        {
+            failure = body();
+        }
+        catch (Exception e)
+        {
+            failure = $"исключение: {OneLine(e.Message)}";
+        }
+        io.Print(failure is null ? $"шаг {number}: {title} — сошлось" : $"шаг {number}: {title} — НЕ СОШЛОСЬ: {failure}");
+        return failure is null;
     }
 
     private static string RequirePath(JsonElement request, string key)

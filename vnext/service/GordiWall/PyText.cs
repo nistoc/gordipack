@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace GordiWall;
@@ -6,6 +7,7 @@ namespace GordiWall;
 /// <summary>
 /// Правила текста Python, на которых прежние скрипты строили вывод. Вынесены отдельно, чтобы тело
 /// не гадало, а звало одно место: расхождение в любой из этих мелочей видно в выводе сразу.
+/// Множества пробельных знаков, цифр и таблицы регистра сняты с самого Python (см. tools/gen-text-tables.py).
 /// </summary>
 internal static class PyText
 {
@@ -14,6 +16,7 @@ internal static class PyText
     {
         null => "None",
         long l => l.ToString(CultureInfo.InvariantCulture),
+        BigInteger b => b.ToString(CultureInfo.InvariantCulture),
         string s => s,
         _ => throw new InvalidOperationException($"значение типа {value.GetType().Name} не печатается"),
     };
@@ -26,6 +29,19 @@ internal static class PyText
         string s => s.Length != 0,
         _ => true,
     };
+
+    /// <summary>Знак Unicode с позиции i: пара суррогатов — один знак; одиночная половина — сама по себе.</summary>
+    public static int CodePointAt(string s, int i, out int width)
+    {
+        var c = s[i];
+        if (char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+        {
+            width = 2;
+            return char.ConvertToUtf32(c, s[i + 1]);
+        }
+        width = 1;
+        return c;
+    }
 
     /// <summary>Число знаков Unicode (len() у Python), а не единиц UTF-16.</summary>
     public static int Length(string s)
@@ -71,34 +87,238 @@ internal static class PyText
         if (start < s.Length) lines.Add(s[start..]);
         return lines;
     }
+
+    // ───────────── пробельные знаки: str.isspace(), \s у re, strip() и split() без аргумента ─────────────
+
+    /// <summary>str.isspace() для одного знака Unicode (по таблице, снятой с Python).</summary>
+    public static bool IsSpace(int cp)
+    {
+        // Быстрый путь: все знаки до U+007F — перечень из девяти знаков и пробел
+        if (cp < 0x80) return cp == 0x20 || (cp >= 0x09 && cp <= 0x0D) || (cp >= 0x1C && cp <= 0x1F);
+        var ranges = TextTables.SpaceRanges;
+        for (var i = 0; i < ranges.Length; i += 2)
+            if (cp >= ranges[i] && cp <= ranges[i + 1]) return true;
+        return false;
+    }
+
+    /// <summary>str.strip() без аргумента: срез пробельных знаков с обоих концов.</summary>
+    public static string Strip(string s)
+    {
+        var start = 0;
+        var end = s.Length;
+        // все пробельные знаки лежат в основной плоскости, поэтому единицы UTF-16 годятся
+        while (start < end && IsSpace(s[start])) start++;
+        while (end > start && IsSpace(s[end - 1])) end--;
+        return s[start..end];
+    }
+
+    /// <summary>str.rstrip(знак): срез одного заданного знака с правого конца.</summary>
+    public static string RStripChar(string s, char c)
+    {
+        var end = s.Length;
+        while (end > 0 && s[end - 1] == c) end--;
+        return s[..end];
+    }
+
+    /// <summary>str.split() без аргумента: слова между пробельными знаками, пустых нет.</summary>
+    public static List<string> SplitWhitespace(string s)
+    {
+        var words = new List<string>();
+        var i = 0;
+        while (i < s.Length)
+        {
+            while (i < s.Length && IsSpace(s[i])) i++;
+            var start = i;
+            while (i < s.Length && !IsSpace(s[i])) i++;
+            if (i > start) words.Add(s[start..i]);
+        }
+        return words;
+    }
+
+    /// <summary>' '.join(s.split()): слова через одиночный пробел.</summary>
+    public static string JoinWords(string s) => string.Join(' ', SplitWhitespace(s));
+
+    // ───────────── десятичные цифры: \d у re и int() ─────────────
+
+    /// <summary>Десятичная цифра Unicode (как str.isdecimal): значение 0..9 или -1.</summary>
+    public static int DecimalValue(int cp)
+    {
+        if (cp < 0x80) return cp >= '0' && cp <= '9' ? cp - '0' : -1;
+        var starts = TextTables.DigitStarts;
+        var index = Array.BinarySearch(starts, cp);
+        if (index < 0) index = ~index - 1;
+        if (index < 0) return -1;
+        var offset = cp - starts[index];
+        return offset < 10 ? offset : -1;
+    }
+
+    /// <summary>
+    /// int(строка цифр) у Python: любые десятичные цифры Unicode. Больше 4300 знаков Python отказывает (ValueError),
+    /// у тела это отказ кодом 70. Результат — большое целое: Python-целое не ограничено 64 битами.
+    /// </summary>
+    public static BigInteger ParseDecimal(string digits)
+    {
+        // Python считает ЦИФРЫ (знаки Unicode), а не единицы UTF-16; ведущие нули тоже в счёте
+        if (Length(digits) > 4300) throw new InvalidOperationException("число длиннее 4300 знаков: int() у Python здесь отказывает");
+        BigInteger value = 0;
+        for (var i = 0; i < digits.Length;)
+        {
+            var cp = CodePointAt(digits, i, out var width);
+            var digit = DecimalValue(cp);
+            if (digit < 0) throw new InvalidOperationException("в числе не десятичная цифра");
+            value = value * 10 + digit;
+            i += width;
+        }
+        return value;
+    }
+
+    // ───────────── регистр: str.lower() и str.upper() по полным таблицам ─────────────
+
+    private const int CapitalSigma = 0x3A3;
+
+    /// <summary>
+    /// str.lower(): полная таблица плюс правило конечной сигмы. Прописная Σ (U+03A3) даёт «ς», если перед ней
+    /// (мимо знаков Case_Ignorable) стоит знак Cased, а после неё (мимо Case_Ignorable) знака Cased нет; иначе «σ».
+    /// Множества сняты с Python пробами по каждому знаку (tools/gen-text-tables.py); знаки вне основной плоскости идут по кодовым точкам.
+    /// </summary>
+    public static string Lower(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length;)
+        {
+            var cp = CodePointAt(s, i, out var width);
+            if (cp == CapitalSigma)
+                sb.Append(IsFinalSigma(s, i, width) ? 'ς' : 'σ');
+            else if (cp < 0x80)
+                sb.Append(cp >= 'A' && cp <= 'Z' ? (char)(cp + 32) : (char)cp);
+            else
+            {
+                var index = Array.BinarySearch(TextTables.LowerKeys, cp);
+                if (index >= 0) sb.Append(TextTables.LowerValues[index]);
+                else sb.Append(s, i, width);
+            }
+            i += width;
+        }
+        return sb.ToString();
+    }
+
+    private static bool InRanges(int[] ranges, int cp)
+    {
+        // пары (первый, последний) по возрастанию: ищем последнюю пару, чей первый знак не больше cp
+        var lo = 0;
+        var hi = ranges.Length / 2 - 1;
+        while (lo <= hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (cp < ranges[mid * 2]) hi = mid - 1;
+            else if (cp > ranges[mid * 2 + 1]) lo = mid + 1;
+            else return true;
+        }
+        return false;
+    }
+
+    private static bool IsFinalSigma(string s, int at, int width)
+    {
+        // назад мимо Case_Ignorable до первого знака: он должен быть Cased
+        var j = at;
+        var cased = false;
+        while (j > 0)
+        {
+            var start = j - 1;
+            if (char.IsLowSurrogate(s[start]) && start > 0 && char.IsHighSurrogate(s[start - 1])) start--;
+            var cp = CodePointAt(s, start, out _);
+            j = start;
+            if (InRanges(TextTables.CaseIgnorableRanges, cp)) continue;
+            cased = InRanges(TextTables.CasedRanges, cp);
+            break;
+        }
+        if (!cased) return false;
+        // вперёд мимо Case_Ignorable: следующий знак не должен быть Cased
+        for (var k = at + width; k < s.Length;)
+        {
+            var cp = CodePointAt(s, k, out var w);
+            k += w;
+            if (InRanges(TextTables.CaseIgnorableRanges, cp)) continue;
+            return !InRanges(TextTables.CasedRanges, cp);
+        }
+        return true;
+    }
+
+    /// <summary>str.upper(): контекста у верхнего регистра нет, берётся полная таблица (с многознаковыми результатами).</summary>
+    public static string Upper(string s) => MapCase(s, TextTables.UpperKeys, TextTables.UpperValues, 'a', 'z', -32);
+
+    private static string MapCase(string s, int[] keys, string[] values, char asciiFrom, char asciiTo, int asciiShift)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length;)
+        {
+            var cp = CodePointAt(s, i, out var width);
+            if (cp < 0x80)
+                sb.Append(cp >= asciiFrom && cp <= asciiTo ? (char)(cp + asciiShift) : (char)cp);
+            else
+            {
+                var index = Array.BinarySearch(keys, cp);
+                if (index >= 0) sb.Append(values[index]);
+                else sb.Append(s, i, width);
+            }
+            i += width;
+        }
+        return sb.ToString();
+    }
+
+    // ───────────── порядок: sorted() у Python сравнивает строки по знакам Unicode ─────────────
+
+    /// <summary>Сравнение строк по кодовым точкам, как у Python: не по единицам UTF-16 и не по правилам языка.</summary>
+    public static int CompareCodePoints(string a, string b)
+    {
+        var i = 0;
+        var j = 0;
+        while (i < a.Length && j < b.Length)
+        {
+            var x = CodePointAt(a, i, out var wa);
+            var y = CodePointAt(b, j, out var wb);
+            if (x != y) return x < y ? -1 : 1;
+            i += wa;
+            j += wb;
+        }
+        if (i < a.Length) return 1;
+        return j < b.Length ? -1 : 0;
+    }
+
+    /// <summary>Порядок по кодовым точкам — для <c>OrderBy</c> (он устойчив: порядок равных сохраняется, как у sorted()).</summary>
+    public static readonly IComparer<string> CodePointOrder = Comparer<string>.Create(CompareCodePoints);
+
+    /// <summary>sorted(строки): по кодовым точкам, устойчиво.</summary>
+    public static List<string> Sorted(IEnumerable<string> items) => items.OrderBy(x => x, CodePointOrder).ToList();
 }
 
 /// <summary>
-/// Вывод тела: два буфера в памяти, а в конце — байты UTF-8 без BOM прямо в потоки процесса.
+/// Вывод тела: каждая строка сразу уходит байтами UTF-8 без BOM в свой поток процесса и сбрасывается —
+/// искатель работает долго, и человек видит строки по мере появления, а не в конце.
 /// Конец строки только «\n»: Console.WriteLine подставил бы системный и разошёлся бы со сверкой по байтам.
 /// </summary>
 internal sealed class BodyOutput
 {
-    public StringBuilder Out { get; } = new();
-    public StringBuilder Err { get; } = new();
+    private static readonly UTF8Encoding Utf8 = new(false);
+    private Stream? _stdout;
+    private Stream? _stderr;
 
-    public void Print(string line = "") => Out.Append(line).Append('\n');
-    public void PrintErr(string line) => Err.Append(line).Append('\n');
+    public void Print(string line = "") => Write(ref _stdout, Console.OpenStandardOutput, line);
 
+    public void PrintErr(string line) => Write(ref _stderr, Console.OpenStandardError, line);
+
+    private static void Write(ref Stream? stream, Func<Stream> open, string line)
+    {
+        stream ??= open();
+        var bytes = Utf8.GetBytes(line + "\n");
+        stream.Write(bytes, 0, bytes.Length);
+        stream.Flush();
+    }
+
+    /// <summary>Строки уже сброшены при печати; метод остаётся для вызывающего кода и досбрасывает потоки.</summary>
     public void Flush()
     {
-        var utf8 = new UTF8Encoding(false);
-        using (var stdout = Console.OpenStandardOutput())
-        {
-            var bytes = utf8.GetBytes(Out.ToString());
-            stdout.Write(bytes, 0, bytes.Length);
-            stdout.Flush();
-        }
-        using (var stderr = Console.OpenStandardError())
-        {
-            var bytes = utf8.GetBytes(Err.ToString());
-            stderr.Write(bytes, 0, bytes.Length);
-            stderr.Flush();
-        }
+        _stdout?.Flush();
+        _stderr?.Flush();
     }
 }
