@@ -16,6 +16,20 @@
   ⑨ установка новой версии НЕДЕЛИМА и между томами ОТКАЗЫВАЕТ                        РАЗЛИЧАЮЩИЙ
   ⑩ объявление на САМ инструмент объявлений снимается (не запирает себя)          РАЗЛИЧАЮЩИЙ
   ⑪ объявление живого контура НЕ мешает работе на КОПИИ базы (приёмкам)          РАЗЛИЧАЮЩИЙ
+  Карточка 836 — `take` отказывает поверх чужого живого объявления (код 3), если не назван --alongside:
+  ⑫ отказ: номер, роль, причина, срок, чем спросить, как взять рядом; лишних записей нет    РАЗЛИЧАЮЩИЙ
+  ⑬ отказ записал ожидание, и снятие называет ждущего                                      РАЗЛИЧАЮЩИЙ
+  ⑭ --alongside выдаёт второе объявление и пишет отдельную запись в журнал                 РАЗЛИЧАЮЩИЙ
+  ⑮ --alongside с пустой причиной отказывает, ничего не записано                            РАЗЛИЧАЮЩИЙ
+  ⑯–⑲ не мешают: своё · чужое просроченное · чужое снятое · чужое на другое имя            РАЗЛИЧАЮЩИЙ
+  ⑳ частичное пересечение имён — отказ, общее имя названо                                   РАЗЛИЧАЮЩИЙ
+  ㉑ слова-пометки не сравниваются, а имя за пометкой — сравнивается                         РАЗЛИЧАЮЩИЙ
+  ㉒ имена через запятую накрывают каждое имя при взятии                                      РАЗЛИЧАЮЩИЙ
+  ㉓ имена через запятую накрывают каждое имя при проверке пишущего инструмента               РАЗЛИЧАЮЩИЙ
+  ㉔ два взятия одновременно: второе не проходит поверх первого                              РАЗЛИЧАЮЩИЙ
+  ㉕ лишний --alongside без чужих объявлений: сказано, что не понадобился, записи нет        РАЗЛИЧАЮЩИЙ
+  Нарочные поломки (П1–П12): на копии lease.py стенда ставится одна поломка, случаи ⑫–㉕ гонятся
+  заново, множество не прошедших обязано совпасть с записанным ожидаемым.
 
 ⛔ Живого контура НЕ касается: копия базы и копия каталога инструментов во временном месте.
 """
@@ -26,6 +40,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -63,6 +78,274 @@ def run(argv, role=None, cwd=None, testmode=True):
     r = subprocess.run([sys.executable, *argv], capture_output=True, text=True,
                        encoding="utf-8", timeout=120, env=env, cwd=cwd)
     return (r.stdout or "") + (r.stderr or ""), r.returncode
+
+
+# Метки новых случаев (карточка 836): по ним поломки называют, какие случаи они обязаны уронить.
+LABEL = {"T1": "⑫", "T2": "⑬", "T3": "⑭", "T4": "⑮", "T5a": "⑯", "T5b": "⑰", "T5c": "⑱",
+         "T5d": "⑲", "T6": "⑳", "T7": "㉑", "T8a": "㉒", "T8b": "㉓", "T9": "㉔", "T10": "㉕"}
+
+
+def _sql(db, query, args=()):
+    c = sqlite3.connect(db)
+    try:
+        return c.execute(query, args).fetchall()
+    finally:
+        c.close()
+
+
+def _count(db, query, args=()):
+    return _sql(db, query, args)[0][0]
+
+
+def _popen(argv, role=None):
+    env = dict(os.environ)
+    env.pop("MEZO_LEASE_BYPASS", None)
+    env["MEZO_LEASE_TEST"] = "1"
+    if role:
+        env["MEZO_ROLE"] = role
+    else:
+        env.pop("MEZO_ROLE", None)
+    return subprocess.Popen([sys.executable, *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", env=env)
+
+
+def new_cases(scripts, root, template_db, body, report):
+    """Случаи карточки 836 на заданном каталоге инструментов. Возвращает множество НЕ прошедших.
+
+    report(id, title, ok, detail) — печатает случай (основной прогон) или молчит (прогон под поломкой).
+    Каждый случай берёт свою копию чистой базы: объявлений и ожиданий в ней нет.
+    """
+    lease = str(scripts / "lease.py")
+    save = str(scripts / "save-phoenix.py")
+    root.mkdir(parents=True, exist_ok=True)
+    failed = set()
+    counter = [0]
+
+    def fresh():
+        counter[0] += 1
+        dbp = root / f"c{counter[0]}.db"
+        shutil.copyfile(template_db, dbp)
+        return dbp
+
+    def take(dbp, role, tools, extra=(), reason=None, minutes="30"):
+        return run([lease, "take", "--db", str(dbp), "--role", role, "--tools", tools,
+                    "--reason", reason or f"проба {role}", "--minutes", minutes, *extra])
+
+    def done(cid, title, ok, detail):
+        if not ok:
+            failed.add(cid)
+        report(cid, title, ok, detail)
+
+    def leases(dbp):
+        return _count(dbp, "SELECT count(*) FROM tool_leases")
+
+    def lease_id(out):
+        return "".join(c for c in out.split("ОБЪЯВЛЕНО #")[1].split()[0] if c.isdigit())
+
+    # ── T1 отказ
+    db1 = fresh()
+    out0, c0 = take(db1, "CORE", "x-tool.py", reason="правка x-tool для пробы")
+    core_id = lease_id(out0)
+    out, code = take(db1, "PROTO", "x-tool.py")
+    n_leases = leases(db1)
+    n_audit = _count(db1, "SELECT count(*) FROM audit_log WHERE action='lease_take' AND actor_role='PROTO'")
+    done("T1", "чужое живое объявление на то же имя → отказ с номером, ролью, причиной, сроком, "
+               "командой «спросить» и подсказкой --alongside; лишних записей нет",
+         c0 == 0 and code == 3 and f"#{core_id}" in out and "CORE" in out
+         and "правка x-tool для пробы" in out and "UTC" in out and "lease.py status" in out
+         and "--alongside" in out and n_leases == 1 and n_audit == 0,
+         f"код {code}, объявлений в таблице {n_leases}, записей lease_take от PROTO {n_audit}")
+
+    # ── T2 ожидание записано, снятие называет ждущего
+    waits = _sql(db1, "SELECT lease_id, role, tool FROM tool_lease_waits")
+    out_r, code_r = run([lease, "release", "--db", str(db1), "--role", "CORE", "--id", core_id])
+    done("T2", "отказ записал ожидание, а снятие объявления называет ждущего",
+         waits == [(int(core_id), "PROTO", "x-tool.py")] and code_r == 0
+         and "ТЕБЯ ЖДАЛИ" in out_r and "PROTO" in out_r,
+         f"ожидания {waits}, снятие код {code_r}")
+
+    # ── T3 сознательно рядом
+    db3 = fresh()
+    out0, c0 = take(db3, "CORE", "x-tool.py")
+    core_id = lease_id(out0)
+    out, code = take(db3, "PROTO", "x-tool.py", extra=("--alongside", "нужно вдвоём"))
+    live = _count(db3, "SELECT count(*) FROM tool_leases WHERE released_at IS NULL")
+    rows = _sql(db3, "SELECT diff_md FROM audit_log WHERE action='lease_take_alongside'")
+    diff = rows[0][0] if rows else ""
+    done("T3", "--alongside выдаёт второе объявление; в журнале отдельная запись с номером чужого "
+               "и причиной",
+         c0 == 0 and code == 0 and live == 2 and len(rows) == 1 and f"#{core_id}" in diff
+         and "нужно вдвоём" in diff and "РЯДОМ" in out,
+         f"код {code}, живых {live}, записей lease_take_alongside {len(rows)}")
+
+    # ── T4 пустая причина
+    db4 = fresh()
+    take(db4, "CORE", "x-tool.py")
+    before = leases(db4)
+    out, code = take(db4, "PROTO", "x-tool.py", extra=("--alongside", "   "))
+    after = leases(db4)
+    done("T4", "--alongside с пустой причиной отказывает, в таблице ничего не прибавилось",
+         code != 0 and before == after == 1,
+         f"код {code}, объявлений было {before}, стало {after}")
+
+    # ── T5 встречные: все четыре обязаны пройти
+    dba = fresh()
+    o1, c1 = take(dba, "PROTO", "x-tool.py")
+    o2, c2 = take(dba, "PROTO", "x-tool.py")
+    done("T5a", "своё живое объявление на то же имя не мешает взять ещё одно",
+         c1 == 0 and c2 == 0 and leases(dba) == 2, f"коды {c1}, {c2}")
+
+    dbb = fresh()
+    o1, c1 = take(dbb, "CORE", "x-tool.py")
+    cc = sqlite3.connect(dbb)
+    cc.execute("UPDATE tool_leases SET until_utc = datetime('now', '-1 minute')")
+    cc.commit()
+    cc.close()
+    o2, c2 = take(dbb, "PROTO", "x-tool.py")
+    done("T5b", "чужое ПРОСРОЧЕННОЕ объявление не мешает",
+         c1 == 0 and c2 == 0 and leases(dbb) == 2, f"коды {c1}, {c2}")
+
+    dbc = fresh()
+    o1, c1 = take(dbc, "CORE", "x-tool.py")
+    o1r, c1r = run([lease, "release", "--db", str(dbc), "--role", "CORE", "--id", lease_id(o1)])
+    o2, c2 = take(dbc, "PROTO", "x-tool.py")
+    done("T5c", "чужое СНЯТОЕ объявление не мешает",
+         c1 == 0 and c1r == 0 and c2 == 0 and leases(dbc) == 2, f"коды {c1}, {c1r}, {c2}")
+
+    dbd = fresh()
+    o1, c1 = take(dbd, "CORE", "x-tool.py")
+    o2, c2 = take(dbd, "PROTO", "y-tool.py")
+    done("T5d", "чужое объявление на ДРУГОЕ имя не мешает",
+         c1 == 0 and c2 == 0 and leases(dbd) == 2, f"коды {c1}, {c2}")
+
+    # ── T6 частичное пересечение
+    db6 = fresh()
+    take(db6, "CORE", "a.py b.py")
+    out, code = take(db6, "PROTO", "b.py c.py")
+    done("T6", "частичное пересечение имён → отказ, общим названо только b.py",
+         code == 3 and "общие имена . b.py\n" in out and leases(db6) == 1,
+         f"код {code}, объявлений {leases(db6)}")
+
+    # ── T7 пометки
+    db7 = fresh()
+    take(db7, "CORE", "ПОДСАДКА repo/a.cs")
+    o1, c1 = take(db7, "PROTO", "ПОДСАДКА repo/b.cs")
+    o2, c2 = take(db7, "PROTO", "ПОДСАДКА repo/a.cs")
+    done("T7", "общее слово-пометка не сталкивает (код 0), общее имя за пометкой — сталкивает (код 3)",
+         c1 == 0 and c2 == 3, f"только пометка общая: код {c1}; общее имя: код {c2}")
+
+    # ── T8 запятые
+    db8 = fresh()
+    take(db8, "CORE", "a.py,b.py")
+    out, code = take(db8, "PROTO", "b.py")
+    done("T8a", "объявление «a.py,b.py» без пробела накрывает b.py при взятии → отказ",
+         code == 3 and leases(db8) == 1, f"код {code}")
+
+    db8b = fresh()
+    o1, c1 = take(db8b, "PROTO", "save-phoenix.py,read-phoenix.py")
+    outw, codew = run([save, "--db", str(db8b), "--role", "PROTO", "--section", "state",
+                       "--file", str(body), "--allow-shrink"], role="CORE")
+    done("T8b", "объявление «save-phoenix.py,read-phoenix.py» накрывает пишущий инструмент → отказ "
+                "чужой роли",
+         c1 == 0 and codew == 3 and "В РАБОТЕ у роли PROTO" in outw, f"взятие {c1}, пишущий вызов {codew}")
+
+    # ── T9 одновременность
+    db9 = fresh()
+    holder = sqlite3.connect(db9, timeout=10, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    holder.execute("INSERT INTO tool_leases (role, tools, reason, until_utc) "
+                   "VALUES ('CORE', 'q.py', 'гонка', datetime('now', '+30 minutes'))")
+    proc = _popen([lease, "take", "--db", str(db9), "--role", "PROTO", "--tools", "q.py",
+                   "--reason", "проба PROTO", "--minutes", "30"])
+    # Пауза обязана быть длиннее старта дочернего процесса и короче срока ожидания базы
+    # в take (5 с): иначе вторая роль приходит уже после записи первой, и случай ничего не различает.
+    time.sleep(2.5)
+    holder.execute("COMMIT")
+    holder.close()
+    out9, _ = proc.communicate(timeout=60)
+    code9 = proc.returncode
+    done("T9", "два взятия одновременно: второе ждёт первое и после его записи получает отказ",
+         code9 == 3 and leases(db9) == 1, f"код {code9}, объявлений {leases(db9)}")
+
+    # ── T10 лишний флаг
+    db10 = fresh()
+    out, code = take(db10, "PROTO", "x-tool.py", extra=("--alongside", "на всякий случай"))
+    n_al = _count(db10, "SELECT count(*) FROM audit_log WHERE action='lease_take_alongside'")
+    done("T10", "--alongside без чужих объявлений: код 0, сказано «не понадобился», особой записи нет",
+         code == 0 and "не понадобился" in out and n_al == 0,
+         f"код {code}, записей lease_take_alongside {n_al}")
+    return failed
+
+
+# Нарочные поломки lease.py: (номер, что ломает, якорь — ровно одна подстрока исходника, замена,
+# ожидаемое множество случаев, которые обязаны провалиться). Множества записаны ДО прогона,
+# по построению поломки: прогон обязан их подтвердить, а не подсказать. Каждый новый случай
+# ⑫–㉕ входит хотя бы в одно множество — иначе слово «различающий» у него ничем не подтверждено.
+BREAKS = [
+    ("П1", "столкновения не проверяются: отказа нет вовсе",
+     "if clashes and a.alongside is None:", "if False:",
+     {"T1", "T2", "T6", "T7", "T8a", "T9"}),
+    ("П2", "своя роль тоже считается чужой",
+     'if (r[1] or "").strip().upper() == mine_role:', "if False:",
+     {"T5a"}),
+    ("П3", "просроченные объявления считаются живыми (в выборке take)",
+     "\"WHERE released_at IS NULL AND until_utc > datetime('now') \"", '"WHERE released_at IS NULL "',
+     {"T5b"}),
+    ("П4", "пустая причина --alongside принимается",
+     "if a.alongside is not None and not a.alongside.strip():", "if False:",
+     {"T4"}),
+    ("П5", "запись lease_take_alongside не пишется",
+     "if clashes and a.alongside is not None:", "if False:",
+     {"T3"}),
+    ("П6", "слова-пометки сравниваются как имена",
+     'return re.search(r"[A-Za-z0-9]", word) is not None', "return True",
+     {"T7"}),
+    ("П7", "запятая не разделяет имена",
+     r're.split(r"[\s,]+", tools or "")', r're.split(r"[\s]+", tools or "")',
+     {"T8a", "T8b"}),
+    ("П8", "взятие без BEGIN IMMEDIATE: проверка и вставка не одной транзакцией",
+     'con.execute("BEGIN IMMEDIATE")', 'con.execute("BEGIN")',
+     {"T9"}),
+    ("П9", "ожидание при отказе не записывается",
+     "_remember_wait(db, r[0], name, mine_role)", "pass",
+     {"T2"}),
+    ("П10", "запись lease_take_alongside пишется и без чужого объявления",
+     "if clashes and a.alongside is not None:", "if a.alongside is not None:",
+     {"T10"}),
+    ("П11", "снятые объявления считаются живыми (в выборке take)",
+     "\"WHERE released_at IS NULL AND until_utc > datetime('now') \"", "\"WHERE until_utc > datetime('now') \"",
+     {"T5c"}),
+    ("П12", "общим считается любое названное имя, а не пересечение с чужим объявлением",
+     "shared = sorted(my_names & {w for w in _names(r[2]) if _is_name(w)})", "shared = sorted(my_names)",
+     {"T5d", "T6", "T7"}),
+]
+
+
+def run_breaks(scripts, root, template_db, body, report):
+    """Ставит поломки по одной в lease.py стенда, гонит случаи заново, возвращает число совпавших."""
+    path = scripts / "lease.py"
+    # Байты, а не текст: чтение текстом меняет концы строк, и «возвращённый» файл уже не тот же.
+    original = path.read_bytes().decode("utf-8")
+    matched = 0
+    try:
+        for n, (num, what, anchor, replacement, expected) in enumerate(BREAKS, 1):
+            found = original.count(anchor)
+            if found != 1:
+                report(num, what, False, f"поломка НЕ ПОСТАВЛЕНА: якорь найден {found} раз(а), нужен ровно один")
+                continue
+            path.write_bytes(original.replace(anchor, replacement).encode("utf-8"))
+            try:
+                got = new_cases(scripts, root / f"brk{n}", template_db, body, lambda *a: None)
+            finally:
+                path.write_bytes(original.encode("utf-8"))
+            same = got == expected
+            matched += bool(same)
+            report(num, what, same,
+                   f"провалены {sorted(got)}; ожидалось {sorted(expected)}"
+                   + ("" if same else " — НЕ СОВПАЛО"))
+    finally:
+        path.write_bytes(original.encode("utf-8"))
+    return matched
 
 
 def main() -> int:
@@ -248,12 +531,38 @@ def main() -> int:
                f"код {code_sb} — иначе одна честная правка красит все приёмки контура, "
                f"и механизм обходят первым же, кому он помешал", differ=True)
 
+    # ── карточка 836: отказ `take` поверх чужого живого объявления ─────────────────
+    template = контур / "template836.db"
+    shutil.copyfile(db, template)
+    _t = sqlite3.connect(template)
+    for _tbl in ("tool_leases", "tool_lease_waits"):
+        _t.execute(f"DELETE FROM {_tbl}")
+    _t.execute("DELETE FROM audit_log WHERE action LIKE 'lease_%'")
+    _t.commit()
+    _t.close()
+
+    def report_case(cid, title, ok_, detail):
+        return case(f"{LABEL[cid]} {title}", ok_, detail, differ=True)
+
+    failed_new = new_cases(scripts, контур / "nc", template, body, report_case)
+    ok &= not failed_new
+    if failed_new:
+        print(f"   не прошли новые случаи: {sorted(failed_new)}")
+
+    def report_break(num, what, ok_, detail):
+        return case(f"{num} нарочная поломка: {what} — приёмка её ловит ровно ожидаемыми случаями",
+                    ok_, detail, differ=True)
+
+    matched = run_breaks(scripts, контур / "nb", template, body, report_break)
+    ok &= matched == len(BREAKS)
+
     mezo_stand.release(d)  # уборка отложена до исхода прогона
     print()
     if ok:
-        print(f"✅ ОБЪЯВЛЕНИЕ О ПРАВКЕ — ПРИНЯТО — случаев {CASES}, различающих {DIFFER}")
+        print(f"✅ ОБЪЯВЛЕНИЕ О ПРАВКЕ — ПРИНЯТО — случаев {CASES}, различающих {DIFFER}"
+              f" · поломки {matched} из {len(BREAKS)}")
         return 0
-    print(f"🔴 НЕ ПРИНЯТА — случаев {CASES}, различающих {DIFFER}")
+    print(f"🔴 НЕ ПРИНЯТА — случаев {CASES}, различающих {DIFFER} · поломки {matched} из {len(BREAKS)}")
     return 1
 
 
