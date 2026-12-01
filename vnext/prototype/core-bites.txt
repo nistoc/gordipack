@@ -92,7 +92,7 @@ bite-local-dir.py                        Г1     done  0 67 0
 bite-local-paths.py                      Г1     own  0 62 0
 bite-loud-cleanup.py                     Г1     own  0 17 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
-bite-memory-layers.py                    Г2+Г3  done  0 56 0
+bite-memory-layers.py                    Г2+Г3  done  0 59 0
 bite-memory-records.py                   Г3     done  0 23 0
 bite-memory-search.py                    Г4     done  0 16 0
 bite-memory-volume.py                    Г1     done  0 46 5

@@ -43,6 +43,9 @@ vnext/prototype того же дерева) — остальные катало�
   ⑦-1          подставные базы: «без слоя» на деле без полей, указателя и записи журнала шага,
                «со слоем» — со всеми (карточка #815); и с «без слоя» снято ТОЛЬКО заведённое шагом —
                сличением со схемой источника: журнал, объекты схемы и поля те же минус заведённое шагом
+  ⑧-1          проверка «инструменты стартуют» (справка каждого) даёт один исход, код 0, при трёх
+               состояниях MEZO_CONTAINER у вызывающего: снята · контейнер самого стенда · посторонний
+               пустой каталог (карточка 837); состояния случай ставит сам и возвращает прежнее
   ②-1, ②-2     запись раздела с устаревшей и со свежей ожидаемой версией
   ③-1, ③-2     файл старше последней записи раздела и свежий файл
 Поломки строит сама приёмка заменой текста в КОПИИ инструмента; якорь обязан найтись РОВНО
@@ -72,6 +75,10 @@ vnext/prototype того же дерева) — остальные катало�
      указатель ....................... не проходит ⑦-1; проходят ④-1, ⑥-1
   П14 построитель снимает лишнее поле  не проходит ⑦-1; проходят ④-1, ⑥-1
      П12…П14 — тоже поломки самой приёмки, по одной на каждую часть сличения с источником
+  П15 проверке старта возвращена среда
+     вызывающего вместо среды стенда .. не проходит ⑧-1 (по состоянию «снята»). Поломка САМОЙ
+                                       приёмки (подменена её функция запуска). Под ней при «постороннем
+                                       пустом каталоге» проверка проходит молча — печатается как сведение
 
 Зовут так:
     MEZO_SCRIPTS_ROOT=<дерево>/scripts MEZO_LIVE_DB=<живая база, схема> \
@@ -228,6 +235,15 @@ STAND = mezo_stand.new("bite-memory-layers")
 STAND_REAL = STAND.resolve()
 COUNTER = itertools.count(1)
 
+def lay_tree(tree):
+    """Разложить испытуемое деревом пакета в каталог на стенде: scripts и рядом vnext/prototype с
+    инструментами памяти. Вернёт (scripts, инструменты памяти) копии."""
+    shutil.copytree(SCRIPTS, tree / "scripts", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for name in ("memory-records.py", "memory-archive.py", "guard-phoenix-volume.py"):
+        mezo_stand.copy_tool(MEMORY_TOOLS / name, tree / "vnext" / "prototype")
+    return tree / "scripts", tree / "vnext" / "prototype"
+
+
 if CONTOUR:
     # Каталог инструментов контура испытывается КОПИЕЙ, разложенной на стенде деревом пакета.
     # Почему не на месте: приёмка зовёт инструменты со средой стенда, и корнем контура у них
@@ -235,33 +251,49 @@ if CONTOUR:
     # с собой или в соседнем vnext/prototype — на месте не находил ни там, ни там и падал на загрузке:
     # замер 23.11 ≈19:00 UTC, общий прогон набора ядра — все шесть случаев ⑥ с кодом 1.
     # В дереве на стенде инструменты памяти лежат в соседнем vnext/prototype — как в клоне пакета.
-    _tree = STAND / "tree"
-    shutil.copytree(SCRIPTS, _tree / "scripts", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    for _name in ("memory-records.py", "memory-archive.py", "guard-phoenix-volume.py"):
-        mezo_stand.copy_tool(MEMORY_TOOLS / _name, _tree / "vnext" / "prototype")
-    SCRIPTS, MEMORY_TOOLS = _tree / "scripts", _tree / "vnext" / "prototype"
+    SCRIPTS, MEMORY_TOOLS = lay_tree(STAND / "tree")
     TOOLS, MIGRATION, GUARD = tool_paths(SCRIPTS, MEMORY_TOOLS)
     print("   стенд: каталог инструментов скопирован на стенд деревом пакета, рядом — инструменты памяти")
+
+
+def stand_container(db=None):
+    """ЕДИНЫЙ выбор контейнера для ЛЮБОГО запуска испытуемого: инструмента памяти, шага схемы, справки.
+
+    Карточка 837: проверка «инструменты стартуют» запускала их со средой ВЫЗЫВАЮЩЕГО. Без MEZO_CONTAINER
+    инструмент не находил контейнер над деревом на стенде и отвечал кодом 1 (приёмка «не запустилась»);
+    с чужим MEZO_CONTAINER проверка молча проходила с чужим контейнером. Теперь контейнер всегда внутри
+    стенда: для вызова с базой — каталог на два уровня выше базы, для вызова без базы (справка) — сам стенд.
+    Базу вне стенда эта функция не принимает — так же, как и прежний вход call().
+    Среду оба входа (call и run_plain) строят из него сами, вызовом mezo_stand.stand_env на месте запуска:
+    так закреплённую среду видит и проверка check-acceptance-env.py, судящая текст вызова.
+    """
+    if db is None:
+        return STAND_REAL
+    db_real = Path(db).resolve()
+    if not db_real.is_relative_to(STAND_REAL):
+        raise AssertionError(f"вызов вне стенда: --db {db_real} лежит не внутри {STAND_REAL}")
+    return db_real.parent.parent
 
 
 def call(tool, db, *args, role=ROLE, hand=ROLE, timeout=180):
     """ЕДИНСТВЕННЫЙ вход в испытуемые инструменты. Падает, если база не внутри стенда."""
     db_real = Path(db).resolve()
-    if not db_real.is_relative_to(STAND_REAL):
-        raise AssertionError(f"вызов вне стенда: --db {db_real} лежит не внутри {STAND_REAL}")
-    container = db_real.parent.parent
     r = subprocess.run([sys.executable, "-u", "-X", "utf8", str(tool), "--db", str(db_real),
                         "--role", role, *[str(a) for a in args]],
                        capture_output=True, text=True, encoding="utf-8", timeout=timeout,
-                       env=mezo_stand.stand_env(container, MEZO_ROLE=hand, **SAFE_ENV))
+                       env=mezo_stand.stand_env(stand_container(db_real), MEZO_ROLE=hand, **SAFE_ENV))
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
-def run_plain(*cmd):
-    """Запуск шага схемы (не инструмента памяти): путь базы тоже обязан лежать в стенде."""
+def run_plain(*cmd, db=None, env=None):
+    """Запуск шага схемы или справки инструмента (не случай): среда — стенда, контейнер из stand_container.
+
+    db — база, с которой идёт вызов (обязана лежать в стенде); без неё контейнер — сам стенд.
+    env — ТОЛЬКО для нарочной поломки П15: подмена среды стенда средой вызывающего.
+    """
     r = subprocess.run([sys.executable, "-u", "-X", "utf8", *[str(c) for c in cmd]],
                        capture_output=True, text=True, encoding="utf-8", timeout=180,
-                       env=dict(os.environ, **SAFE_ENV))
+                       env=env if env is not None else mezo_stand.stand_env(stand_container(db), **SAFE_ENV))
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -290,7 +322,7 @@ def build_templates():
     layered = tdir / "layered" / "mezosync.db"
     layered.parent.mkdir(parents=True)
     shutil.copy2(plain, layered)
-    code, out = run_plain(MIGRATION, "--db", layered)
+    code, out = run_plain(MIGRATION, "--db", layered, db=layered)
     cols, index, _journal = layer_objects(layered, STEP)
     if code != 0 or tuple(cols) != STEP["COLUMNS"] or not index:
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: шаг схемы слоя на подставной базе не навёлся (код {code}):\n{out}")
@@ -1167,6 +1199,125 @@ BUILDER_BREAKS = [
 ]
 
 
+def tools_start(tools, make_env=None):
+    """Проверка «инструменты стартуют»: каждый из tools отвечает на --help кодом 0. Вернёт
+    (код, инструмент, вывод) первого не стартовавшего, а когда стартовали все, — (0, None, "").
+
+    Её зовёт и предварительная проверка приёмки (на самих испытуемых TOOLS), и случай ⑧-1 (карточка 837,
+    на копии дерева — см. start_tools). make_env — только для нарочной поломки П15: функция, дающая
+    среду запуска вместо среды стенда."""
+    for tool in tools.values():
+        code, out = run_plain(tool, "--help", env=make_env() if make_env else None)
+        if code != 0:
+            return code, tool, out
+    return 0, None, ""
+
+
+START_TOOLS = None    # инструменты случая ⑧-1 и поломки П15: копия дерева на стенде (см. start_tools)
+
+
+def start_tools():
+    """Инструменты, на которых судится случай ⑧-1 и поломка П15: копия дерева, разложенная на стенде
+    (в режиме каталога контура это и есть TOOLS). Почему не дерево пакета на месте: над ним может
+    лежать база (клон внутри контура или стенда приёмки ветки) — инструмент находит контейнер по своему
+    расположению и стартует при любой среде вызывающего, поломка П15 осталась бы незамеченной."""
+    global START_TOOLS
+    if START_TOOLS is None:
+        if CONTOUR:
+            START_TOOLS = TOOLS
+        else:
+            start_scripts, start_memory = lay_tree(STAND / "start-tree")
+            START_TOOLS = tool_paths(start_scripts, start_memory)[0]
+    return START_TOOLS
+
+
+def container_above_stand():
+    """Контур, до которого инструмент со стенда дойдёт ПОДЪЁМОМ по каталогам (маркер .mezosync/mezosync.db),
+    или None. Так бывает, когда каталог TEMP прогона лежит внутри контура: тогда при снятой MEZO_CONTAINER
+    инструмент находит контейнер сам, и поломку П15 от исправной приёмки не отличить — мерить нечем."""
+    for cand in (STAND_REAL, *STAND_REAL.parents):
+        marker = cand / ".mezosync" / "mezosync.db"
+        if marker.is_file() and marker.stat().st_size > 0:
+            return cand
+    return None
+
+
+def caller_env():
+    """Среда ВЫЗЫВАЮЩЕГО — то, что нарочная поломка П15 возвращает проверке старта."""
+    return dict(os.environ, **SAFE_ENV)
+
+
+def start_under_caller_states(make_env=None):
+    """Проверка старта при трёх состояниях MEZO_CONTAINER у вызывающего: снята · контейнер самого стенда ·
+    посторонний пустой каталог (внутри стенда). Состояние ставится ВРЕМЕННОЙ подменой os.environ и в
+    finally возвращается прежнее: исход не зависит от того, из какой среды запущена сама приёмка.
+    Вернёт [(название состояния, код, инструмент-неудачник или None)]."""
+    foreign = STAND / "foreign-container"
+    foreign.mkdir(exist_ok=True)
+    states = [("снята", None), ("= контейнер стенда", str(STAND_REAL)), ("посторонний пустой каталог", str(foreign))]
+    had = os.environ.get("MEZO_CONTAINER")
+    res = []
+    try:
+        for name, value in states:
+            if value is None:
+                os.environ.pop("MEZO_CONTAINER", None)
+            else:
+                os.environ["MEZO_CONTAINER"] = value
+            code, tool, _out = tools_start(start_tools(), make_env)
+            res.append((name, code, tool))
+    finally:
+        if had is None:
+            os.environ.pop("MEZO_CONTAINER", None)
+        else:
+            os.environ["MEZO_CONTAINER"] = had
+    return res
+
+
+def states_said(res):
+    return " · ".join(f"{name}: код {code}" + (f" ({tool.name})" if tool else "") for name, code, tool in res)
+
+
+def case_8_1(_t):
+    """Карточка 837: проверка старта даёт ОДИН исход (все стартовали, код 0) при любом MEZO_CONTAINER вызывающего."""
+    res = start_under_caller_states()
+    codes = {code for _n, code, _t2 in res}
+    return codes == {0}, f"инструменты стартуют при трёх состояниях среды вызывающего — {states_said(res)}"
+
+
+def break_caller_env():
+    """П15: проверке старта возвращена среда вызывающего. Это поломка САМОЙ приёмки (её функции запуска),
+    а не копии инструмента. Обязана не пройти случай ⑧-1 по состоянию «снята».
+
+    Когда над стендом лежит контур, мерить нечем — это третий исход, а не провал: приёмка говорит
+    «НЕ ИЗМЕРЕНО» и выходит кодом 2, как при несостоявшемся запуске."""
+    above = container_above_stand()
+    if above is not None:
+        print(f"⛔ НЕ ИЗМЕРЕНО: поломку П15 этим стендом не различить — над стендом лежит контур {above}: "
+              "при снятой MEZO_CONTAINER инструмент находит его по расположению и стартует при любой среде.\n"
+              "   Случаи выше судились и верны; не измерена только поломка П15. Запусти приёмку с каталогом "
+              "TEMP вне контура (ACCEPTING-A-BRANCH.md: каталог рядом со стендом, а не внутри него).")
+        sys.exit(mezo_stand.finish(2))
+    res = start_under_caller_states(make_env=caller_env)
+    by_name = {n: (c, t) for n, c, t in res}
+    started = by_name["= контейнер стенда"][0] == 0
+    check("П15-0", started, f"поломанная проверка старта запустилась: при MEZO_CONTAINER = контейнер стенда "
+                            f"код {by_name['= контейнер стенда'][0]} (ждали 0)", "КОНТР.")
+    case_ok = {c for _n, c, _t in res} == {0}
+    print(f"   · на поломке П15: ⑧-1 {'ПРОШЁЛ' if case_ok else 'не прошёл'} — {states_said(res)}")
+    foreign_code = by_name["посторонний пустой каталог"][0]
+    if foreign_code == 0:
+        print("   · сведение: при состоянии «посторонний пустой каталог» поломанная проверка проходит МОЛЧА "
+              "(код 0, чужой контейнер не замечен) — провал случая требуется по состоянию «снята»")
+    unset_code = by_name["снята"][0]
+    good = started and unset_code != 0
+    check("П15", good,
+          "поломка П15 — проверке старта возвращена среда вызывающего вместо среды стенда (подменена функция "
+          "самой приёмки, копия инструмента не тронута) — валит случай ⑧-1: при снятой MEZO_CONTAINER "
+          f"инструмент {'не стартует (код ' + str(unset_code) + ')' if unset_code != 0 else 'СТАРТУЕТ — поломка не поймана'}",
+          "РАЗЛ.")
+    return good
+
+
 CASES = [
     ("④-1", "РАЗЛ.", case_4_1, "раздел выше порога → сжатие: печать и база сходятся"),
     ("④-2", "РАЗЛ.", case_4_2, "раздел ниже порога → уносить нечего"),
@@ -1195,6 +1346,7 @@ CASES = [
     ("③-1", "РАЗЛ.", case_3_1, "файл старше записи раздела"),
     ("③-2", "РАЗЛ.", case_3_2, "свежий файл"),
     ("⑦-1", "РАЗЛ.", case_7_1, "база «без слоя» на деле без слоя — запросом к схеме"),
+    ("⑧-1", "РАЗЛ.", case_8_1, "проверка старта не зависит от MEZO_CONTAINER вызывающего"),
 ]
 BY_NUM = {c[0]: c[2] for c in CASES}
 
@@ -1226,11 +1378,10 @@ try:
     print(f"   схема источника (MEZO_LIVE_DB): {source_said()}")
 
     # предварительно: инструменты стартуют
-    for key, tool in TOOLS.items():
-        code, out = run_plain(tool, "--help")
-        if code != 0:
-            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {tool.name} не стартовал (код {code}):\n{out[:600]}")
-            sys.exit(mezo_stand.finish(2))
+    start_code, start_tool, start_out = tools_start(TOOLS)
+    if start_code != 0:
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {start_tool.name} не стартовал (код {start_code}):\n{start_out[:600]}")
+        sys.exit(mezo_stand.finish(2))
 
     healthy = Ctx(dict(TOOLS))
     results = {}
@@ -1323,7 +1474,9 @@ try:
     # П12…П14 — замечание Н1 приёмки COORD: снято ли ТОЛЬКО заведённое шагом, по трём частям сличения)
     for _break in BUILDER_BREAKS:
         breaks_ok += 1 if builder_break(*_break) else 0
-    breaks_n = len(BREAKS) + len(BUILDER_BREAKS)
+    # ── П15: поломка САМОЙ приёмки — проверке старта возвращена среда вызывающего (карточка 837)
+    breaks_ok += 1 if break_caller_env() else 0
+    breaks_n = len(BREAKS) + len(BUILDER_BREAKS) + 1
 
     def part(prefix):
         nums = [c[0] for c in CASES if c[0].startswith(prefix)]
@@ -1332,10 +1485,11 @@ try:
     a, an = part("④")
     b, bn = part("⑥")
     s, sn = part("⑦")
+    st, stn = part("⑧")
     k_nums = [c[0] for c in CASES if c[0][0] in "②③"]
     k = sum(1 for n in k_nums if results.get(n))
     print()
-    print(f"ИТОГ: ④ {a} из {an} · ⑥ {b} из {bn} · ⑦ {s} из {sn} · ② ③ {k} из {len(k_nums)} · "
+    print(f"ИТОГ: ④ {a} из {an} · ⑥ {b} из {bn} · ⑦ {s} из {sn} · ⑧ {st} из {stn} · ② ③ {k} из {len(k_nums)} · "
           f"поломки {breaks_ok} из {breaks_n}")
     if failures:
         print(f"🔴 ПРОВАЛИЛОСЬ случаев: {len(failures)}")
