@@ -111,21 +111,23 @@ def _who_is_calling() -> str | None:
     return None
 
 
-def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -> None:
+def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -> str:
     """Отказ САМ записывает ожидание: роль уже позвала инструмент, и это её заявка.
 
     ⚖️ Почему это лежит здесь, а не в отдельной команде «встань в очередь»: механизм,
     о котором надо ВСПОМНИТЬ, умирает — четыре таких в контуре имеют НОЛЬ вызовов
     на тысячах записей. Здесь роль не делает НИЧЕГО лишнего.
-    ⛔ Молчит при любой беде: таблицы нет (копия старше шага), база занята, прав нет.
+    ⛔ Не падает при любой беде: таблицы нет (копия старше шага), база занята, прав нет.
     Отказ в работе инструмента важнее, чем след о нём, и заслонять его нельзя.
+    Возвращает пустую строку, когда ожидание записано (или уже лежит), иначе — причину:
+    по ней отказ говорит «не записано», а не обещает роли то, чего не случилось.
     """
     # Роль названа явно (отказ при взятии знает её из --role) — берём её; иначе прежний путь.
     role_name = role_name or _who_is_calling()
     try:
         con = sqlite3.connect(db, timeout=2)
-    except sqlite3.Error:
-        return
+    except sqlite3.Error as e:
+        return f"база не открылась: {e}"
     try:
         # Первый отказ ценнее последующих: он несёт ЧАС, с которого роль ждёт.
         existing = con.execute(
@@ -137,8 +139,9 @@ def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -
                 "INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (?,?,?)",
                 (lease_id, role_name, tool))
             con.commit()
-    except sqlite3.Error:
-        pass
+        return ""
+    except sqlite3.Error as e:
+        return str(e)
     finally:
         con.close()
 
@@ -226,15 +229,20 @@ def check(db, script_file, quiet: bool = False, readonly: bool | None = None) ->
 
     # Ожидание записывается ДО печати отказа: если запись почему-то не удастся, роль
     # всё равно получит свой отказ — он важнее следа о нём.
-    _remember_wait(db, _id, tool)
+    wait_failed_why = _remember_wait(db, _id, tool)
+    if wait_failed_why:
+        # Запись не удалась — говорим это прямо: строка «записано» была бы обещанием без дела.
+        wait_line = (f"   ⚠️ Ожидание НЕ записано ({wait_failed_why}): роль {role} о тебе не узнает — "
+                     "скажи ей строкой в ленте.")
+    else:
+        wait_line = ("   🫱 Ждать НЕ надо: твоё ожидание записано. Роль, снимающая объявление, "
+                     "увидит твоё имя и час,\n"
+                     "     а освободившееся появится в твоей стартовой сводке (role-brief) "
+                     "само (карточка #488).")
     print(head + "\n   ⛔ Инструмент ПИШУЩИЙ — отказ: правка во время чужой отладки "
                  "смешала бы две работы.\n"
                  "   Дождись снятия (объявление гаснет само) или договорись с правящей ролью "
-                 "запиской.\n"
-                 "   🫱 Ждать НЕ надо: твоё ожидание записано. Роль, снимающая объявление, "
-                 "увидит твоё имя и час,\n"
-                 "     а освободившееся появится в твоей стартовой сводке (role-brief) "
-                 "само (карточка #488).", file=sys.stderr)
+                 "запиской.\n" + wait_line, file=sys.stderr)
     sys.exit(3)
 
 
@@ -330,10 +338,21 @@ def _cli() -> int:
             con.execute("ROLLBACK")
             con.close()
             # Ожидание пишется ПОСЛЕ отката: иначе второе соединение упрётся в нашу же блокировку.
+            not_written = []              # (роль державшего, причина): ожидание записать не удалось
             for r, shared in clashes:
                 for name in shared:
-                    _remember_wait(db, r[0], name, mine_role)
-            ask = f"python {Path(__file__).resolve().as_posix()} status"
+                    wait_failed = _remember_wait(db, r[0], name, mine_role)
+                    if wait_failed:
+                        not_written.append((r[1], wait_failed))
+            if not_written:
+                # Запись не удалась — говорим это прямо, а не обещаем роли то, чего не случилось.
+                holders = ", ".join(sorted({h for h, _ in not_written}))
+                wait_line = (f"   ⚠️ Ожидание НЕ записано ({not_written[0][1]}): роль {holders} о тебе "
+                             "не узнает — скажи ей строкой в ленте.\n")
+            else:
+                wait_line = ("   🫱 Твоё ожидание записано: роль, снимающая объявление, "
+                             "увидит твоё имя.\n")
+            ask =f"python {Path(__file__).resolve().as_posix()} status"
             for r, shared in clashes:
                 print(f"🔒 ОТКАЗ: на {', '.join(shared)} уже есть живое объявление #{r[0]} "
                       f"роли {r[1]} — до {r[5]} UTC\n"
@@ -343,8 +362,7 @@ def _cli() -> int:
                       f"   общие имена . {', '.join(shared)}", file=sys.stderr)
             print("   ⏱ срок — верхняя граница: объявления обычно снимают РАНЬШЕ. Не жди срока — "
                   "спроси состояние:\n"
-                  f"     {ask}\n"
-                  "   🫱 Твоё ожидание записано: роль, снимающая объявление, увидит твоё имя.\n"
+                  f"     {ask}\n" + wait_line +
                   "   Если второе объявление нужно сознательно — повтори с "
                   "--alongside \"почему рядом\"", file=sys.stderr)
             return 3
