@@ -24,6 +24,12 @@
 измерители). Эвристика названа вслух: она может ошибиться в сторону лишней строгости
 (читающий инструмент получит отказ вместо предупреждения) — и НЕ может ошибиться
 в сторону тишины, а это верная сторона для механизма безопасности.
+
+КОГДА `take` ОТКАЗЫВАЕТ (карточка 836). Если на любое из названных имён уже есть живое объявление
+ДРУГОЙ роли, новое не выдаётся: код 3, в отказе номер, роль, срок, причина и общие имена, а ожидание
+записывается за ролью, которая просила. Сознательное второе объявление рядом — доводом
+`--alongside ПРИЧИНА`: оно выдаётся, а в журнале остаётся отдельная запись с причиной. Имена режутся
+по пробелам и запятым; слова без латинской буквы или цифры («ПОДСАДКА», «+») — пометки, их не сравнивают.
 """
 from __future__ import annotations
 
@@ -51,6 +57,16 @@ BYPASS_ENV = "MEZO_LEASE_BYPASS"
 TEST_ENV = "MEZO_LEASE_TEST"
 
 
+def _names(tools: str) -> list[str]:
+    """Имена из строки объявления: режем по пробельным символам и запятым, пустые отбрасываем."""
+    return [w for w in re.split(r"[\s,]+", tools or "") if w]
+
+
+def _is_name(word: str) -> bool:
+    """Имя файла или инструмента — слово с латинской буквой или цифрой. Остальное — пометка."""
+    return re.search(r"[A-Za-z0-9]", word) is not None
+
+
 def _live(con, tool: str):
     """Живые объявления о правке, накрывающие этот инструмент. Просроченные не возвращаются."""
     try:
@@ -60,7 +76,7 @@ def _live(con, tool: str):
         ).fetchall()
     except sqlite3.Error:
         return []          # таблицы нет (контур старше шага) — это не отказ, это «объявлений нет»
-    return [r for r in rows if tool in (r[2] or "").split()]
+    return [r for r in rows if tool in _names(r[2])]
 
 
 def _who_is_calling() -> str | None:
@@ -95,20 +111,23 @@ def _who_is_calling() -> str | None:
     return None
 
 
-def _remember_wait(db, lease_id: int, tool: str) -> None:
+def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -> str:
     """Отказ САМ записывает ожидание: роль уже позвала инструмент, и это её заявка.
 
     ⚖️ Почему это лежит здесь, а не в отдельной команде «встань в очередь»: механизм,
     о котором надо ВСПОМНИТЬ, умирает — четыре таких в контуре имеют НОЛЬ вызовов
     на тысячах записей. Здесь роль не делает НИЧЕГО лишнего.
-    ⛔ Молчит при любой беде: таблицы нет (копия старше шага), база занята, прав нет.
+    ⛔ Не падает при любой беде: таблицы нет (копия старше шага), база занята, прав нет.
     Отказ в работе инструмента важнее, чем след о нём, и заслонять его нельзя.
+    Возвращает пустую строку, когда ожидание записано (или уже лежит), иначе — причину:
+    по ней отказ говорит «не записано», а не обещает роли то, чего не случилось.
     """
-    role_name = _who_is_calling()
+    # Роль названа явно (отказ при взятии знает её из --role) — берём её; иначе прежний путь.
+    role_name = role_name or _who_is_calling()
     try:
         con = sqlite3.connect(db, timeout=2)
-    except sqlite3.Error:
-        return
+    except sqlite3.Error as e:
+        return f"база не открылась: {e}"
     try:
         # Первый отказ ценнее последующих: он несёт ЧАС, с которого роль ждёт.
         existing = con.execute(
@@ -120,8 +139,9 @@ def _remember_wait(db, lease_id: int, tool: str) -> None:
                 "INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (?,?,?)",
                 (lease_id, role_name, tool))
             con.commit()
-    except sqlite3.Error:
-        pass
+        return ""
+    except sqlite3.Error as e:
+        return str(e)
     finally:
         con.close()
 
@@ -209,15 +229,20 @@ def check(db, script_file, quiet: bool = False, readonly: bool | None = None) ->
 
     # Ожидание записывается ДО печати отказа: если запись почему-то не удастся, роль
     # всё равно получит свой отказ — он важнее следа о нём.
-    _remember_wait(db, _id, tool)
+    wait_failed_why = _remember_wait(db, _id, tool)
+    if wait_failed_why:
+        # Запись не удалась — говорим это прямо: строка «записано» была бы обещанием без дела.
+        wait_line = (f"   ⚠️ Ожидание НЕ записано ({wait_failed_why}): роль {role} о тебе не узнает — "
+                     "скажи ей строкой в ленте.")
+    else:
+        wait_line = ("   🫱 Ждать НЕ надо: твоё ожидание записано. Роль, снимающая объявление, "
+                     "увидит твоё имя и час,\n"
+                     "     а освободившееся появится в твоей стартовой сводке (role-brief) "
+                     "само (карточка #488).")
     print(head + "\n   ⛔ Инструмент ПИШУЩИЙ — отказ: правка во время чужой отладки "
                  "смешала бы две работы.\n"
                  "   Дождись снятия (объявление гаснет само) или договорись с правящей ролью "
-                 "запиской.\n"
-                 "   🫱 Ждать НЕ надо: твоё ожидание записано. Роль, снимающая объявление, "
-                 "увидит твоё имя и час,\n"
-                 "     а освободившееся появится в твоей стартовой сводке (role-brief) "
-                 "само (карточка #488).", file=sys.stderr)
+                 "запиской.\n" + wait_line, file=sys.stderr)
     sys.exit(3)
 
 
@@ -236,6 +261,9 @@ def _cli() -> int:
                     help="на сколько минут (по умолчанию 60; объявление гаснет САМО)")
     ap.add_argument("--id", type=int, help="какое объявление снять")
     ap.add_argument("--note", help="что изменилось — читает тот, кто ждал")
+    ap.add_argument("--alongside", metavar="ПРИЧИНА",
+                    help="take: сознательно выдать второе объявление рядом с чужим живым; "
+                         "причина обязательна")
     # ═══ Карточка #409: один довод — два имени. Здесь роль зовётся --role,
     # у карточек (backlog.py) исполнитель — --actor; рука копирует форму из
     # соседнего инструмента и теряет вызов. Отказ С ПОДСКАЗКОЙ вместо голого
@@ -282,15 +310,83 @@ def _cli() -> int:
         if a.minutes <= 0 or a.minutes > 480:
             sys.exit("ERR: срок 1–480 минут. Объявление на сутки — это уже запрет; "
                      "запрет обходят.")
-        cur = con.execute(
-            "INSERT INTO tool_leases (role, tools, reason, until_utc) "
-            "VALUES (?, ?, ?, datetime('now', ?))",
-            (a.role.upper(), a.tools.strip(), a.reason.strip(), f"+{a.minutes} minutes"))
-        con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
-                    "VALUES (?, 'lease_take', ?, ?)",
-                    (a.role.upper(), a.tools.strip(),
-                     f"{a.minutes} мин · {a.reason.strip()}"))
-        con.commit()
+        if a.alongside is not None and not a.alongside.strip():
+            sys.exit("ERR: у --alongside нужна причина: почему второе объявление рядом с чужим. "
+                     "Пустая причина ничего не объясняет тому, кто держит первое. "
+                     "Ничего не записано.")
+        # Проверка и вставка — одной транзакцией: пока мы смотрим чужие объявления, второй
+        # такой же вызов не может вставить своё между нашим чтением и записью.
+        con.isolation_level = None
+        try:
+            con.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as e:
+            sys.exit(f"ERR: база занята, объявление не взято ({e}). Повтори вызов.")
+        my_names = {w for w in _names(a.tools) if _is_name(w)}
+        mine_role = a.role.strip().upper()
+        clashes = []                      # (строка чужого объявления, общие имена)
+        for r in con.execute(
+                "SELECT id, role, tools, reason, taken_at, until_utc FROM tool_leases "
+                "WHERE released_at IS NULL AND until_utc > datetime('now') "
+                "ORDER BY id"
+        ).fetchall():
+            if (r[1] or "").strip().upper() == mine_role:
+                continue
+            shared = sorted(my_names & {w for w in _names(r[2]) if _is_name(w)})
+            if shared:
+                clashes.append((r, shared))
+        if clashes and a.alongside is None:
+            con.execute("ROLLBACK")
+            con.close()
+            # Ожидание пишется ПОСЛЕ отката: иначе второе соединение упрётся в нашу же блокировку.
+            not_written = []              # (роль державшего, причина): ожидание записать не удалось
+            for r, shared in clashes:
+                for name in shared:
+                    wait_failed = _remember_wait(db, r[0], name, mine_role)
+                    if wait_failed:
+                        not_written.append((r[1], wait_failed))
+            if not_written:
+                # Запись не удалась — говорим это прямо, а не обещаем роли то, чего не случилось.
+                holders = ", ".join(sorted({h for h, _ in not_written}))
+                wait_line = (f"   ⚠️ Ожидание НЕ записано ({not_written[0][1]}): роль {holders} о тебе "
+                             "не узнает — скажи ей строкой в ленте.\n")
+            else:
+                wait_line = ("   🫱 Твоё ожидание записано: роль, снимающая объявление, "
+                             "увидит твоё имя.\n")
+            ask = f"python {Path(__file__).resolve().as_posix()} status"
+            for r, shared in clashes:
+                print(f"🔒 ОТКАЗ: на {', '.join(shared)} уже есть живое объявление #{r[0]} "
+                      f"роли {r[1]} — до {r[5]} UTC\n"
+                      f"   причина ..... {r[3]}\n"
+                      f"   взято ....... {r[4]} UTC\n"
+                      f"   закрыто ..... {r[2]}\n"
+                      f"   общие имена . {', '.join(shared)}", file=sys.stderr)
+            print("   ⏱ срок — верхняя граница: объявления обычно снимают РАНЬШЕ. Не жди срока — "
+                  "спроси состояние:\n"
+                  f"     {ask}\n" + wait_line +
+                  "   Если второе объявление нужно сознательно — повтори с "
+                  "--alongside \"почему рядом\"", file=sys.stderr)
+            return 3
+        try:
+            cur = con.execute(
+                "INSERT INTO tool_leases (role, tools, reason, until_utc) "
+                "VALUES (?, ?, ?, datetime('now', ?))",
+                (a.role.upper(), a.tools.strip(), a.reason.strip(), f"+{a.minutes} minutes"))
+            con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
+                        "VALUES (?, 'lease_take', ?, ?)",
+                        (a.role.upper(), a.tools.strip(),
+                         f"{a.minutes} мин · {a.reason.strip()}"))
+            if clashes and a.alongside is not None:
+                who = "; ".join(f"#{r[0]} {r[1]} (общее: {', '.join(shared)})"
+                                for r, shared in clashes)
+                con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
+                            "VALUES (?, 'lease_take_alongside', ?, ?)",
+                            (a.role.upper(), str(cur.lastrowid),
+                             f"рядом с чужими: {who} · причина: {a.alongside.strip()}"))
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            raise
         row = con.execute("SELECT until_utc FROM tool_leases WHERE id=?",
                           (cur.lastrowid,)).fetchone()
         print(f"🔒 ОБЪЯВЛЕНО #{cur.lastrowid} взята ролью {a.role.upper()} до {row[0]} UTC")
@@ -299,6 +395,19 @@ def _cli() -> int:
               f"забыть снять не страшно.")
         print(f"   снять: python {Path(__file__).resolve().as_posix()} release "
               f"--role {a.role.upper()} --id {cur.lastrowid} --note \"что изменилось\"")
+        for r, shared in clashes:
+            print(f"   ⚠️ ОБЪЯВЛЕНО РЯДОМ с чужим живым объявлением #{r[0]} роли {r[1]} "
+                  f"(общее: {', '.join(shared)}) — скажи этой роли строкой в ленте")
+        if a.alongside is not None and not clashes:
+            print("   флаг --alongside не понадобился: чужих живых объявлений на эти имена нет")
+        marks = [w for w in _names(a.tools) if not _is_name(w)]
+        if my_names:
+            print(f"   имена, по которым судится занятость: {' '.join(sorted(my_names))}")
+        else:
+            print("   ⚠️ в --tools нет ни одного имени (слова с латинской буквой или цифрой): "
+                  "такое объявление никого не останавливает и ни с кем не сталкивается")
+        if marks:
+            print(f"   слова-пометки (не сравниваются): {' '.join(marks)}")
         con.close()
         return 0
 
