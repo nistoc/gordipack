@@ -143,7 +143,7 @@ internal sealed class SqliteRow
 /// а нативный код держит на них указатели.</summary>
 internal sealed class SqliteDb : IDisposable
 {
-    private const int OpenReadWrite = 0x2, OpenCreate = 0x4;
+    private const int OpenReadWrite = 0x2, OpenCreate = 0x4, OpenUriFlag = 0x40;
     private const int FlagUtf8 = 0x1, FlagDeterministic = 0x800;
     private const int TypeInteger = 1, TypeFloat = 2, TypeText = 3, TypeBlob = 4, TypeNull = 5;
     private const int RowReady = 100, Done = 101;
@@ -164,6 +164,12 @@ internal sealed class SqliteDb : IDisposable
 
     /// <summary>Открыть СУЩЕСТВУЮЩИЙ файл на чтение и запись. Создания нет: нет файла — отказ, а не пустая база.</summary>
     public static SqliteDb OpenExisting(string path) => Open(path, OpenReadWrite);
+
+    /// <summary>
+    /// sqlite3.connect(строка, uri=True) у Python: те же флаги (чтение, запись, создание, разбор URI) и та же строка КАК ЕСТЬ —
+    /// «%», «?» и «#» в пути толкует разборщик URI самой SQLite. Создание удерживает признак «mode=rw» внутри строки вызывающего.
+    /// </summary>
+    public static SqliteDb OpenUri(string uri) => Open(uri, OpenReadWrite | OpenCreate | OpenUriFlag);
 
     /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
     public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);

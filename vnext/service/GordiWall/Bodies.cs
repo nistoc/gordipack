@@ -17,6 +17,8 @@ internal static class Bodies
     private static readonly Dictionary<string, Func<JsonElement, BodyOutput, int>> Registry = new()
     {
         ["owner-word"] = OwnerWordBody.Run,
+        ["set-rule"] = SetRuleBody.Run,
+        ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,
         ["text-op"] = TextOpBody,
         ["self-check"] = SelfCheckBody,
@@ -73,16 +75,17 @@ internal static class Bodies
     }
 
     /// <summary>
-    /// Тело «text-op»: запрос {"op": "casefold"|"lower"|"upper"|"strip-spaces", "in": путь, "out": путь} — прочесть
+    /// Тело «text-op»: запрос {"op": "casefold"|"lower"|"upper"|"strip-spaces"|"word-chars", "in": путь, "out": путь} — прочесть
     /// строгий UTF-8, применить операцию ко всему тексту, записать результат. Служит сверке таблиц с Python по всем знакам.
     /// «lower» считает конечную сигму по правилу Python (Σ → «ς» или «σ» по соседним знакам).
     /// «strip-spaces» убирает из текста все знаки, для которых PyText.IsSpace истинно.
+    /// «word-chars» убирает все знаки, НЕ входящие в \w Python (таблица RuleStatus.IsWordChar): по ней сверяется сама таблица.
     /// </summary>
     private static int TextOpBody(JsonElement request, BodyOutput io)
     {
         var op = RequirePath(request, "op");
-        if (op is not ("casefold" or "lower" or "upper" or "strip-spaces"))
-            throw new BodyRequestException($"операция «{op}» неизвестна; есть: casefold, lower, strip-spaces, upper");
+        if (op is not ("casefold" or "lower" or "upper" or "strip-spaces" or "word-chars"))
+            throw new BodyRequestException($"операция «{op}» неизвестна; есть: casefold, lower, strip-spaces, upper, word-chars");
         var input = RequirePath(request, "in");
         var output = RequirePath(request, "out");
         var text = SqliteNative.StrictUtf8.GetString(File.ReadAllBytes(input));
@@ -91,10 +94,23 @@ internal static class Bodies
             "casefold" => CaseFold.Apply(text),
             "lower" => PyText.Lower(text),
             "upper" => PyText.Upper(text),
+            "word-chars" => KeepWordChars(text),
             _ => StripSpaces(text),
         };
         File.WriteAllBytes(output, new UTF8Encoding(false).GetBytes(result));
         return 0;
+    }
+
+    private static string KeepWordChars(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length;)
+        {
+            var cp = PyText.CodePointAt(text, i, out var width);
+            if (RuleStatus.IsWordChar(cp)) sb.Append(text, i, width);
+            i += width;
+        }
+        return sb.ToString();
     }
 
     private static string StripSpaces(string text)

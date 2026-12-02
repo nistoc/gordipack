@@ -11,12 +11,14 @@
   DigitStarts  - начала десятков десятичных цифр: знак начала + k даёт цифру k (проверено перебором);
   LowerKeys/LowerValues - где str.lower() меняет знак (без U+03A3: у неё результат зависит от соседей; он считается правилом конечной сигмы);
   UpperKeys/UpperValues - где str.upper() меняет знак (контекста у upper нет).
+  WordRanges - отрезки знаков, на которые отвечает re.fullmatch(r'\\w', знак) (граница слова \\b у re считается по ним); суррогаты не пробуются.
   CaseIgnorableRanges, CasedRanges - множества для правила конечной сигмы у str.lower(): снимаются ПРОБАМИ lower() по каждому
     знаку (а не догадкой по unicodedata) и проверяются обратной подстановкой на четырёх пробах (см. sigma_sets).
     Правило Python: Σ -> «ς», если перед ней (мимо Case_Ignorable) стоит Cased и после неё (мимо Case_Ignorable) Cased нет; иначе «σ».
 Запуск: python gen-text-tables.py  (вывод детерминирован: порядок по коду знака).
 """
 import os
+import re
 import sys
 import unicodedata
 
@@ -130,6 +132,9 @@ def main():
                 sys.exit(f'десяток цифр с начала U+{cp:04X} не подряд — таблица начал неприменима')
     if len(decimals) != 10 * len(starts):
         sys.exit('есть десятичные цифры вне десятков 0..9 — таблица начал неприменима')
+    # \w у re: проба по каждому знаку самим re (а не догадкой по isalnum), суррогаты пропущены
+    word_re = re.compile(r'\w')
+    words = [cp for cp in range(0x110000) if not 0xD800 <= cp <= 0xDFFF and word_re.fullmatch(chr(cp))]
     lower = case_rows('lower')
     upper = case_rows('upper')
     ignorable, cased = sigma_sets()
@@ -137,7 +142,7 @@ def main():
     lines = [
         '// Собрано генератором tools/gen-text-tables.py, руками не править.',
         f'// Python {py} · Unicode {unicodedata.unidata_version} · пробельных {len(spaces)} · начал десятков цифр {len(starts)}'
-        f' · lower {len(lower)} · upper {len(upper)} · Case_Ignorable {len(ignorable)} · Cased {len(cased)}',
+        f' · lower {len(lower)} · upper {len(upper)} · Case_Ignorable {len(ignorable)} · Cased {len(cased)} · слов(\\w) {len(words)}',
         'namespace GordiWall;',
         '',
         'internal static class TextTables',
@@ -159,13 +164,14 @@ def main():
     lines += ['    ];', '']
     emit_ranges(lines, 'CaseIgnorableRanges', 'Знаки Case_Ignorable (по пробам lower): пары (первый, последний)', ignorable)
     emit_ranges(lines, 'CasedRanges', 'Знаки Cased, не Case_Ignorable (по пробам lower): пары (первый, последний)', cased)
+    emit_ranges(lines, 'WordRanges', 'Знаки, на которые отвечает re.fullmatch(r"\\w", знак): пары (первый, последний)', words)
     emit_case(lines, 'Lower', lower)
     emit_case(lines, 'Upper', upper)
     lines += ['}', '']
     data = '\n'.join(lines).encode('utf-8')
     with open(OUT, 'wb') as fh:
         fh.write(data)
-    print(f'{os.path.normpath(OUT)}: Case_Ignorable {len(ignorable)}, Cased {len(cased)}, пробельных {len(spaces)}, десятков цифр {len(starts)}, lower {len(lower)}, '
+    print(f'{os.path.normpath(OUT)}: Case_Ignorable {len(ignorable)}, Cased {len(cased)}, слов {len(words)}, пробельных {len(spaces)}, десятков цифр {len(starts)}, lower {len(lower)}, '
           f'upper {len(upper)}, Python {py}, Unicode {unicodedata.unidata_version}')
 
 
