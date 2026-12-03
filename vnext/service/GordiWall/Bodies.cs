@@ -128,6 +128,7 @@ internal static class Bodies
     /// <summary>
     /// Тело «self-check»: запрос {"dir": существующий каталог}. Шаг 1 — функции в базе в памяти переживают сборку мусора.
     /// Шаг 2 — база в подкаталоге с кириллицей и пробелом, строка с кириллицей и знаком вне основной плоскости.
+    /// Шаг 3 — триггеры отказа записи мимо службы при trusted_schema=OFF: запись с функцией проходит, без неё отказывает.
     /// По строке на шаг и версия SQLite; код 0 — всё сошлось, 1 — нет.
     /// </summary>
     private static int SelfCheckBody(JsonElement request, BodyOutput io)
@@ -193,6 +194,56 @@ internal static class Bodies
             finally
             {
                 // подкаталог заведён этим шагом — им же и убирается
+                try { Directory.Delete(sub, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        });
+
+        allOk &= RunStep(io, 3, "триггер с функцией отказа при trusted_schema=OFF: запись службы проходит, запись без функции отказывает", () =>
+        {
+            var sub = Path.Combine(dir, "папка проверки отказа " + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(sub);
+            try
+            {
+                var file = Path.Combine(sub, "база отказа.db");
+                var fn = SqliteDb.WritesOnlyFunctionName;
+                // Тело того же вида, что у триггеров контура; события все три, чтобы флаг проверился на каждом
+                var guard = $"SELECT RAISE(ABORT, 'запись мимо службы') WHERE {fn}() IS NOT 1;";
+                using (var writer = SqliteDb.CreateNew(file))
+                {
+                    writer.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)");
+                    foreach (var ev in new[] { "INSERT", "UPDATE", "DELETE" })
+                        writer.Exec($"CREATE TRIGGER t_guard_{ev.ToLowerInvariant()} BEFORE {ev} ON t BEGIN {guard} END");
+                    writer.RegisterWritesOnlyFunction();
+                    writer.Exec("PRAGMA trusted_schema=OFF");
+                    writer.Query("INSERT INTO t (v) VALUES (?)", "один");
+                    if (writer.Changes() != 1) return $"INSERT при trusted_schema=OFF изменил {writer.Changes()} строк, ждали 1";
+                    writer.Query("UPDATE t SET v = ?", "два");
+                    if (writer.Changes() != 1) return $"UPDATE при trusted_schema=OFF изменил {writer.Changes()} строк, ждали 1";
+                    var seen = writer.Query("SELECT v FROM t");
+                    if (seen.Count != 1 || seen[0][0] as string != "два") return "после UPDATE в таблице не то значение";
+                    writer.Query("DELETE FROM t");
+                    if (writer.Changes() != 1) return $"DELETE при trusted_schema=OFF изменил {writer.Changes()} строк, ждали 1";
+                    writer.Query("INSERT INTO t (v) VALUES (?)", "остаётся");
+                }
+                // Соединение без функции: тот же INSERT обязан отказать, строки не меняются
+                using (var plain = SqliteDb.OpenExisting(file))
+                {
+                    try
+                    {
+                        plain.Query("INSERT INTO t (v) VALUES (?)", "мимо");
+                        return "запись без функции отказа прошла";
+                    }
+                    catch (SqliteException e) when (e.Message.Contains("no such function", StringComparison.Ordinal))
+                    {
+                    }
+                    var left = plain.Query("SELECT count(*) FROM t");
+                    if (left.Count != 1 || left[0][0] is not long n || n != 1)
+                        return $"после отказа в таблице строк {(left.Count > 0 ? left[0][0] : "?")}, ждали 1";
+                }
+                return null;
+            }
+            finally
+            {
                 try { Directory.Delete(sub, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         });

@@ -119,16 +119,28 @@ def precheck(db_path) -> str | None:
     return None
 
 
+# Приставка имён триггеров отказа записи мимо службы. Литерал: он повторяет mezo_wall.GUARD_PREFIX + "*", но mezo_wall
+# отсюда НЕ импортируется — schema_journal без зависимостей, его зовут шаги схемы прежних выпусков.
+GUARD_TRIGGER_GLOB = "gordi_wall_guard_*"
+
+
 def fingerprint(conn):
     """Отпечаток СТРУКТУРЫ базы: таблицы, вью, триггеры, индексы — без данных.
 
     Автоиндексы SQLite исключены: они появляются и исчезают сами при работе с ключами
     и структурным решением не являются — иначе проверка краснела бы на чужой ни в чём
     не повинной вставке.
+
+    Триггеры отказа записи мимо службы (тип trigger, имя по образцу GUARD_TRIGGER_GLOB) в отпечаток НЕ входят.
+    Прежние отпечатки это не сдвигает: триггеров с такой приставкой до сих пор не было. ГРАНИЦА, названная вслух:
+    эти шесть триггеров журнал схемы НЕ видит; их состояние (имена и тексты всех шести, лишний триггер с приставкой —
+    «повреждён») судит guard-wall.py. Включение и снятие отказа шагом схемы не является и журнал не пишет: на копиях
+    базы для стенда триггеры снимаются, и запись журнала с ними разошлась бы со структурой.
     """
     rows = conn.execute(
         "SELECT type, name, COALESCE(sql, '') FROM sqlite_master "
-        "WHERE name NOT LIKE 'sqlite_autoindex%' ORDER BY type, name").fetchall()
+        "WHERE name NOT LIKE 'sqlite_autoindex%' AND NOT (type='trigger' AND name GLOB ?) ORDER BY type, name",
+        (GUARD_TRIGGER_GLOB,)).fetchall()
     norm = "\n".join(f"{t}|{n}|{' '.join((s or '').split())}" for t, n, s in rows)
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
 

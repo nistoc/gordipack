@@ -1179,11 +1179,11 @@ def main() -> int:
         if (PACK / "scripts" / "migrations" / f"{not_schema_step}.py").exists():
             ok &= case("㉑ шаг без изменения схемы (NOT_SCHEMA_STEPS) не считается отставшим: "
                       "сборка называет его строкой «ℹ️» и отвечает «🎉», а не «с отказами»",
-                      not_schema_step in out and "Шаги без изменения схемы" in out
+                      not_schema_step in out and "Шаги, которые сборкой не применяются" in out
                       and "НЕТ в schema_step_order.STEPS" not in out
                       and "🎉 Группа" in out and "собрана с отказами" not in out,
                       f"строка «ℹ️» с именем шага: "
-                      f"{not_schema_step in out and 'Шаги без изменения схемы' in out}; "
+                      f"{not_schema_step in out and 'Шаги, которые сборкой не применяются' in out}; "
                       f"предупреждение «НЕТ в STEPS»: {'НЕТ в schema_step_order.STEPS' in out} "
                       f"(ждём False); «🎉 Группа»: {'🎉 Группа' in out}; «с отказами»: "
                       f"{'собрана с отказами' in out} (ждём False)", differ=True)
@@ -1193,8 +1193,10 @@ def main() -> int:
             # поломка ⑱ ниже портит тот же файл по-своему, и две причины в одном случае смешались бы.
             order_path21 = pack_633 / "scripts" / "schema_step_order.py"
             order_src21 = order_path21.read_text(encoding="utf-8")
-            anchor21 = f'NOT_SCHEMA_STEPS = (\n    "{not_schema_step}",\n)\n'
-            if order_src21.count(anchor21) != 1:
+            # перечень может нести несколько шагов и комментарии между ними: берём весь кортеж целиком
+            m21 = re.search(r"NOT_SCHEMA_STEPS = \(\n.*?\n\)\n", order_src21, re.S)
+            anchor21 = m21.group(0) if m21 else ""
+            if not m21 or f'"{not_schema_step}"' not in anchor21 or order_src21.count(anchor21) != 1:
                 stop_unrunnable(f"⛔ НЕ ЗАПУСТИЛАСЬ: перечень NOT_SCHEMA_STEPS с шагом «{not_schema_step}» "
                          "не найден дословно в schema_step_order.py — испытуемое изменилось, "
                          "поломка ㉑ бьёт мимо")
@@ -1214,11 +1216,11 @@ def main() -> int:
                       r21p.returncode == 0 and not_schema_step in out21p
                       and "НЕТ в schema_step_order.STEPS" in out21p
                       and "собрана с отказами" in out21p
-                      and "Шаги без изменения схемы" not in out21p,
+                      and "Шаги, которые сборкой не применяются" not in out21p,
                       f"код сборки {r21p.returncode} (ждём 0 — отказ не fatal); предупреждение "
                       f"«НЕТ в STEPS»: {'НЕТ в schema_step_order.STEPS' in out21p}; голос «с "
                       f"отказами»: {'собрана с отказами' in out21p}; строка «ℹ️»: "
-                      f"{'Шаги без изменения схемы' in out21p} (ждём False)", differ=True)
+                      f"{'Шаги, которые сборкой не применяются' in out21p} (ждём False)", differ=True)
         else:
             print(f"➖ неприменим: в пакете нет шага «{not_schema_step}» (пакет до выпуска 05.10) — "
                   "случай ㉑ и его поломка этим прогоном не проверены, остальные случаи не задеты")

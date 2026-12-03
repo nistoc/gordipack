@@ -145,6 +145,9 @@ internal sealed class SqliteDb : IDisposable
 {
     private const int OpenReadWrite = 0x2, OpenCreate = 0x4, OpenUriFlag = 0x40;
     private const int FlagUtf8 = 0x1, FlagDeterministic = 0x800;
+    /// <summary>SQLITE_INNOCUOUS (SQLite с 3.31): функция без побочных действий; без флага триггер, зовущий её, при
+    /// trusted_schema=OFF получает отказ «unsafe use of …».</summary>
+    private const int FlagInnocuous = 0x200000;
     private const int TypeInteger = 1, TypeFloat = 2, TypeText = 3, TypeBlob = 4, TypeNull = 5;
     private const int RowReady = 100, Done = 101;
 
@@ -157,8 +160,9 @@ internal sealed class SqliteDb : IDisposable
     private SqliteDb(IntPtr handle) => _handle = handle;
 
     /// <summary>
-    /// Имя функции без аргументов, возвращающей 1. Её регистрируют все соединения пишущих команд: позже по ней
-    /// триггеры базы смогут узнавать запись службы. Сегодня её никто не зовёт. Имя — одной константой.
+    /// Имя функции без аргументов, возвращающей 1. Её регистрируют все соединения пишущих команд службы; по ней
+    /// триггеры таблиц rules и owner_words узнают запись службы (тело триггера зовёт её и отказывает, если ответ не 1).
+    /// Соединение без функции получает «no such function». Это защита от СЛУЧАЙНОЙ записи, не от умысла. Имя — одной константой.
     /// </summary>
     public const string WritesOnlyFunctionName = "gordi_wall_writes_only";
 
@@ -174,8 +178,9 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
     public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);
 
-    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: функция без аргументов, всегда 1.</summary>
-    public void RegisterWritesOnlyFunction() => RegisterIntFunction(WritesOnlyFunctionName, () => 1);
+    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: функция без аргументов, всегда 1. Помечена
+    /// SQLITE_INNOCUOUS — флаг правдив, побочных действий у функции нет; только у неё одной.</summary>
+    public void RegisterWritesOnlyFunction() => RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);
 
     /// <summary>Сколько строк изменил последний завершённый INSERT, UPDATE или DELETE (как cursor.rowcount у Python).</summary>
     public long Changes() => SqliteNative.sqlite3_changes(_handle);
@@ -261,7 +266,7 @@ internal sealed class SqliteDb : IDisposable
     }
 
     /// <summary>Функция <c>name()</c> без аргументов, возвращающая целое (результат берётся при каждом вызове).</summary>
-    public void RegisterIntFunction(string name, Func<long> body)
+    public void RegisterIntFunction(string name, Func<long> body, int flags = FlagUtf8)
     {
         SqliteFunc callback = (ctx, argc, argv) =>
         {
@@ -274,7 +279,7 @@ internal sealed class SqliteDb : IDisposable
                 ReportError(ctx, e);
             }
         };
-        Register(name, 0, FlagUtf8, callback);
+        Register(name, 0, flags, callback);
     }
 
     private void Register(string name, int argCount, int flags, SqliteFunc callback)

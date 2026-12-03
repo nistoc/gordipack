@@ -458,15 +458,15 @@ def main():
     # ⛔ ФАЙЛ ШАГА В migrations/ (ПОСЛЕ БАЗОВОЙ ВЕХИ), КОТОРОГО НЕТ В СПИСКЕ (и наоборот), —
     # ГРОМКОЕ ПРЕДУПРЕЖДЕНИЕ С ИМЕНЕМ: список, отставший молча, хуже пустого — он выглядит
     # полным до первой проверки.
-    # Шаги без изменения схемы (schema_step_order.NOT_SCHEMA_STEPS) лежат в migrations/
-    # законно: сборка их не применяет, их зовут рукой по документу выпуска. getattr — для
+    # Шаги, которые сборкой не применяются (schema_step_order.NOT_SCHEMA_STEPS), лежат в migrations/
+    # законно: журнал схемы они не пишут, их зовут отдельным действием по документу выпуска. getattr — для
     # списка шагов из пакета, где этого перечня ещё нет.
     not_schema = set(getattr(schema_step_order, "NOT_SCHEMA_STEPS", ())) & on_disk_since_base
     extra_on_disk = sorted(on_disk_since_base - listed - not_schema)
     missing_on_disk = sorted(listed - on_disk)
     if not_schema:
-        print(f"  ℹ️ Шаги без изменения схемы сборкой не применяются (их зовут рукой по "
-              f"документу выпуска): {', '.join(sorted(not_schema))}")
+        print(f"  ℹ️ Шаги, которые сборкой не применяются (журнал схемы они не пишут; их зовут "
+              f"отдельным действием по документу выпуска): {', '.join(sorted(not_schema))}")
     if extra_on_disk:
         print(f"  ⚠️ В migrations/ ЕСТЬ файлы, которых НЕТ в schema_step_order.STEPS: "
               f"{', '.join(extra_on_disk)} — список отстал, они применены НЕ БУДУТ")

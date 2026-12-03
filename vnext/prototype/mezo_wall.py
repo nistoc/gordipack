@@ -36,6 +36,10 @@ Python-скрипты стали тонкими клиентами: разобр
     python mezo_wall.py check  [--wall-dir <каталог сборок>]
 Коды: 0 — успех, 1 — отказ одной строкой.
 
+ОТКАЗ ЗАПИСИ МИМО СЛУЖБЫ (раздел внизу файла): триггеры на таблицах rules и owner_words, функция gordi_wall_writes_only,
+перечень писателей SANCTIONED_WRITERS, guard_state / enable_guard / disable_guard / register_writer. Включает отказ шаг схемы
+scripts/migrations/20261203-wall-write-guard.py, состояние судит guard-wall.py. Защита от случайной записи, не от умысла.
+
 КОПИЯ. Файл лежит в двух местах пакета побайтно одинаковым: scripts/mezo_wall.py и vnext/prototype/mezo_wall.py
 (как mezo_paths.py); равенство держит vnext/tools/guard-pack-pairs.py.
 """
@@ -521,6 +525,148 @@ def run_body(script_file, name: str, request: dict) -> int:
     sys.stderr.write(err_text)
     sys.stderr.flush()
     return done.returncode
+
+
+# ───────────────────────────── отказ записи мимо службы ─────────────────────────────
+#
+# ЗАМЫСЕЛ. Таблицы rules и owner_words пишет только служба (тонкие клиенты set-rule.py и owner-word.py отдают работу ей).
+# На каждой из двух таблиц стоят по три триггера BEFORE INSERT / UPDATE / DELETE; тело триггера зовёт функцию
+# gordi_wall_writes_only() и отказывает, если она не вернула 1. Функцию регистрирует в своём соединении только служба
+# (и поимённо названные писатели из SANCTIONED_WRITERS). Соединение без неё получает «no such function:
+# gordi_wall_writes_only», строки не меняются.
+# ГРАНИЦА: это защита от СЛУЧАЙНОЙ записи, не от умысла. Кто умеет регистрировать функцию сам или снимать триггеры, обойдёт
+# её; пересборка таблицы (новая таблица, копия строк, DROP, RENAME) уносит триггеры вместе со старой — проверка
+# guard_state это называет (состояние «повреждён»). Таблица audit_log под отказ не идёт.
+
+GUARD_FUNCTION = "gordi_wall_writes_only"
+GUARD_TABLES = ("rules", "owner_words")
+GUARD_EVENTS = ("INSERT", "UPDATE", "DELETE")
+GUARD_PREFIX = "gordi_wall_guard_"
+_GUARD_LEGAL_PATH = {"rules": "set-rule.py", "owner_words": "owner-word.py"}
+
+
+def guard_trigger_name(table: str, event: str) -> str:
+    return f"{GUARD_PREFIX}{table}_{event.lower()}"
+
+
+def guard_trigger_sql(table: str, event: str) -> str:
+    """Текст триггера — единственное место, где он живёт: им и ставят, и сверяют."""
+    if table not in GUARD_TABLES or event not in GUARD_EVENTS:
+        raise WallError(f"отказ записи: нет такого триггера ({table}, {event})")
+    text = f"запись в таблицу {table} мимо службы запрещена: пишите через {_GUARD_LEGAL_PATH[table]}"
+    return (f"CREATE TRIGGER {guard_trigger_name(table, event)} BEFORE {event} ON {table} BEGIN "
+            f"SELECT RAISE(ABORT, '{text}') WHERE {GUARD_FUNCTION}() IS NOT 1; END")
+
+
+def _norm_sql(text) -> str:
+    return " ".join(str(text).split())
+
+
+def guard_expected() -> dict:
+    """Имя триггера → ожидаемый текст (шесть записей)."""
+    return {guard_trigger_name(t, e): guard_trigger_sql(t, e) for t in GUARD_TABLES for e in GUARD_EVENTS}
+
+
+def guard_state(conn) -> tuple:
+    """(исход, найденные имена, слова): исход «on» — ровно шесть ожидаемых имён и текст каждого равен ожидаемому;
+    «off» — триггеров с приставкой нет ни одного; всё остальное — «broken»."""
+    rows = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB ? ORDER BY name",
+                        (GUARD_PREFIX + "*",)).fetchall()
+    found = [r[0] for r in rows]
+    total = len(guard_expected())
+    if not rows:
+        return "off", found, f"отказ записи мимо службы НЕ включён: триггеров с приставкой {GUARD_PREFIX} нет (0 из {total})"
+    want = guard_expected()
+    have = {name: sql for name, sql in rows}
+    missing = [n for n in want if n not in have]
+    extra = [n for n in have if n not in want]
+    other_text = [n for n in want if n in have and _norm_sql(have[n]) != _norm_sql(want[n])]
+    if not (missing or extra or other_text):
+        return "on", found, f"отказ записи мимо службы включён: {total} из {total} триггеров, текст каждого верный"
+    parts = []
+    if missing:
+        parts.append("не хватает " + ", ".join(missing))
+    if extra:
+        parts.append("лишние " + ", ".join(extra))
+    if other_text:
+        parts.append("текст не тот у " + ", ".join(other_text))
+    return "broken", found, (f"отказ записи мимо службы ПОВРЕЖДЁН: найдено {len(found)}, ждали {total}; "
+                             + "; ".join(parts))
+
+
+def rules_status_check(conn) -> tuple:
+    """(исход, слова): на месте ли у таблицы rules поле status и ограничение CHECK по нему. Судит по ТЕКСТУ
+    sqlite_master.sql (пробелы и регистр приведены), записью не пробует. Исходы: «ok» · «missing» (поля нет или нет
+    CHECK — слова называют, чего именно) · «absent» (таблицы rules нет). Пересборка таблицы (новая → копия строк →
+    DROP → RENAME) теряет это ограничение, если новый CREATE TABLE написан без него; схема пакета: CHECK (status IN
+    ('active', 'revoked', 'superseded'))."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rules'").fetchone()
+    if row is None:
+        return "absent", "таблицы rules нет"
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(rules)")}
+    if "status" not in cols:
+        return "missing", "у таблицы rules нет поля статуса (status)"
+    text = " ".join((row[0] or "").lower().split())
+    if not re.search(r"check\s*\(\s*[\"'`\[]?status[\"'`\]]?\s+in\s*\(", text):
+        return "missing", "у таблицы rules нет ограничения CHECK по статусу (CHECK (status IN (...)))"
+    return "ok", "поле статуса и CHECK по нему у таблицы rules на месте"
+
+
+def _drop_guard_triggers(conn) -> None:
+    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB ?",
+                                (GUARD_PREFIX + "*",)).fetchall():
+        conn.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+
+
+def enable_guard(conn) -> None:
+    """Поставить шесть триггеров одной транзакцией; прежние с приставкой снимаются первыми (повтор безвреден).
+    Условия включения (служба цела, клиенты тонкие) здесь НЕ проверяются — это дело шага схемы."""
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _drop_guard_triggers(conn)
+        for sql in guard_expected().values():
+            conn.execute(sql)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def disable_guard(conn) -> None:
+    """Снять всё с приставкой одной транзакцией."""
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _drop_guard_triggers(conn)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+# ПОИМЁННЫЙ ПЕРЕЧЕНЬ писателей мимо службы. Это РЕШЕНИЕ, а не лазейка: каждый из этих файлов считается путём записи МИМО
+# службы и сам регистрирует функцию отказа в своём соединении. Файл → таблицы, которые ему разрешено писать.
+# Таблицы в перечне — ЗАЯВЛЕНИЕ, а не запрет: функция таблиц не различает, и зарегистрированный писатель пишет в обе.
+# rules-from-pack.py в перечне нет (пишет через set-rule.py), share-rules.py — тоже (пишет в чужую базу).
+SANCTIONED_WRITERS = {
+    "fix-relative-invocations.py": ("rules",),
+    "remove-rows.py": ("rules", "owner_words"),
+    "20260904-rule-skill-delivery.py": ("rules",),
+    "schema_journal.py": ("rules", "owner_words"),
+}
+
+
+def register_writer(conn) -> None:
+    """Зарегистрировать функцию отказа в соединении писателя из перечня. Имя вызывающего файла берётся из кадра вызова,
+    а не из аргумента: назвать себя чужим именем можно только скопировав файл под это имя."""
+    caller = Path(sys._getframe(1).f_code.co_filename).name
+    if caller not in SANCTIONED_WRITERS:
+        raise WallError(f"{caller or 'вызывающий файл'} не назван в перечне писателей мимо службы "
+                        f"(SANCTIONED_WRITERS в {Path(__file__).name}): регистрировать {GUARD_FUNCTION} ему нельзя")
+    # Python не умеет ставить флаг INNOCUOUS, поэтому доверие схеме включается на этом соединении
+    conn.execute("PRAGMA trusted_schema=ON")
+    conn.create_function(GUARD_FUNCTION, 0, lambda: 1)
 
 
 # ───────────────────────────── команды ─────────────────────────────
