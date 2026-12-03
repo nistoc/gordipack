@@ -196,7 +196,8 @@ def main(argv=None) -> int:
         if after != "on":
             print(f"⛔ включение не сошлось: {after_words}")
             return 1
-        print("✅ отказ записи мимо службы включён: " + after_words)
+        # слова состояния уже начинаются с «отказ записи мимо службы включён» — второй раз их не повторяем
+        print("✅ " + after_words)
         return 0
     finally:
         conn.close()

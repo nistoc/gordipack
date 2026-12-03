@@ -58,6 +58,30 @@ r"""ПРИЁМКА ОТКАЗА ЗАПИСИ МИМО СЛУЖБЫ (шаг 8а, 
       отказа исправной службой                                               → запись set-rule.py отказывает «no such function»,
                                                                                обязан провалиться ④ (нет dotnet — «НЕ ИЗМЕРЕНО»)
 
+  ⑯ сборка контура включает отказ ПОСЛЕДНИМ действием: свежий контур несёт «включён», guard-wall.py — код 0 и слово «включён»; шаг, отказавший по
+    условию, останавливает сборку словами «СБОРКА ОСТАНОВЛЕНА: отказ записи мимо службы не включён»
+  ⑰ копии базы для стендов (mezo_stand): snapshot_db и empty_db по умолчанию без триггеров отказа и со строкой (одной на процесс), с
+    keep_wall_guard=True — 6 из 6, источник не меняется; strip_wall_guard и arm_wall_guard — только на стенде, вне его отказ, база не тронута
+  ⑱ remove-rows.py при включённом отказе снимает строку из rules и из owner_words (писатель перечня); ⑲ fix-relative-invocations.py --apply
+    переписывает тело правила; ⑳ шаг доставки правил --fill-undecided проставляет пустое поле
+  ㉑ schema_journal.record_step спрашивает состояние отказа: шаг-подделка, пересобравший rules без триггеров, получает отказ и откат (6 из 6);
+    вернувший триггеры сам — проходит; потерявший CHECK статуса — отказ. Граница (обе таблицы разом) названа в докстроке record_step
+  ㉒ vnext/tools/gen-schema.py исключает триггеры отказа из текста схемы (вывод — в каталог стенда, schema/ дерева не трогается)
+  ㉓ backup-db.py: база с включённым отказом — копия снимается, проверка разворотом проходит, в развёрнутой базе отказ 6 из 6
+  ㉔ share-rules.py: перенос по умолчанию — каталог с командами set-rule.py получателя, применяется у получателя с отказом; --invited к базе с
+    отказом — отказ словами, ничего не записано (и при двух правилах); контроль — сосед без отказа принимает
+
+НАРОЧНЫЕ ПОЛОМКИ ШАГА 8б
+  П14 копия mezo_stand.py не говорит строку о снятых триггерах → обязан провалиться ⑰
+  П15 в копии mezo_stand.py strip/arm не проверяют, что база на стенде → ⑰
+  П16 в копии remove-rows.py убран вызов register_writer → ⑱ словами «no such function»
+  П17 то же в копии fix-relative-invocations.py → ⑲ · П18 то же в копии шага доставки правил → ⑳
+  П19 в копии schema_journal.py record_step не спрашивает состояние → ㉑ · П20 в копии gen-schema.py убрано исключение триггеров → ㉒
+  П21 в копии share-rules.py убран перехват отказа записи у соседа → ㉔
+  П22 в копии init-group.py шаг 7ж пропущен (контур собирается без включённого отказа) → ⑯
+  ГРАНИЦА: у случая ㉓ (восстановление из выгрузки backup-db.py) нарочной поломки нет — в самом инструменте нечего ломать: порядок строк даёт iterdump
+  (до включения отказа свежий контур приёмка приводит к «off» вызовом mezo_stand.strip_wall_guard: сборка теперь включает отказ сама)
+
 КОДЫ ВЫХОДА: 1 — есть провал; 2 — провалов нет, но что-то не измерено; 0 — всё измерено и прошло.
 ГРАНИЦА. Пакет копируется с диска целиком (правки рабочего дерева, ещё не закоммиченные, тоже испытываются). Живого контура
 приёмка не касается; от переменных MEZO_* вызывающего и от vnext/local/paths.json не зависит.
@@ -68,6 +92,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -267,11 +292,23 @@ def seed(db):
         con.close()
 
 
-def build_contour(pack: Path, root: Path, env):
+FRESH = {}           # каталог .mezosync свежего контура → (состояние отказа сразу после сборки, код и вывод guard-wall.py, вывод сборки)
+
+
+def build_contour(pack: Path, root: Path, env, keep=False):
+    """Контур, собранный init-group.py из пакета. Сборка с шага 8б включает отказ записи мимо службы ПОСЛЕДНИМ действием; почти все
+    случаи этой приёмки начинаются с «до включения» (посев прямой записью), поэтому отказ на базе стенда снимается
+    (mezo_stand.strip_wall_guard), а то, что сборка включила его сама, запоминается в FRESH для случая ⑯. keep=True — не снимать."""
     root.mkdir(parents=True, exist_ok=True)
     mez = root / ".mezosync"
     rc, out = run([pack / "scripts" / "init-group.py", "--name", "ci", "--path", mez, "--domain", "data-platform",
                    "--roles", "coord", "core", "stud", "taxo"], env, root)
+    if rc == 0:
+        world = World(mez)
+        rc_gw, out_gw = run([world.py("guard-wall.py"), "--db", world.db], env, mez)
+        FRESH[str(mez)] = (world.state()[0], rc_gw, out_gw, out)
+        if not keep:
+            mezo_stand.strip_wall_guard(world.db)
     return rc, out, mez
 
 
@@ -820,9 +857,398 @@ def case15(w, rec, tmp, pack):
              f"contour_info «{info_bad}»")
 
 
+# ─────────────────────────────── случаи шага 8б (⑯–㉔) ───────────────────────────────
+
+def fresh_build_ok(fresh) -> bool:
+    """Первая половина случая ⑯: свежая сборка включила отказ — строка сборки есть, состояние «on», guard-wall.py отвечает
+    кодом 0 и словом «включён». Вынесена, чтобы нарочная поломка П22 судилась ТЕМ ЖЕ признаком, что и сам случай."""
+    state, rc_gw, out_gw, build_out = fresh
+    return ("отказ записи мимо службы: " in build_out and state == "on" and rc_gw == 0
+            and "включён" in out_gw and "НЕ включён" not in out_gw)
+
+
+def case16(rec, tmp, pack, env, fresh):
+    """⑯ сборка контура включает отказ записи ПОСЛЕДНИМ действием: свежий контур несёт «включён», проверка контура даёт код 0
+    и слово «включён»; шаг включения, отказавший по условию, останавливает сборку словами, а не «🎉»."""
+    state, rc_gw, out_gw, build_out = fresh
+    good_build = fresh_build_ok(fresh)
+    # сборка из копии пакета, где шаг включения отказывает по условию
+    bad_pack = tmp / "pack-16"
+    shutil.copytree(pack, bad_pack)
+    bad = edit_copy(bad_pack / "scripts" / "migrations" / STEP, "problems, notes = check_conditions(a.db)",
+                    "problems, notes = ['подставное условие приёмки'], []")
+    if bad:
+        rec.case("⑯", "сборка включает отказ последним действием", False, f"копия шага не подготовилась: {bad}")
+        return
+    rc2, out2, _ = build_contour(bad_pack, tmp / "c-16", env, keep=True)
+    stops = rc2 != 0 and "СБОРКА ОСТАНОВЛЕНА: отказ записи мимо службы не включён" in out2 and "🎉" not in out2
+    rec.case("⑯", "сборка включает отказ последним действием: свежий контур — «включён» и guard-wall.py код 0; шаг, отказавший по условию, "
+                  "останавливает сборку словами",
+             good_build and stops,
+             f"свежий контур: состояние {state}, строка сборки «отказ записи мимо службы:» {'есть' if 'отказ записи мимо службы: ' in build_out else 'НЕТ'}, "
+             f"guard-wall.py код {rc_gw} (ждём 0), слово «включён» {'есть' if 'включён' in out_gw and 'НЕ включён' not in out_gw else 'НЕТ'}; "
+             f"сборка с отказавшим шагом: код {rc2} (ждём не 0), слова об остановке {'есть' if 'СБОРКА ОСТАНОВЛЕНА: отказ записи мимо службы не включён' in out2 else 'НЕТ'}, "
+             f"«🎉» {'есть' if '🎉' in out2 else 'нет'}")
+
+
+DRIVER_STAND = r'''# -*- coding: utf-8 -*-
+import hashlib, json, pathlib, shutil, sqlite3, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import mezo_stand
+src = pathlib.Path(sys.argv[2])
+
+
+def trig(db):
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return len(c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'gordi_wall_guard_*'").fetchall())
+    finally:
+        c.close()
+
+
+def sha(p):
+    return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+
+
+res = {}
+stand = mezo_stand.new("bite-wallstand-")
+before = sha(src)
+res["src_before"] = trig(src)
+a = stand / "a.db"; mezo_stand.snapshot_db(src, a); res["snap_default"] = trig(a)
+b = stand / "b.db"; mezo_stand.snapshot_db(src, b, keep_wall_guard=True); res["snap_keep"] = trig(b)
+c = stand / "c.db"; mezo_stand.empty_db(src, c); res["empty_default"] = trig(c)
+d = stand / "d.db"; mezo_stand.empty_db(src, d, keep_wall_guard=True); res["empty_keep"] = trig(d)
+res["src_unchanged"] = sha(src) == before and trig(src) == res["src_before"]
+mezo_stand.arm_wall_guard(a); res["arm"] = trig(a)
+mezo_stand.strip_wall_guard(a); res["strip"] = trig(a)
+out = pathlib.Path(tempfile.mkdtemp(prefix="bite-outside-"))
+try:
+    o1 = out / "o1.db"; shutil.copyfile(b, o1)       # шесть триггеров, лежит вне стенда
+    o2 = out / "o2.db"; shutil.copyfile(c, o2)       # триггеров нет, лежит вне стенда
+    h1, h2 = sha(o1), sha(o2)
+    for name, fn, db in (("strip", mezo_stand.strip_wall_guard, o1), ("arm", mezo_stand.arm_wall_guard, o2)):
+        try:
+            fn(db)
+            res["outside_" + name] = "прошло"
+        except SystemExit:
+            res["outside_" + name] = "отказ"
+    res["outside_untouched"] = sha(o1) == h1 and sha(o2) == h2 and trig(o1) == 6 and trig(o2) == 0
+finally:
+    shutil.rmtree(out, ignore_errors=True)
+print("RESULT " + json.dumps(res, ensure_ascii=False))
+sys.exit(mezo_stand.finish(0))
+'''
+
+
+def case17(w, rec, tmp, stand_dir=None):
+    """⑰ копии базы для стендов: по умолчанию БЕЗ триггеров отказа (одна строка на процесс), с keep_wall_guard=True — шесть из шести;
+    источник не меняется; strip_wall_guard и arm_wall_guard — только на стенде, вне него отказ и база не тронута."""
+    src = w.snaps["on"]
+    drv = tmp / "driver-17.py"
+    drv.write_text(DRIVER_STAND, encoding="utf-8")
+    rc, out = run([drv, str(stand_dir or w.scripts), str(src)], w.env, w.mez)
+    m = re.search(r"^RESULT (.*)$", out, re.M)
+    if not m:
+        rec.case("⑰", "копии базы для стендов и снятие/постановка отказа на стенде", False, f"драйвер не ответил (код {rc}): {out.strip()[-300:]}")
+        return
+    r = json.loads(m.group(1))
+    said = out.count("триггеров отказа записи мимо службы снято")
+    good = (rc == 0 and r["src_before"] == 6 and r["snap_default"] == 0 and r["snap_keep"] == 6 and r["empty_default"] == 0
+            and r["empty_keep"] == 6 and r["src_unchanged"] and said == 1 and r["arm"] == 6 and r["strip"] == 0
+            and r["outside_strip"] == "отказ" and r["outside_arm"] == "отказ" and r["outside_untouched"])
+    rec.notes["stand"] = out
+    rec.case("⑰", "копии базы для стендов: по умолчанию без триггеров отказа (строка одна на процесс), с keep_wall_guard=True — 6 из 6, источник цел; "
+                  "strip и arm — только на стенде, вне его отказ и база не тронута",
+             good, f"код {rc}; источник {r['src_before']} триггеров; snapshot_db по умолчанию {r['snap_default']} (ждём 0), с параметром {r['snap_keep']} (ждём 6); "
+                   f"empty_db по умолчанию {r['empty_default']}, с параметром {r['empty_keep']}; источник не изменился: {r['src_unchanged']}; "
+                   f"строк о снятии {said} (ждём 1); arm {r['arm']} (ждём 6), strip {r['strip']} (ждём 0); вне стенда: strip — {r['outside_strip']}, "
+                   f"arm — {r['outside_arm']}, базы не тронуты: {r['outside_untouched']}")
+
+
+def writer_world(w, tmp, seed_sql, params=()):
+    """База «off» из снимка, посев прямой записью, включение отказа шагом; возвращает False, если не включился."""
+    w.restore("off")
+    con = sqlite3.connect(w.db)
+    try:
+        for sql, p in seed_sql:
+            con.execute(sql, p)
+        con.commit()
+    finally:
+        con.close()
+    rc, out = w.step()
+    return rc == 0 and w.state()[0] == "on", f"код {rc}: {out.strip()[-160:]}"
+
+
+def rowq(db, sql, p=()):
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return c.execute(sql, p).fetchone()
+    finally:
+        c.close()
+
+
+def case18(w, rec, tmp):
+    """⑱ remove-rows.py при включённом отказе: снятие строки из rules и из owner_words проходит (писатель перечня)."""
+    seeds = [("INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-rm-probe', 'тело', 'coord')", ()),
+             ("INSERT INTO owner_words (said_at, chat, text_verbatim, verified_by, heard_by, noted_at) VALUES "
+              "('2026-12-03 00:00:00 UTC', 'ОПЫТ', 'zz-rm-word', 'опыт', 'ОПЫТ', '2026-12-03 00:00:00 UTC')", ())]
+    ok, why = writer_world(w, tmp, seeds)
+    if not ok:
+        rec.case("⑱", "remove-rows.py при включённом отказе", False, f"отказ не включился: {why}")
+        return
+    results = []
+    for table, where, param in (("rules", "rule_key = ?", "zz-rm-probe"), ("owner_words", "text_verbatim = ?", "zz-rm-word")):
+        n0 = rowq(w.db, f"SELECT count(*) FROM {table}")[0]
+        a0 = rowq(w.db, "SELECT count(*) FROM audit_log")[0]
+        rc, out = run([w.py("remove-rows.py"), "--db", w.db, "--table", table, "--where", where, "--param", param,
+                       "--actor", "COORD", "--basis", "приёмка отказа записи мимо службы", "--apply"], w.env, w.mez)
+        n1 = rowq(w.db, f"SELECT count(*) FROM {table}")[0]
+        a1 = rowq(w.db, "SELECT count(*) FROM audit_log")[0]
+        results.append((table, rc == 0 and n1 == n0 - 1 and a1 == a0 + 1, f"код {rc}, строк {n0}→{n1}, audit_log {a0}→{a1}"
+                        + ("" if rc == 0 else f"; вывод: {out.strip()[-200:]}"), out))
+        rec.notes["remove-rows " + table] = out
+    rec.case("⑱", "remove-rows.py при включённом отказе: снятие строки из rules и из owner_words проходит, след в audit_log есть",
+             all(g for _, g, _, _ in results), "; ".join(f"{t}: {'ок' if g else 'ПЛОХО'} ({d})" for t, g, d, _ in results))
+
+
+def case19(w, rec, tmp):
+    """⑲ fix-relative-invocations.py --apply при включённом отказе: тело правила с относительным вызовом переписано."""
+    body = "вызов .mezosync/scripts/set-rule.py внутри текста"
+    ok, why = writer_world(w, tmp, [("INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-rel-probe', ?, 'coord')", (body,))])
+    if not ok:
+        rec.case("⑲", "fix-relative-invocations.py при включённом отказе", False, f"отказ не включился: {why}")
+        return
+    tool = getattr(w, "fixrel", None) or PACK / "vnext" / "prototype" / "fix-relative-invocations.py"
+    rc, out = run([tool, "--db", w.db, "--prefix", "C:/стенд-префикс", "--apply", "--i-know-its-live"], w.env, w.mez)
+    new = rowq(w.db, "SELECT body FROM rules WHERE rule_key='zz-rel-probe'")
+    rec.notes["fix-relative"] = out
+    rec.case("⑲", "fix-relative-invocations.py --apply при включённом отказе: тело правила с относительным вызовом переписано",
+             rc == 0 and new is not None and "C:/стенд-префикс/.mezosync/scripts/set-rule.py" in new[0],
+             f"код {rc}, тело {'переписано' if new and 'C:/стенд-префикс/' in new[0] else 'НЕ переписано'}"
+             + ("" if rc == 0 else f"; вывод: {out.strip()[-200:]}"))
+
+
+def case20(w, rec, tmp):
+    """⑳ шаг доставки правил (--fill-undecided) при включённом отказе: пустое поле у правила из пакетов проставлено."""
+    ok, why = writer_world(w, tmp, [("UPDATE rules SET skill_delivery=NULL WHERE rule_key = (SELECT rule_key FROM rules "
+                                     "WHERE status='active' AND skill_delivery='yes' ORDER BY rule_key LIMIT 1)", ())])
+    if not ok:
+        rec.case("⑳", "шаг доставки правил при включённом отказе", False, f"отказ не включился: {why}")
+        return
+    empty0 = rowq(w.db, "SELECT count(*) FROM rules WHERE status='active' AND skill_delivery IS NULL")[0]
+    rc, out = run([w.py("migrations") / "20260904-rule-skill-delivery.py", "--db", w.db, "--fill-undecided"], w.env, w.mez)
+    empty1 = rowq(w.db, "SELECT count(*) FROM rules WHERE status='active' AND skill_delivery IS NULL")[0]
+    rec.notes["skill-delivery"] = out
+    rec.case("⑳", "шаг доставки правил (--fill-undecided) при включённом отказе: пустое поле правила из пакетов проставлено",
+             rc == 0 and "проставлено yes: 1 из 1" in out and empty1 == empty0 - 1,
+             f"код {rc}, «проставлено yes: 1 из 1» {'есть' if 'проставлено yes: 1 из 1' in out else 'НЕТ'}, пустых полей {empty0}→{empty1}"
+             + ("" if rc == 0 else f"; вывод: {out.strip()[-200:]}"))
+
+
+STEP_FAKE = r'''# -*- coding: utf-8 -*-
+import re, sqlite3, sys
+sys.path.insert(0, sys.argv[1])
+import mezo_wall, schema_journal
+db, mode = sys.argv[2], sys.argv[3]
+conn = sqlite3.connect(db, isolation_level=None)
+conn.execute("BEGIN")
+sql = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rules'").fetchone()[0]
+if mode == "nocheck":
+    sql, n = re.subn(r"\s*CHECK\s*\(\s*status\s+IN\s*\([^)]*\)\s*\)", "", sql, count=1, flags=re.I)
+    assert n == 1, "CHECK не вырезался"
+conn.execute(re.sub(r"CREATE TABLE\s+\"?rules\"?", "CREATE TABLE rules_new", sql, count=1, flags=re.I))
+conn.execute("INSERT INTO rules_new SELECT * FROM rules")
+conn.execute("DROP TABLE rules")
+conn.execute("ALTER TABLE rules_new RENAME TO rules")
+if mode in ("good", "nocheck"):
+    for text in mezo_wall.guard_expected().values():
+        if " ON rules " in text:
+            conn.execute(text)
+try:
+    schema_journal.record_step(conn, "zz-fake-step", "шаг-подделка приёмки")
+except RuntimeError as e:
+    conn.execute("ROLLBACK")
+    print("RAISED: " + str(e))
+    sys.exit(3)
+conn.execute("COMMIT")
+print("RECORDED")
+'''
+
+
+def case21(w, rec, tmp):
+    """㉑ состояние отказа после шага схемы: шаг, пересобравший rules без триггеров, получает отказ record_step, откат возвращает таблицу и
+    триггеры прежними (6 из 6); шаг, вернувший триггеры сам, проходит; шаг, потерявший CHECK статуса, получает отказ."""
+    drv = tmp / "step-fake-21.py"
+    drv.write_text(STEP_FAKE, encoding="utf-8")
+    w.restore("on")
+    before_master, before_print = master(w.db), prints(w.db)
+    rc_bad, out_bad = run([drv, str(w.scripts), str(w.db), "bad"], w.env, w.mez)
+    same = master(w.db) == before_master and prints(w.db) == before_print and len(triggers(w.db)) == TOTAL
+    rc_chk, out_chk = run([drv, str(w.scripts), str(w.db), "nocheck"], w.env, w.mez)
+    same_chk = master(w.db) == before_master and len(triggers(w.db)) == TOTAL
+    rc_ok, out_ok = run([drv, str(w.scripts), str(w.db), "good"], w.env, w.mez)
+    after_ok = len(triggers(w.db))
+    st = w.state()[0]
+    rec.notes["fake-bad"] = out_bad
+    rec.case("㉑", "record_step спрашивает состояние отказа: шаг без триггеров — отказ и откат 6 из 6; шаг, вернувший триггеры, проходит; "
+                   "шаг, потерявший CHECK статуса, — отказ",
+             rc_bad == 3 and "ПОВРЕЖДЁННЫМ" in out_bad and same and rc_chk == 3 and "CHECK" in out_chk and same_chk
+             and rc_ok == 0 and "RECORDED" in out_ok and after_ok == TOTAL and st == "on",
+             f"шаг без триггеров: код {rc_bad} (ждём 3), слова «ПОВРЕЖДЁННЫМ» {'есть' if 'ПОВРЕЖДЁННЫМ' in out_bad else 'НЕТ'}, после отката таблица и триггеры "
+             f"{'прежние' if same else 'ИЗМЕНИЛИСЬ'}; шаг без CHECK: код {rc_chk}, слово CHECK {'есть' if 'CHECK' in out_chk else 'НЕТ'}, откат "
+             f"{'цел' if same_chk else 'НЕ цел'}; шаг, вернувший триггеры: код {rc_ok} (ждём 0), триггеров {after_ok}, состояние {st}")
+
+
+def case22(w, rec, tmp, pack, tool=None):
+    """㉒ gen-schema.py: база стенда с включённым отказом — в собранном тексте схемы нет «gordi_wall_guard_», остальные триггеры на месте,
+    исключение названо строкой. Файлы schema/ рабочего дерева не переписываются: вывод — в каталог стенда."""
+    w.restore("on")
+    out_dir = tmp / f"schema-22-{abs(hash(str(tool)))}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tool = tool or (pack / "vnext" / "tools" / "gen-schema.py")
+    rc, out = run([tool, "--db", w.db, "--out-dir", out_dir], w.env, w.mez)
+    files = list(out_dir.glob("mezosync_*.sql"))
+    text = files[0].read_text(encoding="utf-8") if files else ""
+    con = sqlite3.connect(f"file:{w.db}?mode=ro", uri=True)
+    try:
+        others = con.execute("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name NOT GLOB 'gordi_wall_guard_*'").fetchone()[0]
+    finally:
+        con.close()
+    in_text = len(re.findall(r"^CREATE TRIGGER ", text, re.M))
+    rec.notes["gen-schema"] = out
+    rec.case("㉒", "gen-schema.py: при включённом отказе в тексте схемы нет «gordi_wall_guard_», прочие триггеры на месте, исключение названо строкой",
+             rc == 0 and len(files) == 1 and "gordi_wall_guard_" not in text and in_text == others and others >= 1 and "исключены триггеры отказа" in out,
+             f"код {rc}; файлов схемы {len(files)}; «gordi_wall_guard_» в тексте {'ЕСТЬ' if 'gordi_wall_guard_' in text else 'нет'}; прочих триггеров в базе {others}, "
+             f"в тексте {in_text}; строка об исключении {'есть' if 'исключены триггеры отказа' in out else 'НЕТ'}"
+             + ("" if rc == 0 else f"; вывод: {out.strip()[-200:]}"))
+
+
+def case23(w, rec, tmp):
+    """㉓ резервная копия backup-db.py: база с включённым отказом — копия снимается, проверка разворотом проходит, в развёрнутой базе отказ 6 из 6
+    и текст каждого триггера верный."""
+    w.restore("on")
+    dump = tmp / "bk-23" / "mezosync.dump.sql"
+    dump.parent.mkdir(parents=True, exist_ok=True)
+    rc, out = run([w.py("backup-db.py"), "--db", w.db, "--out", dump, "--apply"], w.env, w.mez)
+    restored = tmp / "bk-23" / "restored.db"
+    if restored.exists():
+        restored.unlink()
+    state, n_rules = None, None
+    if dump.is_file():
+        con = sqlite3.connect(restored)
+        try:
+            con.executescript(dump.read_text(encoding="utf-8"))
+            state = w.wall().guard_state(con)[0]
+            n_rules = con.execute("SELECT count(*) FROM rules").fetchone()[0]
+        finally:
+            con.close()
+    rec.case("㉓", "backup-db.py: база с включённым отказом — копия снимается, проверка разворотом проходит, в развёрнутой базе отказ «включён» (6 из 6)",
+             rc == 0 and "копия разворачивается" in out and state == "on" and n_rules == fingerprint(w.db, "rules")[0],
+             f"код {rc}; «копия разворачивается» {'есть' if 'копия разворачивается' in out else 'НЕТ'}; в развёрнутой копии состояние {state}, "
+             f"правил {n_rules}" + ("" if rc == 0 else f"; вывод: {out.strip()[-200:]}"))
+
+
+def case24(w, rec, tmp):
+    """㉔ share-rules.py: перенос по умолчанию — каталог с командами set-rule.py получателя, применяется у получателя с включённым отказом,
+    правило появляется; --invited к базе с включённым отказом — отказ словами, строк не прибавилось, код не 0, в базе соседа ничего;
+    при двух правилах (первое ляжет в транзакцию, второе откажет) — тоже ничего; контроль: --invited к соседу без отказа пишет."""
+    w.restore("off")
+    # донор: новое правило zz-share-new (появится) и новая редакция существующего (обновится)
+    con = sqlite3.connect(w.db)
+    try:
+        key = con.execute("SELECT rule_key FROM rules WHERE status='active' ORDER BY rule_key LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-share-new', 'тело нового правила для переноса', 'coord')")
+        con.execute("INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-share-new2', 'второе новое правило', 'coord')")
+        con.execute("UPDATE rules SET body = body || ' — правка донора' WHERE rule_key = ?", (key,))
+        con.commit()
+    finally:
+        con.close()
+    neighbours = {}
+    for label in ("guard", "partial", "plain"):
+        n = clone(w, tmp / f"c24-{label}")
+        for rk in ("zz-share-new", "zz-share-new2"):          # у соседа новых правил ещё нет
+            raw(n.db, "DELETE FROM rules WHERE rule_key = ?", (rk,))
+        con = sqlite3.connect(n.db)
+        try:
+            con.execute("DELETE FROM cross_links")
+            con.commit()
+        finally:
+            con.close()
+        neighbours[label] = n
+    for label, n in neighbours.items():
+        con = sqlite3.connect(w.db)
+        try:
+            con.execute("DELETE FROM cross_links WHERE target_group = ?", (f"sosed-{label}",))
+            con.execute("INSERT INTO cross_links (source_group, target_group, target_db_path) VALUES ('ci', ?, ?)",
+                        (f"sosed-{label}", str(n.db)))
+            con.commit()
+        finally:
+            con.close()
+    rc_en, out_en = neighbours["guard"].step()                 # у соседа-1 отказ включён целиком
+    # соседу-2 оставляем один триггер UPDATE: первая запись (новое правило) пройдёт, вторая (обновление) откажет
+    # сперва отказ включается шагом (клон взят из состояния «off»: снимать было бы нечего), потом снимаются два триггера;
+    # число триггеров до и после проверяется, чтобы пустая подготовка не прошла молча
+    rc_pen, _out_pen = neighbours["partial"].step()
+    n_before = len(triggers(neighbours["partial"].db))
+    for t in ("gordi_wall_guard_rules_insert", "gordi_wall_guard_rules_delete"):
+        res_drop = raw(neighbours["partial"].db, f"DROP TRIGGER {t}")
+        if res_drop[0] != "ok":
+            rec.case("㉔", "share-rules.py", False, f"подготовка соседа-2: снять {t} не вышло: {res_drop[1]}")
+            return
+    n_after = len(triggers(neighbours["partial"].db))
+    if not (rc_pen == 0 and n_before == TOTAL and n_after == TOTAL - 2):
+        rec.case("㉔", "share-rules.py", False, f"подготовка соседа-2 не сошлась: код включения {rc_pen}, триггеров до {n_before} "
+                                              f"(ждём {TOTAL}), после {n_after} (ждём {TOTAL - 2})")
+        return
+    snap_partial = prints(neighbours["partial"].db)
+    share = lambda *a: run([w.py("share-rules.py"), "--db", w.db, *a], w.env, w.mez)
+
+    # A. перенос по умолчанию — каталог, применяется у соседа-1 (отказ включён) его set-rule.py
+    out_dir = tmp / "share-out-24"
+    rc_a, out_a = share("--to", "sosed-guard", "--keys", f"zz-share-new,{key}", "--apply", "--out", out_dir)
+    apply_txt = out_dir / "APPLY.txt"
+    cmds = [ln for ln in apply_txt.read_text(encoding="utf-8").splitlines() if ln.startswith("python ")] if apply_txt.is_file() else []
+    # SQL в переносе: файлов *.sql нет и в командах APPLY.txt нет «INSERT INTO rules» (шапка APPLY.txt говорит про sqlite3 словами — не в счёт)
+    no_sql = (out_dir.is_dir() and not list(out_dir.glob("*.sql")) and apply_txt.is_file()
+              and "INSERT INTO rules" not in apply_txt.read_text(encoding="utf-8"))
+    applied = []
+    for line in cmds:
+        parts = [t.strip('"') for t in shlex.split(line.replace("<РОЛЬ>", "COORD"), posix=False)]
+        parts[0] = sys.executable
+        rc_c, out_c = run(parts[1:], neighbours["guard"].env, neighbours["guard"].mez)
+        applied.append((rc_c, out_c))
+    got_new = rowq(neighbours["guard"].db, "SELECT body FROM rules WHERE rule_key='zz-share-new'")
+    got_old = rowq(neighbours["guard"].db, f"SELECT body FROM rules WHERE rule_key = ?", (key,))
+    ok_a = (rc_a == 0 and len(cmds) == 2 and no_sql and all(rc == 0 for rc, _ in applied) and got_new is not None
+            and got_new[0].startswith("📦 ПЕРЕНЕСЕНО") and got_old is not None and "правка донора" in got_old[0])
+    rec.notes["share A"] = out_a + "\n".join(o for _, o in applied)
+
+    snap_guard = prints(neighbours["guard"].db)          # после применения переноса: от этого состояния «ничего не изменилось»
+    # B. --invited к соседу-1: отказ словами, ничего не изменилось
+    rc_b, out_b = share("--to", "sosed-guard", "--keys", "zz-share-new2", "--apply", "--invited", "проба приёмки")
+    ok_b = (rc_b != 0 and "включён отказ записи мимо службы" in out_b and "Traceback" not in out_b
+            and prints(neighbours["guard"].db) == snap_guard
+            and rowq(neighbours["guard"].db, "SELECT count(*) FROM rules WHERE rule_key='zz-share-new2'")[0] == 0)
+    # C. два правила: первое (новое) ляжет, второе (обновление) откажет — у соседа-2 не остаётся ничего
+    rc_c2, out_c2 = share("--to", "sosed-partial", "--keys", f"zz-share-new2,{key}", "--apply", "--invited", "проба приёмки")
+    ok_c = (rc_c2 != 0 and "Traceback" not in out_c2 and prints(neighbours["partial"].db) == snap_partial
+            and rowq(neighbours["partial"].db, "SELECT count(*) FROM rules WHERE rule_key='zz-share-new2'")[0] == 0)
+    # D. контроль: сосед без отказа — прямая запись по просьбе проходит
+    rc_d, out_d = share("--to", "sosed-plain", "--keys", "zz-share-new2", "--apply", "--invited", "проба приёмки")
+    ok_d = rc_d == 0 and rowq(neighbours["plain"].db, "SELECT count(*) FROM rules WHERE rule_key='zz-share-new2'")[0] == 1
+    rec.case("㉔", "share-rules.py: перенос по умолчанию применяется у получателя с отказом через его set-rule.py; --invited к базе с отказом — отказ "
+                   "словами и ничего не записано (в том числе при двух правилах); сосед без отказа — запись проходит",
+             rc_en == 0 and ok_a and ok_b and ok_c and ok_d,
+             f"отказ у соседа включён: код {rc_en}; перенос: код {rc_a}, команд в APPLY.txt {len(cmds)} (ждём 2), SQL в каталоге "
+             f"{'нет' if no_sql else 'ЕСТЬ'}, применено кодами {[c for c, _ in applied]}, новое правило {'появилось' if got_new else 'НЕТ'}, "
+             f"редакция {'принята' if got_old and 'правка донора' in got_old[0] else 'НЕТ'}; --invited к соседу с отказом: код {rc_b}, слова "
+             f"{'есть' if 'включён отказ записи мимо службы' in out_b else 'НЕТ'}, ничего не записано: {ok_b}; два правила: код {rc_c2}, у соседа ничего: {ok_c}; "
+             f"контроль без отказа: код {rc_d}, правило записано: {ok_d}")
+
+
 # ─────────────────────────────── нарочные поломки ───────────────────────────────
 
-def run_break(name, designated, controls, tmp, base, pack_world, edit, runner_cases, fresh=None):
+def run_break(name, designated, controls, tmp, base, pack_world, edit, runner_cases, fresh=None, words=None):
     """Клон контура → правка копии файла → выбранные случаи. Печатает один исход поломки."""
     global FAILED
     root = tmp / f"break-{name}"
@@ -844,6 +1270,10 @@ def run_break(name, designated, controls, tmp, base, pack_world, edit, runner_ca
     runner_cases(w, rec)
     failed = sorted(k for k, v in rec.results.items() if v is False)
     caught = all(rec.results.get(d) is False for d in designated)
+    if words is not None:           # поломка обязана провалиться именно этими словами, а не по постороннему поводу
+        said = any(words in text for text in rec.notes.values())
+        caught = caught and said
+        print(f"   слова «{words}» в выводе провалившегося случая: {'есть' if said else 'НЕТ'}")
     held = [c for c in controls if rec.results.get(c) is True]
     extra = [f for f in failed if f not in designated]
     CAUGHT.append((name, caught, True))
@@ -895,6 +1325,31 @@ def break_p6(tmp):
     print(f"{'✅' if caught else '🔴'} П6 ЛОВИТСЯ САМОПРОВЕРКОЙ СЛУЖБЫ (шаг 3)")
     print(f"   нетронутая копия исходников: {'установилась' if control else 'НЕ установилась ' + control_why}; "
           f"копия без флага: установка {'отказала' if refused else 'ПРОШЛА'}; причина называет шаг 3: {'шаг 3' in text}; «{text[:160]}»")
+
+
+def break_p22(tmp, pack, env):
+    """П22: в копии пакета шаг 7ж init-group.py пропущен (условие заменено ложным): контур собирается, отказ «не включён»;
+    случай ⑯ на этой сборке обязан провалиться."""
+    global FAILED
+    bad_pack = tmp / "pack-p22"
+    shutil.copytree(pack, bad_pack)
+    bad = edit_copy(bad_pack / "scripts" / "init-group.py", "if wall_step.is_file() and wall_installed:", "if False:")
+    if bad:
+        CAUGHT.append(("П22", False, False))
+        FAILED += 1
+        print(f"🔴 П22 поломка не применилась: {bad}")
+        return
+    rc, out, mez = build_contour(bad_pack, tmp / "c-p22", env, keep=True)
+    if rc != 0:
+        CAUGHT.append(("П22", False, False))
+        FAILED += 1
+        print(f"🔴 П22 контур с пропущенным шагом 7ж не собрался (код {rc}): {out.strip()[-200:]}")
+        return
+    # судим тем же признаком, что случай ⑯ (его первая половина); сам case16 второй раз не зовём: он строит ещё и копию
+    # пакета с отказавшим шагом в том же каталоге — повторный вызов упал бы на уже существующей копии, а не на предмете
+    caught = not fresh_build_ok(FRESH[str(mez)])
+    CAUGHT.append(("П22", caught, True))
+    print(f"{'✅' if caught else '🔴'} П22 ЛОВИТСЯ СЛУЧАЕМ ⑯ (шаг 7ж пропущен: отказ после сборки «{FRESH[str(mez)][0]}», ждали «on»)")
 
 
 def break_p11(tmp, base):
@@ -991,6 +1446,15 @@ def main() -> int:
             w14.snap("pristine")
             case14(w14, rec, tmp)
         case15(w, rec, tmp, pack)
+        case16(rec, tmp, pack, env, FRESH[str(mez)])
+        case17(w, rec, tmp)
+        case18(w, rec, tmp)
+        case19(w, rec, tmp)
+        case20(w, rec, tmp)
+        case21(w, rec, tmp)
+        case22(w, rec, tmp, pack)
+        case23(w, rec, tmp)
+        case24(w, rec, tmp)
 
         # ── нарочные поломки (каждая на своей копии контура)
         def setup(w2, rec2):
@@ -1086,6 +1550,78 @@ def main() -> int:
             setup(w2, r)
             case15(w2, r, tmp, pack)
 
+        def p14(w2):
+            return edit_copy(w2.scripts / "mezo_stand.py", '    _say(f"ℹ️ {what}: триггеров отказа', '    (lambda *_: None)(f"ℹ️ {what}: триггеров отказа')
+
+        def p14_run(w2, r):
+            setup(w2, r)
+            case17(w2, r, tmp)
+
+        def p15(w2):
+            return edit_copy(w2.scripts / "mezo_stand.py", "    if not _is_stand_path(db):", "    if False:")
+
+        def p16(w2):
+            return edit_copy(w2.scripts / "remove-rows.py", "            mezo_wall.register_writer(conn)", "            pass")
+
+        def p16_run(w2, r):
+            setup(w2, r)
+            case18(w2, r, tmp)
+
+        def p17(w2):
+            d = w2.mez.parent / "fixrel"
+            d.mkdir(parents=True, exist_ok=True)
+            for name in ("fix-relative-invocations.py", "mezo_paths.py", "mezo_wall.py"):
+                shutil.copyfile(PACK / "vnext" / "prototype" / name, d / name)
+            w2.fixrel = d / "fix-relative-invocations.py"
+            return edit_copy(w2.fixrel, "            mezo_wall.register_writer(con)", "            pass")
+
+        def p17_run(w2, r):
+            setup(w2, r)
+            case19(w2, r, tmp)
+
+        def p18(w2):
+            return edit_copy(w2.scripts / "migrations" / "20260904-rule-skill-delivery.py", "        mezo_wall.register_writer(conn)", "        pass")
+
+        def p18_run(w2, r):
+            setup(w2, r)
+            case20(w2, r, tmp)
+
+        def p19(w2):
+            return edit_copy(w2.scripts / "schema_journal.py", "    if not backdated:\n        _refuse_if_guard_damaged(conn, version)\n",
+                             "    if not backdated:\n        pass\n")
+
+        def p19_run(w2, r):
+            setup(w2, r)
+            case21(w2, r, tmp)
+
+        def p20(w2):
+            d = w2.mez.parent / "gen" / "vnext"
+            (d / "tools").mkdir(parents=True, exist_ok=True)
+            (d / "prototype").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(PACK / "vnext" / "tools" / "gen-schema.py", d / "tools" / "gen-schema.py")
+            shutil.copyfile(PACK / "vnext" / "prototype" / "mezo_paths.py", d / "prototype" / "mezo_paths.py")
+            w2.gen = d / "tools" / "gen-schema.py"
+            return edit_copy(w2.gen, '    rows = [r for r in rows if not (r[0] == "trigger" and r[1].startswith(GUARD_TRIGGER_PREFIX))]\n', "")
+
+        def p20_run(w2, r):
+            setup(w2, r)
+            case22(w2, r, tmp, pack, tool=w2.gen)
+
+        def p21(w2):
+            return edit_copy(w2.scripts / "share-rules.py", "    except sqlite3.Error as exc:\n        # откат ЦЕЛИКОМ", "    except ZeroDivisionError as exc:\n        # откат ЦЕЛИКОМ")
+
+        def p21_run(w2, r):
+            setup(w2, r)
+            case24(w2, r, tmp)
+
+        run_break("П14", ["⑰"], [], tmp, w, w, p14, p14_run)
+        run_break("П15", ["⑰"], [], tmp, w, w, p15, p14_run)
+        run_break("П16", ["⑱"], [], tmp, w, w, p16, p16_run, words=NO_FN)
+        run_break("П17", ["⑲"], [], tmp, w, w, p17, p17_run, words=NO_FN)
+        run_break("П18", ["⑳"], [], tmp, w, w, p18, p18_run, words=NO_FN)
+        run_break("П19", ["㉑"], [], tmp, w, w, p19, p19_run)
+        run_break("П20", ["㉒"], [], tmp, w, w, p20, p20_run)
+        run_break("П21", ["㉔"], [], tmp, w, w, p21, p21_run)
         run_break("П1", ["④"], ["③", "⑥"], tmp, w, w, p1, p1_run)
         run_break("П2", ["②", "③"], [], tmp, w, w, p2, p2_run)
         run_break("П3", ["⑧"], ["⑨"], tmp, w, w, p3, p3_run)
@@ -1099,6 +1635,7 @@ def main() -> int:
         run_break("П10", ["⑪"], ["②"], tmp, w, w, p10, p10_run)
         break_p6(tmp)
         break_p11(tmp, w)
+        break_p22(tmp, pack, env)
     finally:
         mezo_stand.release(tmp)  # уборка отложена до исхода прогона
 

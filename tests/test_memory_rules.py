@@ -1237,7 +1237,22 @@ def test_export_without_apply_does_not_create_a_missing_mirror(circuit):
     assert not mirror_path(circuit).exists()
 
 
+def test_direct_update_of_rules_is_refused_in_a_fresh_circuit(circuit):
+    """Парный к тесту ниже: в свежем контуре сборка включила отказ записи мимо службы, и прямой UPDATE rules обычным соединением
+    отказывает — sqlite3.OperationalError «no such function»: триггер таблицы зовёт функцию, которой у обычного соединения нет.
+    Имя функции здесь нарочно не названо: проверка писателей (vnext/tools/guard-wall-writers.py) разрешает его только
+    в поимённо названных местах, и тест в их число не входит."""
+    key = active_key(circuit)
+    with pytest.raises(sqlite3.OperationalError, match="no such function"):
+        sql(circuit, "UPDATE rules SET body = body || ? WHERE rule_key = ?", ("\nпрямая правка\n", key))
+
+
 def test_export_apply_builds_the_mirror_from_the_database(circuit):
+    """Смысл теста — «чужая рука правит базу мимо set-rule.py, зеркало строится из базы»: такое возможно только в контуре БЕЗ
+    включённого отказа записи мимо службы (свежий контур его несёт). Поэтому отказ снимается законным путём — шагом контура
+    20261203-wall-write-guard.py --remove, — и только потом идёт прямая правка."""
+    removed = circuit.run("migrations/20261203-wall-write-guard.py", "--db", str(circuit.db), "--remove")
+    assert removed.returncode == 0, removed.explain()
     plant_sentinel(circuit)
     key = active_key(circuit)
     sql(circuit, "UPDATE rules SET body = body || ? WHERE rule_key = ?",

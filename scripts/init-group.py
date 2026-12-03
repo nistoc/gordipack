@@ -407,6 +407,7 @@ def main():
     # копирования скриптов и ДО первого вызова любого из них. Сборку служба берёт готовую из пакета
     # (vnext/service/wall-build/<отпечаток>/) либо собирает dotnet SDK 10; запасного тела на Python нет.
     service_dir = REPO_ROOT / "vnext" / "service"
+    wall_installed = False                    # поставлена ли служба: без неё отказ записи (шаг 7ж) включать нечем
     if (service_dir / "GordiWall" / "GordiWall.csproj").is_file():
         import mezo_wall
         wall_dir = mezosync_dir / "wall"
@@ -425,6 +426,7 @@ def main():
         _wc.commit()
         _wc.close()
         print(f"  ✅ Служба: отпечаток {wall_digest[:mezo_wall.DIGEST_SHORT]} → {wall_dir}")
+        wall_installed = True
     else:
         print("  ⚠️ Служба: в пакете нет vnext/service/GordiWall — пропущено (тонкие клиенты работать не будут)")
 
@@ -458,15 +460,16 @@ def main():
     # ⛔ ФАЙЛ ШАГА В migrations/ (ПОСЛЕ БАЗОВОЙ ВЕХИ), КОТОРОГО НЕТ В СПИСКЕ (и наоборот), —
     # ГРОМКОЕ ПРЕДУПРЕЖДЕНИЕ С ИМЕНЕМ: список, отставший молча, хуже пустого — он выглядит
     # полным до первой проверки.
-    # Шаги, которые сборкой не применяются (schema_step_order.NOT_SCHEMA_STEPS), лежат в migrations/
-    # законно: журнал схемы они не пишут, их зовут отдельным действием по документу выпуска. getattr — для
-    # списка шагов из пакета, где этого перечня ещё нет.
+    # Шаги не-схемы (schema_step_order.NOT_SCHEMA_STEPS) лежат в migrations/ законно: журнал схемы они не пишут и
+    # в список шагов схемы не входят. Сборка зовёт из них отдельно ТОЛЬКО включение отказа записи мимо службы — самым
+    # последним действием (шаг 7ж); остальные зовут рукой по документу выпуска. getattr — для списка шагов из пакета,
+    # где этого перечня ещё нет.
     not_schema = set(getattr(schema_step_order, "NOT_SCHEMA_STEPS", ())) & on_disk_since_base
     extra_on_disk = sorted(on_disk_since_base - listed - not_schema)
     missing_on_disk = sorted(listed - on_disk)
     if not_schema:
-        print(f"  ℹ️ Шаги, которые сборкой не применяются (журнал схемы они не пишут; их зовут "
-              f"отдельным действием по документу выпуска): {', '.join(sorted(not_schema))}")
+        print(f"  ℹ️ Шаги не-схемы (журнал схемы они не пишут; отказ записи мимо службы сборка включает сама "
+              f"последним действием, шаг 7ж, остальные зовут рукой по документу выпуска): {', '.join(sorted(not_schema))}")
     if extra_on_disk:
         print(f"  ⚠️ В migrations/ ЕСТЬ файлы, которых НЕТ в schema_step_order.STEPS: "
               f"{', '.join(extra_on_disk)} — список отстал, они применены НЕ БУДУТ")
@@ -757,6 +760,43 @@ def main():
         print("  ℹ️ приложения правил не записаны: в пакете нет rules/annex/ "
               "(шаблон старее этой возможности, либо она ещё не собрана)")
 
+    # 7ж. ОТКАЗ ЗАПИСИ МИМО СЛУЖБЫ — ПОСЛЕДНЕЕ ДЕЙСТВИЕ СБОРКИ (карточка 806, шаг 8б). До этого места сама сборка пишет
+    # в rules прямым SQL и подпроцессами (посев правил, шаг 6в --fill-undecided, rules-from-pack, приложения): включить
+    # отказ раньше значило бы сломать сборку. Звать надо шаг НОВОГО контура (он судит службу и клиентов ЭТОГО контура),
+    # а не шаг пакета; среда — как у прочих шагов (без MEZO_ROLE).
+    guard_enabled = False
+    wall_step = migr_dir / "20261203-wall-write-guard.py"
+    if wall_step.is_file() and wall_installed:
+        rg = _sp_mig.run([sys.executable, str(wall_step), "--db", str(db_path)],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, env=step_env)
+        rg_out = ((rg.stdout or "") + (rg.stderr or "")).strip()
+        rg_last = next((ln for ln in rg_out.splitlines()[::-1] if ln.strip()), "")
+        if rg.returncode == 2:
+            # Код 2 шага — «не запустился»: судить ему было нечего (например, в базе нет таблицы owner_words — контур
+            # собран по схеме без шагов схемы). Рождение не вправе упасть из-за отсутствующей защиты (тот же довод, что
+            # у bite-birth-memory-version ②): отказ НЕ включён, сборка говорит это громко и кончает «с отказами».
+            # Код 1 — шаг судил и ОТКАЗАЛ (служба не годна, клиент не тонкий, включение не сошлось): это остановка.
+            print(f"  ⚠️ шаг {wall_step.name} не запустился — отказ записи мимо службы НЕ включён: {rg_last[:200]}")
+            soft_failures.append(f"отказ записи мимо службы не включён: шаг не запустился — {rg_last[:120]}")
+        elif rg.returncode != 0:
+            sys.exit(f"⛔ СБОРКА ОСТАНОВЛЕНА: отказ записи мимо службы не включён (код {rg.returncode}):\n"
+                     f"     {rg_last[:300]}\n"
+                     f"     Прогони сам для полного вывода: python {wall_step} --db {db_path}")
+        else:
+            guard_enabled = True
+            rg_shown = rg_last.lstrip("✅ ").strip()
+            if rg_shown.startswith("отказ записи мимо службы "):
+                rg_shown = rg_shown[len("отказ записи мимо службы "):]
+            print(f"  ✅ отказ записи мимо службы: {rg_shown[:150]}")
+    elif not wall_step.is_file():
+        print(f"  ⚠️ шага {wall_step.name} нет в {migr_dir} — отказ записи мимо службы НЕ включён: "
+              f"запись в rules и owner_words мимо службы в этом контуре проходит")
+        soft_failures.append(f"отказ записи мимо службы не включён: нет {wall_step.name}")
+    else:
+        print("  ⚠️ службы в контуре нет — отказ записи мимо службы НЕ включён (отказывать записи, когда единственный "
+              "законный путь недоступен, нельзя)")
+        soft_failures.append("отказ записи мимо службы не включён: служба не поставлена")
+
     # 8. ПРОБА СОБРАННОГО — «ГОТОВА» ГОВОРИТ ЗАПУСК, А НЕ СБОРЩИК (#145).
     # 🪤 Три дефекта подряд нашлись ТОЛЬКО потому, что я вызвал инструменты свежего
     # контура руками: отметка прочитанного в нижнем регистре (первая же команда падала), пустая версия
@@ -791,6 +831,18 @@ def main():
         if "AttributeError" in (r.stderr or "") or "ImportError" in (r.stderr or ""):
             first = next((ln for ln in r.stderr.splitlines()[::-1] if ln.strip()), "")
             broken.append(f"{name} — {first[:90]}")
+    if guard_enabled:
+        # собранное судит проверка контура: отказ записи включён, и она сама это говорит (код 0 и слово «включён»)
+        gw = tools_dir / "guard-wall.py"
+        if not gw.exists():
+            broken.append("guard-wall.py — НЕ ПОЛОЖЕН вовсе (отказ записи включён, судить его нечем)")
+        else:
+            rgw_env = dict(step_env, PYTHONUTF8="1")        # вывод проверки читается как UTF-8, а не в кодировке консоли
+            rgw = subprocess.run([sys.executable, str(gw), "--db", str(db_path)], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=120, env=rgw_env)
+            if rgw.returncode != 0 or "включён" not in (rgw.stdout or "") or "НЕ включён" in (rgw.stdout or ""):
+                first = next((ln for ln in (rgw.stdout or "").splitlines()[::-1] if ln.strip()), "")
+                broken.append(f"guard-wall.py — код {rgw.returncode}, отказ записи мимо службы не «включён»: {first[:90]}")
     if broken:
         # ⚖️ ОДИН ГОЛОС, А НЕ ДВА. Первая редакция печатала «⛔ НЕ ЦЕЛ», а следом всё
         # равно «🎉 Группа готова» — ровно тот дефект, что контур лечил 09.08 у аварийного

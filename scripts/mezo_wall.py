@@ -649,11 +649,12 @@ def disable_guard(conn) -> None:
 # службы и сам регистрирует функцию отказа в своём соединении. Файл → таблицы, которые ему разрешено писать.
 # Таблицы в перечне — ЗАЯВЛЕНИЕ, а не запрет: функция таблиц не различает, и зарегистрированный писатель пишет в обе.
 # rules-from-pack.py в перечне нет (пишет через set-rule.py), share-rules.py — тоже (пишет в чужую базу).
+# schema_journal.py в перечне нет: журнал схемы пишет свои таблицы, rules и owner_words не трогает — право без нужды было бы
+# лишней дорогой мимо службы.
 SANCTIONED_WRITERS = {
     "fix-relative-invocations.py": ("rules",),
     "remove-rows.py": ("rules", "owner_words"),
     "20260904-rule-skill-delivery.py": ("rules",),
-    "schema_journal.py": ("rules", "owner_words"),
 }
 
 

@@ -72,8 +72,9 @@ def main() -> int:
                     help="записать В БАЗУ СОСЕДА — только вместе с --invited")
     ap.add_argument("--invited", metavar="ЧЕМ ПОПРОСИЛИ",
                     help="имя файла-просьбы соседа или дословное слово его владельца")
-    ap.add_argument("--out", metavar="ФАЙЛ",
-                    help="сложить перенос ФАЙЛОМ, который сосед применит у себя (так по умолчанию)")
+    ap.add_argument("--out", metavar="КАТАЛОГ",
+                    help="сложить перенос КАТАЛОГОМ (тела правил отдельными файлами и команды set-rule.py), "
+                         "который сосед применит у себя (так по умолчанию)")
     ap.add_argument("--db", default=None)
     a = ap.parse_args()
 
@@ -145,21 +146,30 @@ def main() -> int:
     # второго. Возражение против инструмента, который это позволял, — сильнее возражения
     # против случая: случай проходит, инструмент остаётся и повторит.
     if not a.invited:
-        out = pathlib.Path(a.out or "share-rules-out.sql")
-        lines = ["-- Перенос правил из контура-донора. ПРИМЕНЯЕТ ПОЛУЧАТЕЛЬ У СЕБЯ:",
-                 f"--     sqlite3 <ваша база> < {out.name}",
-                 "-- Ничего не применяется само: это ваша база и ваше решение.", ""]
+        # ⚖️ ПЕРЕНОС ПРИМЕНЯЕТСЯ ЧЕРЕЗ set-rule.py ПОЛУЧАТЕЛЯ, а не SQL-файлом: у контура с включённым отказом записи мимо
+        # службы «sqlite3 <база> < файл» кончился бы «no such function». Каталог: тело каждого правила отдельным файлом
+        # и APPLY.txt с точными командами по одной на правило; приём идёт его же рукой, с его проверками и журналом правок.
+        out = pathlib.Path(a.out or "share-rules-out")
+        out.mkdir(parents=True, exist_ok=True)
+        their_set_rule = (their_db.parent / "scripts" / "set-rule.py").resolve()
+        lines = ["Перенос правил из контура-донора. ПРИМЕНЯЕТ ПОЛУЧАТЕЛЬ У СЕБЯ, своим set-rule.py: у вас может быть включён",
+                 "отказ записи мимо службы, и прямая запись в базу (sqlite3 <база> < файл) тогда не пройдёт.",
+                 "Ничего не применяется само: это ваша база и ваше решение. Вместо <РОЛЬ> подставьте свою роль-руку.",
+                 "Каждая команда — одно правило; тело лежит рядом файлом. Применяйте по одной и читайте ответ.", ""]
         for k, body, locked, _ in plan:
-            esc = body.replace("'", "''")
+            body_file = (out / f"{k}.body.txt").resolve()
+            body_file.write_text(body, encoding="utf-8", newline="\n")
+            # замок пишем в команду только когда донор его назвал: без ключа set-rule.py получателя сам берёт прежний
+            # замок правила либо свой по умолчанию — имя чужой роли в команду за получателя не подставляем
+            lock_arg = f"--locked-by {locked} " if locked else ""
             lines.append(
-                f"INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized,"
-                f" source_ref, expiry_kind, status) VALUES ('{k}', '{esc}', '{locked}', 1,"
-                f" 'перенос из контура-донора {donor}', 'owner', '{when}', 'forever', 'active')"
-                f" ON CONFLICT(rule_key) DO UPDATE SET body=excluded.body,"
-                f" version=rules.version+1, updated_at=datetime('now');")
-        out.write_text(NEWLINE.join(lines) + NEWLINE, encoding="utf-8")
-        print(f"{NEWLINE}📄 Перенос сложен ФАЙЛОМ: {out.resolve()}")
-        print(f"   Положи его в исходящую папку и скажи запиской — сосед применит сам.")
+                f'python "{their_set_rule}" --key {k} --body-file "{body_file}" {lock_arg}'
+                f'--actor <РОЛЬ> --basis "перенос из контура-донора {donor}" --authorized-by owner '
+                f'--source-ref "перенос {when}" --expiry-kind forever --apply')
+        (out / "APPLY.txt").write_text(NEWLINE.join(lines) + NEWLINE, encoding="utf-8", newline="\n")
+        print(f"{NEWLINE}📄 Перенос сложен КАТАЛОГОМ: {out.resolve()}")
+        print(f"   В нём APPLY.txt (команды `python <ваши скрипты>/set-rule.py …` по одной на правило) и {len(plan)} файл(ов) с телами.")
+        print(f"   Положи каталог в исходящую папку и скажи запиской — сосед применит сам.")
         print(f"   Прямая правка его базы возможна ТОЛЬКО по его просьбе: --invited '<чем попросили>'")
         ours.close()
         theirs.close()
@@ -168,15 +178,29 @@ def main() -> int:
     print(f"⚠️ ПРЯМАЯ ПРАВКА ЧУЖОЙ БАЗЫ по просьбе: {a.invited}")
     print("   Условия договора: снимок ДО правки · расписка в исходящей тем же ходом ·",
           "ничего сверх названного.")
-    for k, body, locked, _ in plan:
-        theirs.execute(
-            "INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized,"
-            " source_ref, expiry_kind, status) VALUES (?,?,?,1,?,?,?,'forever','active')"
-            " ON CONFLICT(rule_key) DO UPDATE SET body=excluded.body, basis=excluded.basis,"
-            " source_ref=excluded.source_ref, version=rules.version+1, updated_at=datetime('now')",
-            (k, body, locked, f"перенос из контура-донора {donor}", "owner",
-             f"запрос соседа, перенос {when}"))
-    theirs.commit()
+    try:
+        for k, body, locked, _ in plan:
+            theirs.execute(
+                "INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized,"
+                " source_ref, expiry_kind, status) VALUES (?,?,?,1,?,?,?,'forever','active')"
+                " ON CONFLICT(rule_key) DO UPDATE SET body=excluded.body, basis=excluded.basis,"
+                " source_ref=excluded.source_ref, version=rules.version+1, updated_at=datetime('now')",
+                (k, body, locked, f"перенос из контура-донора {donor}", "owner",
+                 f"запрос соседа, перенос {when}"))
+        theirs.commit()
+    except sqlite3.Error as exc:
+        # откат ЦЕЛИКОМ: при нескольких правилах первое могло уже лечь в открытую транзакцию — в базе соседа не остаётся ничего
+        theirs.rollback()
+        print("")
+        if "no such function" in str(exc):
+            print("⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: у соседа включён отказ записи мимо службы — прямую правку его базы он не принимает.")
+            print("   Отдай перенос файлом: запусти эту же команду БЕЗ --invited; сосед применит каталог своим "
+                  "set-rule.py. В базе соседа не изменено ничего.")
+        else:
+            print(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: запись в базу соседа не удалась ({exc}). В базе соседа не изменено ничего.")
+        ours.close()
+        theirs.close()
+        return 1
     # 🪤 ОТКАЗ НЕ ДОЛЖЕН ВЫГЛЯДЕТЬ УСПЕХОМ. Проба 18.08: запрос на одно снятое у нас
     # правило проходил с кодом 0 и строкой «перенесено: 0» — вызывающий узнал бы об
     # отказе только глазами по выводу, а машина считала бы, что перенос состоялся.

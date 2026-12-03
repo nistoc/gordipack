@@ -193,6 +193,46 @@ def _who(by):
     return "tool:неизвестен"
 
 
+def _refuse_if_guard_damaged(conn, version):
+    """Шаг схемы не вправе оставить повреждённым отказ записи мимо службы (шаг 8б, пункт Б7).
+
+    Спрашивает mezo_wall.guard_state(conn) и rules_status_check(conn) внутри транзакции шага, до записи в журнал:
+      · «повреждён» (триггеров 1–5, чужой текст, лишний триггер с приставкой) → RuntimeError, журнал не записан.
+        Обычная причина — пересборка таблицы (новая → копия строк → DROP → RENAME) уносит её триггеры; шаг обязан
+        вернуть все шесть (тексты — mezo_wall.guard_expected()) в своей же транзакции до record_step;
+      · у таблицы rules потерян CHECK по статусу (rules_status_check → «missing») → RuntimeError: шаг потерял
+        ограничение, которое держит схема пакета;
+      · «включён» и «не включён» — молча.
+    ГРАНИЦА, названная вслух: шаг, пересобравший ОБЕ таблицы (rules и owner_words) разом, оставит «не включён» —
+    триггеров нет вовсе, и это неотличимо от контура, где отказ не включали. record_step этого не видит; скажет общий
+    прогон проверок громкой строкой («не включён»).
+    mezo_wall нет рядом или в нём нет guard_state (прежний выпуск) — пропуск без слов: отказа в таком выпуске нет вовсе.
+    """
+    try:
+        import mezo_wall
+    except ImportError:
+        return
+    if not hasattr(mezo_wall, "guard_state"):
+        return
+    state, _found, words = mezo_wall.guard_state(conn)
+    if state == "broken":
+        raise RuntimeError(
+            f"после шага {version} отказ записи мимо службы остаётся ПОВРЕЖДЁННЫМ: {words}. Повредил ли его этот шаг или "
+            f"он был таким до шага — здесь не различить: состояние до шага не снималось. Обычно так бывает, когда шаг пересобирает "
+            f"таблицу (новая → копия строк → DROP → RENAME): триггеры таблицы уходят вместе со старой. Шаг обязан вернуть все "
+            f"шесть триггеров в своей же транзакции (тексты — mezo_wall.guard_expected()) до record_step; если повреждение "
+            f"старое — сперва почини отказ шагом 20261203-wall-write-guard.py; журнал не записан")
+    if hasattr(mezo_wall, "rules_status_check"):
+        outcome, status_words = mezo_wall.rules_status_check(conn)
+        # поля статуса у rules ещё нет вовсе (база до его появления, шаги идут по порядку) — терять нечего, это не потеря CHECK
+        has_status = any(r[1] == "status" for r in conn.execute("PRAGMA table_info(rules)"))
+        if outcome == "missing" and has_status:
+            raise RuntimeError(
+                f"после шага {version} таблица rules остаётся без ограничения статуса: {status_words}. Потерял ли его этот шаг "
+                f"или его не было до шага — здесь не различить. Пересобирая таблицу, шаг обязан сохранить "
+                f"CHECK (status IN ('active', 'revoked', 'superseded')); журнал не записан")
+
+
 def record_step(conn, version, note, backdated=False, by=None):
     """Записать шаг В ТОЙ ЖЕ транзакции, что и правка схемы.
 
@@ -224,6 +264,8 @@ def record_step(conn, version, note, backdated=False, by=None):
             "Замер @PROTO 2026-08-09: откат оставлял таблицу и стирал запись о ней. "
             "⚖️ Для восстановления задним числом зови с backdated=True: там правки схемы "
             "нет и это требование к ней не относится")
+    if not backdated:
+        _refuse_if_guard_damaged(conn, version)
     ensure_column(conn)
     fp = fingerprint(conn)
     mark = " [ЗАПИСАНО ЗАДНИМ ЧИСЛОМ: отпечаток снят позже шага]" if backdated else ""

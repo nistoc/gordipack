@@ -82,6 +82,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dryrun                         # noqa: E402
 from mezo_paths import resolve_db     # noqa: E402  R15a: путь к БД — от расположения скрипта
+try:
+    import mezo_wall                  # noqa: E402  отказ записи мимо службы (шаг 8б)
+except ImportError:                   # прежний выпуск без mezo_wall.py: отказа записи там нет вовсе
+    mezo_wall = None
 
 
 def find_table(conn: sqlite3.Connection, table: str):
@@ -234,6 +238,11 @@ def main():
     args.db = str(resolve_db(args.db, __file__, readonly=False))
     if write_mode:
         conn = dryrun.connect(args.db, False, timeout=5)   # dry=False — банер холостого прогона не печатает
+        # шаг 8б: писатель из перечня мимо службы — регистрирует функцию отказа записи в своём соединении; пути показа
+        # (--dry-run и без --apply) открыты на чтение и ничего не пишут — им регистрация не нужна. Нет mezo_wall.py
+        # рядом (прежний выпуск) или он без register_writer — работаем как прежде: на базе без триггеров функция не нужна
+        if mezo_wall is not None and hasattr(mezo_wall, "register_writer"):
+            mezo_wall.register_writer(conn)
     else:
         # Показ — соединение ТОЛЬКО НА ЧТЕНИЕ (mode=ro): писать физически некуда, а не
         # «выполнено и откачено». Заодно — печать без чужого банера холостого прогона
