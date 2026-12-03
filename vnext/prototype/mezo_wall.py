@@ -1,0 +1,587 @@
+# -*- coding: utf-8 -*-
+r"""mezo_wall.py — служба-стена контура: установка сборки, поиск исполняемого файла, вызов тела.
+
+ЗАЧЕМ. Тела инструментов (свод правил, слова владельца) живут в службе на C# (`vnext/service/GordiWall`);
+Python-скрипты стали тонкими клиентами: разобрали аргументы, посчитали ключи запроса и позвали тело.
+Этот модуль — общее место трёх дел: собрать службу и разложить сборку (`install`), найти исполняемый файл
+(`locate`), вызвать тело и отдать его ответ как есть (`run_body`).
+
+БИБЛИОТЕЧНЫЕ ФУНКЦИИ НЕ ЗОВУТ sys.exit. На отказ они поднимают WallError с текстом для человека; код выхода
+ставит только слой команд внизу файла (и run_body, который отвечает клиенту кодом 69).
+
+РАСКЛАДКА СБОРКИ (каталог сборок — `wall_dir`):
+    <wall_dir>/<16 знаков отпечатка>/     файлы сборки и wall-build.json
+    <wall_dir>/current.txt                имя действующего каталога (пишется временным файлом + os.replace)
+ОТПЕЧАТОК — sha256 исходников службы (`GordiWall/*.cs`, `GordiWall/*.csproj`): имя файла, байт 0, тело с «\r\n»
+заменёнными на «\n», байт 0, файлы по порядку имён. Концы строк не в счёт: git на Windows правит их сам.
+
+ПОИСК ИСПОЛНЯЕМОГО ФАЙЛА (locate), по порядку:
+    0) wall-origin.txt в каталоге скрипта — ДВЕ строки: (1) полный путь к исполняемому файлу, (2) каталог, для которого
+       файл написан. Годен, если строка 2 после resolve() равна каталогу скрипта и файл из строки 1 есть. Файл есть, но
+       негоден — отказ, дальше не ищем (его пишет write_origin при установке в контур или стенд);
+    1) ближайший признак ВВЕРХ от каталога скрипта (первый предок, у которого он есть):
+       · дерево пакета: A/vnext/service/GordiWall/GordiWall.csproj → только A/vnext/service/wall-build/<отпечаток
+         ТЕКУЩИХ исходников>/ (считается при каждом вызове); нет такого каталога — отказ с командой сборки;
+         контур и файл путей здесь не спрашиваются;
+       · контур: A/mezosync.db → A/wall/current.txt, либо A/.mezosync/mezosync.db → A/.mezosync/wall/current.txt;
+         нет каталога wall или current.txt — отказ;
+    2) признака нет: mezo_paths.container_root(скрипт) → .mezosync/wall/current.txt; контейнер не нашёлся или службы
+       в нём нет — дальше;
+    3) отказ одной строкой: где искали и какой командой собрать.
+Переменной среды для указания службы нет нарочно: она перекрывала бы всё остальное и пряталась бы от проверки.
+
+КОМАНДЫ:
+    python mezo_wall.py build  [--source <каталог vnext/service>] [--dest <каталог сборок>] [--commit <sha>]
+    python mezo_wall.py locate [--for <скрипт>]
+    python mezo_wall.py check  [--wall-dir <каталог сборок>]
+Коды: 0 — успех, 1 — отказ одной строкой.
+
+КОПИЯ. Файл лежит в двух местах пакета побайтно одинаковым: scripts/mezo_wall.py и vnext/prototype/mezo_wall.py
+(как mezo_paths.py); равенство держит vnext/tools/guard-pack-pairs.py.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+EXE_NAME = "gordi-wall.exe" if os.name == "nt" else "gordi-wall"
+STAMP_NAME = "wall-build.json"          # описание сборки внутри её каталога
+CURRENT_NAME = "current.txt"            # имя действующего каталога сборки
+ORIGIN_NAME = "wall-origin.txt"         # рядом со скриптом: две строки — исполняемый файл и каталог скрипта
+SDK_MAJOR = 10
+DIGEST_SHORT = 16                       # сколько знаков отпечатка идёт в имя каталога
+BUILD_LIMIT_S = 900                     # предел времени сборки
+SELF_CHECK_LIMIT_S = 300                # предел времени самопроверки службы
+NO_SERVICE_CODE = 69                    # код клиента: служба не найдена или не запустилась
+# Имя каталога для самопроверки — с кириллицей и пробелом: так служба заодно проверяет разбор путей
+SELF_CHECK_PREFIX = "проверка службы "
+
+_COMMIT_FORM = re.compile(r"^[0-9a-f]{40}$")
+
+
+class WallError(Exception):
+    """Отказ библиотечной функции: текст адресован человеку, код выхода ставит слой команд."""
+
+
+# ───────────────────────────── отпечаток исходников ─────────────────────────────
+
+def _sources(service_dir) -> list[Path]:
+    """Исходники службы: GordiWall/*.cs и GordiWall/*.csproj, по порядку имён."""
+    folder = Path(service_dir) / "GordiWall"
+    if not folder.is_dir():
+        raise WallError(f"нет каталога исходников службы: {folder.as_posix()}")
+    files = [p for pattern in ("*.cs", "*.csproj") for p in folder.glob(pattern) if p.is_file()]
+    if not files:
+        raise WallError(f"в {folder.as_posix()} нет ни одного файла *.cs или *.csproj")
+    return sorted(files, key=lambda p: p.name)
+
+
+def source_digest(service_dir) -> str:
+    """sha256 (hex) исходников службы; концы строк «\\r\\n» и «\\n» не различаются."""
+    h = hashlib.sha256()
+    for path in _sources(service_dir):
+        h.update(path.name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(path.read_bytes().replace(b"\r\n", b"\n"))
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+# ───────────────────────────── dotnet ─────────────────────────────
+
+def find_dotnet_sdk() -> tuple[str, str]:
+    """(путь к dotnet, версия SDK) — нужен SDK с главной версией 10, иначе WallError."""
+    dotnet = shutil.which("dotnet")
+    if not dotnet:
+        raise WallError(f"нет dotnet SDK {SDK_MAJOR}: команда dotnet не найдена в PATH; "
+                        f"поставьте .NET SDK {SDK_MAJOR} или возьмите готовую сборку службы")
+    try:
+        done = subprocess.run([dotnet, "--list-sdks"], capture_output=True, timeout=60,
+                              env=_dotnet_env(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise WallError(f"нет dotnet SDK {SDK_MAJOR}: «dotnet --list-sdks» не выполнился ({e})") from e
+    text = done.stdout.decode("utf-8", "replace")
+    found = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(\d+)\.(\d+)\.(\d+)(\S*)", line)
+        if m and int(m.group(1)) == SDK_MAJOR:
+            found.append(((int(m.group(2)), int(m.group(3)), m.group(4) == ""), m.group(0).strip()))
+    if done.returncode != 0 or not found:
+        seen = ", ".join(sorted({ln.split()[0] for ln in text.splitlines() if ln.strip()})) or "ни одного"
+        raise WallError(f"нет dotnet SDK {SDK_MAJOR}: среди установленных ({seen}) главной версии {SDK_MAJOR} нет")
+    return dotnet, max(found)[1]
+
+
+def _dotnet_env(ceiling=None) -> dict:
+    """Среда сборки: сеть закрыта (прокси в никуда), телеметрия и заставка выключены, переменных MEZO_* нет;
+    ceiling — потолок для git: КАТАЛОГ НАД временной копией (потолок, равный самой копии, git не держит — замер);
+    так git не поднимается в чужой репозиторий над копией и не подмешивает его commit."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("MEZO_")}
+    env.update({"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "",
+                "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"})
+    if ceiling is not None:
+        env["GIT_CEILING_DIRECTORIES"] = str(ceiling)
+    return env
+
+
+def _clean_env() -> dict:
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith("MEZO_")}
+
+
+# ───────────────────────────── целость и самопроверка ─────────────────────────────
+
+def _read_stamp(folder: Path) -> dict:
+    path = folder / STAMP_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise WallError(f"нет читаемого {STAMP_NAME} в {folder.as_posix()} ({e.__class__.__name__})") from e
+    if not isinstance(data, dict) or not isinstance(data.get("files"), dict) or not data["files"] \
+            or not isinstance(data.get("digest"), str):
+        raise WallError(f"{STAMP_NAME} в {folder.as_posix()} негоден: нет полей digest и files")
+    return data
+
+
+def verify_folder(folder, digest: str | None = None) -> dict:
+    """Цела ли сборка в каталоге: описание читается, отпечаток совпал (если назван), каждый файл на месте
+    и его sha256 совпал, исполняемый файл есть. Нарушение — WallError с названием файла. Возвращает описание."""
+    folder = Path(folder)
+    data = _read_stamp(folder)
+    if digest is not None and data["digest"] != digest:
+        raise WallError(f"сборка в {folder.as_posix()} собрана из других исходников (отпечаток {data['digest'][:DIGEST_SHORT]})")
+    if EXE_NAME not in data["files"]:
+        raise WallError(f"в {STAMP_NAME} сборки {folder.as_posix()} не назван исполняемый файл {EXE_NAME}")
+    for name, want in sorted(data["files"].items()):
+        path = folder / name
+        if not path.is_file():
+            raise WallError(f"в сборке {folder.as_posix()} нет файла {name}")
+        if _sha256_file(path) != want:
+            raise WallError(f"в сборке {folder.as_posix()} файл {name} изменён: sha256 не совпал с записанным")
+    return data
+
+
+DROP_TRIES = 3                          # попыток убрать временный каталог
+DROP_PAUSE_S = 0.3                      # пауза между попытками: файл, отпущенный чужим процессом через миг, не держит
+
+
+def _drop_tree(path) -> None:
+    """Убрать временный каталог. Не вышло — назвать остаток строкой в stderr, а не промолчать: каталог сборки
+    службы — десятки мегабайт на запуск, и молчащий остаток копился бы незамеченным. Саму работу отказ уборки
+    не роняет: к этому мигу она либо сделана, либо уже отказана своим исключением."""
+    for attempt in range(1, DROP_TRIES + 1):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            if attempt == DROP_TRIES:
+                print(f"⚠️ временный каталог не убран: {Path(path).as_posix()} — {e.__class__.__name__}: {e}",
+                      file=sys.stderr)
+            else:
+                time.sleep(DROP_PAUSE_S)
+
+
+def self_check(exe) -> None:
+    """Самопроверка службы: тело self-check в каталоге с кириллицей и пробелом в имени; код 0 — сошлось."""
+    work = tempfile.mkdtemp(prefix=SELF_CHECK_PREFIX)
+    try:
+        request = Path(work) / "запрос.json"
+        request.write_text(json.dumps({"dir": work}, ensure_ascii=False), encoding="utf-8", newline="\n")
+        try:
+            done = subprocess.run([str(exe), "body", "self-check", "--request", str(request)], capture_output=True,
+                                  timeout=SELF_CHECK_LIMIT_S, env=_clean_env(), stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as e:
+            raise WallError(f"самопроверка службы не уложилась в {SELF_CHECK_LIMIT_S} с") from e
+        except OSError as e:
+            raise WallError(f"служба {Path(exe).as_posix()} не запустилась: {e}") from e
+        if done.returncode != 0:
+            tail = (done.stderr + done.stdout).decode("utf-8", "replace").strip().replace("\r", "")
+            tail = " | ".join(tail.splitlines()[-3:])[:400]
+            raise WallError(f"самопроверка службы не сошлась (код {done.returncode}): {tail or 'вывода нет'}")
+    finally:
+        _drop_tree(work)
+
+
+# ───────────────────────────── установка ─────────────────────────────
+
+def _write_current(wall_dir: Path, name: str) -> None:
+    """current.txt — временным файлом и os.replace: читающий видит либо старое имя, либо новое."""
+    tmp = wall_dir / f"{CURRENT_NAME}.tmp-{os.getpid()}"
+    try:
+        tmp.write_text(name + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, wall_dir / CURRENT_NAME)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _intact_or_none(folder: Path, digest: str) -> dict | None:
+    """Описание сборки, если каталог есть и цел; иначе None (причина здесь не нужна — будет пересборка)."""
+    if not folder.is_dir():
+        return None
+    try:
+        return verify_folder(folder, digest)
+    except WallError:
+        return None
+
+
+def _copy_tree(src: Path, dst: Path) -> None:
+    shutil.copytree(src, dst, dirs_exist_ok=True)
+
+
+def _build_from_sources(service_dir: Path, commit: str | None, out_dir: Path, log) -> str:
+    """Собрать службу во временном каталоге и выложить файлы сборки в out_dir. Возвращает версию SDK.
+    В дереве источника не собирает: исходники копируются, сборка идёт в копии."""
+    dotnet, sdk = find_dotnet_sdk()
+    tmp = Path(tempfile.mkdtemp(prefix="gordi-wall-src-")).resolve()
+    try:
+        project = tmp / "GordiWall"
+        project.mkdir()
+        for path in _sources(service_dir):
+            shutil.copyfile(path, project / path.name)
+        # версию SDK закрепляет global.json в корне копии: чужой global.json выше неё не подхватится
+        (tmp / "global.json").write_text(json.dumps({"sdk": {"version": "10.0.100", "rollForward": "latestFeature"}}),
+                                         encoding="utf-8", newline="\n")
+        if commit:
+            (tmp / "build-stamp.txt").write_text(commit + "\n", encoding="utf-8", newline="\n")
+        log(f"сборка: dotnet build (SDK {sdk}), копия исходников во временном каталоге")
+        try:
+            done = subprocess.run([dotnet, "build", "GordiWall.csproj", "-c", "Release", "-m:1", "--nologo", "-v:q",
+                                   "-nodeReuse:false", "-p:ImportDirectoryBuildProps=false",
+                                   "-p:ImportDirectoryBuildTargets=false",
+                                   "-p:IncludeSourceRevisionInInformationalVersion=false",
+                                   "-p:UseSharedCompilation=false"], cwd=str(project), capture_output=True,
+                                  timeout=BUILD_LIMIT_S, env=_dotnet_env(tmp.parent.as_posix()), stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as e:
+            raise WallError(f"сборка не уложилась в {BUILD_LIMIT_S} с") from e
+        except OSError as e:
+            raise WallError(f"dotnet не запустился: {e}") from e
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).decode("utf-8", "replace").replace("\r", "").strip()
+            raise WallError(f"сборка не удалась (код {done.returncode}): " + " | ".join(tail.splitlines()[-4:])[:600])
+        built = project / "bin" / "Release" / "net10.0"
+        if not (built / EXE_NAME).is_file():
+            raise WallError(f"сборка закончилась без {EXE_NAME} в bin/Release/net10.0")
+        _copy_tree(built, out_dir)
+        return sdk
+    finally:
+        _drop_tree(tmp)
+
+
+def install(service_dir, wall_dir, commit=None, log=print) -> Path:
+    """Установить сборку службы в wall_dir и сделать её действующей. Возвращает путь к исполняемому файлу.
+
+    (а) каталог с этим отпечатком есть и цел → самопроверка → current.txt, без сборки;
+    (б) иначе, если в дереве источника (service_dir/wall-build/<отпечаток>/) лежит целая сборка, это другой
+        каталог и её commit тот же, что назван (или не назван никакой), — копируем её;
+        (в) иначе собираем из копии исходников. Сборку проверяет самопроверка ОТТУДА,
+        где она будет жить, и только потом каталог получает своё имя и current.txt. Любой сбой — WallError,
+        current.txt не тронут, временные каталоги убраны."""
+    service_dir, wall_dir = Path(service_dir).resolve(), Path(wall_dir).resolve()
+    if commit is not None and not _COMMIT_FORM.match(commit):
+        raise WallError(f"commit «{commit}» не годится: нужны 40 знаков 0-9 a-f")
+    digest = source_digest(service_dir)
+    name = digest[:DIGEST_SHORT]
+    final = wall_dir / name
+    exe = final / EXE_NAME
+    wall_dir.mkdir(parents=True, exist_ok=True)
+
+    if _intact_or_none(final, digest) is not None:
+        log(f"сборка {name} уже есть и цела — без сборки")
+        self_check(exe)
+        _write_current(wall_dir, name)
+        return exe
+
+    tmp = wall_dir / f"{name}.tmp-{os.getpid()}"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    try:
+        in_tree = (service_dir / "wall-build" / name).resolve()
+        sdk, built_from = None, None
+        prior = _intact_or_none(in_tree, digest) if in_tree != final else None
+        # готовая сборка годится, только если её commit — тот же, что назван (или не назван никакой): описание
+        # сборки обязано называть тот commit, который вшит в сам файл службы
+        if prior is not None and (commit is None or prior.get("commit") == commit):
+            log(f"сборка {name}: беру готовую из дерева источника")
+            _copy_tree(in_tree, tmp)
+            sdk, commit, built_from = prior.get("sdk_version"), prior.get("commit"), prior.get("built_at_utc")
+            (tmp / STAMP_NAME).unlink()
+        else:
+            tmp.mkdir()
+            sdk = _build_from_sources(service_dir, commit, tmp, log)
+        files = {p.relative_to(tmp).as_posix(): _sha256_file(p)
+                 for p in sorted(tmp.rglob("*")) if p.is_file() and p.name != STAMP_NAME}
+        stamp = {"digest": digest, "commit": commit, "sdk_version": sdk,
+                 "built_at_utc": built_from or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                 "files": files}
+        (tmp / STAMP_NAME).write_text(json.dumps(stamp, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                                      encoding="utf-8", newline="\n")
+        verify_folder(tmp, digest)
+        self_check(tmp / EXE_NAME)
+        if final.exists():          # сюда попадаем, только если каталог с этим именем был негоден
+            shutil.rmtree(final)
+        os.replace(tmp, final)
+        _write_current(wall_dir, name)
+        log(f"сборка {name} установлена: {exe.as_posix()}")
+        return exe
+    except OSError as e:
+        raise WallError(f"установка не удалась: {e}") from e
+    finally:
+        if tmp.exists():
+            _drop_tree(tmp)
+
+
+# ───────────────────────────── поиск исполняемого файла ─────────────────────────────
+
+def tree_service_dir(start) -> Path | None:
+    """От каталога start вверх: первый каталог vnext/service, где лежит GordiWall/GordiWall.csproj."""
+    here = Path(start).resolve()
+    for cand in (here, *here.parents):
+        service = cand / "vnext" / "service"
+        if (service / "GordiWall" / "GordiWall.csproj").is_file():
+            return service
+    return None
+
+
+CONTOUR_HINT = "; поставит её обновление контура: update-tools.py --apply (после перехода на выпуск со службой — ещё раз)"
+
+
+def _from_current(wall_dir: Path, where: str, hint: str = "") -> Path:
+    """Исполняемый файл по current.txt каталога сборок; любой изъян — WallError (половина установки — не повод
+    молча искать дальше). hint — чем поставить службу; дописывается, когда её здесь нет вовсе."""
+    marker = wall_dir / CURRENT_NAME
+    try:
+        name = marker.read_text(encoding="utf-8").strip()
+    except FileNotFoundError as e:
+        raise WallError(f"{where}: служба сюда не установлена — нет файла {marker.as_posix()}{hint}") from e
+    except (OSError, ValueError) as e:
+        raise WallError(f"{where}: файл {marker.as_posix()} не читается ({e.__class__.__name__})") from e
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise WallError(f"{where}: {CURRENT_NAME} в {wall_dir.as_posix()} назвал негодный каталог «{name}»")
+    exe = wall_dir / name / EXE_NAME
+    if not exe.is_file():
+        raise WallError(f"{where}: {CURRENT_NAME} назвал каталог {name}, а {EXE_NAME} в нём нет")
+    return exe
+
+
+def write_origin(target_dir, exe) -> Path:
+    """Записать в target_dir файл wall-origin.txt: строка 1 — полный путь к исполняемому файлу, строка 2 — сам
+    target_dir (чтобы файл, скопированный в чужой каталог, не годился). Возвращает путь к файлу."""
+    target, exe = Path(target_dir).resolve(), Path(exe).resolve()
+    if not exe.is_file():
+        raise WallError(f"исполняемого файла нет: {exe.as_posix()}")
+    path = target / ORIGIN_NAME
+    tmp = target / f"{ORIGIN_NAME}.tmp-{os.getpid()}"
+    try:
+        tmp.write_text(exe.as_posix() + "\n" + target.as_posix() + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        raise WallError(f"{ORIGIN_NAME} в {target.as_posix()} не записан: {e}") from e
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
+def _read_origin(origin: Path, script_dir: Path) -> Path:
+    """Исполняемый файл из wall-origin.txt; негодный файл — WallError (дальше не ищем)."""
+    try:
+        lines = [ln.strip() for ln in origin.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    except (OSError, ValueError) as e:
+        raise WallError(f"{ORIGIN_NAME} рядом со скриптом не читается ({e.__class__.__name__})") from e
+    if len(lines) != 2:
+        raise WallError(f"{ORIGIN_NAME} рядом со скриптом негоден: нужны две строки (файл службы и каталог), а их {len(lines)}")
+    exe, written_for = Path(lines[0]), Path(lines[1])
+    try:
+        same = written_for.resolve() == script_dir.resolve()
+    except OSError:
+        same = False
+    if not same:
+        raise WallError(f"{ORIGIN_NAME} написан для каталога {written_for.as_posix()}, а скрипт лежит в "
+                        f"{script_dir.as_posix()}: файл скопирован из другого места")
+    if not exe.is_file():
+        raise WallError(f"{ORIGIN_NAME} называет {exe.as_posix()}, а такого файла нет")
+    return exe
+
+
+def _is_db_file(path: Path) -> bool:
+    """Файл базы, а не пустышка: существует, это файл, и он не пуст (как в mezo_paths)."""
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def locate(script_file) -> Path:
+    """Путь к исполняемому файлу службы для скрипта script_file (порядок поиска — в шапке файла)."""
+    script_dir = Path(script_file).resolve().parent
+    build_cmd = f"python {Path(__file__).resolve().as_posix()} build"
+
+    origin = script_dir / ORIGIN_NAME
+    if origin.is_file():
+        return _read_origin(origin, script_dir)
+
+    for ancestor in (script_dir, *script_dir.parents):
+        if (ancestor / "vnext" / "service" / "GordiWall" / "GordiWall.csproj").is_file():
+            service = ancestor / "vnext" / "service"
+            name = source_digest(service)[:DIGEST_SHORT]
+            exe = service / "wall-build" / name / EXE_NAME
+            if exe.is_file():
+                return exe
+            raise WallError(f"в дереве пакета {ancestor.as_posix()} нет сборки службы для текущих исходников ({name}); "
+                            f"соберите: {build_cmd}")
+        if _is_db_file(ancestor / "mezosync.db"):
+            return _from_current(ancestor / "wall", "контур", CONTOUR_HINT)
+        if _is_db_file(ancestor / ".mezosync" / "mezosync.db"):
+            return _from_current(ancestor / ".mezosync" / "wall", "контур", CONTOUR_HINT)
+
+    try:
+        import mezo_paths
+        container = mezo_paths.container_root(script_file)
+    except (SystemExit, ImportError, OSError):   # контейнера нет — идём дальше, это не отказ
+        container = None
+    if container is not None and (Path(container) / ".mezosync" / "wall" / CURRENT_NAME).is_file():
+        return _from_current(Path(container) / ".mezosync" / "wall", "контур")
+
+    raise WallError(f"службу не нашёл: нет {ORIGIN_NAME} рядом со скриптом, нет признака дерева пакета или контура "
+                    f"выше него, нет службы в контейнере по mezo_paths; соберите: {build_cmd}")
+
+
+def client_sees(scripts_dir, exe) -> None:
+    """Найдёт ли клиент из каталога scripts_dir именно этот исполняемый файл. Поиск — тот же locate, каким
+    службу ищет тонкий клиент. Не найдёт или найдёт другой — WallError: служба, поставленная туда, где её не
+    ищут, для клиента равна отсутствующей, а установка при этом выглядит удавшейся."""
+    scripts_dir, exe = Path(scripts_dir).resolve(), Path(exe).resolve()
+    try:
+        seen = locate(scripts_dir / "set-rule.py").resolve()
+    except WallError as e:
+        raise WallError(f"служба стоит в {exe.parent.as_posix()}, но скрипты из {scripts_dir.as_posix()} "
+                        f"её не найдут: {e}") from e
+    if seen != exe:
+        raise WallError(f"служба стоит в {exe.parent.as_posix()}, а скрипты из {scripts_dir.as_posix()} "
+                        f"найдут другую: {seen.as_posix()}")
+
+
+# ───────────────────────────── вызов тела ─────────────────────────────
+
+def run_body(script_file, name: str, request: dict) -> int:
+    """Позвать тело службы: запрос — временным файлом JSON, ответ тела — в свои потоки как есть; возвращает
+    код тела. Нет службы, сбой запуска или код вне 0–125 — строка в stderr и код 69.
+
+    Порядок потоков — как у прежних скриптов на Python: stdout пишется БЕЗ явного сброса и уходит при выходе
+    процесса, stderr уходит сразу. Поэтому при виде «> файл 2>&1» строки stderr стоят в файле первыми — так
+    было и раньше, пока stdout меньше буфера. Явный сброс stdout перед stderr менял бы этот порядок."""
+    path = None
+    try:
+        exe = locate(script_file)
+        handle, path = tempfile.mkstemp(prefix="wall-request-", suffix=".json")
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            json.dump(request, out, ensure_ascii=False)
+        try:
+            done = subprocess.run([str(exe), "body", name, "--request", path], capture_output=True,
+                                  stdin=subprocess.DEVNULL)
+        except OSError as e:
+            raise WallError(f"{Path(exe).as_posix()} не запустился: {e}") from e
+        if not 0 <= done.returncode <= 125:
+            raise WallError(f"служба вышла с кодом {done.returncode}, которого у тела быть не может")
+        try:
+            out_text, err_text = done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise WallError(f"ответ службы не UTF-8 ({e.reason})") from e
+    except (WallError, OSError) as e:
+        sys.stderr.write(f"служба не найдена или не запустилась: {e}\n")
+        sys.stderr.flush()
+        return NO_SERVICE_CODE
+    finally:
+        if path is not None:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    sys.stdout.write(out_text)       # без сброса: см. описание функции
+    sys.stderr.write(err_text)
+    sys.stderr.flush()
+    return done.returncode
+
+
+# ───────────────────────────── команды ─────────────────────────────
+
+def _default_service() -> Path:
+    service = tree_service_dir(Path(__file__).resolve().parent)
+    if service is None:
+        raise WallError("дерево пакета (vnext/service/GordiWall) не найдено выше этого файла — назовите --source")
+    return service
+
+
+def _cmd_build(a) -> None:
+    service = Path(a.source) if a.source else _default_service()
+    dest = Path(a.dest) if a.dest else service / "wall-build"
+    started = time.monotonic()
+    exe = install(service, dest, a.commit)
+    name = (dest / CURRENT_NAME).read_text(encoding="utf-8").strip()
+    print(f"каталог сборки: {(dest / name).resolve().as_posix()}")
+    print(f"исполняемый файл: {exe.as_posix()}")
+    print(f"{CURRENT_NAME}: {name}")
+    print(f"время: {time.monotonic() - started:.1f} с")
+
+
+def _cmd_locate(a) -> None:
+    script = a.for_script or str(Path(__file__).resolve())
+    print(locate(script).as_posix())
+
+
+def _cmd_check(a) -> None:
+    if a.wall_dir:
+        wall_dir = Path(a.wall_dir)
+    else:
+        wall_dir = _default_service() / "wall-build"
+    if not wall_dir.is_dir():
+        raise WallError(f"каталога сборок нет: {wall_dir.as_posix()}")
+    exe = _from_current(wall_dir, "проверка")
+    data = verify_folder(exe.parent)
+    print(f"сборка {exe.parent.name}: файлов {len(data['files'])}, sha256 каждого совпал")
+    self_check(exe)
+    print("самопроверка службы сошлась")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Служба-стена контура: сборка, поиск, проверка")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="собрать службу и сделать сборку действующей (повтор без перемен — без сборки)")
+    b.add_argument("--source", help="каталог vnext/service с исходниками (по умолчанию — дерево этого пакета)")
+    b.add_argument("--dest", help="каталог сборок (по умолчанию — <source>/wall-build)")
+    b.add_argument("--commit", help="commit исходников (40 знаков) — вшивается в сборку")
+    lc = sub.add_parser("locate", help="напечатать путь к исполняемому файлу службы")
+    lc.add_argument("--for", dest="for_script", help="скрипт, для которого ищем (по умолчанию — этот файл)")
+    ck = sub.add_parser("check", help="проверить целость действующей сборки и самопроверку службы")
+    ck.add_argument("--wall-dir", help="каталог сборок (по умолчанию — <дерево пакета>/vnext/service/wall-build)")
+    a = ap.parse_args(argv)
+    try:
+        {"build": _cmd_build, "locate": _cmd_locate, "check": _cmd_check}[a.cmd](a)
+    except WallError as e:
+        print(f"⛔ {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

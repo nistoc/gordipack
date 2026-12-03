@@ -471,10 +471,25 @@ def copy_tool(tool, dest) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     copied = dest / tool.name
     shutil.copy2(tool, copied)
-    for neighbour in neighbours_of(tool):
+    neighbours = neighbours_of(tool)
+    for neighbour in neighbours:
         target = dest / neighbour.name
         if not target.exists():
             shutil.copy2(neighbour, target)
+    # СЛУЖБА (шаг 7б). Инструменту, которому нужна служба (рядом едет mezo_wall.py), на стенде нужен и адрес службы:
+    # без файла wall-origin.txt клиент искал бы её от стенда и не нашёл. Адрес берётся от ИСХОДНОГО места
+    # инструмента. Службы там нет — файла не пишем и не падаем: клиент сам откажет кодом 69 с причиной.
+    wall_source = next((n for n in neighbours if n.stem == "mezo_wall"), None)
+    if wall_source is not None:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("mezo_wall_for_stand", wall_source)
+            wall = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = wall
+            spec.loader.exec_module(wall)
+            wall.write_origin(dest, wall.locate(tool))
+        except Exception:                 # noqa: BLE001 — любой отказ поиска службы: стенд остаётся без адреса
+            pass
     return copied
 
 

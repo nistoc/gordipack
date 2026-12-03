@@ -403,6 +403,31 @@ def main():
                                                    body, re.M)}
     print(f"  ✅ Инструменты: {copied} скриптов + {linked} звеньев (замером) → {tools_dir}")
 
+    # 7в. СЛУЖБА. Тонкие клиенты (set-rule.py, owner-word.py) без неё не работают, поэтому она ставится СРАЗУ ПОСЛЕ
+    # копирования скриптов и ДО первого вызова любого из них. Сборку служба берёт готовую из пакета
+    # (vnext/service/wall-build/<отпечаток>/) либо собирает dotnet SDK 10; запасного тела на Python нет.
+    service_dir = REPO_ROOT / "vnext" / "service"
+    if (service_dir / "GordiWall" / "GordiWall.csproj").is_file():
+        import mezo_wall
+        wall_dir = mezosync_dir / "wall"
+        try:
+            wall_exe = mezo_wall.install(service_dir, wall_dir, commit=None)
+            # служба поставлена — спрашиваем так, как спросит клиент: поставленное не туда, где ищут, не годится
+            mezo_wall.client_sees(tools_dir, wall_exe)
+        except mezo_wall.WallError as e:
+            sys.exit(f"⛔ СБОРКА ОСТАНОВЛЕНА: служба не поставлена: {e}\n"
+                     f"     Нужен dotnet SDK {mezo_wall.SDK_MAJOR} (или готовая сборка в {service_dir / 'wall-build'}). "
+                     f"Контур собран НЕ ДО КОНЦА: скрипты лежат, службы нет — пользоваться им нельзя.")
+        wall_digest = mezo_wall.source_digest(service_dir)
+        _wc = sqlite3.connect(str(mezosync_dir / "mezosync.db"))
+        _wc.execute("INSERT INTO meta (key, value) VALUES ('wall_digest', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (wall_digest,))
+        _wc.commit()
+        _wc.close()
+        print(f"  ✅ Служба: отпечаток {wall_digest[:mezo_wall.DIGEST_SHORT]} → {wall_dir}")
+    else:
+        print("  ⚠️ Служба: в пакете нет vnext/service/GordiWall — пропущено (тонкие клиенты работать не будут)")
+
     # 6б. ШАГИ СХЕМЫ СВЕРХ БАЗОВОЙ ОТМЕТКИ (карточка #633). 🪤 НАЙДЕНО COORD 2026-09-14 при
     # приёмке карточки #632: сборка кладёт базу ИЗ ФАЙЛА СХЕМЫ и на этом останавливается —
     # шаги migrations/, накатанные на эталонном контуре ПОСЛЕ базовой отметки, свежий контур

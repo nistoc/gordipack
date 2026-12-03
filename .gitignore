@@ -253,3 +253,4 @@ vnext/prototype/local.paths
 vnext/local/
 # второе место того же файла — <пакет>/local/ (карточка #761): его читают так же, пути машины не публикуются
 /local/
+vnext/service/wall-build/

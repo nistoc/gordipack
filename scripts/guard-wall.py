@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""guard-wall — служба установлена: есть текущая сборка, она цела, её отпечаток записан в meta.wall_digest.
+
+    python <контур>/.mezosync/scripts/guard-wall.py                # проверка (без самопроверки службы)
+    python <контур>/.mezosync/scripts/guard-wall.py --deep         # плюс самопроверка службы (дорогая)
+    python <контур>/.mezosync/scripts/guard-wall.py --db <путь>    # другая база
+
+ЗАЧЕМ. Тонкие клиенты (set-rule.py, owner-word.py) без службы не работают. Прежний установщик об этом не знает:
+в уже живущем контуре первое обновление на выпуск со службой кладёт клиентов, а службу — нет (переход). Эта
+проверка делает такой контур видимым сразу, а не при первом вызове клиента.
+
+ЧТО ПРОВЕРЯЕТСЯ (если рядом со скриптом лежит mezo_wall.py; каталог сборок — <каталог базы>/wall):
+  1) есть current.txt, и он называет каталог с исполняемым файлом;
+  2) сборка цела (verify_folder: каждый файл на месте, sha256 совпал); с --deep — ещё и самопроверка службы;
+  3) отпечаток сборки равен ключу meta.wall_digest (его пишут init-group.py и update-tools.py --apply).
+Нет mezo_wall.py (контур прежнего выпуска) — «в этом выпуске службы нет», код 0.
+
+КОДЫ: 0 — служба на месте или её в выпуске нет; 1 — провал (слова — что делать). Договор вывода: итог в
+ПЕРВОЙ и в ПОСЛЕДНЕЙ строке (общий прогон guard-all.py берёт последнюю).
+"""
+from __future__ import annotations
+
+import argparse
+import sqlite3
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+REDO = "запусти update-tools.py --apply ещё раз"
+
+
+def judge(scripts_dir, db, deep: bool = False) -> tuple[str, str]:
+    """(исход, слова): исход — «ok» · «absent» (в выпуске службы нет) · «fail»."""
+    scripts_dir, db = Path(scripts_dir), Path(db)
+    if not (scripts_dir / "mezo_wall.py").is_file():
+        return "absent", "в этом выпуске службы нет (mezo_wall.py рядом нет) — проверять нечего"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_judged", scripts_dir / "mezo_wall.py")
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    wall_dir = db.resolve().parent / "wall"
+    try:
+        exe = wall._from_current(wall_dir, "контур")
+    except wall.WallError as e:
+        return "fail", f"служба не установлена — {REDO} ({e})"
+    try:
+        stamp = wall.verify_folder(exe.parent)
+        if deep:
+            wall.self_check(exe)
+    except wall.WallError as e:
+        return "fail", f"сборка службы не цела: {e}; {REDO}"
+    # глазами клиента: служба, поставленная не туда, где её ищут скрипты этого каталога, для них отсутствует.
+    # Скрипты в дереве пакета ищут сборку своего дерева, а не службу контура, — там сличать нечего.
+    if wall.tree_service_dir(scripts_dir) is None:
+        try:
+            wall.client_sees(scripts_dir, exe)
+        except wall.WallError as e:
+            return "fail", str(e)
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT value FROM meta WHERE key='wall_digest'").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        return "fail", f"база не читается ({e.__class__.__name__}: {e})"
+    if row is None or not row[0]:
+        return "fail", (f"служба стоит (сборка {exe.parent.name}), но в meta нет ключа wall_digest — запиши его: "
+                        f"{REDO} (он пишет ключ и при ненужных файлах)")
+    if row[0] != stamp["digest"]:
+        return "fail", (f"отпечаток сборки {stamp['digest'][:wall.DIGEST_SHORT]} не равен meta.wall_digest "
+                        f"{str(row[0])[:wall.DIGEST_SHORT]}; {REDO}")
+    return "ok", (f"служба стоит: сборка {exe.parent.name}, файлов {len(stamp['files'])}, отпечаток равен "
+                  f"meta.wall_digest" + (", самопроверка сошлась" if deep else ""))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="служба установлена")
+    ap.add_argument("--db", default=None)
+    ap.add_argument("--deep", action="store_true", help="плюс самопроверка службы")
+    a = ap.parse_args(argv)
+    if a.db:
+        db = Path(a.db)
+    else:
+        import mezo_paths
+        db = Path(mezo_paths.default_db(__file__))
+    outcome, words = judge(HERE, db, a.deep)
+    mark = "⛔" if outcome == "fail" else "✅"
+    line = f"{mark} {words}"
+    print(line)                  # итог в первой строке
+    print(line)                  # и в последней: общий прогон берёт последнюю
+    return 1 if outcome == "fail" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

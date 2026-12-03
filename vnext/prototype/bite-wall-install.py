@@ -1,0 +1,418 @@
+# -*- coding: utf-8 -*-
+r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
+
+ЧТО СТЕРЕЖЁТ. Тонкие клиенты (set-rule.py, owner-word.py) без службы не работают, поэтому каждый путь, которым
+файлы попадают в контур, обязан поставить и службу: сборщик контура (init-group.py), установщик обновлений
+(update-tools.py --apply) и копирование инструмента на стенд (mezo_stand.copy_tool). Приёмка судит КОНТУР,
+который получает потребитель, а не файлы в пакете.
+
+СЛУЧАИ
+  ① свежий контур: служба стоит (current.txt, цела сборка, meta.wall_digest равен отпечатку исходников),
+     set-rule.py --list отвечает, owner-word.py — если сборщик его ставит;
+  ② план обновления на том же источнике называет службу «стоит» и выходит кодом 0;
+  ③ переход (файлы поставил прежний установщик — каталог wall переименован, ключа в meta нет): клиент отвечает
+     кодом 69 с подсказкой, проверка наличия службы проваливается словами о службе, update-tools.py --apply
+     при нуле забираемых файлов ставит службу и пишет meta, после этого клиент работает и проверка проходит;
+  ④ нет dotnet и нет готовой сборки в источнике: план печатает отказ и выходит кодом 1; --apply отказывает,
+     файлы каталога скриптов не тронуты, current.txt не появился;
+  ⑤ verify-install.py на свежем контуре проходит; после порчи файла сборки проваливается и называет файл;
+  ⑥ copy_tool: скопированный на стенд set-rule.py работает (wall-origin.txt — две строки), тот же каталог,
+     скопированный в другое место вместе с wall-origin.txt, отказывает кодом 69; инструменту без службы файл
+     адреса не пишется;
+  ⑦ второй каталог (vnext-tools, ключ prototype_install_dir): прежний owner-word.py без службы и mezo_paths.py;
+     после record-only и ОДНОГО update-tools.py --apply во втором каталоге есть mezo_wall.py, owner-word.py стал
+     клиентом, owner-word.py list отвечает кодом 0;
+  ⑧ служба поставлена, но wall-origin.txt рядом со скриптами ведёт на другую копию сборки: проверка наличия
+     службы проваливается словами «найдут другую»; без этого файла — проходит.
+
+НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
+  (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
+  (b) update-tools.py, который при ошибке установки службы всё равно копирует файлы (копия) → ④ проваливается;
+  (c) update-tools.py, который судит, нужен ли второму каталогу mezo_wall.py, по установленным файлам, а не по
+      источнику (копия) → ⑦ проваливается: модуль приезжает на запуск позже клиента;
+  (d) guard-wall.py без сличения пути клиента (копия: вызов client_sees заменён на pass) → ⑧ проваливается.
+
+ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
+испытываются. Служба собирается только в случае, когда готовой сборки в пакете нет (здесь она берётся готовая).
+Живого контура приёмка не касается: всё во временном каталоге стенда.
+
+    python vnext/prototype/bite-wall-install.py
+"""
+import hashlib
+import importlib.util
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+
+PACK = HERE.parent.parent
+if not (PACK / "scripts" / "init-group.py").exists() or not (PACK / "scripts" / "mezo_wall.py").exists():
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {PACK} нет scripts/init-group.py или scripts/mezo_wall.py — мерить нечем")
+    sys.exit(2)
+
+CASES = 0
+FAILED = 0
+CAUGHT = []          # (имя поломки, поймана ли своим случаем)
+
+
+def case(title, verdict, detail):
+    global CASES, FAILED
+    CASES += 1
+    FAILED += not verdict
+    print(f"{'✅' if verdict else '🔴'} {title}")
+    print(f"   {detail}")
+    return verdict
+
+
+def run(args, env, cwd, timeout=600):
+    """(код, весь вывод одной строкой). Вывод читается как UTF-8."""
+    done = subprocess.run([sys.executable, "-X", "utf8", *map(str, args)], capture_output=True, env=env,
+                          cwd=str(cwd), timeout=timeout, stdin=subprocess.DEVNULL)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+def make_pack(dst: Path, with_build: bool) -> Path:
+    """Плоская копия пакета с диска: без .git, bin/obj, __pycache__; wall-build — по желанию."""
+    skip = ["__pycache__", "pack-rules.db", ".git", "bin", "obj"] + ([] if with_build else ["wall-build"])
+    for name in ("rules", "schema", "scripts", "templates", "vnext"):
+        if (PACK / name).is_dir():
+            shutil.copytree(PACK / name, dst / name, ignore=shutil.ignore_patterns(*skip))
+    return dst
+
+
+def load_wall(pack: Path):
+    spec = importlib.util.spec_from_file_location(f"mezo_wall_of_{abs(hash(str(pack)))}", pack / "scripts" / "mezo_wall.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def build_contour(pack: Path, root: Path, env):
+    """init-group.py ИЗ pack в root/.mezosync (команда сборки — как в CI). Возвращает (код, вывод, каталог .mezosync)."""
+    root.mkdir(parents=True, exist_ok=True)
+    mez = root / ".mezosync"
+    rc, out = run([pack / "scripts" / "init-group.py", "--name", "ci", "--path", mez, "--domain", "data-platform",
+                   "--roles", "coord", "core", "stud", "taxo"], env, root)
+    return rc, out, mez
+
+
+def meta_get(mez: Path, key: str):
+    try:
+        con = sqlite3.connect(f"file:{mez / 'mezosync.db'}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return row[0] if row else None
+
+
+def contour_env(mez: Path):
+    """Среда запуска инструментов ЭТОГО контура: MEZO_CONTAINER — его корень (иначе инструмент ищет базу не там)."""
+    return mezo_stand.stand_env(mez.parent, PYTHONUTF8="1")
+
+
+def judge_service_stands(pack: Path, mez: Path, env):
+    """Случай ①: стоит ли служба в контуре и работает ли клиент. Возвращает (ли всё сошлось, подробности)."""
+    env = contour_env(mez)
+    wall = load_wall(pack)
+    want = wall.source_digest(pack / "vnext" / "service")
+    notes, good = [], True
+    current = mez / "wall" / wall.CURRENT_NAME
+    if not current.is_file():
+        return False, f"нет {current.as_posix()}"
+    name = current.read_text(encoding="utf-8").strip()
+    notes.append(f"current.txt={name}")
+    if name != want[:wall.DIGEST_SHORT]:
+        good = False
+        notes.append(f"ждали {want[:wall.DIGEST_SHORT]}")
+    try:
+        wall.verify_folder(mez / "wall" / name, want)
+        notes.append("каталог цел")
+    except wall.WallError as e:
+        good = False
+        notes.append(f"каталог не цел: {e}")
+    got = meta_get(mez, "wall_digest")
+    notes.append(f"meta.wall_digest {'равен' if got == want else 'НЕ равен'} отпечатку исходников")
+    good &= got == want
+    rc, out = run([mez / "scripts" / "set-rule.py", "--list"], env, mez)
+    notes.append(f"set-rule --list: код {rc}, {len(out.splitlines())} строк")
+    good &= rc == 0 and bool(out.strip())
+    owner = mez / "scripts" / "owner-word.py"
+    if owner.is_file():
+        rc2, _ = run([owner, "list"], env, mez)
+        notes.append(f"owner-word list: код {rc2}")
+        good &= rc2 == 0
+    else:
+        notes.append("owner-word.py сборщик в контур НЕ ставит (его не зовёт ни один скрипт пакета по имени) — "
+                     "пропущено")
+    return good, "; ".join(notes)
+
+
+def py_hashes(tools: Path) -> dict:
+    return {p.relative_to(tools).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(tools.rglob("*.py")) if "__pycache__" not in p.parts}
+
+
+def env_without_dotnet(env):
+    keep = []
+    for d in env.get("PATH", "").split(os.pathsep):
+        if d and any((Path(d) / n).exists() for n in ("dotnet", "dotnet.exe", "dotnet.cmd")):
+            continue
+        keep.append(d)
+    return dict(env, PATH=os.pathsep.join(keep))
+
+
+def case7(mez: Path, pack: Path, tool_name: str):
+    """Случай ⑦ на контуре mez установщиком tool_name (лежит в mez/scripts): второй каталог vnext-tools с прежним
+    owner-word.py без службы; один запуск --apply обязан привезти и mezo_wall.py, и нового клиента."""
+    import json
+    root = mez.parent
+    second = root / "vnext-tools"
+    second.mkdir(exist_ok=True)
+    (second / "owner-word.py").write_text('print("прежний owner-word без службы")\n', encoding="utf-8", newline="\n")
+    shutil.copy2(pack / "vnext" / "prototype" / "mezo_paths.py", second / "mezo_paths.py")
+    paths_file = mez / "local" / "paths.json"
+    paths_file.parent.mkdir(exist_ok=True)
+    data = json.loads(paths_file.read_text(encoding="utf-8")) if paths_file.is_file() else {}
+    data["prototype_install_dir"] = "vnext-tools"
+    paths_file.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
+    cenv = contour_env(mez)
+    tool = mez / "scripts" / tool_name
+    rc_rec, _ = run([tool, "--source", pack, "--record-only"], cenv, mez)
+    rc_ap, out_ap = run([tool, "--source", pack, "--apply"], cenv, mez)
+    owner = second / "owner-word.py"
+    text = owner.read_text(encoding="utf-8")
+    rc_ow, _ = run([owner, "list"], cenv, mez)
+    took = next((ln.strip() for ln in out_ap.splitlines() if "Забрано файлов" in ln), "«Забрано файлов» нет")
+    has_mod = (second / "mezo_wall.py").is_file()
+    good = rc_rec == 0 and rc_ap == 0 and has_mod and "import mezo_wall" in text and rc_ow == 0
+    return good, (f"record-only: код {rc_rec}; apply: код {rc_ap}, {took[:50]}; во втором каталоге mezo_wall.py "
+                  f"{'есть' if has_mod else 'НЕТ'}, owner-word.py {'стал клиентом' if 'import mezo_wall' in text else 'остался прежним'}; "
+                  f"owner-word list: код {rc_ow} (ждём 0)")
+
+
+def case8(mez: Path, wall_mod, other_exe: Path, guard_name: str, check_removed: bool):
+    """Случай ⑧ на контуре mez проверкой guard_name (лежит в mez/scripts): рядом со скриптами лежит wall-origin.txt,
+    ведущий на ДРУГУЮ копию сборки. Проверка обязана провалиться словами «найдут другую»; после того как файл
+    убран (переименован в сторону), проходит."""
+    scripts = mez / "scripts"
+    wall_mod.write_origin(scripts, other_exe)
+    rc1, out1 = run([scripts / guard_name], contour_env(mez), mez)
+    (scripts / "wall-origin.txt").rename(scripts / f"wall-origin.parked-for-{guard_name}.off")   # не удаляем
+    good = rc1 == 1 and "найдут другую" in out1
+    det = f"с чужим wall-origin.txt: код {rc1} (ждём 1), слова «найдут другую» {'есть' if 'найдут другую' in out1 else 'нет'}"
+    if check_removed:
+        rc2, _ = run([scripts / guard_name], contour_env(mez), mez)
+        good = good and rc2 == 0
+        det += f"; без него: код {rc2} (ждём 0)"
+    return good, det
+
+
+def case4(tools_script: Path, pack_b: Path, mez: Path, env):
+    """Случай ④ на данном update-tools: возвращает (сошлось ли, подробности). Источник — pack_b без готовой сборки."""
+    env4 = env_without_dotnet(contour_env(mez))
+    wall = mez / "wall"
+    parked = mez / f"wall-parked-{abs(hash(str(tools_script)))}"
+    if wall.exists():
+        wall.rename(parked)                  # имитация: службы в контуре нет
+    tools = mez / "scripts"
+    before = py_hashes(tools)
+    rc_plan, out_plan = run([tools_script, "--source", pack_b], env4, mez)
+    rc_apply, out_apply = run([tools_script, "--source", pack_b, "--apply"], env4, mez)
+    after = py_hashes(tools)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    cur = (wall / "current.txt").exists()
+    # Каталог со службой возвращается на место: ниже он нужен ⑥ и другим случаям. Пустой каталог wall, который
+    # мог появиться при неудачной установке, переименовывается в сторону (удалять ничего нельзя).
+    if parked.exists() and not cur:
+        if wall.exists():
+            wall.rename(mez / f"wall-empty-{parked.name}")
+        parked.rename(wall)
+    good = (rc_plan == 1 and "⛔ служба" in out_plan and rc_apply != 0 and not changed and not cur
+            and "служба не поставлена" in out_apply)
+    return good, (f"план: код {rc_plan} (ждём 1), «⛔ служба» {'есть' if '⛔ служба' in out_plan else 'нет'}; "
+                  f"--apply: код {rc_apply} (ждём ≠0), «служба не поставлена» "
+                  f"{'есть' if 'служба не поставлена' in out_apply else 'нет'}; изменённых файлов скриптов: "
+                  f"{len(changed)}{' ' + str(changed[:3]) if changed else ''}; current.txt "
+                  f"{'ПОЯВИЛСЯ' if cur else 'нет'}")
+
+
+def main() -> int:
+    tmp = mezo_stand.new("bite-wall-")
+    env = mezo_stand.stand_env(tmp, PYTHONUTF8="1")
+    try:
+        t0 = time.monotonic()
+        pack_a = make_pack(tmp / "pack-a", with_build=True)
+        pack_b = make_pack(tmp / "pack-b", with_build=False)
+        # источник случая ④ отличается от контура одним файлом, чтобы «ничего не забирать» не скрывало поломку (b)
+        guard = pack_b / "scripts" / "guard-utc.py"
+        guard.write_bytes(guard.read_bytes().rstrip(b"\r\n") + "\n# правка источника для случая 4\n".encode("utf-8"))
+        wall_a = load_wall(pack_a)
+        digest_a = wall_a.source_digest(pack_a / "vnext" / "service")
+        print(f"пакет скопирован за {time.monotonic() - t0:.1f} с; отпечаток службы {digest_a[:16]}")
+
+        # ① свежий контур
+        rc1, out1, mez1 = build_contour(pack_a, tmp / "c1", env)
+        good1, det1 = judge_service_stands(pack_a, mez1, env)
+        case("① свежий контур: служба стоит, клиент отвечает", rc1 == 0 and good1, f"сборка: код {rc1}; {det1}")
+
+        # ② план на том же источнике
+        rc2, out2 = run([mez1 / "scripts" / "update-tools.py", "--source", pack_a], contour_env(mez1), mez1)
+        line2 = next((ln for ln in out2.splitlines() if ln.startswith("служба:")), "")
+        case("② план обновления на том же источнике: «служба: … стоит», код 0",
+             rc2 == 0 and line2.endswith("— стоит") and digest_a[:16] in line2,
+             f"код {rc2}; строка: «{line2 or 'не найдена'}»")
+
+        # ③ переход
+        rc3b, out3b, mez3 = build_contour(pack_a, tmp / "c3", env)
+        wall3 = mez3 / "wall"
+        wall3.rename(mez3 / "wall-by-old-installer")
+        con = sqlite3.connect(str(mez3 / "mezosync.db"))
+        con.execute("DELETE FROM meta WHERE key='wall_digest'")
+        con.commit()
+        con.close()
+        rcc, outc = run([mez3 / "scripts" / "set-rule.py", "--list"], contour_env(mez3), mez3)
+        rcg, outg = run([mez3 / "scripts" / "guard-wall.py"], contour_env(mez3), mez3)
+        rca, outa = run([mez3 / "scripts" / "update-tools.py", "--source", pack_a, "--apply"], contour_env(mez3), mez3)
+        took = next((ln for ln in outa.splitlines() if "Забрано файлов" in ln), "")
+        rcc2, _ = run([mez3 / "scripts" / "set-rule.py", "--list"], contour_env(mez3), mez3)
+        rcg2, outg2 = run([mez3 / "scripts" / "guard-wall.py"], contour_env(mez3), mez3)
+        good3 = (rcc == 69 and "update-tools.py --apply" in outc and rcg == 1 and "служба не установлена" in outg
+                 and rca == 0 and "Забрано файлов: 0" in outa and meta_get(mez3, "wall_digest") == digest_a
+                 and rcc2 == 0 and rcg2 == 0)
+        case("③ переход: клиент 69 → проверка проваливается → update-tools --apply при нуле файлов ставит службу",
+             good3, f"клиент: код {rcc} (ждём 69), подсказка {'есть' if 'update-tools.py --apply' in outc else 'нет'}; "
+                    f"проверка: код {rcg} (ждём 1); apply: код {rca}, «{took.strip()[:40]}»; meta.wall_digest "
+                    f"{'записан' if meta_get(mez3, 'wall_digest') == digest_a else 'НЕ записан'}; потом клиент {rcc2}, "
+                    f"проверка {rcg2}")
+
+        # ④ нет dotnet и нет готовой сборки в источнике (на контуре c3, он уже перешёл)
+        good4, det4 = case4(mez3 / "scripts" / "update-tools.py", pack_b, mez3, env)
+        case("④ нет dotnet и готовой сборки: план — отказ кодом 1, --apply отказывает, файлы не тронуты", good4, det4)
+
+        # ⑤ verify-install
+        rcv, outv = run([mez1 / "scripts" / "verify-install.py"], contour_env(mez1), mez1)
+        stamp = wall_a.verify_folder(mez1 / "wall" / digest_a[:16])
+        victim = sorted(stamp["files"])[0]
+        with open(mez1 / "wall" / digest_a[:16] / victim, "ab") as handle:
+            handle.write(b"\0")
+        rcv2, outv2 = run([mez1 / "scripts" / "verify-install.py"], contour_env(mez1), mez1)
+        case("⑤ verify-install: свежий контур проходит, порча файла сборки — провал с именем файла",
+             rcv == 0 and "самопроверка сошлась" in outv and rcv2 != 0 and victim in outv2,
+             f"свежий: код {rcv}; после порчи {victim}: код {rcv2} (ждём ≠0), имя файла в выводе: {victim in outv2}")
+
+        # ⑥ copy_tool (контур c3 — база для --db, там служба стоит)
+        stand_a, stand_b, stand_c = tmp / "stand6" / "a", tmp / "stand6" / "b", tmp / "stand6" / "c"
+        tool = pack_a / "scripts" / "set-rule.py"
+        mezo_stand.copy_tool(tool, stand_a)
+        origin = stand_a / "wall-origin.txt"
+        lines = origin.read_text(encoding="utf-8").splitlines() if origin.is_file() else []
+        db3 = mez3 / "mezosync.db"
+        rc6, out6 = run([stand_a / "set-rule.py", "--list", "--db", db3], env, tmp)
+        shutil.copytree(stand_a, stand_b)
+        rc6b, out6b = run([stand_b / "set-rule.py", "--list", "--db", db3], env, tmp)
+        mezo_stand.copy_tool(pack_a / "scripts" / "guard-utc.py", stand_c)
+        case("⑥ copy_tool: на стенде работает; копия в другое место вместе с wall-origin.txt — отказ 69; "
+             "инструменту без службы адрес не пишется",
+             len(lines) == 2 and rc6 == 0 and bool(out6.strip()) and rc6b == 69 and not (stand_c / "wall-origin.txt").exists(),
+             f"wall-origin.txt строк {len(lines)} (ждём 2); на стенде код {rc6}; в другом месте код {rc6b} (ждём 69); "
+             f"у guard-utc.py адрес {'НЕ записан' if not (stand_c / 'wall-origin.txt').exists() else 'ЗАПИСАН'}")
+
+        # ⑦ второй каталог: клиент и модуль службы приезжают ОДНИМ запуском (свежий контур c7)
+        rc7b, _, mez7 = build_contour(pack_a, tmp / "c7", env)
+        good7, det7 = case7(mez7, pack_a, "update-tools.py")
+        case("⑦ второй каталог: owner-word.py и mezo_wall.py приезжают одним запуском --apply", rc7b == 0 and good7,
+             f"сборка контура c7: код {rc7b}; {det7}")
+
+        # ⑧ служба поставлена, но клиент из каталога скриптов найдёт другую (тот же контур c7, службу уже поставил ⑦)
+        wall7 = load_wall(pack_a)
+        name7 = (mez7 / "wall" / "current.txt").read_text(encoding="utf-8").strip()
+        other_dir = tmp / "other-wall"
+        shutil.copytree(mez7 / "wall" / name7, other_dir / name7)
+        other_exe = other_dir / name7 / wall7.EXE_NAME
+        good8, det8 = case8(mez7, wall7, other_exe, "guard-wall.py", True)
+        case("⑧ служба поставлена, но клиент из каталога скриптов найдёт другую: проверка наличия службы проваливается",
+             good8, f"контур c7 (после ⑦, служба стоит); копия сборки лежит в {other_dir.as_posix()}; {det8}")
+
+        # ── нарочные поломки
+        # (a) установка не пишет current.txt
+        pack_x = make_pack(tmp / "pack-x", with_build=True)
+        mw = pack_x / "scripts" / "mezo_wall.py"
+        text = mw.read_text(encoding="utf-8")
+        marker = "def _write_current(wall_dir: Path, name: str) -> None:\n"
+        if text.count(marker) != 1:
+            print("⛔ НЕ ЗАПУСТИЛАСЬ: в mezo_wall.py не найден якорь _write_current — поломка (a) била бы мимо")
+            return 2
+        mw.write_text(text.replace(marker, marker + "    return\n"), encoding="utf-8", newline="\n")
+        rcx, outx, mezx = build_contour(pack_x, tmp / "cx", env)
+        goodx, detx = judge_service_stands(pack_x, mezx, env)
+        caught_a = not (rcx == 0 and goodx)
+        CAUGHT.append(("(a) установка не пишет current.txt", caught_a))
+        case("① ПОЛОМКА (a) (установка не пишет current.txt) ЛОВИТСЯ СЛУЧАЕМ ①", caught_a,
+             f"сборка с поломкой: код {rcx}; суждение ①: {'сошлось (ПЛОХО)' if goodx else 'не сошлось'} — {detx}")
+
+        # (b) update-tools копирует файлы, даже когда служба не поставлена
+        broken = mez3 / "scripts" / "update-tools-broken.py"
+        src = (mez3 / "scripts" / "update-tools.py").read_text(encoding="utf-8")
+        # якорь — конец печати отказа; следующая строка — выход с кодом 1
+        idx = src.find("служба не поставлена: {e}")
+        ret = src.find("return 1", idx)
+        if idx < 0 or ret < 0 or ret - idx > 600:
+            print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py не найден отказ установки службы — поломка (b) била бы мимо")
+            return 2
+        broken.write_text(src[:ret] + "pass" + src[ret + len("return 1"):], encoding="utf-8", newline="\n")
+        goodb, detb = case4(broken, pack_b, mez3, env)
+        CAUGHT.append(("(b) update-tools копирует файлы при отказе службы", not goodb))
+        case("④ ПОЛОМКА (b) (при отказе службы файлы всё равно копируются) ЛОВИТСЯ СЛУЧАЕМ ④", not goodb,
+             f"суждение ④ на сломанной копии: {'сошлось (ПЛОХО)' if goodb else 'не сошлось'} — {detb}")
+
+        # (c) update-tools судит о втором каталоге по установленным файлам, а не по источнику
+        rc9b, _, mez9 = build_contour(pack_a, tmp / "c9", env)
+        src_c = (mez9 / "scripts" / "update-tools.py").read_text(encoding="utf-8")
+        anchor_c = 'for p in sorted(linked_dir.glob("*.py")) if (second_dir / p.name).is_file()'
+        if src_c.count(anchor_c) != 1:
+            print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного якоря поломки (c) — она била бы мимо")
+            return 2
+        (mez9 / "scripts" / "update-tools-broken-c.py").write_text(
+            src_c.replace(anchor_c, 'for p in second_dir.glob("*.py")'), encoding="utf-8", newline="\n")
+        goodc, detc = case7(mez9, pack_a, "update-tools-broken-c.py")
+        CAUGHT.append(("(c) второй каталог судится по установленным файлам", not goodc))
+        case("⑦ ПОЛОМКА (c) (модуль службы во второй каталог судится по установленному тексту) ЛОВИТСЯ СЛУЧАЕМ ⑦",
+             not goodc, f"суждение ⑦ на сломанной копии (новый контур c9): {'сошлось (ПЛОХО)' if goodc else 'не сошлось'} — {detc}")
+
+        # (d) проверка наличия службы не сличает путь клиента
+        guard_src = (mez7 / "scripts" / "guard-wall.py").read_text(encoding="utf-8")
+        anchor_d = "wall.client_sees(scripts_dir, exe)"
+        if guard_src.count(anchor_d) != 1:
+            print("⛔ НЕ ЗАПУСТИЛАСЬ: в guard-wall.py нет ровно одного якоря поломки (d) — она била бы мимо")
+            return 2
+        (mez7 / "scripts" / "guard-wall-broken-d.py").write_text(
+            guard_src.replace(anchor_d, "pass"), encoding="utf-8", newline="\n")
+        goodd, detd = case8(mez7, wall7, other_exe, "guard-wall-broken-d.py", False)
+        CAUGHT.append(("(d) проверка службы не сличает путь клиента", not goodd))
+        case("⑧ ПОЛОМКА (d) (проверка наличия службы не зовёт сличение пути клиента) ЛОВИТСЯ СЛУЧАЕМ ⑧",
+             not goodd, f"суждение ⑧ на сломанной копии: {'сошлось (ПЛОХО)' if goodd else 'не сошлось'} — {detd}")
+    finally:
+        mezo_stand.release(tmp)  # уборка отложена до исхода прогона
+
+    caught = sum(1 for _, c in CAUGHT if c)
+    ok = FAILED == 0 and caught == len(CAUGHT)
+    print()
+    print(f"{'✅ УСТАНОВКА СЛУЖБЫ ПРИНЯТА' if ok else '🔴 УСТАНОВКА СЛУЖБЫ НЕ ПРИНЯТА'} — случаев {CASES}, "
+          f"нарочных поломок поймано своим случаем {caught} из {len(CAUGHT)}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(mezo_stand.finish(main()))
