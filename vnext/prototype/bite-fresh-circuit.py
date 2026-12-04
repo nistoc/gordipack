@@ -267,6 +267,44 @@ def copy_pack_subdir(pack: pathlib.Path, name: str, dest_dir: pathlib.Path,
     return skipped
 
 
+# ── ГОТОВАЯ СБОРКА СЛУЖБЫ ДЛЯ КОПИЙ ПАКЕТА ──
+# Копия пакета берёт только то, что отслеживает git, — готовой сборки службы (vnext/service/wall-build)
+# в ней нет, и init-group.py из такой копии собирает службу из исходников сам (dotnet build — секунды
+# на КАЖДУЮ сборку контура). Сборок контура из копий здесь около двух десятков: без общей сборки приёмка
+# подходит вплотную к пределу 300 с полного набора (замер 03.12.2026: 295 с отдельным запуском, в полном
+# наборе — обрыв по пределу).
+# ⇒ Из исходников службу собирает ОДНА сборка контура — первая из копии пакета (случай ⑪а): это путь
+# соседа, получившего пакет из git. Вставшая сборка затем кладётся в копии пакета туда, где установка
+# ищет готовую (vnext/service/wall-build/<имя>/). Годность такой сборки установка судит сама — по отпечатку
+# исходников и суммам файлов: копия с другими исходниками службы её не возьмёт и соберёт свою.
+WALL_SEED = {"folder": None}
+
+
+def remember_wall(mez: pathlib.Path) -> None:
+    """Запомнить сборку службы, вставшую в контур `mez`. Запоминается первая; дальше не меняется."""
+    if WALL_SEED["folder"] is not None:
+        return
+    try:
+        name = (mez / "wall" / "current.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return
+    if name and (mez / "wall" / name).is_dir():
+        WALL_SEED["folder"] = mez / "wall" / name
+
+
+def seed_wall(pack_dir: pathlib.Path) -> None:
+    """Положить запомненную сборку службы в копию пакета как готовую. Класть нечего — копия соберёт сама."""
+    folder = WALL_SEED["folder"]
+    service = pack_dir / "vnext" / "service"
+    if folder is None or not service.is_dir():
+        return
+    dest = service / "wall-build" / folder.name
+    if not dest.exists():
+        shutil.copytree(folder, dest)
+        print(f"ℹ️ копия пакета {pack_dir.name}: готовая сборка службы {folder.name} положена из уже собранного "
+              f"контура — повторной сборки из исходников в этой копии не будет")
+
+
 # ⏱ ПРЕДЕЛ СБОРЩИКА БАЗЫ ПРАВИЛ — по замеру (записка #5905, записка #5909). Сборщик читает ВСЮ
 # историю git пакета (git log/show по каждому файлу правил на каждый commit): время растёт с
 # историей и плавает с нагрузкой машины. 17.10 отдельно, без приёмки: 469 с на чистом worktree,
@@ -403,6 +441,7 @@ def main() -> int:
                             "--name", "bite", "--path", str(mez), "--roles", "coord"],
                            capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
         out = (r.stdout or "") + (r.stderr or "")
+        remember_wall(mez)  # запас на случай, когда блок ⑪ ниже неприменим: тогда копии возьмут эту сборку
 
         # ① СБОРКА ВООБЩЕ ПРОХОДИТ И НЕ ГОВОРИТ ДВУМЯ ГОЛОСАМИ
         ok &= case("① сборка завершается успехом и без «готово» поверх «не цел»",
@@ -581,7 +620,11 @@ def main() -> int:
                  "--roles", "coord"],
                 capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
             out11 = (r11.stdout or "") + (r11.stderr or "")
-            con608 = sqlite3.connect(str(mez2 / "mezosync.db")) if (mez2 / "mezosync.db").exists() \
+            # Эта сборка контура — ЕДИНСТВЕННАЯ, что собирает службу из исходников (копия пакета пришла без
+            # готовой сборки). Все следующие сборки из этой копии и из её копий берут готовую.
+            remember_wall(mez2)
+            seed_wall(pack_copy)
+            con608 =sqlite3.connect(str(mez2 / "mezosync.db")) if (mez2 / "mezosync.db").exists() \
                 else None
             base_map, rule_sets_recorded = {}, None
             if con608 is not None:
@@ -998,6 +1041,7 @@ def main() -> int:
         pack_633 = tmp / "pack-633"
         for name in ("rules", "schema", "scripts", "templates", "vnext"):
             copy_pack_subdir(PACK, name, pack_633)
+        seed_wall(pack_633)
 
         # ── ⑯ свежий контур (уже построен ВЫШЕ как `mez`): версия схемы v6, таблицы памяти
         # (архив · записи · индекс поиска · история версий памяти · чужие отметки) на месте;
@@ -1090,6 +1134,7 @@ def main() -> int:
         pack_640 = tmp / "pack-640"
         for name in ("rules", "schema", "scripts", "templates", "vnext"):
             copy_pack_subdir(PACK, name, pack_640)
+        seed_wall(pack_640)
         step_640_path = pack_640 / "scripts" / "migrations" / "20260905-phoenix-history-archive.py"
         step_640_src = step_640_path.read_text(encoding="utf-8")
         step_640_anchor = "    marks_to_seed = ATLAS_REBIRTH_MARKS if is_atlas else ()\n"
@@ -1134,11 +1179,11 @@ def main() -> int:
         if (PACK / "scripts" / "migrations" / f"{not_schema_step}.py").exists():
             ok &= case("㉑ шаг без изменения схемы (NOT_SCHEMA_STEPS) не считается отставшим: "
                       "сборка называет его строкой «ℹ️» и отвечает «🎉», а не «с отказами»",
-                      not_schema_step in out and "Шаги без изменения схемы" in out
+                      not_schema_step in out and "Шаги не-схемы" in out
                       and "НЕТ в schema_step_order.STEPS" not in out
                       and "🎉 Группа" in out and "собрана с отказами" not in out,
                       f"строка «ℹ️» с именем шага: "
-                      f"{not_schema_step in out and 'Шаги без изменения схемы' in out}; "
+                      f"{not_schema_step in out and 'Шаги не-схемы' in out}; "
                       f"предупреждение «НЕТ в STEPS»: {'НЕТ в schema_step_order.STEPS' in out} "
                       f"(ждём False); «🎉 Группа»: {'🎉 Группа' in out}; «с отказами»: "
                       f"{'собрана с отказами' in out} (ждём False)", differ=True)
@@ -1148,8 +1193,10 @@ def main() -> int:
             # поломка ⑱ ниже портит тот же файл по-своему, и две причины в одном случае смешались бы.
             order_path21 = pack_633 / "scripts" / "schema_step_order.py"
             order_src21 = order_path21.read_text(encoding="utf-8")
-            anchor21 = f'NOT_SCHEMA_STEPS = (\n    "{not_schema_step}",\n)\n'
-            if order_src21.count(anchor21) != 1:
+            # перечень может нести несколько шагов и комментарии между ними: берём весь кортеж целиком
+            m21 = re.search(r"NOT_SCHEMA_STEPS = \(\n.*?\n\)\n", order_src21, re.S)
+            anchor21 = m21.group(0) if m21 else ""
+            if not m21 or f'"{not_schema_step}"' not in anchor21 or order_src21.count(anchor21) != 1:
                 stop_unrunnable(f"⛔ НЕ ЗАПУСТИЛАСЬ: перечень NOT_SCHEMA_STEPS с шагом «{not_schema_step}» "
                          "не найден дословно в schema_step_order.py — испытуемое изменилось, "
                          "поломка ㉑ бьёт мимо")
@@ -1169,11 +1216,11 @@ def main() -> int:
                       r21p.returncode == 0 and not_schema_step in out21p
                       and "НЕТ в schema_step_order.STEPS" in out21p
                       and "собрана с отказами" in out21p
-                      and "Шаги без изменения схемы" not in out21p,
+                      and "Шаги не-схемы" not in out21p,
                       f"код сборки {r21p.returncode} (ждём 0 — отказ не fatal); предупреждение "
                       f"«НЕТ в STEPS»: {'НЕТ в schema_step_order.STEPS' in out21p}; голос «с "
                       f"отказами»: {'собрана с отказами' in out21p}; строка «ℹ️»: "
-                      f"{'Шаги без изменения схемы' in out21p} (ждём False)", differ=True)
+                      f"{'Шаги не-схемы' in out21p} (ждём False)", differ=True)
         else:
             print(f"➖ неприменим: в пакете нет шага «{not_schema_step}» (пакет до выпуска 05.10) — "
                   "случай ㉑ и его поломка этим прогоном не проверены, остальные случаи не задеты")
@@ -1357,6 +1404,7 @@ def main() -> int:
         pack_696 = tmp / "pack-696"
         for name in ("rules", "schema", "scripts", "templates", "vnext"):
             copy_pack_subdir(PACK, name, pack_696)
+        seed_wall(pack_696)
         step_696_path = pack_696 / "scripts" / "migrations" / "20260904-rule-skill-delivery.py"
         step_696_src = step_696_path.read_text(encoding="utf-8")
         step_696_update = '"WHERE rule_key=? AND skill_delivery IS NULL", (k,))\n'
@@ -1436,6 +1484,7 @@ def main() -> int:
         pack_m23 = tmp / "pack-m23"
         for name in ("rules", "schema", "scripts", "templates", "vnext"):
             copy_pack_subdir(PACK, name, pack_m23)
+        seed_wall(pack_m23)
         base23_path = sorted((pack_m23 / "schema").glob("mezosync_v*.sql"), key=schema_file_number)[-1]
         base23_src = base23_path.read_text(encoding="utf-8")
         cuts23 = (  # (вид, имя, что вырезать, объект ТОЛЬКО прежнего файла схемы)

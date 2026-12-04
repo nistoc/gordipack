@@ -395,6 +395,9 @@ def main() -> int:
          got == want, f"{PROBE_EVENT}: пришло {show(got)} · в пакете {show(want)}")
 
     # ── ② контур прежней версии ───────────────────────────────────────────────────────
+    # собранный init-group контур несёт отказ записи мимо службы, а приёмка судит другой предмет (срок правил) и сеет
+    # прямым SQL: отказ снимается на базе стенда (отказ записи судит bite-wall-guard.py)
+    mezo_stand.strip_wall_guard(old_db)
     con = sqlite3.connect(str(old_db))
     con.execute("UPDATE rules SET expiry_kind=?, expiry_cond=? WHERE rule_key=?",
                 (*OWN_EXPIRY, PROBE_OWN))

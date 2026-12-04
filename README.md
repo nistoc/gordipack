@@ -77,6 +77,9 @@ gordipack/
 │   ├── init-group.py · bridge-groups.py           ← бутстрап группы / связь групп
 │   ├── update-tools.py                            ← обновить инструменты контура из пакета (--rev, --merge)
 │   ├── verify-install.py                          ← сверить тела установленных файлов с записью установки (только чтение)
+│   ├── mezo_wall.py                               ← служба GordiWall: сборка, установка в контур, поиск, вызов тела (build · locate · check)
+│   ├── guard-wall.py                              ← проверка «служба» общего прогона: сборка цела, состояние отказа записи мимо службы
+│   ├── migrations/20261203-wall-write-guard.py    ← шаг: включить отказ записи в rules и owner_words мимо службы (--dry-run, --remove)
 │   ├── rules-from-pack.py                         ← сверить свод правил контура с пакетом, взять новое
 │   ├── schema_step_order.py · migrations/         ← порядок шагов схемы и сами шаги
 │   ├── read-messages.py · write-message.py        ← лента (read: разрезанный ACK-токен)

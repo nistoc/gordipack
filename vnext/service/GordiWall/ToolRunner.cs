@@ -227,7 +227,7 @@ public sealed class ToolRunner(Contract contract, Manifest manifest, bool readOn
         Func<string, int, StorageResult> ask = (sql, limit) => AskStorage(contour, sql, limit);
         var install = InstallRecord.Read(ask);
         var manifestFields = ContourReport.ManifestBlock(_manifest, contour, install);
-        var judgeFields = ContourReport.JudgeBlock(_contract, RulesRecord.Read(ask));
+        var judgeFields = ContourReport.JudgeBlock(_contract, RulesRecord.Read(ask), WriteGuardRecord.Read(ask, contour.ToolDirs.GetValueOrDefault("runtime")), RulesStatusRecord.Read(ask));
         var notes = ContourReport.Notes(contour);
         var text = ContourReport.Text(_contract, _manifest, contour, _readOnly, manifestFields, judgeFields, notes);
 

@@ -14,6 +14,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Предупреждения — ошибки: молчащее предупреждение в стене стоит дороже сборки -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Объявление процесса для Windows: поддержка длинных путей (см. app.manifest). Без него служба не
+         открывает базу по пути длиннее 260 знаков там, где прежние скрипты на Python её открывают. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <!-- Отметка сборки: из какого commit собрана стена. Вшивается атрибутами сборки, читает её contour_info.

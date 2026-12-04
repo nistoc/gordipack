@@ -37,6 +37,7 @@ scripts/guard-cursor-segments.py
 scripts/guard-scripts-drift.py
 scripts/guard-stub-expectations.py
 scripts/guard-utc.py
+scripts/guard-wall.py
 scripts/guard-write-without-read.py
 scripts/init-group.py
 scripts/lease.py
@@ -49,6 +50,7 @@ scripts/mezo_paths.py
 scripts/mezo_refs.py
 scripts/mezo_sessions.py
 scripts/mezo_stand.py
+scripts/mezo_wall.py
 scripts/new-bridge-letter.py
 scripts/phoenix_lag.py
 scripts/read-broadcasts.py

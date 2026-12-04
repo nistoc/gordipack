@@ -119,9 +119,18 @@ lc = ro(LIVE_DB)
 ec = ro(e)
 live_schema = set(lc.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
 empty_schema = set(ec.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
-case("① схема подставной — как у живой (sqlite_master целиком)", live_schema == empty_schema,
+# Шаг 8б: empty_db по умолчанию снимает триггеры отказа записи мимо службы (приставка gordi_wall_guard_): разница с живой —
+# РОВНО они (ноль, если у живой их нет); с keep_wall_guard=True различий нет вовсе.
+guard_rows = {r for r in live_schema if r[0] == "trigger" and r[1].startswith("gordi_wall_guard_")}
+kept_db = mezo_stand.empty_db(LIVE_DB, part / "keep-guard.db", keep_wall_guard=True)
+kc = ro(kept_db)
+kept_schema = set(kc.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
+kc.close()
+case("① схема подставной — как у живой (sqlite_master целиком), кроме триггеров отказа записи; с keep_wall_guard=True — целиком",
+     (live_schema ^ empty_schema) == guard_rows and not (live_schema ^ kept_schema),
      f"объектов в живой {len(live_schema)} · в подставной {len(empty_schema)} · "
-     f"различий {len(live_schema ^ empty_schema)}")
+     f"различий {len(live_schema ^ empty_schema)} (триггеров отказа у живой {len(guard_rows)}) · "
+     f"с keep_wall_guard=True различий {len(live_schema ^ kept_schema)}")
 with_rows = []
 for (name,) in ec.execute("SELECT name FROM pragma_table_list WHERE type='table' "
                           "AND name NOT LIKE 'sqlite_%' ORDER BY name"):

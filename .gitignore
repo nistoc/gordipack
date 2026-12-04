@@ -253,3 +253,7 @@ vnext/prototype/local.paths
 vnext/local/
 # второе место того же файла — <пакет>/local/ (карточка #761): его читают так же, пути машины не публикуются
 /local/
+vnext/service/wall-build/
+# объявление процесса службы для Windows — исходник, входит в отпечаток сборки. Правило «*.manifest» выше
+# (из шаблона для PyInstaller) без этой строки спрятало бы его от git, и клон собирал бы службу без него
+!vnext/service/GordiWall/app.manifest

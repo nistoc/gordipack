@@ -584,12 +584,16 @@ def make_mutant_snapshot_fn(stand: Path):
     из настоящего модуля — так случай ② и ③, вызванные под ней, обязаны провалиться."""
     real_src = Path(__file__).resolve().parent / "mezo_stand.py"
     text = real_src.read_text(encoding="utf-8")
-    marker_start = "def snapshot_db(src, dst) -> Path:"
+    # подпись с шага 8б карточки 806 несёт keep_wall_guard; якорь — начало подписи, чтобы новый ключ его не ронял
+    marker_start = "def snapshot_db(src, dst"
     marker_end = "\ndef finish(code: int) -> int:"
+    if text.count(marker_start) != 1 or marker_end not in text:
+        raise SystemExit("⛔ НЕ ЗАПУСТИЛАСЬ: якорь нарочной поломки ⑤ (подпись snapshot_db или finish) не найден "
+                         "в mezo_stand.py ровно один раз — испытуемое изменилось, поломка бьёт мимо")
     i = text.index(marker_start)
     j = text.index(marker_end, i)
     mutant_body = (
-        "def snapshot_db(src, dst) -> Path:\n"
+        "def snapshot_db(src, dst, keep_wall_guard=False) -> Path:\n"
         "    \"\"\"ИСПОРЧЕННАЯ КОПИЯ ⑤ карточки #505: тело нарочно заменено на ПРЕЖНИЙ "
         "способ (копирование файла), чтобы доказать, что случаи ②③ различают исправный "
         "и неисправный snapshot_db, а не всегда зеленеют.\"\"\"\n"

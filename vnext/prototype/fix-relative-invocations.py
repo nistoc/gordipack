@@ -20,6 +20,10 @@ import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+try:
+    import mezo_wall  # отказ записи мимо службы (шаг 8б)
+except ImportError:   # прежний выпуск без mezo_wall.py: отказа записи там нет вовсе
+    mezo_wall = None
 
 LIVE_DB = mezo_paths.live_db()
 DEFAULT_PREFIX = str(mezo_paths.container_root())
@@ -68,6 +72,10 @@ def main():
         print(f"   {table}/{'/'.join(str(k) for k in keys):24} {n} шт.")
 
     if args.apply and changes:
+        # шаг 8б: писатель из перечня мимо службы регистрирует функцию отказа записи на своём соединении — только здесь,
+        # на пути записи; сухой прогон выше только читает. Нет mezo_wall.py или register_writer — как прежде, без слов
+        if mezo_wall is not None and hasattr(mezo_wall, "register_writer"):
+            mezo_wall.register_writer(con)
         for table, keycols, keys, new, _ in changes:
             where = " AND ".join(f"{c}=?" for c in keycols)
             con.execute(f"UPDATE {table} SET body=? WHERE {where}", (new, *keys))

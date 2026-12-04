@@ -59,6 +59,30 @@ def case(title, verdict, detail, differ=False):
     return verdict
 
 
+PROBE_SEPARATOR = '\ue000'   # знак-разделитель записей в запросе к телу-пробе службы (rule-status-probe)
+
+
+def service_agrees(client, bodies):
+    """Спросить службу о каждом теле и сличить с общим модулем. → (сколько ответов совпало, слово об отказе).
+
+    Службу зовём так же, как её зовёт клиент client (mezo_wall.run_body): нашлась бы она у клиента — найдётся
+    и здесь. Отказ службы — ноль совпадений и причина словом: молчащий отказ читался бы как согласие."""
+    import tempfile
+    wall = load('mezo_wall.py')
+    with tempfile.TemporaryDirectory(prefix='bite-rule-status-') as work:
+        asked, answered = os.path.join(work, 'in.txt'), os.path.join(work, 'out.txt')
+        with open(asked, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(PROBE_SEPARATOR.join(bodies))
+        code = wall.run_body(client, 'rule-status-probe', {'in': asked, 'out': answered, 'mode': 'body'})
+        if code != 0 or not os.path.isfile(answered):
+            return 0, f"служба не ответила: код {code}"
+        got = open(answered, encoding='utf-8').read()
+    if len(got) != len(bodies):
+        return 0, f"служба ответила на {len(got)} записей из {len(bodies)}"
+    want = ''.join('1' if RS.is_revoked_body(b) else '0' for b in bodies)
+    return sum(1 for a, b in zip(got, want) if a == b), ''
+
+
 def stand(with_status):
     """Стенд свода: два правила с надгробием в тексте, одно действующее."""
     con = sqlite3.connect(':memory:')
@@ -122,14 +146,27 @@ def main():
     live = sqlite3.connect(f'file:{LIVE}?mode=ro', uri=True)
     n_module = sum(1 for r in RS.read_rules(live) if r['revoked'])
     scripts = mezo_target.scripts_root()
-    agree, checked = [], ['set-rule.py', 'export-rules.py', 'export-markdown.py']
+    agree, checked, notes = [], ['set-rule.py', 'export-rules.py', 'export-markdown.py'], []
     for name in checked:
         text = open(os.path.join(str(scripts), name), encoding='utf-8').read()
-        agree.append('rule_status' in text)
+        if name == 'set-rule.py' and 'rule_status' not in text and 'mezo_wall' in text:
+            # 🪤 Этап Э4 (карточка #806): set-rule.py стал тонким клиентом — свод читает служба, и слова
+            #    rule_status в клиенте больше нет. Согласие такого читателя судится не текстом, а ОТВЕТОМ:
+            #    служба получает намеренные и невиновные написания и все тела живого свода и обязана
+            #    ответить на каждое так же, как общий модуль. Прежний скрипт (слово есть) судится по-прежнему.
+            bodies = intentional + innocent + [b for (b,) in live.execute("SELECT body FROM rules")
+                                               if b and PROBE_SEPARATOR not in b]
+            same, word = service_agrees(os.path.join(str(scripts), name), bodies)
+            agree.append(same == len(bodies))
+            notes.append(f"служба за set-rule.py: ответов как у общего модуля {same} из {len(bodies)}"
+                         + (f" ({word})" if word else ""))
+        else:
+            agree.append('rule_status' in text)
     ok &= case("⑤ читатели свода берут признак из ОБЩЕГО модуля, а не свой",
                all(agree) and n_module > 0,
                f"общий модуль видит отозванных: {n_module} · "
-               f"читателей на общем признаке: {sum(agree)} из {len(checked)}", differ=True)
+               f"читателей на общем признаке: {sum(agree)} из {len(checked)}"
+               + "".join(f" · {n}" for n in notes), differ=True)
 
     # ⑥ ГРАНИЦА, НАЗВАННАЯ ВСЛУХ: признак смотрит НАЧАЛО тела. Надгробие, поставленное
     #    в середину, он не увидит — и это предел признака, а не дыра. Непроизнесённый

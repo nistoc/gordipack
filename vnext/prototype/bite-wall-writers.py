@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+r"""ПРИЁМКА ПРОВЕРКИ ПИСАТЕЛЕЙ В rules И owner_words (шаг 8б, пункт Б6): vnext/tools/guard-wall-writers.py.
+
+ЧТО ПРОВЕРЯЕТ. Проверка по тексту судит дерево пакета: файл .py с SQL-записью в rules или owner_words обязан стоять в перечне
+vnext/tools/wall-writers.txt; перечень не должен отставать; имя функции отказа и вызов register_writer( встречаются только в названных
+местах; у «писателя перечня» вызов register_writer( обязан быть. Приёмка гоняет настоящую проверку на МАЛЕНЬКОМ дереве-образце на
+стенде (все случаи, кроме ①, строятся на нём), а случай ① — на самом пакете.
+
+СЛУЧАИ
+  ① настоящий пакет: проверка отвечает кодом 0 и итогом первой и последней строкой
+  ② образец без отступлений — код 0
+  ③ новый файл с UPDATE rules вне перечня — находка, код 1, файл назван
+  ④ писатель перечня без register_writer( — находка, код 1
+  ⑤ строка перечня без файла — находка, код 1
+  ⑥ новый файл с REPLACE INTO owner_words вне перечня — находка (проверка видит и эту форму записи)
+  ⑦ встречный: слова «UPDATE rules» только в докстроке и комментарии — НЕ находка
+  ⑧ имя функции отказа вне названных мест — находка
+  ⑨ перечень не читается как «путь · вид» — код 2 (не запустилась), а не «прошла»
+
+НАРОЧНАЯ ПОЛОМКА (в КОПИИ проверки; якорь замены обязан найтись ровно один раз)
+  П1 поиск не видит REPLACE INTO → обязан провалиться ⑥
+  П2 сверка «писатель перечня зовёт register_writer(» выключена → ④
+  П3 сверка «имя функции отказа только в названных местах» выключена → ⑧
+
+КОДЫ ВЫХОДА: 1 — есть провал; 2 — провалов нет, но что-то не измерено; 0 — всё измерено и прошло.
+
+    python vnext/prototype/bite-wall-writers.py
+"""
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+
+PACK = HERE.parent.parent
+TOOL = PACK / "vnext" / "tools" / "guard-wall-writers.py"
+LIST = PACK / "vnext" / "tools" / "wall-writers.txt"
+if not TOOL.is_file() or not LIST.is_file():
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет {TOOL.name} или {LIST.name} в {PACK / 'vnext' / 'tools'} — мерить нечем")
+    sys.exit(2)
+
+FAILED = 0
+CASES = 0
+CAUGHT = []
+
+
+def case(num, title, ok, detail):
+    global FAILED, CASES
+    CASES += 1
+    FAILED += not ok
+    print(f"{'✅' if ok else '🔴'} {num} {title}\n   {detail}")
+    return ok
+
+
+def run_tool(tool, root, list_path=None):
+    args = [sys.executable, "-X", "utf8", str(tool), "--root", str(root)]
+    if list_path is not None:
+        args += ["--list", str(list_path)]
+    done = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+def build_sample(root: Path):
+    """Образец дерева: настоящие mezo_wall.py и три писателя перечня, список с их строками и тремя «именами из переменной»."""
+    for rel in ("scripts/mezo_wall.py", "scripts/remove-rows.py", "scripts/migrations/20260904-rule-skill-delivery.py",
+                "vnext/prototype/fix-relative-invocations.py"):
+        dst = root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(PACK / rel, dst)
+    (root / "vnext" / "tools").mkdir(parents=True, exist_ok=True)
+    (root / "vnext" / "tools" / "wall-writers.txt").write_text(
+        "scripts/migrations/20260904-rule-skill-delivery.py · писатель перечня\n"
+        "scripts/remove-rows.py · писатель перечня\n"
+        "scripts/remove-rows.py · имя таблицы из переменной\n"
+        "vnext/prototype/fix-relative-invocations.py · писатель перечня\n"
+        "vnext/prototype/fix-relative-invocations.py · имя таблицы из переменной\n", encoding="utf-8", newline="\n")
+
+
+def sample_copy(base: Path, name: str) -> Path:
+    dst = base / name
+    shutil.copytree(base / "sample", dst)
+    return dst
+
+
+def main() -> int:
+    global FAILED
+    stand = mezo_stand.new("bite-wall-writers-")
+    try:
+        build_sample(stand / "sample")
+
+        # ① настоящий пакет
+        rc, out = run_tool(TOOL, PACK)
+        lines = [ln for ln in out.splitlines() if ln.strip()]
+        case("①", "настоящий пакет: код 0, итог первой и последней строкой",
+             rc == 0 and len(lines) >= 2 and lines[0] == lines[-1] and lines[0].startswith("✅"),
+             f"код {rc}; первая строка «{lines[0][:110] if lines else ''}»; последняя совпадает с первой: {bool(lines) and lines[0] == lines[-1]}")
+
+        # ② образец без отступлений
+        rc, out = run_tool(TOOL, stand / "sample")
+        case("②", "образец без отступлений — код 0", rc == 0, f"код {rc}: {out.strip().splitlines()[0][:140] if out.strip() else 'вывода нет'}")
+
+        # ③ новый файл с UPDATE rules вне перечня
+        r = sample_copy(stand, "c3")
+        (r / "scripts" / "newtool.py").write_text('import sqlite3\ncon = sqlite3.connect("x")\ncon.execute("UPDATE rules SET body = 1")\n',
+                                                  encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        case("③", "новый файл с UPDATE rules вне перечня — находка, файл назван", rc == 1 and "scripts/newtool.py" in out and "вне перечня" in out,
+             f"код {rc} (ждём 1); файл назван {'да' if 'scripts/newtool.py' in out else 'НЕТ'}; слова «вне перечня» {'есть' if 'вне перечня' in out else 'НЕТ'}")
+
+        # ④ писатель перечня без register_writer(
+        r = sample_copy(stand, "c4")
+        f = r / "scripts" / "remove-rows.py"
+        text = f.read_text(encoding="utf-8")
+        n = text.count("register_writer(")
+        f.write_text(text.replace("register_writer(", "register_nothing("), encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        case("④", "писатель перечня без register_writer( — находка", n >= 1 and rc == 1 and "не зовёт mezo_wall.register_writer(" in out,
+             f"вызовов в копии было {n}; код {rc} (ждём 1); слова о писателе {'есть' if 'не зовёт mezo_wall.register_writer(' in out else 'НЕТ'}")
+
+        # ⑤ строка перечня без файла
+        r = sample_copy(stand, "c5")
+        lst = r / "vnext" / "tools" / "wall-writers.txt"
+        lst.write_text(lst.read_text(encoding="utf-8") + "scripts/нет-такого-файла.py · стенд\n", encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        case("⑤", "строка перечня без файла — находка", rc == 1 and "строка перечня без файла" in out and "нет-такого-файла.py" in out,
+             f"код {rc} (ждём 1); слова {'есть' if 'строка перечня без файла' in out else 'НЕТ'}")
+
+        # ⑥ REPLACE INTO вне перечня
+        r6 = sample_copy(stand, "c6")
+        (r6 / "scripts" / "other.py").write_text('def go(con):\n    con.execute("REPLACE INTO owner_words (text_verbatim) VALUES (1)")\n',
+                                                 encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r6)
+        ok6 = rc == 1 and "scripts/other.py" in out
+        case("⑥", "новый файл с REPLACE INTO owner_words вне перечня — находка", ok6,
+             f"код {rc} (ждём 1); файл назван {'да' if 'scripts/other.py' in out else 'НЕТ'}")
+
+        # ⑦ слова только в докстроке и комментарии
+        r = sample_copy(stand, "c7")
+        (r / "scripts" / "talk.py").write_text('"""Здесь рассказано, что UPDATE rules SET body делает служба."""\n# DELETE FROM owner_words — только в комментарии\n'
+                                               'X = 1\n', encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        case("⑦", "слова «UPDATE rules» только в докстроке и комментарии — не находка", rc == 0, f"код {rc} (ждём 0): {out.strip().splitlines()[0][:120]}")
+
+        # ⑧ имя функции отказа вне названных мест
+        r = sample_copy(stand, "c8")
+        (r / "scripts" / "sneaky.py").write_text('NAME = "gordi_wall_writes_only"\n', encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        case("⑧", "имя функции отказа вне названных мест — находка", rc == 1 and "scripts/sneaky.py" in out,
+             f"код {rc} (ждём 1); файл назван {'да' if 'scripts/sneaky.py' in out else 'НЕТ'}")
+
+        # ⑨ перечень не читается
+        r = sample_copy(stand, "c9")
+        (r / "vnext" / "tools" / "wall-writers.txt").write_text("это не путь и не вид\n", encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        case("⑨", "перечень не читается как «путь · вид» — код 2, а не «прошла»", rc == 2 and "НЕ ЗАПУСТИЛАСЬ" in out,
+             f"код {rc} (ждём 2); слова «НЕ ЗАПУСТИЛАСЬ» {'есть' if 'НЕ ЗАПУСТИЛАСЬ' in out else 'НЕТ'}")
+
+        # нарочные поломки — в КОПИИ проверки; у каждой свой случай, обязанный провалиться
+        src = TOOL.read_text(encoding="utf-8")
+        # (имя, якорь в проверке, замена, образец дерева, слово, которое поломанная проверка обязана НЕ назвать, случай)
+        breaks = [
+            ("П1", r"|\bREPLACE\s+INTO|", "|", stand / "c6", "scripts/other.py", "⑥", "поиск не видит REPLACE INTO"),
+            ("П2", 'if path.is_file() and REGISTER_CALL not in path.read_text(encoding="utf-8"):', "if False:", stand / "c4",
+             "не зовёт mezo_wall.register_writer(", "④", "сверка (4) выключена: писатель перечня без register_writer("),
+            ("П3", "if (FN_NAME in text or REGISTER_CALL in text) and not allowed_fn_place(relpath):", "if False:", stand / "c8",
+             "scripts/sneaky.py", "⑧", "сверка (3) выключена: имя функции отказа вне названных мест"),
+        ]
+        for name, anchor, repl, sample, word, num, what in breaks:
+            if src.count(anchor) != 1:
+                print(f"🔴 {name} поломка не применилась: якорь найден {src.count(anchor)} раз (ждали 1)")
+                CAUGHT.append((name, False, False))
+                FAILED += 1
+                continue
+            broken = stand / f"tool-{name}" / TOOL.name
+            broken.parent.mkdir(parents=True, exist_ok=True)
+            broken.write_text(src.replace(anchor, repl), encoding="utf-8", newline="\n")
+            rc, out = run_tool(broken, sample)
+            caught = not (rc == 1 and word in out)         # тот же образец, что у своего случая: поломанная проверка его не находит
+            CAUGHT.append((name, caught, True))
+            print(f"{'✅' if caught else '🔴'} {name} ЛОВИТСЯ СЛУЧАЕМ {num} ({what})\n   в поломанной копии на образце случая {num}: код {rc}, "
+                  f"находка {'названа (поломка не сработала)' if word in out else 'не названа — случай ' + num + ' провалился бы'}")
+    finally:
+        mezo_stand.release(stand)  # уборка отложена до исхода прогона
+    caught = sum(1 for _, c, _ in CAUGHT if c)
+    ok = FAILED == 0 and caught == len(CAUGHT)
+    word = "✅ ПРОВЕРКА ПИСАТЕЛЕЙ ПРИНЯТА" if ok else "🔴 ПРОВЕРКА ПИСАТЕЛЕЙ НЕ ПРИНЯТА"
+    print(f"\n{word} — случаев {CASES}, нарочных поломок поймано {caught} из {len(CAUGHT)}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(mezo_stand.finish(main()))

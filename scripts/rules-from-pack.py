@@ -278,7 +278,7 @@ def find_pack_source(arg_source, conn) -> Path:
         # сама решает: локальная папка — напрямую, иначе — временный клон).
         tools = _load_update_tools()
         try:
-            tmp, _rev, _temporary = tools.fetch(source)
+            tmp, _rev, _temporary, _exact = tools.fetch(source)
         except SystemExit as e:
             # ВОЗВРАТ COORD (карточка #614, ветка «а», 2026-09-14 17:58 UTC): адрес в meta
             # ЕСТЬ, но источник не читается (нет сети, форма ssh, опечатка) — fetch() уже

@@ -295,9 +295,25 @@ def main(argv: list[str]) -> int:
             print(f"    не прочитано: {key}")
     print()
 
-    if changed or gone:
+    # СЛУЖБА: те же слова и тот же разбор, что у guard-wall.py (его функция judge), плюс самопроверка службы.
+    wall_fail = False
+    wall_words = ""
+    wall_guard = tools / "guard-wall.py"
+    if wall_guard.is_file():
+        spec = importlib.util.spec_from_file_location("guard_wall_loaded", wall_guard)
+        gw = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gw)
+        outcome, wall_words = gw.judge(tools, db, deep=True)
+        wall_fail = outcome == "fail"
+        print(("⛔ " if wall_fail else "") + "служба: " + wall_words)
+    else:
+        print("служба: guard-wall.py рядом нет — службу этот выпуск не проверяет")
+
+    if changed or gone or wall_fail:
         parts = [f"тело изменено: {len(changed)}", f"тела нет на диске: {len(gone)}",
                  f"сверено и равно: {verified} из {len(pairs)} пар"]
+        if wall_fail:
+            parts.append("служба: " + wall_words)
         if unverified:
             parts.append(f"не сверено пар: {len(unverified)}")
         print("ИТОГ: РАСХОДИТСЯ — " + " · ".join(parts))

@@ -45,7 +45,7 @@ MEZO_SCRIPTS_ROOT (mezo_target.py).
     П1 искатель считает строки со сдвигом на одну — ровно ①
     П2 add не берёт адрес из находки — ровно ②
     П3 холостой прогон source пишет в базу — ровно ③
-    МА адрес — у первой находки чата, час не смотрим (owner-word.py, sources_of) — ровно ② и ③:
+    МА адрес — у первой находки чата, час не смотрим (служба, OwnerWordWrite.cs, SourcesOf) — ровно ② и ③:
        функция общая у add и source
     МД искатель ключует адрес без часа (find-owner-word.py) — ровно ①
     П4 source называет причину постоянным текстом «текст не найден» — ровно ③
@@ -53,8 +53,12 @@ MEZO_SCRIPTS_ROOT (mezo_target.py).
     П6 код 1 без строки исхода называется «текст не найден», как прежде — ровно ③
     МА и МД построены TAXO на её стенде (приёмка pull request 91, 17.11 00:25 UTC); МД здесь
     одним якорем: адрес берётся у первой записи того же файла и текста, ключ прежний.
-  У каждой поломки якорь ищется точной строкой и встречается РОВНО ОДИН раз; каждая копия
-  обязана запуститься (искатель находит текст, owner-word.py list отвечает кодом 0).
+  Тело add и source живёт в службе (C#, vnext/service/GordiWall), поэтому П2–П6 и МА делаются в КОПИИ её
+  исходников: правится якорь в OwnerWordWrite.cs, копия собирается (mezo_stand.build_broken_service), и клиенту
+  подставляется именно эта сборка (wall-origin.txt). П1 и МД — правка текста искателя: он остался скриптом.
+  У каждой поломки якорь ищется точной строкой и встречается РОВНО ОДИН раз; не нашёлся или не собралась
+  копия — случай «НЕ ЗАПУСТИЛАСЬ», приёмка кончается отказом, а не успехом. Каждая копия обязана запуститься
+  (искатель находит текст, owner-word.py list отвечает кодом 0). Своя копия исходников — на каждую поломку.
 
 Зовут так (MEZO_LIVE_DB — только источник схемы):
     MEZO_SCRIPTS_ROOT=<каталог испытуемой копии> MEZO_LIVE_DB=<живая база> \
@@ -67,38 +71,55 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
 
+# Поломки тела (П2–П6, МА) делаются в КОПИИ исходников службы: (файл в GordiWall, якорь, замена). Якорь
+# встречается в файле РОВНО ОДИН раз; копия собирается, и клиенту подставляется именно эта сборка.
+WRITE_CS = "OwnerWordWrite.cs"
+BREAK_ADD = [    # П2: add не берёт адрес из находки
+    (WRITE_CS,
+     "        var source = SettleSource(io, SourcesOf(perLine, prefixes, a.SaidAt), a);",
+     '        var source = new SourceAddress("", 0);  // поломка П2: add не берёт адрес из находки')]
+BREAK_DRY = [    # П3: холостой прогон source пишет в базу
+    (WRITE_CS,
+     "        if (a.Apply && planned.Count > 0)",
+     "        if (planned.Count > 0)  // поломка П3: холостой прогон пишет")]
+BREAK_MA = [     # МА: адрес у первой находки чата, час не смотрим
+    (WRITE_CS,
+     "                if (!prefixes.Contains(f.Prefix) || !string.Equals(f.Stamp, saidAt, StringComparison.Ordinal)) continue;",
+     "                if (!prefixes.Contains(f.Prefix)) continue;  // поломка МА: адрес первой находки чата, час не смотрим")]
+BREAK_REASON = [  # П4: причина постоянным текстом, как до находки TAXO 2
+    (WRITE_CS,
+     "                left.Add((n, UnverifiedReason(verification.Report, PyText.Head(saidAt, 10))));",
+     '                left.Add((n, $"текст не найден в записях разговоров за {PyText.Head(saidAt, 10)} "\n'
+     '                             + "(запись могла быть сжата или удалена)"));  // поломка П4')]
+BREAK_NOHOUR = [  # П5: ветка «час не распознан» пишет слово, как до замечания TAXO
+    (WRITE_CS,
+     '            io.Print($"   инструментов, а не нехватка данных. Искатель: {a.Finder}");\n            return 2;',
+     '            io.Print($"   инструментов, а не нехватка данных. Искатель: {a.Finder}");\n'
+     '            conn.Exec("BEGIN");  // поломка П5: слово пишется без часа и адреса\n'
+     '            conn.Query("INSERT INTO owner_words (said_at, chat, text_verbatim, verified_by, heard_by, noted_at, note)"\n'
+     '                       + " VALUES (?,?,?,?,?,?,?)", a.SaidAt, a.Chat, text, "час и чат НЕ сверены: час не распознан",\n'
+     '                       a.HeardBy, NowUtc(), a.Note);\n'
+     '            conn.Exec("COMMIT");\n'
+     '            return 0;')]
+BREAK_CRASH = [  # П6: код 1 без строки исхода — «текст не найден», как до находки TAXO 3
+    (WRITE_CS,
+     '            if (report.Contains("исход в выводе искателя не распознан, код 1)", StringComparison.Ordinal))',
+     "            if (report.Length < 0)  // поломка П6: падение искателя не отличаем от «не найдено»")]
+# Поломки искателя (П1, МД) — правка текста его скрипта: искатель остался отдельным Python-скриптом.
 BREAK_LINE = [   # П1, в искателе
     ("        for lineno, line in enumerate(fh, 1):",
      "        for lineno, line in enumerate(fh, 2):  # поломка: строки считаются со сдвигом")]
-BREAK_ADD = [    # П2, в owner-word.py
-    ("        src_file, src_line = settle_source(sources_of(per_line, prefixes, a.said_at), a)",
-     "        pass  # поломка: add не берёт адрес из находки")]
-BREAK_DRY = [    # П3, в owner-word.py
-    ("    if a.apply and planned:",
-     "    if planned:  # поломка: холостой прогон пишет")]
-BREAK_MA = [     # МА, в owner-word.py: адрес у первой находки чата, час не смотрим
-    ("            if p in prefixes and s == said_at:",
-     "            if p in prefixes:  # поломка МА: адрес первой находки чата, час не смотрим")]
 BREAK_MD = [     # МД, в искателе: адрес по файлу и тексту, без часа
     ('            addr.setdefault((ts, f.name, text), (full_path(root, root_real, f), where.get("line")))',
      '            addr.setdefault((ts, f.name, text), next((v for k, v in addr.items() if k[1:] == (f.name, text)),'
      ' (full_path(root, root_real, f), where.get("line"))))  # поломка МД: адрес без часа')]
-BREAK_REASON = [  # П4, в owner-word.py: причина постоянным текстом, как до находки TAXO 2
-    ("            left.append((n, unverified_reason(report, said_at[:10])))",
-     "            left.append((n, f'текст не найден в записях разговоров за {said_at[:10]} '"
-     "'(запись могла быть сжата или удалена)'))  # поломка П4")]
-BREAK_NOHOUR = [  # П5, в owner-word.py: ветка «час не распознан» пишет слово, как до замечания TAXO
-    ("        print(f'   инструментов, а не нехватка данных. Искатель: {a.finder}')\n        sys.exit(2)",
-     "        checked, outcome = 'час и чат НЕ сверены: час не распознан', ' | '.join(marks)  # поломка П5")]
-BREAK_CRASH = [  # П6, в owner-word.py: код 1 без строки исхода — «текст не найден», как до находки TAXO 3
-    ("        if 'исход в выводе искателя не распознан, код 1)' in report:",
-     "        if False:  # поломка П6: падение искателя не отличаем от «не найдено»")]
 OLD_FINDER = [   # искатель, каким он был до карточки #795: строки «файл:» нет
     ('            print(f"   файл: {src[0]}:{src[1]}")',
      '            pass  # старый искатель: строки «файл:» нет')]
@@ -227,16 +248,19 @@ try:
                 c.close()
         return d
 
-    def make_copy(kind, tool_breaks=(), finder_breaks=()):
+    def make_copy(kind, finder_breaks=(), wall_exe=None):
+        """Копия клиента и искателя в каталог стенда; искатель при finder_breaks — с правкой текста;
+        wall_exe — сборка службы с поломкой, которую подставляют клиенту (нет — служба здоровая)."""
         d = stand / f"tool-{kind}"
         copy = mezo_stand.copy_tool(tool, d)
         fcopy = mezo_stand.copy_tool(finder, d)
-        for target, breaks in ((copy, tool_breaks), (fcopy, finder_breaks)):
-            if breaks:
-                text = target.read_text(encoding="utf-8")
-                for anchor, repl in breaks:
-                    text = text.replace(anchor, repl)
-                target.write_text(text, encoding="utf-8")
+        if finder_breaks:
+            text = fcopy.read_text(encoding="utf-8")
+            for anchor, repl in finder_breaks:
+                text = text.replace(anchor, repl)
+            fcopy.write_text(text, encoding="utf-8")
+        if wall_exe is not None:
+            mezo_stand.point_client_to(d, wall_exe)
         return copy, fcopy
 
     def env(home_dir=None):
@@ -431,18 +455,28 @@ try:
         ok, said = fn(healthy, hfinder)
         check(num, ok, said)
 
-    def reverse(num, kind, label, tool_breaks, finder_breaks, want):
-        """Обратный ход: поломка строится по якорю (ровно одно вхождение), копия обязана
-        запуститься, и провалиться обязаны РОВНО случаи want."""
-        bad = []
-        for breaks, path in ((tool_breaks, healthy), (finder_breaks, hfinder)):
-            body = path.read_text(encoding="utf-8")
-            bad += [(a_, body.count(a_)) for a_, _ in breaks if body.count(a_) != 1]
+    def reverse(num, kind, label, wall_edits, finder_breaks, want):
+        """Обратный ход: поломка службы строится в копии её исходников и собирается, поломка искателя — правкой
+        его текста; якорь — ровно одно вхождение. Не построилась или не собралась — «не запустилась»; копия
+        обязана запуститься, и провалиться обязаны РОВНО случаи want."""
+        body = hfinder.read_text(encoding="utf-8")
+        bad = [(a_, body.count(a_)) for a_, _ in finder_breaks if body.count(a_) != 1]
         if bad:
-            check(num, False, f"ОБРАТНЫЙ ХОД ({label}): ЯКОРЬ НЕ НАЙДЕН РОВНО ОДИН РАЗ "
+            check(num, False, f"НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД ({label}): ЯКОРЬ В ИСКАТЕЛЕ НЕ НАЙДЕН РОВНО ОДИН РАЗ "
                   f"(нашлось {bad[0][1]}) — поломка не построена. Это НЕ «защита цела».")
             return
-        copy, fcopy = make_copy(kind, tool_breaks, finder_breaks)
+        wall_exe = None
+        if wall_edits:
+            started_at = time.time()
+            try:
+                wall_exe = mezo_stand.build_broken_service(tool, wall_edits, stand / f"wall-{kind}")
+                copy, fcopy = make_copy(kind, finder_breaks, wall_exe)
+            except mezo_stand.BrokenServiceRefused as e:
+                check(num, False, f"НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД ({label}): {e}. Это НЕ «защита цела» и НЕ «поймана».")
+                return
+            print(f"   · {label}: поломанная служба собрана за {time.time() - started_at:.0f} с")
+        else:
+            copy, fcopy = make_copy(kind, finder_breaks)
         up, up_said = started(copy, fcopy)
         red = []
         for n_, fn in CASES:

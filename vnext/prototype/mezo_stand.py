@@ -159,7 +159,7 @@ import tokenize
 from pathlib import Path
 
 __all__ = ["new", "release", "finish", "keep_reason", "copy_tool", "neighbours_of", "stand_env",
-           "snapshot_db", "empty_db", "seed_roles", "traces", "tail_traces", "tails_found", "marks_found", "ask_traces", "traces_verdict",
+           "snapshot_db", "empty_db", "strip_wall_guard", "arm_wall_guard", "seed_roles", "traces", "tail_traces", "tails_found", "marks_found", "ask_traces", "traces_verdict",
            "base_unreadable", "first_traces",
            "traces_words", "exit_code3", "traces_counter_cases", "crlf_twin", "expected_break",
            "known_prefixes", "prefixes_from_sources", "tool_dirs", "stand_size", "max_age_hours",
@@ -471,11 +471,95 @@ def copy_tool(tool, dest) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     copied = dest / tool.name
     shutil.copy2(tool, copied)
-    for neighbour in neighbours_of(tool):
+    neighbours = neighbours_of(tool)
+    for neighbour in neighbours:
         target = dest / neighbour.name
         if not target.exists():
             shutil.copy2(neighbour, target)
+    # СЛУЖБА (шаг 7б). Инструменту, которому нужна служба (рядом едет mezo_wall.py), на стенде нужен и адрес службы:
+    # без файла wall-origin.txt клиент искал бы её от стенда и не нашёл. Адрес берётся от ИСХОДНОГО места
+    # инструмента. Службы там нет — файла не пишем и не падаем: клиент сам откажет кодом 69 с причиной.
+    wall_source = next((n for n in neighbours if n.stem == "mezo_wall"), None)
+    if wall_source is not None:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("mezo_wall_for_stand", wall_source)
+            wall = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = wall
+            spec.loader.exec_module(wall)
+            wall.write_origin(dest, wall.locate(tool))
+        except Exception:                 # noqa: BLE001 — любой отказ поиска службы: стенд остаётся без адреса
+            pass
     return copied
+
+
+class BrokenServiceRefused(Exception):
+    """Нарочную поломку службы построить не удалось: нечего было ломать или сборка не вышла.
+    Текст адресован человеку; приёмка называет такой случай «не запустилась», а не «поймана» и не «прошла»."""
+
+
+def build_broken_service(tool, edits, workdir, log=None) -> Path:
+    """Собрать службу с нарочной поломкой и вернуть путь к её исполняемому файлу.
+
+    ЗАЧЕМ (Э4, карточка 806). Тело инструментов переехало в службу на C#, а скрипт-клиент стал тонким: ломать
+    правкой текста скрипта больше нечего. Поломка делается в КОПИИ исходников службы: файлы, входящие в отпечаток
+    (GordiWall/*.cs, *.csproj, *.manifest), копируются в workdir, в копии правится якорь, копия собирается тем же
+    способом, что и сама служба
+    (mezo_wall._build_from_sources). Исходники в дереве и готовая сборка не трогаются.
+
+    tool — путь к испытуемому инструменту: от него ищется дерево пакета с исходниками (иначе — от этого файла).
+    edits — список (имя файла в GordiWall, якорь, замена); якорь обязан встретиться в файле РОВНО ОДИН раз
+    (концы строк не различаются). Нет файла, якоря или сборка не вышла — BrokenServiceRefused с причиной.
+    workdir — каталог внутри стенда: он уходит вместе со стендом."""
+    wall = _wall_module()
+    if wall is None:
+        raise BrokenServiceRefused("рядом с mezo_stand.py нет mezo_wall.py — службу собрать нечем")
+    service = None
+    for start in (Path(tool).resolve().parent, Path(__file__).resolve().parent):
+        service = wall.tree_service_dir(start)
+        if service is not None:
+            break
+    if service is None:
+        raise BrokenServiceRefused("исходников службы (vnext/service/GordiWall) от испытуемого инструмента не видно")
+    try:
+        sources = wall._sources(service)
+    except wall.WallError as e:
+        raise BrokenServiceRefused(str(e)) from e
+    copy_root = Path(workdir) / "service"
+    copy_dir = copy_root / "GordiWall"
+    copy_dir.mkdir(parents=True)
+    for path in sources:
+        shutil.copyfile(path, copy_dir / path.name)
+    for name, anchor, replacement in edits:
+        target = copy_dir / name
+        if not target.is_file():
+            raise BrokenServiceRefused(f"в исходниках службы нет файла {name} — ломать нечего")
+        text = target.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        found = text.count(anchor)
+        if found != 1:
+            raise BrokenServiceRefused(f"якорь в {name} найден {found} раз (нужен ровно один) — поломка не построена: "
+                                       f"{anchor.strip().splitlines()[0][:110]}")
+        target.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    out_dir = Path(workdir) / "build"
+    out_dir.mkdir()
+    try:
+        wall._build_from_sources(copy_root, None, out_dir, log or (lambda _line: None))
+    except wall.WallError as e:
+        raise BrokenServiceRefused(f"сборка поломанной копии не удалась: {e}") from e
+    return out_dir / wall.EXE_NAME
+
+
+def point_client_to(client_dir, exe) -> None:
+    """Подставить клиенту из client_dir именно эту сборку службы (wall-origin.txt рядом с клиентом) и убедиться,
+    что поиск клиента её и находит. Не вышло — BrokenServiceRefused."""
+    wall = _wall_module()
+    if wall is None:
+        raise BrokenServiceRefused("рядом с mezo_stand.py нет mezo_wall.py — подставить службу нечем")
+    try:
+        wall.write_origin(client_dir, exe)
+        wall.client_sees(client_dir, exe)
+    except wall.WallError as e:
+        raise BrokenServiceRefused(f"подставить поломанную службу клиенту не удалось: {e}") from e
 
 
 def _refuse_source(func: str, src, dst, why: str) -> None:
@@ -514,7 +598,116 @@ def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     return conn
 
 
-def snapshot_db(src, dst) -> Path:
+# ───────────── отказ записи мимо службы на копиях и стендах (шаг 8б) ─────────────
+#
+# Живая база несёт триггеры отказа записи в rules и owner_words (mezo_wall, приставка GUARD_PREFIX). Подставную базу
+# делают, чтобы сеять в неё прямым SQL, — триггеры защищают живую базу, а не её данные, поэтому копия по умолчанию
+# идёт БЕЗ них (об этом одна строка на процесс). strip_wall_guard / arm_wall_guard работают ТОЛЬКО на стендах этого
+# модуля: не «на живой базе нельзя», а «можно только на стенде» — база соседа или копия другого контура живой не опознаётся.
+
+_GUARD_PREFIX_FALLBACK = "gordi_wall_guard_"       # если рядом нет mezo_wall.py (выпуск без отказа записи)
+_wall_guard_said = False                           # строка о снятых триггерах уже сказана в этом процессе
+_wall_module_cache = []                            # [модуль] после первой загрузки: файл исполняется один раз на процесс
+
+
+def _wall_module():
+    """mezo_wall.py из каталога этого файла (двойник лежит рядом) или None, если его нет.
+
+    Файл исполняется ОДИН раз на процесс: копии базы делают десятками за прогон, а повторное исполнение модуля
+    на каждую копию ничего не добавляет. Отсутствие файла не запоминается — его могут положить позже."""
+    if _wall_module_cache:
+        return _wall_module_cache[0]
+    import importlib.util
+    path = Path(__file__).resolve().parent / "mezo_wall.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("mezo_wall_of_stand", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    _wall_module_cache.append(mod)
+    return mod
+
+
+def _guard_prefix() -> str:
+    wall = _wall_module()
+    return getattr(wall, "GUARD_PREFIX", _GUARD_PREFIX_FALLBACK) if wall is not None else _GUARD_PREFIX_FALLBACK
+
+
+def _say_wall_guard_stripped(count: int, what: str) -> None:
+    """Одна строка на процесс: с копии снято count триггеров отказа записи мимо службы."""
+    global _wall_guard_said
+    if _wall_guard_said or count <= 0:
+        return
+    _wall_guard_said = True
+    _say(f"ℹ️ {what}: триггеров отказа записи мимо службы снято {count} (приставка {_guard_prefix()}): подставную базу "
+         f"делают, чтобы сеять в неё прямым SQL, а триггеры защищают живую базу; оставить их — keep_wall_guard=True")
+
+
+def _drop_guard_triggers_in(conn) -> int:
+    """Снять триггеры с приставкой отказа; сколько снято."""
+    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB ?",
+                                        (_guard_prefix() + "*",)).fetchall()]
+    for name in names:
+        conn.execute(f"DROP TRIGGER IF EXISTS {_q(name)}")
+    conn.commit()
+    return len(names)
+
+
+def _is_stand_path(path) -> bool:
+    """Лежит ли путь внутри стенда ЭТОГО модуля: каталога, заведённого new() / принятого release(), либо дома,
+    унаследованного от вызывающего прогона. Тот же перечень, по которому модуль убирает свои каталоги."""
+    _resolve_home()
+    target = _real(path)
+    roots = [Path(s) for s in _stands] + ([Path(_home)] if _home else [])
+    for root in roots:
+        base = _real(root)
+        if target == base or target.startswith(base.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def _require_stand(func: str, db) -> Path:
+    db = Path(db)
+    if not _is_stand_path(db):
+        raise SystemExit(f"ERR: {func}: база {db} лежит не на стенде mezo_stand: снимать и ставить отказ записи мимо "
+                         f"службы можно ТОЛЬКО на стенде (каталог, заведённый mezo_stand.new или принятый release); "
+                         f"база не тронута")
+    if not db.is_file():
+        raise SystemExit(f"ERR: {func}: нет файла базы {db}")
+    return db
+
+
+def strip_wall_guard(db) -> int:
+    """Снять триггеры отказа записи мимо службы с базы СТЕНДА (только на стенде mezo_stand — иначе отказ, база не
+    тронута). Возвращает число снятых; об этом одна строка на процесс."""
+    db = _require_stand("strip_wall_guard", db)
+    conn = sqlite3.connect(str(db))
+    try:
+        count = _drop_guard_triggers_in(conn)
+    finally:
+        conn.close()
+    _say_wall_guard_stripped(count, f"на базе стенда {db.name}")
+    return count
+
+
+def arm_wall_guard(db) -> None:
+    """Поставить отказ записи мимо службы на базу СТЕНДА (только на стенде mezo_stand). Условий шага включения
+    (служба цела, клиенты тонкие) не проверяет: служба и клиенты на стенде тут не судятся. Ставит шесть триггеров
+    по тексту mezo_wall.guard_expected() одной транзакцией. Вызывать ПОСЛЕ посева: с триггерами прямая запись отказывает."""
+    db = _require_stand("arm_wall_guard", db)
+    wall = _wall_module()
+    if wall is None or not hasattr(wall, "enable_guard"):
+        raise SystemExit(f"ERR: arm_wall_guard: рядом с {Path(__file__).name} нет mezo_wall.py с отказом записи; "
+                         f"база не тронута")
+    conn = sqlite3.connect(str(db))
+    try:
+        wall.enable_guard(conn)
+    finally:
+        conn.close()
+
+
+def snapshot_db(src, dst, keep_wall_guard=False) -> Path:
     """Согласованная копия БД РЕЗЕРВНЫМ КОПИРОВАНИЕМ библиотеки sqlite3, не копированием файла.
 
     ЗАЧЕМ (карточка #505, два живых случая). Живая база работает в режиме WAL: свежие
@@ -585,6 +778,10 @@ def snapshot_db(src, dst) -> Path:
                 f"     Файл НЕ ТРОНУТ. Если он не нужен — убери его сам и повтори.\n"
                 f"     Источник перед этим открылся и ответил как база: {src}"
             )
+        # шаг 8б: триггеры отказа записи мимо службы — защита живой базы, а не её данные; копия идёт без них
+        # (источник не меняется: он открыт только на чтение, снимаем с КОПИИ)
+        if not keep_wall_guard:
+            _say_wall_guard_stripped(_drop_guard_triggers_in(dst_conn), f"snapshot_db → {dst.name}")
     finally:
         src_conn.close()
         dst_conn.close()
@@ -600,7 +797,7 @@ def _q(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
-def empty_db(src, dst, keep=()) -> Path:
+def empty_db(src, dst, keep=(), keep_wall_guard=False) -> Path:
     """Подставная база: СХЕМА базы src без её строк — кроме таблиц из keep и журнала шагов схемы.
 
     ЗАЧЕМ (этап Э6, карточка #680; план atlas.archs/.mezosync/goal-gordi-core/e6/plan-proto.md, §3).
@@ -653,9 +850,14 @@ def empty_db(src, dst, keep=()) -> Path:
                    for p in ("page_size", "user_version", "application_id", "journal_mode")}
         mem.execute(f"PRAGMA page_size = {int(pragmas['page_size'])}")
         later = []
+        guard_prefix, guard_skipped = _guard_prefix(), 0
         for typ, name, sql in src_conn.execute(
                 "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid"):
             if name.startswith("sqlite_") or kinds.get(name) == "shadow":
+                continue
+            # шаг 8б: триггеры отказа записи мимо службы на подставную базу не переносятся (keep_wall_guard=True — переносятся)
+            if typ == "trigger" and name.startswith(guard_prefix) and not keep_wall_guard:
+                guard_skipped += 1
                 continue
             if typ == "table":            # и виртуальная: её внутренние таблицы создаст библиотека
                 mem.execute(sql)
@@ -689,6 +891,7 @@ def empty_db(src, dst, keep=()) -> Path:
         mem.execute(f"PRAGMA user_version = {int(pragmas['user_version'])}")
         mem.execute(f"PRAGMA application_id = {int(pragmas['application_id'])}")
         mem.commit()
+        _say_wall_guard_stripped(guard_skipped, f"empty_db → {dst.name}")
         dst_conn = sqlite3.connect(str(dst))
         try:
             with dst_conn:

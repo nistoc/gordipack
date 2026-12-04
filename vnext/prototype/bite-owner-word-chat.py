@@ -47,8 +47,11 @@ MEZO_SCRIPTS_ROOT (mezo_target.py).
   ⑮ ОБРАТНЫЙ ХОД: история чатов роли не читается — провалиться обязан РОВНО ⑫
   ⑯ ОБРАТНЫЙ ХОД: исход в поле «чем сверено» снова от первой находки — РОВНО ⑬
   ⑰ ОБРАТНЫЙ ХОД: форма «проект / префикс» не разбирается — РОВНО ⑭
-  У каждой поломки якорь ищется точной строкой и встречается РОВНО ОДИН раз; каждая копия
-  обязана запуститься (⑥ на ней проходит).
+  Тело add живёт в службе (C#, vnext/service/GordiWall), поэтому каждая поломка делается в КОПИИ её исходников
+  (OwnerWordWrite.cs): правится якорь, копия собирается (mezo_stand.build_broken_service), клиенту подставляется
+  именно эта сборка (wall-origin.txt). Якорь ищется точной строкой и встречается РОВНО ОДИН раз; не нашёлся или
+  не собралась копия — «НЕ ЗАПУСТИЛАСЬ», приёмка кончается отказом, а не успехом. Каждая копия обязана
+  запуститься (⑥ на ней проходит). Своя копия исходников — на каждую поломку.
 
 Зовут так (MEZO_LIVE_DB — только источник схемы):
     MEZO_SCRIPTS_ROOT=<каталог испытуемой копии> MEZO_LIVE_DB=<живая база> \
@@ -60,24 +63,33 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
 
+# Поломки делаются в КОПИИ исходников службы (тело add — C#, vnext/service/GordiWall): (файл в GordiWall, якорь,
+# замена). Якорь встречается в файле РОВНО ОДИН раз; копия собирается, клиенту подставляется её сборка.
+WRITE_CS = "OwnerWordWrite.cs"
 BREAK_FIRST = [
-    ("        mine = [sorted({s for s, p, _ in fl if p in prefixes}) for fl in per_line]",
-     "        mine = [sorted({fl[0][0]}) if fl else [] for fl in per_line]  # поломка: первое совпадение")]
+    (WRITE_CS,
+     ".Select(fl => PyText.Sorted(fl.Where(f => prefixes.Contains(f.Prefix)).Select(f => f.Stamp).Distinct(StringComparer.Ordinal)))",
+     ".Select(fl => fl.Count > 0 ? new List<string> { fl[0].Stamp } : new List<string>())  // поломка: первое совпадение")]
 BREAK_HISTORY = [
-    ("    for table in ('role_sessions', 'role_sessions_history'):",
-     "    for table in ('role_sessions',):  # поломка: история чатов роли не читается")]
+    (WRITE_CS,
+     'foreach (var table in new[] { "role_sessions", "role_sessions_history" })',
+     'foreach (var table in new[] { "role_sessions" })  // поломка: история чатов роли не читается')]
 BREAK_OUTCOME = [
-    ("             f'исход искателя: {outcome}; {checked}',",
-     "             f'исход искателя: {\" | \".join(marks)}; {checked}',  # поломка: исход первой находки")]
+    (WRITE_CS,
+     '+ $"исход искателя: {outcome}; {checkedBy}";',
+     '+ $"исход искателя: {string.Join(" | ", verification.Marks)}; {checkedBy}";  // поломка: исход первой находки')]
 BREAK_FORM = [
-    ("    m = CHAT_ARG.match(name)",
-     "    m = None  # поломка: форма «проект / префикс» не разбирается")]
+    (WRITE_CS,
+     "if (FinderText.TryChatArg(name, out var project, out var prefix) && FinderText.IsPrefix(PyText.Lower(prefix)))",
+     "if (name.Length < 0 && FinderText.TryChatArg(name, out var project, out var prefix) && FinderText.IsPrefix(PyText.Lower(prefix)))"
+     "  // поломка: форма «проект / префикс» не разбирается")]
 
 PROJECT = "C--guts--atlas"
 STUD_T = "5a5a5a5a-1111-2222-3333-444444444444"
@@ -171,15 +183,14 @@ try:
         shutil.copyfile(template, d)
         return d
 
-    def make_copy(kind, breaks=None):
+    def make_copy(kind, wall_exe=None):
+        """Копия клиента и искателя в каталог стенда; wall_exe — сборка службы с поломкой, которую подставляют
+        клиенту (нет — служба здоровая)."""
         d = stand / f"tool-{kind}"
         copy = mezo_stand.copy_tool(tool, d)
         mezo_stand.copy_tool(finder, d)
-        if breaks:
-            text = copy.read_text(encoding="utf-8")
-            for anchor, repl in breaks:
-                text = text.replace(anchor, repl)
-            copy.write_text(text, encoding="utf-8")
+        if wall_exe is not None:
+            mezo_stand.point_client_to(d, wall_exe)
         return copy
 
     def add(copy, db, text, said, chat, finder_path=None):
@@ -336,19 +347,21 @@ try:
         ok, said = fn(healthy)
         check(num, ok, said)
 
-    def reverse(num, kind, label, breaks, want, started_num=None):
-        """Обратный ход: поломка строится по якорю (ровно одно вхождение), копия обязана
-        запуститься, и провалиться обязаны РОВНО случаи want."""
-        text = healthy.read_text(encoding="utf-8")
-        bad = [(a_, text.count(a_)) for a_, _ in breaks if text.count(a_) != 1]
-        if bad:
-            print(f"🔴 {num} ОБРАТНЫЙ ХОД ({label}): ЯКОРЬ НЕ НАЙДЕН РОВНО ОДИН РАЗ "
-                  f"(нашлось {bad[0][1]}) — поломка не построена. Это НЕ «защита цела».")
+    def reverse(num, kind, label, edits, want, started_num=None):
+        """Обратный ход: поломка строится в копии исходников службы (ровно одно вхождение якоря) и собирается;
+        не построилась или не собралась — «не запустилась». Копия обязана запуститься, и провалиться
+        обязаны РОВНО случаи want."""
+        started_at = time.time()
+        try:
+            wall_exe = mezo_stand.build_broken_service(tool, edits, stand / f"wall-{kind}")
+            broken = make_copy(kind, wall_exe)
+        except mezo_stand.BrokenServiceRefused as e:
+            print(f"🔴 {num} НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД ({label}): {e}. Это НЕ «защита цела» и НЕ «поймана».")
             if started_num:
                 failures.append(f"{started_num} поломка не построена ({label})")
-            failures.append(f"{num} обратный ход ({label}): якорь не найден ровно один раз")
+            failures.append(f"{num} обратный ход ({label}): не запустился — {e}")
             return
-        broken = make_copy(kind, breaks)
+        print(f"   · {label}: поломанная служба собрана за {time.time() - started_at:.0f} с")
         started, said = case_multi(broken)
         if started_num:
             check(started_num, started, f"поломанная копия запустилась: {said}")

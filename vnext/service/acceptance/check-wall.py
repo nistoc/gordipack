@@ -17,7 +17,7 @@
 отказ «без контура» по ТОЧНОЙ причине. Они печатаются отдельным перечнем после семи прежних.
 
 Перед судом приёмка печатает час сборки исполнимого файла и час последней правки исходников
-(*.cs, *.csproj). Сборку старше исходников она НЕ судит: это не провал и не проход.
+(*.cs, *.csproj, *.manifest). Сборку старше исходников она НЕ судит: это не провал и не проход.
 Файл договора в этот счёт НЕ входит: служба читает его при каждом запуске, в сборку он не вшит,
 и правка договора сборку не старит.
 
@@ -95,6 +95,8 @@
 и в справке по вызову contour_info, там же сказано, КАК читать два поля версии (Д2), а на записи установки с испорченной template_files_sha
 общее поле несёт commit, и тот же ответ называет manifest.tooling.version «нечем проверить» (Д1). Нарочные поломки — копии договора:
 ЛД1 без фразы о границе, ЛД2 без фразы «как читать»; каждая → ровно Д2 и называет убранную фразу. Ключ --only-e3p5 судит один этот раздел.
+Карточка 806 (договор 2.3.0, этап Э4, первая часть) добавила у вызова contour_info два поля ответа: judge.write_guard (состояние отказа записи мимо
+службы) и judge.rules_status (поле статуса и CHECK у таблицы rules): договор поднят аддитивно, отпечаток перечня вызовов прежний (измерено 8903ca5bd7e9 до и после), случай Ч7 по-прежнему сличает новый договор с договором commit cb8a730 (версия 2.1.0).
 В разделе «Э3-П4» случай Ч7 разрешает рост слов только этим двум текстам договора и только дописыванием в конец; встречные в нём
 показывают, что дописывание в другом тексте и правка не в конец дают замечание.
 
@@ -299,14 +301,14 @@ def utc(ts):
 
 
 def newest_source():
-    """Час последней правки исходников службы: *.cs и *.csproj, кроме bin/obj.
+    """Час последней правки исходников службы: *.cs, *.csproj и *.manifest, кроме bin/obj.
 
     Договора здесь нет намеренно: он читается при запуске, а не вшивается в сборку."""
     best = (0.0, None)
     for root, dirs, files in os.walk(os.path.join(SERVICE, "GordiWall")):
         dirs[:] = [d for d in dirs if d not in ("bin", "obj")]
         for f in files:
-            if f.endswith(".cs") or f.endswith(".csproj"):
+            if f.endswith((".cs", ".csproj", ".manifest")):
                 full = os.path.join(root, f)
                 m = os.path.getmtime(full)
                 if m > best[0]:
@@ -1140,8 +1142,31 @@ def parse_hits(text):
     return dict((int(i), layer) for i, layer in re.findall(r"^#(\d+) · .*слой (\w+)\s*$", text, re.M))
 
 
+def install_wall_into_copy(src_scripts, wall_dir):
+    """Поставить службу из исходников этого дерева в каталог wall малой копии. None — встала или не нужна; иначе причина словами.
+
+    С карточки 806 set-rule.py и owner-word.py ветки — тонкие клиенты: тела у них нет, они ищут службу контура по
+    <контур>/.mezosync/wall/current.txt. Без службы запись слова владельца в малой копии кончалась «служба сюда не
+    установлена» (случай В8). Ставит тот же установщик, что и в настоящем контуре: готовую сборку из дерева, а нет её —
+    собирает из копии исходников. В дереве без mezo_wall.py (выпуск до тонких клиентов) служба телам не нужна."""
+    import importlib.util
+    path = os.path.join(src_scripts, "mezo_wall.py")
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("mezo_wall_for_small_copy", path)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        wall.install(SERVICE, wall_dir, log=lambda line: None)
+    except wall.WallError as e:
+        return "служба в малую копию не встала: %s" % e
+    return None
+
+
 def build_small_copy(work, manifest):
-    """Малая копия установленного контура в рабочем каталоге приёмки: инструменты ветки и копия учебной базы с шагом слоёв.
+    """Малая копия установленного контура в рабочем каталоге приёмки: инструменты ветки, служба из исходников ветки
+    (её зовут тонкие клиенты) и копия учебной базы с шагом слоёв.
 
     Живую и учебную базы не трогает: шаг схемы применяется только к КОПИИ. Не вышло — словарь с ключом why."""
     import sqlite3
@@ -1167,6 +1192,9 @@ def build_small_copy(work, manifest):
     vnext = os.path.join(c, "vnext-tools")
     shutil.copytree(src_scripts, scripts, dirs_exist_ok=True, ignore=ignore)
     shutil.copytree(src_proto, vnext, dirs_exist_ok=True, ignore=ignore)
+    wall_why = install_wall_into_copy(src_scripts, os.path.join(c, ".mezosync", "wall"))
+    if wall_why:
+        return {"why": wall_why}
     base = os.path.join(c, ".mezosync", "mezosync.db")
     for suffix in ("", "-wal", "-shm"):
         if os.path.exists(base + suffix):
@@ -2636,7 +2664,7 @@ E3P2_FIELD_NAMES = ["manifest.contour.id", "manifest.tooling.version", "manifest
                     "manifest.tooling.source.commit", "manifest.tooling.hash", "manifest.tooling.files",
                     "manifest.storage.path", "manifest.installed.at",
                     "judge.service_build_commit", "judge.contract_version", "judge.contract_fingerprint",
-                    "judge.rules", "judge.rules_active", "judge.rules_revoked"]
+                    "judge.rules", "judge.rules_active", "judge.rules_revoked", "judge.write_guard", "judge.rules_status"]
 # Имена, которые по порядку байтов UTF-8 стоят иначе, чем при сравнении без учёта регистра или по алфавиту
 E3P2_NASTY_NAMES = ["A-e3p2.py", "a-e3p2.py", "_e3p2.py", "é-e3p2.py", "я-e3p2.py"]
 
@@ -3477,12 +3505,12 @@ def cases_e3p2(args, work, manifest, contract_doc, carg, v6):
 E3P4_DIR = "e3-p4"
 E3P4_BASE_COMMIT = "cb8a730"           # main пакета до этого предмета: от него берётся «прежний договор» (случай Ч7)
 E3P4_STAGE = "E3"                      # значение поля stage после этого предмета — РУКОЙ, из договора его не берём
-E3P4_VERSION = "2.2.1"                 # версия договора после доделки карточки 823 (прежде 2.2.0, карточка 821) — РУКОЙ
+E3P4_VERSION = "2.3.0"                 # версия договора после шага 8а карточки 806: поля judge.write_guard и judge.rules_status (прежде 2.2.1) — РУКОЙ
 E3P4_OLD_VERSION = "2.1.0"             # версия договора в commit cb8a730
 E3P4_NAMES = ["--contract", "--contours", "--read-only", "GORDI_CONTRACT", "GORDI_CONTOURS"]   # что обязана назвать справка (Ч2)
 E3P4_BLOCK_HEADER = "общие ключи службы:"
 E3P4_MARK_NOCOUNT = "нет строки с числом строк"      # причина «нечем проверить» у ответа читающего инструмента без числа строк (Ч5)
-E3P4_COUNT_PATHS = E3P2_TOOLING_PATHS + ["judge.rules", "judge.rules_active", "judge.rules_revoked"]   # поля, зависящие от чтения (Ч5)
+E3P4_COUNT_PATHS = E3P2_TOOLING_PATHS + ["judge.rules", "judge.rules_active", "judge.rules_revoked", "judge.write_guard", "judge.rules_status"]   # поля, зависящие от чтения (Ч5)
 
 # Нарочные поломки предмета П4: В КОДЕ СЛУЖБЫ, на копии исходников, с пересборкой. Якорь — одна строка исходника, ровно один раз.
 # Для каждой — названы случаи, которые обязаны упасть, и ТОЛЬКО они.
@@ -3842,7 +3870,7 @@ def e3p4_subset(old, new, path="", grown=()):
         for i, v in enumerate(old):
             out += e3p4_subset(v, new[i], "%s[%d]" % (path, i), grown)
     elif old != new:
-        # дописывать слова в конец можно только текстам, названным поимённо (договор 2.2.1, карточка 823); любая другая правка текста — не аддитивна
+        # дописывать слова в конец можно только текстам, названным поимённо (договор 2.2.1, карточка 823; договор 2.3.0 новых имён не добавил); любая другая правка текста — не аддитивна
         appended = path in grown and isinstance(old, str) and isinstance(new, str) and new.startswith(old)
         if not appended:
             out.append("%s: было %r, стало %r" % (path, old, new))
@@ -3929,7 +3957,7 @@ E3P4_CASES = [
     ("Ч4", "④: под заголовком «договор:» первая строка не начинается словом «договор»; строки режима tools прежние", e3p4_c4),
     ("Ч5", "⑤: ответ читающего инструмента без числа строк — у contour_info «нечем проверить» по всем зависимым полям, версия пустая", e3p4_c5),
     ("Ч6", "⑥: служба жива, запись установки сменилась — оба поля версии одного ответа равны между собой и новому значению", e3p4_c6),
-    ("Ч7", "⑧: договор 2.2.1 — отпечаток перечня вызовов прежний, прежние вызовы, аргументы и поля формы ответа на месте", e3p4_c7),
+    ("Ч7", "⑧: договор 2.3.0 (сличается с 2.1.0 из commit cb8a730) — отпечаток перечня вызовов прежний, прежние вызовы, аргументы и поля формы ответа на месте", e3p4_c7),
 ]
 
 

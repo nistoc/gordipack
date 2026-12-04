@@ -515,8 +515,23 @@ def export_label_dir(recorded: str | None) -> str | None:
     return found.group("dir") if found else None
 
 
-def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool]:
-    """Возвращает каталог с шаблоном, его версию и признак «это временная копия».
+FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+def exact_commit(repo, ref: str) -> str | None:
+    """Полный commit (40 знаков), на который указывает ref в репозитории repo; не разобрался — None."""
+    done = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+                          capture_output=True, text=True)
+    full = (done.stdout or "").strip().lower()
+    return full if done.returncode == 0 and FULL_COMMIT.match(full) else None
+
+
+def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool, str | None]:
+    """Возвращает каталог с шаблоном, его версию, признак «это временная копия» и ПОЛНЫЙ commit.
+
+    Четвёртое значение — полный commit (40 знаков) только там, где забранное дерево равно ему в точности:
+    git archive названной версии из локальной папки и клон по адресу (HEAD клона). Локальная папка как есть
+    (без --rev) — None: рабочая копия может отличаться от HEAD, называть её commit значило бы назвать неправду.
 
     🩸 УБОРКА ЗДЕСЬ БЫЛА — И МОЛЧА НЕ РАБОТАЛА (замер PROTO 2026-08-24 16:39 UTC).
     Стояло `shutil.rmtree(..., ignore_errors=True)` в двух блоках finally, то есть
@@ -560,10 +575,10 @@ def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool]
             if untar.returncode != 0:
                 mezo_stand.release(tmp)  # уборка отложена до исхода прогона
                 sys.exit(f"⛔ НЕ ЗАБРАЛОСЬ: распаковка версии {rev} из {source} не удалась.")
-            return tmp, commit[:12], True
+            return tmp, commit[:12], True, exact_commit(local, commit)
         rev_out = subprocess.run(["git", "-C", str(local), "rev-parse", "HEAD"],
                              capture_output=True, text=True)
-        return local, (rev_out.stdout or "").strip()[:12] or UNKNOWN_VERSION, False
+        return local, (rev_out.stdout or "").strip()[:12] or UNKNOWN_VERSION, False, None
     tmp = mezo_stand.new("gordi-src-")
     # 🪤 --rev У URL-ИСТОЧНИКА (карточка #604 ②а): --depth 1 везёт только последний коммит,
     # а нужный может быть в истории. Клонируем ПОЛНОСТЬЮ и берём коммит из неё, а не гадаем.
@@ -584,7 +599,7 @@ def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool]
                      + (co.stderr or "").strip()[:400])
     rev_out = subprocess.run(["git", "-C", str(tmp), "rev-parse", "HEAD"],
                          capture_output=True, text=True)
-    return tmp, (rev_out.stdout or "").strip()[:12], True
+    return tmp, (rev_out.stdout or "").strip()[:12], True, exact_commit(tmp, "HEAD")
 
 
 def print_pack_rules_summary(db_path: pathlib.Path, tools_dir: pathlib.Path,
@@ -817,6 +832,63 @@ HELP_SECOND_DIR = """ВТОРОЙ КАТАЛОГ УСТАНОВКИ (необя�
 """
 
 
+def load_wall_module(src_dir: pathlib.Path):
+    """mezo_wall ИЗ ИСТОЧНИКА выпуска (загрузка по пути), а не установленная копия: установленной может
+    не быть вовсе или она старее выпуска. Модуля в источнике нет — None."""
+    path = src_dir / "scripts" / "mezo_wall.py"
+    if not path.is_file():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_from_source", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def wall_plan(src_dir: pathlib.Path, wall_dir: pathlib.Path, commit: str | None = None) -> dict:
+    """Что будет со службой при обновлении. Ничего не собирает и не пишет.
+    kind: skip (в источнике службы нет) · stands (уже стоит) · will (будет поставлена) · refuse (поставить нечем).
+    Ключи: line (строка плана), mod, service, digest.
+    commit — тот же полный commit, который будет назван установке: готовую сборку из источника план судит
+    ТЕМ ЖЕ условием, что install (commit не назван или равен вшитому в сборку), иначе план обещал бы сборку,
+    которую установка не возьмёт."""
+    service = src_dir / "vnext" / "service"
+    mod = load_wall_module(src_dir)
+    if mod is None or not (service / "GordiWall" / "GordiWall.csproj").is_file():
+        return {"kind": "skip", "line": "служба: в источнике её нет — пропущено"}
+    digest = mod.source_digest(service)
+    name = digest[:mod.DIGEST_SHORT]
+    out = {"mod": mod, "service": service, "digest": digest}
+    try:
+        current = (wall_dir / mod.CURRENT_NAME).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        current = ""
+    if current == name:
+        try:
+            mod.verify_folder(wall_dir / name, digest)
+            return {**out, "kind": "stands", "line": f"служба: отпечаток {name} — стоит"}
+        except mod.WallError:
+            pass                        # current.txt называет каталог, но он не цел — ставить заново
+    how, ready_note = None, "готовой сборки в источнике нет"
+    try:
+        ready = mod.verify_folder(service / "wall-build" / name, digest)
+        if commit is None or ready.get("commit") == commit:
+            how = "готовая сборка из источника"
+        else:
+            ready_note = "готовая сборка в источнике собрана с другим commit и не годится"
+    except mod.WallError:
+        pass
+    if how is None:
+        try:
+            _dotnet, sdk = mod.find_dotnet_sdk()
+        except mod.WallError as e:
+            return {**out, "kind": "refuse",
+                    "line": f"⛔ служба: отпечаток {name} — поставить нечем: {e}; {ready_note}"}
+        how = f"dotnet SDK {sdk}"
+    return {**out, "kind": "will", "line": f"служба: отпечаток {name} — будет поставлена при --apply ({how})"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="забрать свежие инструменты из общего репозитория",
                                  epilog=HELP_SECOND_DIR,
@@ -910,7 +982,7 @@ def main() -> int:
         # ⚖️ --record-only ЯВНО ОЗНАЧАЕТ «записать источник» — это его единственный смысл,
         # поэтому охрана ②б (писать источник только по --record-source/первой записи) сюда
         # не распространяется: слово уже дано самим выбором этого режима.
-        src_dir, rev, temporary = fetch(source, rev=a.rev)
+        src_dir, rev, temporary, exact = fetch(source, rev=a.rev)
         try:
             # ⚖️ ОТПЕЧАТКИ ПИШУТСЯ И ЗДЕСЬ — иначе контур, собранный до появления этой записи,
             # так и остался бы без «до чего он был правлен», и первое же обновление не смогло бы
@@ -971,7 +1043,7 @@ def main() -> int:
         second_note = (f"ключ {PROTOTYPE_DIR_KEY} указывает внутрь каталога местного ({local}) — "
                        f"туда обновление не пишет, второй каталог не обслуживается")
         second_dir = None
-    src_dir, rev, temporary = fetch(source, rev=a.rev)
+    src_dir, rev, temporary, exact = fetch(source, rev=a.rev)
     try:
         src_tools = src_dir / "scripts"
         if not src_tools.is_dir():
@@ -1042,6 +1114,18 @@ def main() -> int:
                     pass                        # это имя шага схемы, а не звено (карточка #678 «б»)
                 elif not in_second:
                     out_of_scope.append(rel)    # звена у нас нет, и звено его не зовёт вовсе
+
+        # СЛУЖБА И ВТОРОЙ КАТАЛОГ: тонкий клиент (owner-word.py) зовёт `import mezo_wall` изнутри main(), и
+        # ни одна котировка "имя.py" его не выдаёт. Если файл, лежащий во втором каталоге, В ВЕРСИИ ИСТОЧНИКА
+        # импортирует mezo_wall, а самого mezo_wall.py там нет, — он приезжает строкой «+»: иначе клиент там не
+        # подключит модуль. ⚠️ Судим по тексту ИСТОЧНИКА, а не установленного файла: установленный ещё прежний,
+        # и по нему модуль приехал бы только со второго запуска — на один запуск позже самого клиента.
+        if second_dir is not None and linked_dir.is_dir() and (linked_dir / "mezo_wall.py").is_file() \
+                and not (second_dir / "mezo_wall.py").exists() \
+                and any(re.search(r"^\s*import\s+mezo_wall\b", p.read_text(encoding="utf-8", errors="replace"), re.M)
+                        for p in sorted(linked_dir.glob("*.py")) if (second_dir / p.name).is_file()):
+            src_index[second_rel("mezo_wall.py")] = linked_dir / "mezo_wall.py"
+            git_rel_of[second_rel("mezo_wall.py")] = "vnext/prototype/mezo_wall.py"
 
         fingerprints = json.loads(got.get("template_files_sha") or "{}")
 
@@ -1293,6 +1377,12 @@ def main() -> int:
         recorded_source = got.get("template_source")
         write_source = bool(a.record_source) or not recorded_source
 
+        # СЛУЖБА (шаг 7б). Строка о ней печатается всегда. Ставится она при --apply и тогда, когда забирать
+        # нечего: контур, обновлённый прежним установщиком, получил тонкие клиенты без службы (переход).
+        wall_dir = pathlib.Path(db).resolve().parent / "wall"
+        wall = wall_plan(src_dir, wall_dir, exact)
+        print(f"{NEWLINE}{wall['line']}")
+
         if not a.apply:
             # находка AIA 05.10: «Ничего не записано» и через три строки «🧹 убрано временных
             # каталогов» читались как противоречие — называем, ЧТО убирается и что это не контур
@@ -1301,7 +1391,7 @@ def main() -> int:
             print(f"{NEWLINE}[ПЛАН] В контур ничего не записано.{copy_note} Забрать: тот же вызов "
                   f"с --apply")
             print_pack_rules_summary(db, tools, src_dir)
-            return 0
+            return 1 if wall["kind"] == "refuse" else 0
 
         # ⚖️ --release: прежний текст копируется и СВЕРЯЕТСЯ ДО того, как встанет хоть один файл
         # пакета. Копия не совпала — выход, контур не тронут (кроме уже сделанных копий).
@@ -1317,6 +1407,40 @@ def main() -> int:
                 if kept.read_bytes() != was.read_bytes():
                     sys.exit(f"⛔ --release: копия {kept} не совпала с {was} — файлы пакета НЕ "
                              f"поставлены, контур не тронут")
+
+        # СЛУЖБА СТАВИТСЯ ПОСЛЕ ПОСЛЕДНЕЙ ПРОВЕРКИ, СПОСОБНОЙ ОСТАНОВИТЬ ОБНОВЛЕНИЕ, И ДО ПЕРВОГО ФАЙЛА ПАКЕТА:
+        # поставить не вышло — ни один файл не скопирован; остановила проверка выше — служба не тронута.
+        # Иначе у контура оказались бы скрипты одного выпуска и служба другого.
+        wall_digest = None
+        if wall["kind"] != "skip":
+            wmod = wall["mod"]
+            wall_exe = None
+            try:
+                # Полный commit службе называем, только когда fetch знает его точно (git archive названной версии
+                # или клон): дерево равно этому commit, и описание сборки называет его по правде. Локальная папка
+                # как есть — exact None: рабочая копия может отличаться от HEAD, commit не называется.
+                wall_exe = wmod.install(wall["service"], wall_dir, commit=exact)
+            except wmod.WallError as e:
+                print(f"⛔ служба не поставлена: {e}; файлы пакета НЕ поставлены, контур остался на прежнем "
+                      f"выпуске. Нужен dotnet SDK {wmod.SDK_MAJOR} или готовая сборка службы в источнике.")
+                return 1
+            if wall_exe is not None:
+                # спрашиваем так, как спросит клиент: из каталога скриптов и — если модуль службы лежит или
+                # ляжет во второй каталог — из него тоже. Поставленное не туда, где ищут, для клиента отсутствует.
+                asking = [tools]
+                if second_dir is not None and ((second_dir / "mezo_wall.py").exists()
+                                               or second_rel("mezo_wall.py") in src_index):
+                    asking.append(second_dir)
+                try:
+                    for folder in asking:
+                        wmod.client_sees(folder, wall_exe)
+                except wmod.WallError as e:
+                    print(f"⛔ {e}. Файлы пакета НЕ поставлены, контур остался на прежнем выпуске.")
+                    return 1
+            wall_digest = wall["digest"]
+            print(f"✅ служба {'на месте' if wall['kind'] == 'stands' else 'поставлена'}: отпечаток "
+                  f"{wall_digest[:wmod.DIGEST_SHORT]} → {wall_dir.as_posix()}")
+
         taking = fresh + new_files + old_pack + released + (unknown if a.overwrite_unknown else [])
         for rel in taking:
             dest_of(rel).parent.mkdir(parents=True, exist_ok=True)
@@ -1342,6 +1466,8 @@ def main() -> int:
                         ("template_files_sha", json.dumps(updated_fingerprints, ensure_ascii=False))]
         if write_source:
             meta_updates.append(("template_source", source))
+        if wall_digest is not None:
+            meta_updates.append(("wall_digest", wall_digest))
         # 🪤 КАРТОЧКА #641 ① (заметка COORD, записка #5280): записанное замыкание — срок годности
         # предупреждения guard-all.py «звено не приехало с обновлением». Пока записи нет, звено,
         # которого у контура не стояло, — ⚠️ и команда докладки; после первого --apply, посчитавшего

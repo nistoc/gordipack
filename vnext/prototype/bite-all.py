@@ -154,7 +154,49 @@ def lay_out_contour(target: str):
         with open(os.path.join(mz, "local", "paths.json"), "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
         words.append(f"файл путей — {paths_file.as_posix()} без ключа container")
+    wall_word = lay_out_wall(target, scripts, mz)
+    if wall_word:
+        words.append(wall_word)
     return stand, scripts, words
+
+
+def lay_out_wall(target: str, scripts: str, mz: str):
+    """Поставить в стенд службу копии — тем же установщиком, что ставит её в контур. → слово о сделанном или None.
+
+    🪤 02.12 (этап Э4, карточка #806; полный прогон по дереву ветки 21:11–22:30 UTC). Тонкие клиенты (set-rule.py,
+    owner-word.py) зовут службу и ищут её как в живом контуре: <стенд>/.mezosync/wall/current.txt. Стенд без
+    службы отвечал им кодом 69, и приёмки, зовущие клиента из стенда, выходили «СЛОМАНО» — не поломки, а нечем
+    мерить (тот же класс, что у копии без своего контура выше).
+    ⇒ Службу берём из дерева копии (готовая сборка или dotnet — решает установщик) и пишем её отпечаток в meta
+    копии базы, как пишет установка: иначе проверка службы в стенде провалится на чужом отпечатке.
+    None — выпуск без службы (рядом с испытуемыми нет mezo_wall.py). Отказ установщика — исключение наверх:
+    набор без службы мерил бы клиентов отказом, а это не замер."""
+    wall_py = os.path.join(scripts, "mezo_wall.py")
+    if not os.path.isfile(wall_py):
+        return None
+    import importlib.util
+    import sqlite3
+    spec = importlib.util.spec_from_file_location("mezo_wall_laid_out", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    service = wall.tree_service_dir(target)
+    if service is None:
+        return "служба — в дереве копии её исходников нет: в стенд НЕ поставлена, клиенты ответят отказом"
+    # commit не называем: стенд собран из рабочего дерева как есть, оно может отличаться от любого коммита
+    exe = wall.install(service, os.path.join(mz, "wall"), commit=None, log=lambda *_a, **_k: None)
+    wall.client_sees(scripts, exe)
+    digest = wall.source_digest(service)
+    con = sqlite3.connect(os.path.join(mz, "mezosync.db"))
+    try:
+        con.execute("INSERT INTO meta (key, value) VALUES ('wall_digest', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (digest,))
+        con.commit()
+    finally:
+        con.close()
+    return f"служба — сборка {digest[:wall.DIGEST_SHORT]} из {service.as_posix()}, отпечаток записан в meta копии базы"
+
+
 # Приметы того, что приёмка не сломана, а не смогла начаться. Ищем в выводе.
 CANT_START = (
     "no such file", "не найден", "unable to open database", "no such table",
@@ -314,7 +356,11 @@ CORE_GROUPS = {"Г1", "Г2", "Г3", "Г2+Г3", "Г4"}
 CORE_STATES = {"done", "wait", "own"}
 # bite-memory-volume.py шла 24 мин (Р1, 18.10 UTC) — потолка 300 с хватило бы не всем
 CORE_TIMEOUT = 1800
-NORMAL_TIMEOUT = 300
+# 300 → 600 с шагом 8б карточки 806: сборка контура стала включать отказ записи мимо службы (шаг и проба, ≈2 с на
+# сборку), и приёмки со множеством сборок вышли за 300 с, оставаясь исправными: bite-update-tools-rev.py — 383 с
+# (37 из 37), bite-guard-skip.py — 294 с (30 из 30), замер 03.12.2026 поодиночке. Потолок ловит зависшую приёмку,
+# а не медленную; запас — примерно вдвое от самой долгой исправной
+NORMAL_TIMEOUT = 600
 
 
 def core_set(where: str):

@@ -256,6 +256,80 @@ public static class RulesRecord
     }
 }
 
+/// <summary>
+/// Отказ записи мимо службы: триггеры BEFORE INSERT/UPDATE/DELETE на таблицах rules и owner_words. Служба считает ТОЛЬКО
+/// число триггеров с точными именами; текст триггеров она не судит — его судит проверка на Python (guard-wall.py).
+/// Имена и приставка те же, что в mezo_wall.py (GUARD_PREFIX, GUARD_TABLES, GUARD_EVENTS).
+/// </summary>
+public static class WriteGuardRecord
+{
+    public const string Prefix = "gordi_wall_guard_";
+    private static readonly string[] Tables = ["rules", "owner_words"];
+    private static readonly string[] Events = ["insert", "update", "delete"];
+    public const string StepFile = "20261203-wall-write-guard.py";
+    public const string Source =
+        "хранилище контура, таблица sqlite_master: число триггеров с точными именами gordi_wall_guard_<таблица>_<событие> (6 ожидаемых); "
+        + "граница: служба считает имена, а текст триггеров не судит — это делает проверка guard-wall.py";
+
+    public static IReadOnlyList<string> ExpectedNames() =>
+        Tables.SelectMany(t => Events.Select(e => Prefix + t + "_" + e)).ToList();
+
+    public static Field Read(Func<string, int, StorageResult> ask, string? scriptsDir)
+    {
+        var step = (scriptsDir is null ? "<каталог скриптов контура>" : scriptsDir.Replace('\\', '/').TrimEnd('/')) + "/migrations/" + StepFile;
+        var names = string.Join(",", ExpectedNames().Select(n => "'" + n + "'"));
+        var r = ask("SELECT count(CASE WHEN name IN (" + names + ") THEN 1 END), count(*) FROM sqlite_master "
+                    + "WHERE type='trigger' AND name GLOB 'gordi_wall_guard_*'", 10);
+        if (!r.Ok)
+            return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, r.Reason);
+        if (r.Rows.Count != 1 || r.Rows[0].Length != 2
+            || !long.TryParse(r.Rows[0][0], out var exact) || !long.TryParse(r.Rows[0][1], out var all))
+            return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, "ответ по sqlite_master не разбирается: ждали два числа");
+        var total = ExpectedNames().Count;
+        if (exact == total && all == total)
+            return Field.Fill("judge.write_guard", "отказ записи мимо службы", $"включён: {exact} из {total} триггеров", Source);
+        if (all == 0)
+            return Field.Fill("judge.write_guard", "отказ записи мимо службы",
+                $"НЕ включён: 0 из {total} триггеров; включить: python {step}", Source);
+        return Field.Fill("judge.write_guard", "отказ записи мимо службы",
+            $"повреждён: {exact} из {total} ожидаемых триггеров, всего с этой приставкой {all}", Source);
+    }
+}
+
+/// <summary>
+/// Поле статуса и ограничение CHECK по нему у таблицы rules. Служба судит по ТЕКСТУ CREATE TABLE из sqlite_master (только чтение,
+/// тем же читающим инструментом); записью не пробует. Пересборка таблицы (новая, копия строк, DROP, RENAME) теряет CHECK,
+/// если новый CREATE написан без него. Те же слова и тот же признак, что у mezo_wall.rules_status_check.
+/// </summary>
+public static class RulesStatusRecord
+{
+    public const string Source =
+        "хранилище контура, таблица sqlite_master: текст CREATE TABLE у таблицы rules (поле status и CHECK по нему); "
+        + "граница: служба судит по тексту, записью не пробует";
+
+    private static readonly Regex ColumnDef = new(@"[(,]\s*[""'`\[]?status[""'`\]]?\s", RegexOptions.Compiled);
+    private static readonly Regex CheckDef = new(@"check\s*\(\s*[""'`\[]?status[""'`\]]?\s+in\s*\(", RegexOptions.Compiled);
+
+    public static Field Read(Func<string, int, StorageResult> ask)
+    {
+        const string label = "поле статуса и CHECK у таблицы rules";
+        var r = ask("SELECT lower(replace(replace(replace(sql, char(10), ' '), char(13), ' '), char(9), ' ')) FROM sqlite_master "
+                    + "WHERE type='table' AND name='rules'", 10);
+        if (!r.Ok)
+            return Field.Unknown("judge.rules_status", label, Source, r.Reason);
+        if (r.Rows.Count == 0)
+            return Field.Fill("judge.rules_status", label, "НЕТ: таблицы rules нет", Source);
+        if (r.Rows.Count != 1 || r.Rows[0].Length != 1 || r.Rows[0][0] == StorageResult.NullMark)
+            return Field.Unknown("judge.rules_status", label, Source, "ответ по sqlite_master не разбирается: ждали текст CREATE TABLE одной строкой");
+        var text = Regex.Replace(r.Rows[0][0], @"\s+", " ");
+        if (!ColumnDef.IsMatch(text))
+            return Field.Fill("judge.rules_status", label, "НЕТ: у таблицы rules нет поля статуса (status)", Source);
+        if (!CheckDef.IsMatch(text))
+            return Field.Fill("judge.rules_status", label, "НЕТ: у таблицы rules нет ограничения CHECK по статусу (CHECK (status IN (...)))", Source);
+        return Field.Fill("judge.rules_status", label, "поле статуса и CHECK на месте", Source);
+    }
+}
+
 /// <summary>Блоки manifest и judge ответа contour_info: поля, текст из полей, структура для CLI и MCP.</summary>
 public static class ContourReport
 {
@@ -283,12 +357,14 @@ public static class ContourReport
         install.RecordedAt.ToField("manifest.installed.at", "час записи установщика", SourceRecordedAt),
     ];
 
-    public static IReadOnlyList<Field> JudgeBlock(Contract contract, IReadOnlyList<Field> rules) =>
+    public static IReadOnlyList<Field> JudgeBlock(Contract contract, IReadOnlyList<Field> rules, Field writeGuard, Field rulesStatus) =>
     [
         BuildCommit(),
         Field.Fill("judge.contract_version", "версия договора", contract.Version, "файл договора: поле contract.version"),
         Field.Fill("judge.contract_fingerprint", "отпечаток договора", contract.Fingerprint, "файл договора: sha256 по содержимому файла, 12 знаков"),
         .. rules,
+        writeGuard,
+        rulesStatus,
     ];
 
     private static Field BuildCommit() => BuildInfo.CommitKnown

@@ -50,6 +50,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
 sys.path.insert(0, SCRIPTS)
 from schema_journal import record_step, verify  # noqa: E402
+try:
+    import mezo_wall  # noqa: E402  отказ записи мимо службы (шаг 8б)
+except ImportError:   # прежний выпуск без mezo_wall.py: отказа записи там нет вовсе
+    mezo_wall = None
+
+
+def register_guard_writer(conn):
+    """Шаг из перечня писателей мимо службы: зарегистрировать функцию отказа записи в своём соединении. Звать только
+    на пути записи (после холостого выхода). Нет mezo_wall.py или register_writer — как прежде, без слов."""
+    if mezo_wall is not None and hasattr(mezo_wall, "register_writer"):
+        mezo_wall.register_writer(conn)
 
 VERSION = "20260904-rule-skill-delivery"
 
@@ -154,6 +165,7 @@ def main():
         print('\n⟨ВХОЛОСТУЮ⟩ база не тронута. Чтобы применить, прогони без --dry-run.')
         return
 
+    register_guard_writer(conn)
     conn.execute("BEGIN")
     # ⚖️ Без CHECK в ADD COLUMN намеренно: SQLite не проверяет его на уже существующих
     # строках, то есть контракт был бы объявлен и не исполнен — хуже, чем не объявлен.
@@ -211,6 +223,7 @@ def fill_undecided(conn, db, dry_run):
     # чтение рядом честно печатало «не решено: 65» — две строки с «✅» говорили противоположное.
     # ⇒ Считаем задетые строки, и при расхождении с планом откатываем и выходим кодом 1:
     # частичная доставка хуже никакой — её не видно в строке итога.
+    register_guard_writer(conn)
     conn.execute("BEGIN")
     done = 0
     for k in to_yes:

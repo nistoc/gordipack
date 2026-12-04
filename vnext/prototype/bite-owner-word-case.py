@@ -58,7 +58,10 @@ MEZO_SCRIPTS_ROOT (mezo_target.py).
   ⑬ ОБРАТНЫЙ ХОД 3 (названный контейнер), ПРЕДВАРИТЕЛЬНЫЙ: копия ЗАПУСТИЛАСЬ
   ⑭ ОБРАТНЫЙ ХОД 3 (названный контейнер): в копии запасной путь берётся и при названном
     контейнере — провалиться обязан РОВНО ⑩-в; остальные целы.
-    Якоря всех трёх поломок ищутся точной строкой и встречаются РОВНО ОДИН раз.
+    Якоря всех трёх поломок ищутся точной строкой и встречаются РОВНО ОДИН раз. Поломка регистра (⑧, ⑨) делается
+    в КОПИИ исходников службы (тело find — C#, OwnerWordBody.cs): копия собирается, и клиентам подставляется эта
+    сборка (mezo_stand.build_broken_service, point_client_to); якорь не нашёлся или копия не собралась — ⑧ и ⑨
+    «НЕ ЗАПУСТИЛАСЬ», приёмка кончается отказом. Поломки путей (⑪–⑭) — правка текста клиента: расчёт путей остался в скрипте.
 
 Зовут так (пример; MEZO_LIVE_DB — только источник схемы):
     MEZO_SCRIPTS_ROOT=<каталог испытуемой копии> MEZO_LIVE_DB=<живая база> \
@@ -69,19 +72,25 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
 
-# Поломка из двух правок, обе ищутся точной строкой и обе обязаны встретиться РОВНО ОДИН раз:
-# имя функции регистра в запросе становится встроенной `lower` базы, а регистрация
-# собственной функции снята (иначе собственная `lower` перекрыла бы встроенную, и поломки
-# не было бы вовсе: первый прогон этой приёмки так и показал).
-BREAK_CASE = [("FOLD = 'fold'", "FOLD = 'lower'"),
-              ("    conn.create_function(FOLD, 1, fold_text, deterministic=True)",
-               "    pass  # поломка: сворачивание регистра возвращено базе")]
+# Поломка регистра делается в КОПИИ исходников службы (тело find — C#, vnext/service/GordiWall): две правки
+# (файл в GordiWall, якорь, замена), обе встречаются РОВНО ОДИН раз. Имя функции регистра в запросе становится
+# встроенной `lower` базы, а регистрация собственной функции снята (иначе собственная `lower` перекрыла бы
+# встроенную, и поломки не было бы вовсе: первый прогон этой приёмки так и показал). Копия собирается, и
+# клиентам подставляется именно эта сборка (wall-origin.txt).
+BREAK_CASE = [("OwnerWordBody.cs",
+               "private const string FoldName = CaseFold.SqlName;",
+               'private const string FoldName = "lower";  // поломка: сворачивание регистра возвращено базе'),
+              ("OwnerWordBody.cs",
+               "        conn.RegisterTextFunction(FoldName, CaseFold.Apply);",
+               "        // поломка: собственная функция регистра не регистрируется")]
+# Поломки путей и названного контейнера — правка текста клиента: расчёт путей остался в скрипте.
 # Поломка путей: прежний расчёт — от скрипта, в расчёте на установку в `.mezosync/scripts`.
 BREAK_PATHS = [
     ("DEFAULT_FINDER = os.path.join(HERE, 'find-owner-word.py')",
@@ -466,8 +475,9 @@ try:
     elsewhere = stand / "elsewhere"
     elsewhere.mkdir()
 
-    def make_copy(dest, breaks=None, with_paths=True):
-        """Копия инструмента ВМЕСТЕ с соседями и искателем в каталог стенда."""
+    def make_copy(dest, breaks=None, with_paths=True, wall_exe=None):
+        """Копия инструмента ВМЕСТЕ с соседями и искателем в каталог стенда. breaks — правка текста клиента;
+        wall_exe — сборка службы с поломкой, которую подставляют клиенту (нет — служба здоровая)."""
         d = Path(dest)
         copy = mezo_stand.copy_tool(tool, d)
         mezo_stand.copy_tool(finder, d)
@@ -475,13 +485,15 @@ try:
             copy.write_text(patch(copy.read_text(encoding="utf-8"), breaks), encoding="utf-8")
         if not with_paths and (d / "mezo_paths.py").exists():
             (d / "mezo_paths.py").unlink()
+        if wall_exe is not None:
+            mezo_stand.point_client_to(d, wall_exe)
         return copy
 
-    def context(kind, breaks=None):
+    def context(kind, breaks=None, wall_exe=None):
         """Копия для подмены средой (вне контейнера) и две установленные раскладки."""
-        copy = make_copy(stand / f"tool-{kind}", breaks)
-        inst_a = make_copy(container / f"vnext-tools-{kind}", breaks)
-        inst_b = make_copy(container / f"vnext-tools-nopaths-{kind}", breaks, with_paths=False)
+        copy = make_copy(stand / f"tool-{kind}", breaks, wall_exe=wall_exe)
+        inst_a = make_copy(container / f"vnext-tools-{kind}", breaks, wall_exe=wall_exe)
+        inst_b = make_copy(container / f"vnext-tools-nopaths-{kind}", breaks, with_paths=False, wall_exe=wall_exe)
         return {"tool": copy, "copy": copy, "db": db, "empty_db": empty_db,
                 "container": container, "cwd": elsewhere, "stand": stand, "home": home,
                 "install": {"A": inst_a, "B": inst_b},
@@ -499,8 +511,7 @@ try:
     # ══ ОБРАТНЫЕ ХОДЫ: приёмка САМА строит поломки рядом с соседями инструмента
     text = healthy.read_text(encoding="utf-8")
     anchors_ok = True
-    for label, breaks in (("РЕГИСТР", BREAK_CASE), ("ПУТИ", BREAK_PATHS),
-                          ("НАЗВАННЫЙ КОНТЕЙНЕР", BREAK_NAMED)):
+    for label, breaks in (("ПУТИ", BREAK_PATHS), ("НАЗВАННЫЙ КОНТЕЙНЕР", BREAK_NAMED)):
         bad_anchor = [(a, text.count(a)) for a, _ in breaks if text.count(a) != 1]
         if bad_anchor:
             print(f"🔴 ОБРАТНЫЙ ХОД {label}: ЯКОРЬ НЕ НАЙДЕН РОВНО ОДИН РАЗ "
@@ -511,23 +522,33 @@ try:
             anchors_ok = False
 
     if anchors_ok:
-        # ── ОБРАТНЫЙ ХОД 1: регистр
-        rctx = context("reg", BREAK_CASE)
-        code, out = run(rctx["copy"], elsewhere, container, "--db", str(db), "find", "пилот")
-        n, _ = parse(out)
-        started = code == 0 and n == 1
-        check("⑧", started,
-              f"копия с поломкой регистра запустилась: код {code} (ждали 0) · найдено {n} "
-              "(ждали 1: строчное написание сходится с текстом даже у поломки)")
-        broke = run_cases(rctx)
-        for num, (ok, said, _f) in broke.items():
-            print(f"   · регистр, на поломке {num}: {'прошёл' if ok else 'провалился'} — {said}")
-        red = sorted(k for k, v in broke.items() if not v[0])
-        check("⑨", started and red == ["①", "②"],
-              f"ОБРАТНЫЙ ХОД 1 (регистр): провалились {', '.join(red) or 'никто'} "
-              f"(ждали ровно ①, ②) · ⑩ на поломке регистра цел: "
-              f"{'да' if broke['⑩'][0] else 'НЕТ'} · копия запустилась: "
-              f"{'да' if started else 'НЕТ'}")
+        # ── ОБРАТНЫЙ ХОД 1: регистр (поломка службы: копия исходников, сборка, подстановка клиентам)
+        rctx = None
+        started_at = time.time()
+        try:
+            rwall = mezo_stand.build_broken_service(tool, BREAK_CASE, stand / "wall-reg")
+            rctx = context("reg", None, rwall)
+            print(f"   · регистр: поломанная служба собрана за {time.time() - started_at:.0f} с")
+        except mezo_stand.BrokenServiceRefused as e:
+            print(f"🔴 ⑧ НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД 1 (регистр): {e}. Это НЕ «защита цела» и НЕ «поймана».")
+            failures.append(f"⑧ обратный ход 1 (регистр): не запустился — {e}")
+            failures.append("⑨ обратный ход 1 (регистр): не запустился")
+        if rctx is not None:
+            code, out = run(rctx["copy"], elsewhere, container, "--db", str(db), "find", "пилот")
+            n, _ = parse(out)
+            started = code == 0 and n == 1
+            check("⑧", started,
+                  f"копия с поломкой регистра запустилась: код {code} (ждали 0) · найдено {n} "
+                  "(ждали 1: строчное написание сходится с текстом даже у поломки)")
+            broke = run_cases(rctx)
+            for num, (ok, said, _f) in broke.items():
+                print(f"   · регистр, на поломке {num}: {'прошёл' if ok else 'провалился'} — {said}")
+            red = sorted(k for k, v in broke.items() if not v[0])
+            check("⑨", started and red == ["①", "②"],
+                  f"ОБРАТНЫЙ ХОД 1 (регистр): провалились {', '.join(red) or 'никто'} "
+                  f"(ждали ровно ①, ②) · ⑩ на поломке регистра цел: "
+                  f"{'да' if broke['⑩'][0] else 'НЕТ'} · копия запустилась: "
+                  f"{'да' if started else 'НЕТ'}")
 
         # ── ОБРАТНЫЙ ХОД 2: пути
         pctx = context("paths", BREAK_PATHS)

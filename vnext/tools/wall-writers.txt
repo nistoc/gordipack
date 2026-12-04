@@ -1,0 +1,68 @@
+# Перечень писателей в таблицы rules и owner_words (проверка vnext/tools/guard-wall-writers.py, шаг 8б).
+# Формат строки: «путь от корня пакета · вид». Виды:
+#   стенд                      — приёмка или её помощник сеет в ПОДСТАВНУЮ базу (на ней отказ записи снят или ещё не включён)
+#   писатель перечня           — зовёт mezo_wall.register_writer; имена обязаны совпадать с mezo_wall.SANCTIONED_WRITERS
+#   память                     — пишет в базу в памяти (rules-from-pack.py): боевой базы не касается
+#   перенос                    — share-rules.py --invited пишет в ЧУЖУЮ базу по просьбе её владельца; в перечень писателей не входит
+#   имя таблицы из переменной  — имя таблицы приходит из переменной, текстовый поиск такую запись не видит; место названо поимённо
+#   посев из .sql до включения отказа — сборка исполняет файл .sql с INSERT в rules ДО шага включения отказа; в тексте .py этой
+#                                записи нет (проверка читает только .py), место названо поимённо
+# Файл вне перечня — находка; строка без такого файла или без записи в нём — тоже (перечень не должен отставать).
+
+scripts/migrations/20260904-rule-skill-delivery.py · писатель перечня
+scripts/rules-from-pack.py · память
+scripts/share-rules.py · перенос
+vnext/prototype/bite-backup-shrink.py · стенд
+vnext/prototype/bite-brief-views.py · стенд
+vnext/prototype/bite-check-rules-mirror.py · стенд
+vnext/prototype/bite-empty-data-reasons.py · стенд
+vnext/prototype/bite-ev.py · стенд
+vnext/prototype/bite-finder-hang.py · стенд
+vnext/prototype/bite-fresh-circuit.py · стенд
+vnext/prototype/bite-guard-all-retired-wiring.py · стенд
+vnext/prototype/bite-local-paths.py · стенд
+vnext/prototype/bite-machine-layer.py · стенд
+vnext/prototype/bite-md-phase.py · стенд
+vnext/prototype/bite-measure-yardstick.py · стенд
+vnext/prototype/bite-owner-word-case.py · стенд
+vnext/prototype/bite-owner-word-source.py · стенд
+vnext/prototype/bite-pack-rule-expiry.py · стенд
+vnext/prototype/bite-pack-rule-refs.py · стенд
+vnext/prototype/bite-phoenix-volume.py · стенд
+vnext/prototype/bite-pool-brief.py · стенд
+vnext/prototype/bite-printed-forms-sources.py · стенд
+vnext/prototype/bite-prompt-file-choice.py · стенд
+vnext/prototype/bite-remove-rows-shrink.py · стенд
+vnext/prototype/bite-retired-mechanism.py · стенд
+vnext/prototype/bite-retired-prescription.py · стенд
+vnext/prototype/bite-retold-numbers.py · стенд
+vnext/prototype/bite-rights-registry.py · стенд
+vnext/prototype/bite-roles-from-data.py · стенд
+vnext/prototype/bite-rule-basis.py · стенд
+vnext/prototype/bite-rule-body-bounds.py · стенд
+vnext/prototype/bite-rule-expiry.py · стенд
+vnext/prototype/bite-rule-status.py · стенд
+vnext/prototype/bite-rules-annex.py · стенд
+vnext/prototype/bite-rules-from-pack.py · стенд
+vnext/prototype/bite-rules-mirror-search.py · стенд
+vnext/prototype/bite-seed-rules.py · стенд
+vnext/prototype/bite-send-ban-pause.py · стенд
+vnext/prototype/bite-set-rule-revoke.py · стенд
+vnext/prototype/bite-skills-foreign-contour.py · стенд
+vnext/prototype/bite-skills-fresh.py · стенд
+vnext/prototype/bite-sync-backoff.py · стенд
+vnext/prototype/bite-wall-guard.py · стенд
+vnext/prototype/guard-role-standard.py · стенд
+vnext/service/acceptance/check-wall.py · стенд
+vnext/tools/bite-pack-rules-db.py · стенд
+scripts/remove-rows.py · писатель перечня
+scripts/remove-rows.py · имя таблицы из переменной
+vnext/prototype/fix-relative-invocations.py · писатель перечня
+vnext/prototype/fix-relative-invocations.py · имя таблицы из переменной
+scripts/mezo_stand.py · имя таблицы из переменной
+vnext/prototype/mezo_stand.py · имя таблицы из переменной
+vnext/prototype/bite-wall-writers.py · стенд
+tests/test_memory_rules.py · стенд
+scripts/init-group.py · посев из .sql до включения отказа
+# второй сборщик сеет правила так же, а отказ не включает вовсе: он не ставит службу и тонких клиентов
+vnext/prototype/init-group-vnext.py · посев из .sql до включения отказа

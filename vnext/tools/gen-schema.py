@@ -17,6 +17,7 @@
 ⚠️ Что попадает и это НАМЕРЕННО: ВСЕ таблицы контура, включая заведённые сегодня.
    Шаблон обязан уметь собрать контур, равный живому, — иначе он собирает вчерашний.
 """
+import argparse
 import io
 import sqlite3
 import sys as _sys
@@ -24,8 +25,11 @@ from pathlib import Path as _P
 _sys.path.insert(0, str(_P(__file__).resolve().parent.parent / "prototype"))
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
 
-LIVE = str(mezo_paths.live_db())
 SCHEMA_DIR = _P(__file__).resolve().parent.parent.parent / "schema"
+# Триггеры отказа записи мимо службы (mezo_wall.GUARD_PREFIX) в файл схемы НЕ идут: попав туда, они родили бы каждый новый
+# контур с отказом ДО посева правил, и сборка сломалась бы на первой же записи. Литерал, а не импорт mezo_wall: сборщик
+# схемы не должен зависеть от службы. Значение держит приёмка vnext/prototype/bite-wall-guard.py (случай ㉒).
+GUARD_TRIGGER_PREFIX = "gordi_wall_guard_"
 
 HEAD = """-- mezosync {ver} — СХЕМА КОНТУРА. СОБРАНА ИЗ ЖИВОЙ БАЗЫ, НЕ НАПИСАНА РУКОЙ.
 --
@@ -40,8 +44,14 @@ HEAD = """-- mezosync {ver} — СХЕМА КОНТУРА. СОБРАНА ИЗ �
 {tail_note}"""
 
 
-def main():
-    src = sqlite3.connect(f"file:{LIVE.replace(chr(92), '/')}?mode=ro", uri=True)
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="собрать файл схемы из структуры базы")
+    ap.add_argument("--db", help="база-источник (по умолчанию — живая база этого контура)")
+    ap.add_argument("--out-dir", help="каталог для файла схемы (по умолчанию — schema/ пакета)")
+    a = ap.parse_args(argv)
+    live = a.db if a.db else str(mezo_paths.live_db())
+    out_dir = _P(a.out_dir) if a.out_dir else SCHEMA_DIR
+    src = sqlite3.connect(f"file:{live.replace(chr(92), '/')}?mode=ro", uri=True)
     src.execute("PRAGMA query_only=ON")
     # версия — у БАЗЫ, не у автора. Витрины может не быть (старый контур) — тогда
     # честное 'v0-unversioned', а не выдуманный номер.
@@ -54,7 +64,13 @@ def main():
         "SELECT type, name, sql FROM sqlite_master "
         "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
         "ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, name").fetchall()
+    guard = [n for t, n, _s in rows if t == "trigger" and n.startswith(GUARD_TRIGGER_PREFIX)]
+    rows = [r for r in rows if not (r[0] == "trigger" and r[1].startswith(GUARD_TRIGGER_PREFIX))]
     src.close()
+    if guard:
+        print(f"ℹ️ из файла схемы исключены триггеры отказа записи мимо службы ({len(guard)} шт., приставка "
+              f"{GUARD_TRIGGER_PREFIX}): иначе каждый новый контур рождался бы с отказом до посева правил; "
+              f"их включает последним действием сборка контура")
 
     parts, counts = [], {}
     for typ, name, sql in rows:
@@ -71,7 +87,7 @@ def main():
                 break
         parts.append(s.rstrip(";") + ";")
 
-    out = SCHEMA_DIR / f"mezosync_{ver}.sql"
+    out = out_dir / f"mezosync_{ver}.sql"
     tail = ("-- 🔴 ВНИМАНИЕ: сверх рубежа {n} шагов — схема НОВЕЕ объявленной версии.\n--\n"
             .format(n=after) if after else "")
     body = HEAD.format(ver=ver, tail_note=tail)
