@@ -34,7 +34,9 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
      установка судят готовую сборку одним условием;
   ⑫ каталог временных файлов длиной 215 знаков (файл базы самопроверки выходит длиннее 260): самопроверка
      службы сходится там же, где базу открывает Python. Мерка — сам Python: если на машине он базу по такому
-     пути не открывает (длинные пути выключены), случай отвечает «не измерено», а не «прошёл».
+     пути не открывает (длинные пути выключены), случай отвечает «не измерено», а не «прошёл»;
+  ⑬ среда «без dotnet», которой случай ④ изображает машину без dotnet: в каталоге PATH, где лежат и dotnet, и
+     другая программа (на Linux это /usr/bin: там и dotnet, и git), пропадает только dotnet, сосед находится.
 
 НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
   (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
@@ -49,7 +51,10 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
       источнике не цела, сломанный план тоже назвал бы dotnet SDK, и поломка осталась бы непойманной;
   (g) служба, собранная без объявления длинных путей (копия исходников без строки ApplicationManifest в
       GordiWall.csproj) → ⑫ проваливается, а в коротком каталоге та же сборка цела. Только на Windows: вне её
-      объявление процесса не действует, и поломка называется «не измерена».
+      объявление процесса не действует, и поломка называется «не измерена»;
+  (h) среда «без dotnet» строится прежним способом — каталог PATH с dotnet выкидывается целиком → ⑬
+      проваливается: сосед потерян. Так в первом прогоне CI на Linux из PATH пропал git, и случай ④ провалился
+      не по своему предмету.
 
 ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
 испытываются. Служба собирается только там, где готовой сборки нет или она не годится: в случаях ⑨–⑪ и поломках
@@ -184,13 +189,55 @@ def py_hashes(tools: Path) -> dict:
             for p in sorted(tools.rglob("*.py")) if "__pycache__" not in p.parts}
 
 
-def env_without_dotnet(env):
-    keep = []
-    for d in env.get("PATH", "").split(os.pathsep):
-        if d and any((Path(d) / n).exists() for n in ("dotnet", "dotnet.exe", "dotnet.cmd")):
+DOTNET_NAMES = ("dotnet", "dotnet.exe", "dotnet.cmd")
+
+
+def is_plain_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def link_file(src: Path, dst: Path) -> None:
+    """Имя dst ведёт к файлу src: ссылка; где ссылку создать нельзя (Windows без права на ссылки) — жёсткая
+    ссылка, а где нельзя и её — копия."""
+    for make in (os.symlink, os.link, shutil.copy2):
+        try:
+            make(src, dst)
+            return
+        except OSError:
             continue
-        keep.append(d)
+    raise OSError(f"не создать ни ссылку, ни копию: {dst}")
+
+
+def env_without_dotnet(env, shadow_root: Path, shadow: bool = True):
+    """Среда, в которой команды dotnet нет, а всё прочее из PATH на месте. Каталог PATH с dotnet заменяется
+    теневым: в нём ссылки на все файлы каталога, кроме dotnet. Выкидывать каталог целиком нельзя: на Linux dotnet
+    виден и как /usr/bin/dotnet, и вместе с /usr/bin из PATH уходит git — установщик падает на вызове git, а не
+    отвечает отказом «службу поставить нечем» (так провалился случай ④ в первом прогоне CI на Linux).
+    shadow=False — прежний способ, каталог выкидывается целиком; он оставлен только для поломки (h)."""
+    keep = []
+    for n, d in enumerate(env.get("PATH", "").split(os.pathsep)):
+        if not d or not any((Path(d) / name).exists() for name in DOTNET_NAMES):
+            keep.append(d)
+            continue
+        if not shadow:
+            continue
+        twin = Path(shadow_root) / f"path-{n}"
+        twin.mkdir(parents=True, exist_ok=True)
+        for item in sorted(Path(d).iterdir()):
+            if item.name.lower() in DOTNET_NAMES or not is_plain_file(item):
+                continue
+            link_file(item, twin / item.name)
+        keep.append(str(twin))
     return dict(env, PATH=os.pathsep.join(keep))
+
+
+def last_line(text: str) -> str:
+    """Последняя непустая строка вывода, не длиннее 200 знаков."""
+    lines = [ln.strip() for ln in text.replace("\r", "").splitlines() if ln.strip()]
+    return lines[-1][:200] if lines else "вывода нет"
 
 
 def case7(mez: Path, pack: Path, tool_name: str):
@@ -241,7 +288,9 @@ def case8(mez: Path, wall_mod, other_exe: Path, guard_name: str, check_removed: 
 
 def case4(tools_script: Path, pack_b: Path, mez: Path, env):
     """Случай ④ на данном update-tools: возвращает (сошлось ли, подробности). Источник — pack_b без готовой сборки."""
-    env4 = env_without_dotnet(contour_env(mez))
+    # теневые каталоги PATH кладутся рядом с контурами стенда (над корнем контура), а не внутрь контура
+    shadow_root = mez.parent.parent / f"path-without-dotnet-{abs(hash(str(tools_script)))}"
+    env4 = env_without_dotnet(contour_env(mez), shadow_root)
     wall = mez / "wall"
     parked = mez / f"wall-parked-{abs(hash(str(tools_script)))}"
     if wall.exists():
@@ -261,11 +310,41 @@ def case4(tools_script: Path, pack_b: Path, mez: Path, env):
         parked.rename(wall)
     good = (rc_plan == 1 and "⛔ служба" in out_plan and rc_apply != 0 and not changed and not cur
             and "служба не поставлена" in out_apply)
-    return good, (f"план: код {rc_plan} (ждём 1), «⛔ служба» {'есть' if '⛔ служба' in out_plan else 'нет'}; "
-                  f"--apply: код {rc_apply} (ждём ≠0), «служба не поставлена» "
-                  f"{'есть' if 'служба не поставлена' in out_apply else 'нет'}; изменённых файлов скриптов: "
-                  f"{len(changed)}{' ' + str(changed[:3]) if changed else ''}; current.txt "
-                  f"{'ПОЯВИЛСЯ' if cur else 'нет'}")
+    detail = (f"план: код {rc_plan} (ждём 1), «⛔ служба» {'есть' if '⛔ служба' in out_plan else 'нет'}; "
+              f"--apply: код {rc_apply} (ждём ≠0), «служба не поставлена» "
+              f"{'есть' if 'служба не поставлена' in out_apply else 'нет'}; изменённых файлов скриптов: "
+              f"{len(changed)}{' ' + str(changed[:3]) if changed else ''}; current.txt "
+              f"{'ПОЯВИЛСЯ' if cur else 'нет'}")
+    # ждущих слов нет — значит, инструмент остановился не на отказе службы; его последняя строка называет, на чём
+    if "⛔ служба" not in out_plan:
+        detail += f"; последняя строка плана: «{last_line(out_plan)}»"
+    if "служба не поставлена" not in out_apply:
+        detail += f"; последняя строка --apply: «{last_line(out_apply)}»"
+    return good, detail
+
+
+def case13(base: Path, shadow: bool):
+    """Случай ⑬ (shadow=True) и его поломка (h) (shadow=False): в одном каталоге PATH лежат dotnet и другая
+    программа — так на Linux, где это /usr/bin. В среде «без dotnet» команда dotnet не находится, а сосед
+    находится. Судится сама среда, которой случай ④ изображает машину без dotnet."""
+    suffix = ".cmd" if os.name == "nt" else ""
+    both = base / "bin-with-dotnet"
+    both.mkdir(parents=True, exist_ok=True)
+    for name in ("dotnet" + suffix, "mezo-neighbour" + suffix):
+        stub = both / name
+        stub.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+    plain = base / "bin-plain"
+    plain.mkdir(exist_ok=True)
+    before = os.pathsep.join([str(both), str(plain)])
+    after = env_without_dotnet({"PATH": before}, base / "shadow", shadow=shadow)["PATH"]
+    seen = shutil.which("dotnet", path=before) is not None and shutil.which("mezo-neighbour", path=before) is not None
+    dotnet_after = shutil.which("dotnet", path=after)
+    neighbour_after = shutil.which("mezo-neighbour", path=after)
+    good = seen and dotnet_after is None and neighbour_after is not None
+    return good, (f"до: dotnet и сосед {'находятся' if seen else 'НЕ находятся — мерить нечем'}; в среде «без dotnet»: "
+                  f"dotnet {'не находится' if dotnet_after is None else 'НАХОДИТСЯ'}, "
+                  f"сосед {'находится' if neighbour_after else 'ПОТЕРЯН'}")
 
 
 def git_repo_of(folder: Path, exact_bytes: bool = False) -> str:
@@ -525,6 +604,11 @@ def main() -> int:
             NOT_MEASURED.append("случай ⑫ и поломка (g) — длинный путь на этой машине закрыт и для Python")
             print(f"⚪ ⑫ НЕ ИЗМЕРЕНО: {py_note} — сравнивать службу не с чем")
 
+        # ⑬ среда «без dotnet» случая ④: сосед dotnet по каталогу PATH остаётся находимым
+        good13, det13 = case13(tmp / "case13", shadow=True)
+        case("⑬ среда без dotnet: в каталоге PATH, где лежат dotnet и другая программа, пропадает только dotnet",
+             good13, det13)
+
         # ── нарочные поломки
         # (a) установка не пишет current.txt
         pack_x = make_pack(tmp / "pack-x", with_build=True)
@@ -637,11 +721,20 @@ def main() -> int:
                 short_ok = True
                 short_note = (f"встречный не измерен: каталог стенда сам длиной "
                               f"{len(str(short))} знаков")
+                NOT_MEASURED.append(f"встречная проверка поломки (g) в коротком каталоге — каталог стенда сам "
+                                    f"длиной {len(str(short))} знаков")
             caught_g = rc12g != 0 and short_ok
             CAUGHT.append(("(g) служба без объявления длинных путей", caught_g))
             case("⑫ ПОЛОМКА (g) (служба собрана без объявления длинных путей) ЛОВИТСЯ СЛУЧАЕМ ⑫, а в коротком "
                  "каталоге сборка цела", caught_g,
                  f"⑫ на сломанной сборке: код {rc12g} (ждём ≠0) — {tail12g}; {short_note}")
+
+        # (h) среда «без dotnet» строится прежним способом: каталог PATH с dotnet выкидывается целиком
+        good13h, det13h = case13(tmp / "case13-h", shadow=False)
+        caught_h = good13 and not good13h
+        CAUGHT.append(("(h) среда без dotnet выкидывает каталог PATH целиком", caught_h))
+        case("⑬ ПОЛОМКА (h) (каталог PATH с dotnet выкидывается целиком) ЛОВИТСЯ СЛУЧАЕМ ⑬", caught_h,
+             f"суждение ⑬ прежним способом: {'сошлось (ПЛОХО)' if good13h else 'не сошлось'} — {det13h}")
     finally:
         mezo_stand.release(tmp)  # уборка отложена до исхода прогона
 
