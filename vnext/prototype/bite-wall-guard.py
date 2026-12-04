@@ -1282,6 +1282,16 @@ def run_break(name, designated, controls, tmp, base, pack_world, edit, runner_ca
           f"провалы-следствия: {extra or 'нет'}")
 
 
+def copy_service_sources(wall, dest):
+    """Копия исходников службы для нарочной поломки. Перечень файлов берётся у самой службы (mezo_wall._sources) —
+    тот же, что входит в отпечаток и в её сборку, — а не составляется здесь. Свой перечень (*.cs и GordiWall.csproj)
+    однажды разошёлся с ним: в сборку вошло объявление процесса app.manifest, копия без него не собиралась, и обе
+    поломки на исходниках (П6, П11) отвечали провалом не по своему предмету."""
+    (dest / "GordiWall").mkdir(parents=True)
+    for p in wall._sources(PACK / "vnext" / "service"):
+        shutil.copyfile(p, dest / "GordiWall" / p.name)
+
+
 def break_p6(tmp):
     """П6: у функции убран флаг INNOCUOUS в копии исходников службы; установка обязана отказать на шаге 3 самопроверки."""
     global FAILED
@@ -1297,10 +1307,7 @@ def break_p6(tmp):
         print(f"➖ П6 НЕ ИЗМЕРЕНО: {e}")
         return
     src = tmp / "p6" / "service"
-    (src / "GordiWall").mkdir(parents=True)
-    for p in (PACK / "vnext" / "service" / "GordiWall").glob("*.cs"):
-        shutil.copyfile(p, src / "GordiWall" / p.name)
-    shutil.copyfile(PACK / "vnext" / "service" / "GordiWall" / "GordiWall.csproj", src / "GordiWall" / "GordiWall.csproj")
+    copy_service_sources(wall, src)
     # контроль: нетронутая копия исходников устанавливается (иначе отказ ниже ничего не доказывает)
     try:
         wall.install(src, tmp / "p6" / "wall-ok", log=lambda s: None)
@@ -1367,10 +1374,7 @@ def break_p11(tmp, base):
         print(f"➖ П11 НЕ ИЗМЕРЕНО: {e}")
         return
     src = tmp / "p11" / "service"
-    (src / "GordiWall").mkdir(parents=True)
-    for p in (PACK / "vnext" / "service" / "GordiWall").glob("*.cs"):
-        shutil.copyfile(p, src / "GordiWall" / p.name)
-    shutil.copyfile(PACK / "vnext" / "service" / "GordiWall" / "GordiWall.csproj", src / "GordiWall" / "GordiWall.csproj")
+    copy_service_sources(wall, src)
     bad = edit_copy(src / "GordiWall" / "SetRuleBody.cs", "if (a.Apply) conn.RegisterWritesOnlyFunction();", "")
     if bad:
         CAUGHT.append(("П11", False, False))

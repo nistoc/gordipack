@@ -125,6 +125,8 @@ python -u <стенд>/gp/vnext/prototype/bite-all.py --set core --target <ст�
 | `bite-open-fence.py` ③ ④-3 — провал | не передан `--scan-db` | `--scan-db <стенд>/.mezosync/mezosync.db` |
 | `bite-memory-archive.py` — отказ кодом 2 | не названа база | `MEZO_LIVE_DB` из шага 4 |
 | `bite-fresh-circuit.py` — «собрана с отказами» | в ветке есть файл, не добавленный в git: копия собирается только из файлов, известных git | это к автору — `git add` до прогона |
+| `bite-owner-word-source.py`, `bite-owner-word-chat.py`, `bite-owner-word-case.py` — «НЕ ЗАПУСТИЛАСЬ: в испытуемом каталоге нет owner-word.py» | `MEZO_SCRIPTS_ROOT` из шага 4 указывает на `scripts`, а `owner-word.py` лежит в `vnext/prototype` | для этих трёх приёмок — `MEZO_SCRIPTS_ROOT=<стенд>/gp/vnext/prototype`; база — `MEZO_LIVE_DB` из шага 4 |
+| `set-rule.py`, `owner-word.py`, самопроверка службы или pytest — «unable to open database file» | путь к базе длиннее 260 знаков (глубокий каталог временных файлов), а длинные пути в Windows выключены: такой путь закрыт и службе, и Python. Где они включены, служба его открывает | короткий `TEMP`, шаг 4 |
 
 Две строки про `vnext-tools` противоречат друг другу: одной приёмке каталог нужен, другой мешает.
 Пока это так, гоняйте их на двух раскладках и называйте раскладку в вердикте.

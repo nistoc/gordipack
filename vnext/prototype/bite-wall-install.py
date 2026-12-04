@@ -31,7 +31,10 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
      может отличаться от HEAD, называть его значило бы назвать неправду);
   ⑪ в источнике, названном полным commit, лежит готовая сборка БЕЗ commit: план её не обещает (называет dotnet
      SDK), установка её не берёт, собирает из исходников и называет в описании названный commit. План и
-     установка судят готовую сборку одним условием.
+     установка судят готовую сборку одним условием;
+  ⑫ каталог временных файлов длиной 215 знаков (файл базы самопроверки выходит длиннее 260): самопроверка
+     службы сходится там же, где базу открывает Python. Мерка — сам Python: если на машине он базу по такому
+     пути не открывает (длинные пути выключены), случай отвечает «не измерено», а не «прошёл».
 
 НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
   (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
@@ -43,11 +46,14 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
       проваливается, ⑩ остаётся целым;
   (f) update-tools.py, чей план не сверяет commit готовой сборки (копия) → ⑪ проваливается: план обещает
       готовую сборку, а установка её не берёт. Заодно это контроль самого случая ⑪: будь готовая сборка в
-      источнике не цела, сломанный план тоже назвал бы dotnet SDK, и поломка осталась бы непойманной.
+      источнике не цела, сломанный план тоже назвал бы dotnet SDK, и поломка осталась бы непойманной;
+  (g) служба, собранная без объявления длинных путей (копия исходников без строки ApplicationManifest в
+      GordiWall.csproj) → ⑫ проваливается, а в коротком каталоге та же сборка цела. Только на Windows: вне её
+      объявление процесса не действует, и поломка называется «не измерена».
 
 ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
 испытываются. Служба собирается только там, где готовой сборки нет или она не годится: в случаях ⑨–⑪ и поломках
-(e), (f) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая.
+(e), (f), (g) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая.
 Живого контура приёмка не касается: всё во временном каталоге стенда.
 
     python vnext/prototype/bite-wall-install.py
@@ -265,10 +271,11 @@ def case4(tools_script: Path, pack_b: Path, mez: Path, env):
 def git_repo_of(folder: Path, exact_bytes: bool = False) -> str:
     """Сделать из папки репозиторий с одним коммитом и вернуть его полный commit (40 знаков).
 
-    exact_bytes — коммит и git archive обязаны отдать файлы байт в байт, какие настройки git ни стояли бы на
-    машине: в коммит идёт и то, что прячет общий для машины перечень исключений (на машине разработчика он
-    прятал *.exe и *.dll — готовая сборка службы уезжала в коммит без них), а .gitattributes «* -text»
-    запрещает архиву менять концы строк."""
+    В коммит идёт ВСЁ, что лежит в папке, — и то, что прячет общий для машины перечень исключений: на машине
+    разработчика он прятал *.exe и *.dll (готовая сборка службы уезжала в коммит без них), а правило
+    «*.manifest» спрятало бы объявление процесса службы, и сборка из архива шла бы без него.
+    exact_bytes — сверх того git archive обязан отдать файлы байт в байт: .gitattributes «* -text» запрещает
+    архиву менять концы строк."""
     def git(*args):
         done = subprocess.run(["git", "-c", "user.name=bite", "-c", "user.email=bite@example.invalid",
                                "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *map(str, args)],
@@ -279,9 +286,7 @@ def git_repo_of(folder: Path, exact_bytes: bool = False) -> str:
     git("init", "-q")
     if exact_bytes:
         (folder / ".gitattributes").write_text("* -text\n", encoding="utf-8", newline="\n")
-        git("add", "-A", "-f")
-    else:
-        git("add", "-A")
+    git("add", "-A", "-f")
     git("commit", "-q", "-m", "источник приёмки")
     return git("rev-parse", "HEAD")
 
@@ -339,6 +344,49 @@ def case11(tool_script: Path, mez: Path, source: Path, sha: str):
     return good, (f"строка плана: «{line or 'НЕ НАЙДЕНА'}» (готовую сборку "
                   f"{'ОБЕЩАЕТ' if promised else 'не обещает'}); установка: код {rc} (ждём 0), готовую сборку "
                   f"{'ВЗЯЛА' if taken else 'не брала'}; {note}; ждали {sha}")
+
+
+DEEP_TEMP_LEN = 215       # длина каталога временных файлов в случае ⑫: файл базы самопроверки выходит длиннее 260 знаков
+DEEP_SEGMENT = "seg-0123456789-abcdefghij"
+SHORT_TEMP_MAX = 170      # каталог короче этого — «короткий»: база самопроверки в нём заведомо короче 260 знаков
+NOT_MEASURED = []         # что на этой машине измерить было не на чем (называется в итоговой строке)
+
+
+def deep_temp(base: Path) -> Path:
+    """Каталог длиной не меньше DEEP_TEMP_LEN знаков внутри base (создаётся)."""
+    path = base
+    while len(str(path)) < DEEP_TEMP_LEN:
+        path = path / DEEP_SEGMENT[:max(1, min(len(DEEP_SEGMENT), DEEP_TEMP_LEN - len(str(path)) - 1))]
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def python_opens_deep(deep: Path):
+    """Открывает ли Python базу по пути на 70 знаков длиннее каталога deep: (да или нет, пояснение).
+    Это мерка случая ⑫: служба обязана открывать базу там же, где её открывали прежние скрипты."""
+    db = deep / ("p" * 66 + ".db")
+    try:
+        con = sqlite3.connect(str(db))
+        try:
+            con.execute("CREATE TABLE t(x)")
+            con.commit()
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError) as e:
+        return False, f"Python базу по пути {len(str(db))} знаков НЕ открыл ({e.__class__.__name__})"
+    return True, f"Python открыл базу по пути {len(str(db))} знаков"
+
+
+def deep_self_check(pack: Path, exe: Path, temp_dir: Path, env):
+    """Самопроверка сборки exe модулем mezo_wall из pack, когда каталог временных файлов — temp_dir.
+    Возвращает (код, последняя строка вывода)."""
+    code = ("import sys\nsys.path.insert(0, sys.argv[1])\nimport mezo_wall\n"
+            "try:\n    mezo_wall.self_check(sys.argv[2])\nexcept mezo_wall.WallError as e:\n"
+            "    print(e)\n    sys.exit(1)\nprint('самопроверка службы сошлась')\n")
+    env_deep = dict(env, TEMP=str(temp_dir), TMP=str(temp_dir), TMPDIR=str(temp_dir))
+    rc, out = run(["-c", code, pack / "scripts", exe], env_deep, pack)
+    lines = out.strip().replace("\r", "").splitlines()
+    return rc, (lines[-1][:220] if lines else "вывода нет")
 
 
 def main() -> int:
@@ -456,6 +504,27 @@ def main() -> int:
         case("⑪ готовая сборка источника без commit при названном commit: план её не обещает, установка не берёт",
              good11, det11)
 
+        # ⑫ глубокий каталог временных файлов: служба открывает базу там же, где её открывает Python
+        # (сборка контура c7: службу там поставил ⑦, сборку ⑧ не трогал)
+        exe12 = mez7 / "wall" / name7 / wall7.EXE_NAME
+        try:
+            deep = deep_temp(tmp / "deep")
+            py_ok, py_note = python_opens_deep(deep)
+        except OSError as e:
+            deep, py_ok = None, False
+            py_note = f"каталог длиной {DEEP_TEMP_LEN} знаков не создался ({e.__class__.__name__})"
+        if py_ok and not exe12.is_file():
+            case("⑫ каталог временных файлов длиной 215 знаков: самопроверка службы сходится там же, где базу "
+                 "открывает Python", False, f"сборки службы в контуре c7 нет ({exe12.as_posix()}) — испытывать нечего")
+        elif py_ok:
+            rc12, tail12 = deep_self_check(pack_a, exe12, deep, env)
+            case("⑫ каталог временных файлов длиной 215 знаков: самопроверка службы сходится там же, где базу "
+                 "открывает Python", rc12 == 0,
+                 f"каталог {len(str(deep))} знаков; {py_note}; служба: код {rc12} (ждём 0) — {tail12}")
+        else:
+            NOT_MEASURED.append("случай ⑫ и поломка (g) — длинный путь на этой машине закрыт и для Python")
+            print(f"⚪ ⑫ НЕ ИЗМЕРЕНО: {py_note} — сравнивать службу не с чем")
+
         # ── нарочные поломки
         # (a) установка не пишет current.txt
         pack_x = make_pack(tmp / "pack-x", with_build=True)
@@ -544,14 +613,44 @@ def main() -> int:
         CAUGHT.append(("(f) план update-tools не сверяет commit готовой сборки", not good11f))
         case("⑪ ПОЛОМКА (f) (план не сверяет commit готовой сборки) ЛОВИТСЯ СЛУЧАЕМ ⑪", not good11f,
              f"⑪ на сломанной копии: {'сошлось (ПЛОХО)' if good11f else 'не сошлось'} — {det11f}")
+
+        # (g) служба собрана без объявления длинных путей
+        if py_ok and os.name != "nt":
+            NOT_MEASURED.append("поломка (g) — вне Windows объявление процесса не действует")
+            print("⚪ ПОЛОМКА (g) НЕ ИЗМЕРЕНА: вне Windows объявление процесса не действует, ломать нечего")
+        elif py_ok:
+            anchor_g = "    <ApplicationManifest>app.manifest</ApplicationManifest>\n"
+            try:
+                exe_g = mezo_stand.build_broken_service(pack_a / "scripts" / "set-rule.py",
+                                                        [("GordiWall.csproj", anchor_g, "")], tmp / "broken-g")
+            except mezo_stand.BrokenServiceRefused as e:
+                print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломка (g) не построена — {e}")
+                return 2
+            rc12g, tail12g = deep_self_check(pack_a, exe_g, deep, env)
+            short = tmp / "short-temp"
+            short.mkdir(exist_ok=True)
+            if len(str(short)) <= SHORT_TEMP_MAX:
+                rc12s, _tail12s = deep_self_check(pack_a, exe_g, short, env)
+                short_ok = rc12s == 0
+                short_note = f"в коротком каталоге ({len(str(short))} знаков) та же сборка: код {rc12s} (ждём 0)"
+            else:
+                short_ok = True
+                short_note = (f"встречный не измерен: каталог стенда сам длиной "
+                              f"{len(str(short))} знаков")
+            caught_g = rc12g != 0 and short_ok
+            CAUGHT.append(("(g) служба без объявления длинных путей", caught_g))
+            case("⑫ ПОЛОМКА (g) (служба собрана без объявления длинных путей) ЛОВИТСЯ СЛУЧАЕМ ⑫, а в коротком "
+                 "каталоге сборка цела", caught_g,
+                 f"⑫ на сломанной сборке: код {rc12g} (ждём ≠0) — {tail12g}; {short_note}")
     finally:
         mezo_stand.release(tmp)  # уборка отложена до исхода прогона
 
     caught = sum(1 for _, c in CAUGHT if c)
     ok = FAILED == 0 and caught == len(CAUGHT)
     print()
+    unmeasured = f"; не измерено: {'; '.join(NOT_MEASURED)}" if NOT_MEASURED else ""
     print(f"{'✅ УСТАНОВКА СЛУЖБЫ ПРИНЯТА' if ok else '🔴 УСТАНОВКА СЛУЖБЫ НЕ ПРИНЯТА'} — случаев {CASES}, "
-          f"нарочных поломок поймано своим случаем {caught} из {len(CAUGHT)}")
+          f"нарочных поломок поймано своим случаем {caught} из {len(CAUGHT)}{unmeasured}")
     return 0 if ok else 1
 
 

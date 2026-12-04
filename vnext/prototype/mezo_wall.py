@@ -12,8 +12,10 @@ Python-скрипты стали тонкими клиентами: разобр
 РАСКЛАДКА СБОРКИ (каталог сборок — `wall_dir`):
     <wall_dir>/<16 знаков отпечатка>/     файлы сборки и wall-build.json
     <wall_dir>/current.txt                имя действующего каталога (пишется временным файлом + os.replace)
-ОТПЕЧАТОК — sha256 исходников службы (`GordiWall/*.cs`, `GordiWall/*.csproj`): имя файла, байт 0, тело с «\r\n»
-заменёнными на «\n», байт 0, файлы по порядку имён. Концы строк не в счёт: git на Windows правит их сам.
+ОТПЕЧАТОК — sha256 исходников службы (`GordiWall/*.cs`, `GordiWall/*.csproj`, `GordiWall/*.manifest`): имя файла,
+байт 0, тело с «\r\n», заменёнными на «\n», байт 0, файлы по порядку имён. Концы строк не в счёт: git на Windows
+правит их сам. Манифест процесса (app.manifest) входит в отпечаток: он меняет поведение сборки (длинные пути
+Windows), и правка его одного обязана давать другую сборку.
 
 ПОИСК ИСПОЛНЯЕМОГО ФАЙЛА (locate), по порядку:
     0) wall-origin.txt в каталоге скрипта — ДВЕ строки: (1) полный путь к исполняемому файлу, (2) каталог, для которого
@@ -80,11 +82,12 @@ class WallError(Exception):
 # ───────────────────────────── отпечаток исходников ─────────────────────────────
 
 def _sources(service_dir) -> list[Path]:
-    """Исходники службы: GordiWall/*.cs и GordiWall/*.csproj, по порядку имён."""
+    """Исходники службы: GordiWall/*.cs, *.csproj и *.manifest, по порядку имён. Этот же перечень копируется
+    в каталог сборки: файл, которого здесь нет, в сборку не попадёт."""
     folder = Path(service_dir) / "GordiWall"
     if not folder.is_dir():
         raise WallError(f"нет каталога исходников службы: {folder.as_posix()}")
-    files = [p for pattern in ("*.cs", "*.csproj") for p in folder.glob(pattern) if p.is_file()]
+    files = [p for pattern in ("*.cs", "*.csproj", "*.manifest") for p in folder.glob(pattern) if p.is_file()]
     if not files:
         raise WallError(f"в {folder.as_posix()} нет ни одного файла *.cs или *.csproj")
     return sorted(files, key=lambda p: p.name)

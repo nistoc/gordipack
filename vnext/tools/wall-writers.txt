@@ -64,3 +64,5 @@ vnext/prototype/mezo_stand.py · имя таблицы из переменной
 vnext/prototype/bite-wall-writers.py · стенд
 tests/test_memory_rules.py · стенд
 scripts/init-group.py · посев из .sql до включения отказа
+# второй сборщик сеет правила так же, а отказ не включает вовсе: он не ставит службу и тонких клиентов
+vnext/prototype/init-group-vnext.py · посев из .sql до включения отказа

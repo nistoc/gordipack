@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Объявление процесса службы для Windows; вне Windows не действует.
+     Заведено ради одной строки — longPathAware. Без неё SQLite системы не открывает базу по пути длиннее
+     260 знаков даже там, где длинные пути в системе включены, а Python (он такую поддержку объявляет) открывает:
+     служба отказывала там, где прежние скрипты работали. Нашла приёмка чужой рукой — самопроверка службы при
+     глубоком каталоге временных файлов. Блок trustInfo — тот же, что у объявления по умолчанию: без повышения прав.
+     Файл входит в отпечаток исходников (mezo_wall._sources). -->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="gordi-wall.app"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>
