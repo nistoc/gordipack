@@ -183,6 +183,7 @@ def lay_out_wall(target: str, scripts: str, mz: str):
     service = wall.tree_service_dir(target)
     if service is None:
         return "служба — в дереве копии её исходников нет: в стенд НЕ поставлена, клиенты ответят отказом"
+    # commit не называем: стенд собран из рабочего дерева как есть, оно может отличаться от любого коммита
     exe = wall.install(service, os.path.join(mz, "wall"), commit=None, log=lambda *_a, **_k: None)
     wall.client_sees(scripts, exe)
     digest = wall.source_digest(service)

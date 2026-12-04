@@ -412,6 +412,8 @@ def main():
         import mezo_wall
         wall_dir = mezosync_dir / "wall"
         try:
+            # commit не называем: источник здесь — рабочее дерево как есть (REPO_ROOT), оно может отличаться от
+            # любого коммита; готовая сборка из дерева поэтому годится без сверки commit
             wall_exe = mezo_wall.install(service_dir, wall_dir, commit=None)
             # служба поставлена — спрашиваем так, как спросит клиент: поставленное не туда, где ищут, не годится
             mezo_wall.client_sees(tools_dir, wall_exe)

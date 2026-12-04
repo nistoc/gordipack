@@ -25,15 +25,29 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   ⑧ служба поставлена, но wall-origin.txt рядом со скриптами ведёт на другую копию сборки: проверка наличия
      службы проваливается словами «найдут другую»; без этого файла — проходит.
 
+  ⑨ источник назван полным commit через --rev (git archive из локальной папки-репозитория), службы в контуре нет:
+     update-tools.py --apply собирает её, и описание сборки (wall-build.json) называет РОВНО этот commit;
+  ⑩ источник — папка как есть, без --rev: установка проходит, commit в описании сборки НЕ назван (рабочая копия
+     может отличаться от HEAD, называть его значило бы назвать неправду);
+  ⑪ в источнике, названном полным commit, лежит готовая сборка БЕЗ commit: план её не обещает (называет dotnet
+     SDK), установка её не берёт, собирает из исходников и называет в описании названный commit. План и
+     установка судят готовую сборку одним условием.
+
 НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
   (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
   (b) update-tools.py, который при ошибке установки службы всё равно копирует файлы (копия) → ④ проваливается;
   (c) update-tools.py, который судит, нужен ли второму каталогу mezo_wall.py, по установленным файлам, а не по
       источнику (копия) → ⑦ проваливается: модуль приезжает на запуск позже клиента;
-  (d) guard-wall.py без сличения пути клиента (копия: вызов client_sees заменён на pass) → ⑧ проваливается.
+  (d) guard-wall.py без сличения пути клиента (копия: вызов client_sees заменён на pass) → ⑧ проваливается;
+  (e) update-tools.py, который зовёт установку службы с commit=None, а не с полным commit выпуска (копия) → ⑨
+      проваливается, ⑩ остаётся целым;
+  (f) update-tools.py, чей план не сверяет commit готовой сборки (копия) → ⑪ проваливается: план обещает
+      готовую сборку, а установка её не берёт. Заодно это контроль самого случая ⑪: будь готовая сборка в
+      источнике не цела, сломанный план тоже назвал бы dotnet SDK, и поломка осталась бы непойманной.
 
 ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
-испытываются. Служба собирается только в случае, когда готовой сборки в пакете нет (здесь она берётся готовая).
+испытываются. Служба собирается только там, где готовой сборки нет или она не годится: в случаях ⑨–⑪ и поломках
+(e), (f) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая.
 Живого контура приёмка не касается: всё во временном каталоге стенда.
 
     python vnext/prototype/bite-wall-install.py
@@ -248,6 +262,85 @@ def case4(tools_script: Path, pack_b: Path, mez: Path, env):
                   f"{'ПОЯВИЛСЯ' if cur else 'нет'}")
 
 
+def git_repo_of(folder: Path, exact_bytes: bool = False) -> str:
+    """Сделать из папки репозиторий с одним коммитом и вернуть его полный commit (40 знаков).
+
+    exact_bytes — коммит и git archive обязаны отдать файлы байт в байт, какие настройки git ни стояли бы на
+    машине: в коммит идёт и то, что прячет общий для машины перечень исключений (на машине разработчика он
+    прятал *.exe и *.dll — готовая сборка службы уезжала в коммит без них), а .gitattributes «* -text»
+    запрещает архиву менять концы строк."""
+    def git(*args):
+        done = subprocess.run(["git", "-c", "user.name=bite", "-c", "user.email=bite@example.invalid",
+                               "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *map(str, args)],
+                              cwd=str(folder), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if done.returncode != 0:
+            raise RuntimeError(f"git {args[0]} не удался: {(done.stderr or done.stdout).strip()[:300]}")
+        return done.stdout.strip()
+    git("init", "-q")
+    if exact_bytes:
+        (folder / ".gitattributes").write_text("* -text\n", encoding="utf-8", newline="\n")
+        git("add", "-A", "-f")
+    else:
+        git("add", "-A")
+    git("commit", "-q", "-m", "источник приёмки")
+    return git("rev-parse", "HEAD")
+
+
+def stamp_commit(mez: Path):
+    """(commit из описания действующей сборки службы в контуре, пояснение)."""
+    import json
+    try:
+        name = (mez / "wall" / "current.txt").read_text(encoding="utf-8").strip()
+        stamp = json.loads((mez / "wall" / name / "wall-build.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return None, f"описание сборки не прочиталось ({e.__class__.__name__})"
+    return stamp.get("commit"), f"commit в описании сборки: {stamp.get('commit')!r}"
+
+
+def park_wall(mez: Path) -> None:
+    """Службы в контуре нет: каталог wall уходит в сторону (удалять ничего нельзя)."""
+    wall = mez / "wall"
+    if wall.exists():
+        wall.rename(mez / f"wall-parked-{time.monotonic_ns()}")
+
+
+def case9(tool_script: Path, mez: Path, source: Path, sha: str):
+    """⑨: --rev <полный commit> → описание сборки называет ровно его."""
+    park_wall(mez)
+    rc, out = run([tool_script, "--source", source, "--rev", sha, "--apply"], contour_env(mez), mez)
+    got, note = stamp_commit(mez)
+    return rc == 0 and got == sha, f"--rev {sha[:12]}…: код {rc} (ждём 0); {note}; ждали {sha}"
+
+
+def case10(tool_script: Path, mez: Path, source: Path):
+    """⑩: папка как есть, без --rev → установка проходит, commit не назван."""
+    park_wall(mez)
+    rc, out = run([tool_script, "--source", source, "--apply"], contour_env(mez), mez)
+    got, note = stamp_commit(mez)
+    return rc == 0 and got is None and (mez / "wall" / "current.txt").is_file(), \
+        f"папка как есть: код {rc} (ждём 0); {note} (ждём None)"
+
+
+PLAN_READY = "готовая сборка из источника"            # так план называет готовую сборку
+TAKEN_READY = "беру готовую из дерева источника"      # так установка говорит, что взяла её
+
+
+def case11(tool_script: Path, mez: Path, source: Path, sha: str):
+    """⑪: готовая сборка источника без commit, источник назван полным commit → план её не обещает, установка
+    не берёт, описание сборки называет названный commit."""
+    park_wall(mez)
+    env = contour_env(mez)
+    _rc_plan, plan = run([tool_script, "--source", source, "--rev", sha], env, mez)
+    line = next((s.strip() for s in plan.splitlines() if "служба: отпечаток" in s), "")
+    rc, out = run([tool_script, "--source", source, "--rev", sha, "--apply"], env, mez)
+    got, note = stamp_commit(mez)
+    promised, taken = PLAN_READY in line, TAKEN_READY in out
+    good = bool(line) and rc == 0 and not promised and not taken and got == sha
+    return good, (f"строка плана: «{line or 'НЕ НАЙДЕНА'}» (готовую сборку "
+                  f"{'ОБЕЩАЕТ' if promised else 'не обещает'}); установка: код {rc} (ждём 0), готовую сборку "
+                  f"{'ВЗЯЛА' if taken else 'не брала'}; {note}; ждали {sha}")
+
+
 def main() -> int:
     tmp = mezo_stand.new("bite-wall-")
     env = mezo_stand.stand_env(tmp, PYTHONUTF8="1")
@@ -345,6 +438,24 @@ def main() -> int:
         case("⑧ служба поставлена, но клиент из каталога скриптов найдёт другую: проверка наличия службы проваливается",
              good8, f"контур c7 (после ⑦, служба стоит); копия сборки лежит в {other_dir.as_posix()}; {det8}")
 
+        # ⑨ ⑩ полный commit выпуска доходит до описания сборки только там, где его знают точно
+        pack_g = make_pack(tmp / "pack-g", with_build=False)
+        sha_g = git_repo_of(pack_g)
+        rc11b, _, mez11 = build_contour(pack_a, tmp / "c11", env)
+        tools11 = mez11 / "scripts" / "update-tools.py"
+        good9, det9 = case9(tools11, mez11, pack_g, sha_g)
+        case("⑨ источник назван полным commit через --rev: описание сборки называет ровно его",
+             rc11b == 0 and good9, f"сборка контура c11: код {rc11b}; {det9}")
+        good10, det10 = case10(tools11, mez11, pack_g)
+        case("⑩ источник — папка как есть: установка проходит, commit в описании не назван", good10, det10)
+
+        # ⑪ готовая сборка без commit в источнике, названном полным commit: план и установка судят её одинаково
+        pack_h = make_pack(tmp / "pack-h", with_build=True)
+        sha_h = git_repo_of(pack_h, exact_bytes=True)
+        good11, det11 = case11(tools11, mez11, pack_h, sha_h)
+        case("⑪ готовая сборка источника без commit при названном commit: план её не обещает, установка не берёт",
+             good11, det11)
+
         # ── нарочные поломки
         # (a) установка не пишет current.txt
         pack_x = make_pack(tmp / "pack-x", with_build=True)
@@ -403,6 +514,36 @@ def main() -> int:
         CAUGHT.append(("(d) проверка службы не сличает путь клиента", not goodd))
         case("⑧ ПОЛОМКА (d) (проверка наличия службы не зовёт сличение пути клиента) ЛОВИТСЯ СЛУЧАЕМ ⑧",
              not goodd, f"суждение ⑧ на сломанной копии: {'сошлось (ПЛОХО)' if goodd else 'не сошлось'} — {detd}")
+
+        # (e) update-tools зовёт установку службы с commit=None, а не с полным commit выпуска
+        src_e = tools11.read_text(encoding="utf-8")
+        anchor_e = 'wmod.install(wall["service"], wall_dir, commit=exact)'
+        if src_e.count(anchor_e) != 1:
+            print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного якоря поломки (e) — она била бы мимо")
+            return 2
+        broken_e = mez11 / "scripts" / "update-tools-broken-e.py"
+        broken_e.write_text(src_e.replace(anchor_e, 'wmod.install(wall["service"], wall_dir, commit=None)'),
+                            encoding="utf-8", newline="\n")
+        good9e, det9e = case9(broken_e, mez11, pack_g, sha_g)
+        good10e, det10e = case10(broken_e, mez11, pack_g)
+        caught_e = (not good9e) and good10e
+        CAUGHT.append(("(e) update-tools не называет службе полный commit", caught_e))
+        case("⑨ ПОЛОМКА (e) (установка службы зовётся с commit=None) ЛОВИТСЯ СЛУЧАЕМ ⑨, а ⑩ остаётся целым", caught_e,
+             f"⑨ на сломанной копии: {'сошлось (ПЛОХО)' if good9e else 'не сошлось'} — {det9e}; "
+             f"⑩ на ней: {'цел' if good10e else 'ПРОВАЛИЛСЯ'} — {det10e}")
+
+        # (f) план update-tools не сверяет commit готовой сборки
+        anchor_f = '        if commit is None or ready.get("commit") == commit:'
+        if src_e.count(anchor_f) != 1:
+            print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного якоря поломки (f) — она била бы мимо")
+            return 2
+        broken_f = mez11 / "scripts" / "update-tools-broken-f.py"
+        broken_f.write_text(src_e.replace(anchor_f, "        if True:  # поломка (f): commit готовой сборки не сверяется"),
+                            encoding="utf-8", newline="\n")
+        good11f, det11f = case11(broken_f, mez11, pack_h, sha_h)
+        CAUGHT.append(("(f) план update-tools не сверяет commit готовой сборки", not good11f))
+        case("⑪ ПОЛОМКА (f) (план не сверяет commit готовой сборки) ЛОВИТСЯ СЛУЧАЕМ ⑪", not good11f,
+             f"⑪ на сломанной копии: {'сошлось (ПЛОХО)' if good11f else 'не сошлось'} — {det11f}")
     finally:
         mezo_stand.release(tmp)  # уборка отложена до исхода прогона
 

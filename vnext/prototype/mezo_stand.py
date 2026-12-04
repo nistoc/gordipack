@@ -493,6 +493,74 @@ def copy_tool(tool, dest) -> Path:
     return copied
 
 
+class BrokenServiceRefused(Exception):
+    """Нарочную поломку службы построить не удалось: нечего было ломать или сборка не вышла.
+    Текст адресован человеку; приёмка называет такой случай «не запустилась», а не «поймана» и не «прошла»."""
+
+
+def build_broken_service(tool, edits, workdir, log=None) -> Path:
+    """Собрать службу с нарочной поломкой и вернуть путь к её исполняемому файлу.
+
+    ЗАЧЕМ (Э4, карточка 806). Тело инструментов переехало в службу на C#, а скрипт-клиент стал тонким: ломать
+    правкой текста скрипта больше нечего. Поломка делается в КОПИИ исходников службы: файлы GordiWall/*.cs и
+    *.csproj копируются в workdir, в копии правится якорь, копия собирается тем же способом, что и сама служба
+    (mezo_wall._build_from_sources). Исходники в дереве и готовая сборка не трогаются.
+
+    tool — путь к испытуемому инструменту: от него ищется дерево пакета с исходниками (иначе — от этого файла).
+    edits — список (имя файла в GordiWall, якорь, замена); якорь обязан встретиться в файле РОВНО ОДИН раз
+    (концы строк не различаются). Нет файла, якоря или сборка не вышла — BrokenServiceRefused с причиной.
+    workdir — каталог внутри стенда: он уходит вместе со стендом."""
+    wall = _wall_module()
+    if wall is None:
+        raise BrokenServiceRefused("рядом с mezo_stand.py нет mezo_wall.py — службу собрать нечем")
+    service = None
+    for start in (Path(tool).resolve().parent, Path(__file__).resolve().parent):
+        service = wall.tree_service_dir(start)
+        if service is not None:
+            break
+    if service is None:
+        raise BrokenServiceRefused("исходников службы (vnext/service/GordiWall) от испытуемого инструмента не видно")
+    try:
+        sources = wall._sources(service)
+    except wall.WallError as e:
+        raise BrokenServiceRefused(str(e)) from e
+    copy_root = Path(workdir) / "service"
+    copy_dir = copy_root / "GordiWall"
+    copy_dir.mkdir(parents=True)
+    for path in sources:
+        shutil.copyfile(path, copy_dir / path.name)
+    for name, anchor, replacement in edits:
+        target = copy_dir / name
+        if not target.is_file():
+            raise BrokenServiceRefused(f"в исходниках службы нет файла {name} — ломать нечего")
+        text = target.read_bytes().decode("utf-8").replace("\r\n", "\n")
+        found = text.count(anchor)
+        if found != 1:
+            raise BrokenServiceRefused(f"якорь в {name} найден {found} раз (нужен ровно один) — поломка не построена: "
+                                       f"{anchor.strip().splitlines()[0][:110]}")
+        target.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    out_dir = Path(workdir) / "build"
+    out_dir.mkdir()
+    try:
+        wall._build_from_sources(copy_root, None, out_dir, log or (lambda _line: None))
+    except wall.WallError as e:
+        raise BrokenServiceRefused(f"сборка поломанной копии не удалась: {e}") from e
+    return out_dir / wall.EXE_NAME
+
+
+def point_client_to(client_dir, exe) -> None:
+    """Подставить клиенту из client_dir именно эту сборку службы (wall-origin.txt рядом с клиентом) и убедиться,
+    что поиск клиента её и находит. Не вышло — BrokenServiceRefused."""
+    wall = _wall_module()
+    if wall is None:
+        raise BrokenServiceRefused("рядом с mezo_stand.py нет mezo_wall.py — подставить службу нечем")
+    try:
+        wall.write_origin(client_dir, exe)
+        wall.client_sees(client_dir, exe)
+    except wall.WallError as e:
+        raise BrokenServiceRefused(f"подставить поломанную службу клиенту не удалось: {e}") from e
+
+
 def _refuse_source(func: str, src, dst, why: str) -> None:
     """Отказ «источник копии не читается» — словами об ИСТОЧНИКЕ и кодом 2. Возврата из неё нет.
 

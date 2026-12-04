@@ -515,8 +515,23 @@ def export_label_dir(recorded: str | None) -> str | None:
     return found.group("dir") if found else None
 
 
-def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool]:
-    """Возвращает каталог с шаблоном, его версию и признак «это временная копия».
+FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+def exact_commit(repo, ref: str) -> str | None:
+    """Полный commit (40 знаков), на который указывает ref в репозитории repo; не разобрался — None."""
+    done = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+                          capture_output=True, text=True)
+    full = (done.stdout or "").strip().lower()
+    return full if done.returncode == 0 and FULL_COMMIT.match(full) else None
+
+
+def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool, str | None]:
+    """Возвращает каталог с шаблоном, его версию, признак «это временная копия» и ПОЛНЫЙ commit.
+
+    Четвёртое значение — полный commit (40 знаков) только там, где забранное дерево равно ему в точности:
+    git archive названной версии из локальной папки и клон по адресу (HEAD клона). Локальная папка как есть
+    (без --rev) — None: рабочая копия может отличаться от HEAD, называть её commit значило бы назвать неправду.
 
     🩸 УБОРКА ЗДЕСЬ БЫЛА — И МОЛЧА НЕ РАБОТАЛА (замер PROTO 2026-08-24 16:39 UTC).
     Стояло `shutil.rmtree(..., ignore_errors=True)` в двух блоках finally, то есть
@@ -560,10 +575,10 @@ def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool]
             if untar.returncode != 0:
                 mezo_stand.release(tmp)  # уборка отложена до исхода прогона
                 sys.exit(f"⛔ НЕ ЗАБРАЛОСЬ: распаковка версии {rev} из {source} не удалась.")
-            return tmp, commit[:12], True
+            return tmp, commit[:12], True, exact_commit(local, commit)
         rev_out = subprocess.run(["git", "-C", str(local), "rev-parse", "HEAD"],
                              capture_output=True, text=True)
-        return local, (rev_out.stdout or "").strip()[:12] or UNKNOWN_VERSION, False
+        return local, (rev_out.stdout or "").strip()[:12] or UNKNOWN_VERSION, False, None
     tmp = mezo_stand.new("gordi-src-")
     # 🪤 --rev У URL-ИСТОЧНИКА (карточка #604 ②а): --depth 1 везёт только последний коммит,
     # а нужный может быть в истории. Клонируем ПОЛНОСТЬЮ и берём коммит из неё, а не гадаем.
@@ -584,7 +599,7 @@ def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool]
                      + (co.stderr or "").strip()[:400])
     rev_out = subprocess.run(["git", "-C", str(tmp), "rev-parse", "HEAD"],
                          capture_output=True, text=True)
-    return tmp, (rev_out.stdout or "").strip()[:12], True
+    return tmp, (rev_out.stdout or "").strip()[:12], True, exact_commit(tmp, "HEAD")
 
 
 def print_pack_rules_summary(db_path: pathlib.Path, tools_dir: pathlib.Path,
@@ -831,10 +846,13 @@ def load_wall_module(src_dir: pathlib.Path):
     return mod
 
 
-def wall_plan(src_dir: pathlib.Path, wall_dir: pathlib.Path) -> dict:
+def wall_plan(src_dir: pathlib.Path, wall_dir: pathlib.Path, commit: str | None = None) -> dict:
     """Что будет со службой при обновлении. Ничего не собирает и не пишет.
     kind: skip (в источнике службы нет) · stands (уже стоит) · will (будет поставлена) · refuse (поставить нечем).
-    Ключи: line (строка плана), mod, service, digest."""
+    Ключи: line (строка плана), mod, service, digest.
+    commit — тот же полный commit, который будет назван установке: готовую сборку из источника план судит
+    ТЕМ ЖЕ условием, что install (commit не назван или равен вшитому в сборку), иначе план обещал бы сборку,
+    которую установка не возьмёт."""
     service = src_dir / "vnext" / "service"
     mod = load_wall_module(src_dir)
     if mod is None or not (service / "GordiWall" / "GordiWall.csproj").is_file():
@@ -852,15 +870,21 @@ def wall_plan(src_dir: pathlib.Path, wall_dir: pathlib.Path) -> dict:
             return {**out, "kind": "stands", "line": f"служба: отпечаток {name} — стоит"}
         except mod.WallError:
             pass                        # current.txt называет каталог, но он не цел — ставить заново
+    how, ready_note = None, "готовой сборки в источнике нет"
     try:
-        mod.verify_folder(service / "wall-build" / name, digest)
-        how = "готовая сборка из источника"
+        ready = mod.verify_folder(service / "wall-build" / name, digest)
+        if commit is None or ready.get("commit") == commit:
+            how = "готовая сборка из источника"
+        else:
+            ready_note = "готовая сборка в источнике собрана с другим commit и не годится"
     except mod.WallError:
+        pass
+    if how is None:
         try:
             _dotnet, sdk = mod.find_dotnet_sdk()
         except mod.WallError as e:
             return {**out, "kind": "refuse",
-                    "line": f"⛔ служба: отпечаток {name} — поставить нечем: {e}; готовой сборки в источнике нет"}
+                    "line": f"⛔ служба: отпечаток {name} — поставить нечем: {e}; {ready_note}"}
         how = f"dotnet SDK {sdk}"
     return {**out, "kind": "will", "line": f"служба: отпечаток {name} — будет поставлена при --apply ({how})"}
 
@@ -958,7 +982,7 @@ def main() -> int:
         # ⚖️ --record-only ЯВНО ОЗНАЧАЕТ «записать источник» — это его единственный смысл,
         # поэтому охрана ②б (писать источник только по --record-source/первой записи) сюда
         # не распространяется: слово уже дано самим выбором этого режима.
-        src_dir, rev, temporary = fetch(source, rev=a.rev)
+        src_dir, rev, temporary, exact = fetch(source, rev=a.rev)
         try:
             # ⚖️ ОТПЕЧАТКИ ПИШУТСЯ И ЗДЕСЬ — иначе контур, собранный до появления этой записи,
             # так и остался бы без «до чего он был правлен», и первое же обновление не смогло бы
@@ -1019,7 +1043,7 @@ def main() -> int:
         second_note = (f"ключ {PROTOTYPE_DIR_KEY} указывает внутрь каталога местного ({local}) — "
                        f"туда обновление не пишет, второй каталог не обслуживается")
         second_dir = None
-    src_dir, rev, temporary = fetch(source, rev=a.rev)
+    src_dir, rev, temporary, exact = fetch(source, rev=a.rev)
     try:
         src_tools = src_dir / "scripts"
         if not src_tools.is_dir():
@@ -1356,7 +1380,7 @@ def main() -> int:
         # СЛУЖБА (шаг 7б). Строка о ней печатается всегда. Ставится она при --apply и тогда, когда забирать
         # нечего: контур, обновлённый прежним установщиком, получил тонкие клиенты без службы (переход).
         wall_dir = pathlib.Path(db).resolve().parent / "wall"
-        wall = wall_plan(src_dir, wall_dir)
+        wall = wall_plan(src_dir, wall_dir, exact)
         print(f"{NEWLINE}{wall['line']}")
 
         if not a.apply:
@@ -1392,10 +1416,10 @@ def main() -> int:
             wmod = wall["mod"]
             wall_exe = None
             try:
-                # commit службе не называем: версию источника этот инструмент знает 12 знаками (fetch), а
-                # описанию сборки нужен полный. Выпуск контура называет meta.template_commit, сборку службы —
-                # meta.wall_digest; готовая сборка из источника поэтому годится всегда, как и говорит план.
-                wall_exe = wmod.install(wall["service"], wall_dir, commit=None)
+                # Полный commit службе называем, только когда fetch знает его точно (git archive названной версии
+                # или клон): дерево равно этому commit, и описание сборки называет его по правде. Локальная папка
+                # как есть — exact None: рабочая копия может отличаться от HEAD, commit не называется.
+                wall_exe = wmod.install(wall["service"], wall_dir, commit=exact)
             except wmod.WallError as e:
                 print(f"⛔ служба не поставлена: {e}; файлы пакета НЕ поставлены, контур остался на прежнем "
                       f"выпуске. Нужен dotnet SDK {wmod.SDK_MAJOR} или готовая сборка службы в источнике.")

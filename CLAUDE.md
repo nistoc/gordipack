@@ -18,11 +18,11 @@
 
 | Каталог | Что в нём |
 |---|---|
-| `scripts/` | инструменты контура (68 `.py`); `init-group.py` копирует их в `<контейнер>/.mezosync/scripts/` |
+| `scripts/` | инструменты контура (73 `.py`); `init-group.py` копирует их в `<контейнер>/.mezosync/scripts/` |
 | `scripts/migrations/` | шаги схемы `YYYYMMDD-тема.py`; порядок — `STEPS` в `scripts/schema_step_order.py` |
 | `schema/` | DDL `mezosync_v1…v6.sql`; сборка контура берёт самый свежий файл |
 | `rules/` | `universal.sql` (посев правил), `domain-specific/*.sql`, `annex/*.md`, `pack-rules.db` (собранная база правил пакета, лежит в git) |
-| `vnext/prototype/` | приёмки `bite-*.py` (205 шт.), проверки `guard-*` / `check-*` / `measure-*`, запускатель `bite-all.py`, список ядра `core-bites.txt` |
+| `vnext/prototype/` | приёмки `bite-*.py` (240 шт.), проверки `guard-*` / `check-*` / `measure-*`, запускатель `bite-all.py`, список ядра `core-bites.txt` |
 | `vnext/tools/` | инструменты самого пака: `guard-donor-literals.py` + `core-files.txt`, `build-pack-rules-db.py`, `gen-schema.py` |
 | `vnext/*.md` | проектные заметки следующей версии |
 | `templates/` | 7 архетипов ролей |
@@ -48,6 +48,14 @@ python vnext/tools/build-pack-rules-db.py --check
 python vnext/tools/bite-pack-rules-db.py
 ```
 
+Служба GordiWall (`vnext/service/GordiWall`, нужен dotnet SDK 10). CI собирает её и гоняет самопроверку до pytest, тесты и приёмки
+берут готовую сборку по отпечатку исходников:
+
+```bash
+python scripts/mezo_wall.py build                           # собрать службу в vnext/service/wall-build/<отпечаток>/
+python scripts/mezo_wall.py check                           # сборка цела, самопроверка службы сошлась
+```
+
 Тесты контрактов — pytest в `tests/`. Каждый тест собирает себе контур во временной папке: раскладка `<ws>/pack`,
 живой контур и сеть не нужны.
 
@@ -64,11 +72,15 @@ python -m pytest tests/test_schema.py --update-snapshots    # схема изм�
 ```bash
 cd <ws>
 python pack/scripts/init-group.py --name ci --path "<ws>/.mezosync" --domain data-platform --roles coord core stud taxo
-python .mezosync/scripts/guard-all.py                       # «ВСЕ ГАРДЫ ЗЕЛЁНЫЕ (41 проверок)»
+python .mezosync/scripts/guard-all.py                       # «ВСЕ ГАРДЫ ЗЕЛЁНЫЕ (42 проверок)»
 python .mezosync/scripts/read-phoenix.py --role COORD
 python .mezosync/scripts/rules-from-pack.py --summary --source <ws>/pack
 python pack/vnext/prototype/bite-fresh-circuit.py           # приёмка сборки с нуля, ≈40 с
 python pack/vnext/prototype/bite-core-fixture.py            # «ИТОГ: 16/16», ≈7 с
+python pack/vnext/prototype/bite-wall-install.py            # приёмка установки службы (в CI)
+python pack/vnext/prototype/bite-wall-guard.py              # приёмка отказа записи мимо службы (в CI)
+python pack/vnext/tools/guard-wall-writers.py               # перечень прямых писателей rules и owner_words (в CI)
+python pack/vnext/prototype/bite-wall-writers.py            # приёмка этой проверки (в CI)
 python pack/vnext/prototype/bite-db-q.py                    # одна приёмка
 python pack/vnext/prototype/bite-all.py --set core          # 79 приёмок против «было» из core-bites.txt; ≈5 мин до этапа Э3 + ≈17 мин bite-guard-verify-line.py + ≈1,5 мин 14 приёмок выпуска 23.11 + ≈10 с bite-recycle-bin-checks.py
 ```
