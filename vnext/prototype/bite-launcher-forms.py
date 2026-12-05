@@ -9,8 +9,12 @@
 
 Случаи (различающий = прибор обязан ответить ИНАЧЕ, а не одинаково):
   ① контроль: неиспорченная копия — прибор молчит (зелёный)
-  ② у скрипта СЛОМАН РАЗБОР ПАРАМЕТРА → прибор краснеет            РАЗЛИЧАЮЩИЙ
-     ровно дефект 09.08: без флага работает, с флагом падает
+  ② параметр роли ТЕРЯЕТСЯ по дороге в запрос → форма с --role — находка РАЗЛИЧАЮЩИЙ
+     ровно дефект 09.08: без флага работает («✅»), с флагом падает. С Э4 поломка — в ТЕЛЕ
+     службы (сборка копии исходников с поломкой): ответ — код 70 и строка «тело role-rights: …»;
+     на месте старше Э4 (запрос строит сам скрипт) — в скрипте, ответ — трассировка
+  ②-бис ВСТРЕЧНЫЙ к ②: копия проверки без ветки кода 70 — та же форма снова «✅» РАЗЛИЧАЮЩИЙ
+     (на месте старше Э4 — «не проверено»: сбоя тела службы там не построить)
   ③ скрипт ИСЧЕЗ из каталога → прибор краснеет и говорит «файла нет» РАЗЛИЧАЮЩИЙ
      память копии гасится, судится ОДНА подсаженная форма (карточка #745)
   ③-бис ВСТРЕЧНЫЙ к ③: подсадки нет вовсе — исход «не проверено», а не «прошёл» РАЗЛИЧАЮЩИЙ
@@ -50,6 +54,13 @@
   ⑬ карточка #745 (доработка): проверка форм запускается из «домашнего» контура внутри стенда
      и НЕ исполняет ничего вне него — маяк по пути контура из памяти молчит; встречный ⑬-бис:
      поломка «идёт по пути из памяти как есть» — маяк оставляет метку    РАЗЛИЧАЮЩИЙ
+  ⑭ Э4: у стенда нет адреса службы — форма тонкого клиента (код 69, «служба не найдена»)
+     — находка «СЛУЖБА НЕ НАЙДЕНА», а не «✅ отвечает»                    РАЗЛИЧАЮЩИЙ
+  ⑭-бис ВСТРЕЧНЫЙ к ⑭: копия проверки без ветки кода 69 — та же форма снова «✅» РАЗЛИЧАЮЩИЙ
+
+СЛУЖБА (Э4). Каталог скриптов каждого стенда получает адрес службы ИСПЫТУЕМОГО места (wall-origin.txt,
+написанный для каталога стенда), иначе тонкие клиенты в стенде отвечали бы только кодом 69. Службы у
+испытуемого места нет — приёмка отказывает мерить («НЕ ЗАПУСТИЛАСЬ», код 2) и называет команду сборки.
 
 ⛔ Живого контура не касается: работает на копии каталога скриптов и копии базы.
 """
@@ -163,6 +174,24 @@ BEACON = ('import sys, time\n'
           'print("маяк: запущен")\n')
 # поломка ⑬-бис: проверка идёт по пути из памяти как есть (ветка «указанный ≠ домашний» выключена)
 FOLLOW_PATH_PATCH = ("    if root.resolve() != HOME_SCRIPTS.resolve():", "    if False:")
+# Случай ② (Э4, карточка 806): поломка живёт в ТЕЛЕ службы, куда переехал запрос role-rights. Из запроса выпадает
+# условие с параметром роли, а сам параметр по-прежнему едет в запрос: привязать его некуда, SQLite отказывает
+# (номер параметра вне диапазона), и тело падает внутренним сбоем — строка «тело role-rights: …» и код 70.
+# Без роли параметров нет, и форма без флага работает. ⚠️ Убрать из запроса сами параметры мало: недостающий
+# параметр SQLite связывает как NULL — сбоя нет, строки просто не находятся, и падения не было бы вовсе.
+BODY_FILE = "RoleRightsBody.cs"
+BODY_BREAK = ("            sql += \" WHERE role IN (?, 'ALL')\";\n",
+              "            // поломка приёмки: условие с параметром роли потеряно по дороге в запрос\n")
+# ② на испытуемом месте ДО переноса тела в службу (role-rights.py ещё сам строит запрос): параметры собираются
+# и теряются в самом скрипте — дефект 09.08 дословно, ответ — трассировка
+SCRIPT_BREAK = ('sql + " ORDER BY role, right_key", par', 'sql + " ORDER BY role, right_key"')
+# поломки ②-бис и ⑭-бис: новая ветка приговора выключена — ответ службы снова уходит в «отвечает»
+BODY_BRANCH_PATCH = ("        elif refused and (line := body_failure(",
+                     "        elif False and (line := body_failure(")
+NO_SERVICE_BRANCH_PATCH = ("        elif refused and (line := no_service(",
+                           "        elif False and (line := no_service(")
+# Случай ⑭: тонкие клиенты и их заведомо годные формы — первый, чей файл в испытуемом месте зовёт службу
+THIN_FORMS = (("role-rights.py", "list"), ("set-rule.py", "--list"))
 
 
 def pid_alive(pid):
@@ -223,6 +252,65 @@ def seed_source(db, text, wipe=False):
     con.close()
 
 
+def refuse(text):
+    """Отказ мерить: приёмке нечем мерить. Это не провал и не «принято» — код 2, стенды остаются."""
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {text}")
+    print("   Это ОТКАЗ мерить, а не провал: код 2.")
+    raise SystemExit(mezo_stand.finish(2))
+
+
+_SERVICE = {}
+
+
+def tested_service():
+    """Служба испытуемого места: (модуль mezo_wall испытуемого каталога, путь к исполняемому файлу) или None.
+
+    🩸 Э4 (карточка 806). Тонкий клиент ищет службу от СВОЕГО каталога: рядом wall-origin.txt, иначе — признак
+    дерева пакета или контура выше. Копия каталога скриптов в стенде не несёт ни того, ни другого (а скопированный
+    wall-origin.txt написан для чужого каталога и негоден), и каждый тонкий клиент в стенде отвечал «служба не
+    найдена» кодом 69: случаи по ним проходили без предмета, а поломку тела было не построить вовсе.
+    Адрес берётся от ИСПЫТУЕМОГО места тем же поиском, каким службу ищет клиент там (образец — конец
+    mezo_stand.copy_tool). None — у испытуемого места нет mezo_wall.py: выпуск до службы, тонких клиентов нет.
+    Служба нужна, а её нет — отказ мерить кодом 2 с командой сборки, а не прогон без предмета."""
+    if "value" not in _SERVICE:
+        wall_py = LIVE_SCRIPTS / "mezo_wall.py"
+        if not wall_py.is_file():
+            _SERVICE["value"] = None
+            return None
+        spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+        wall = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = wall
+        spec.loader.exec_module(wall)
+        try:
+            exe = wall.locate(wall_py)
+        except wall.WallError as e:
+            # Команда сборки — под раскладку испытуемого места: в дереве пакета mezo_wall сам найдёт исходники;
+            # в контуре исходников выше нет — их даёт дерево этой приёмки, а сборка кладётся в <контур>/.mezosync/wall
+            build = f"python {wall_py.as_posix()} build"
+            source = wall.tree_service_dir(Path(__file__).resolve().parent)
+            if wall.tree_service_dir(wall_py.parent) is None and source is not None:
+                build += f" --source {source.as_posix()} --dest {(LIVE_SCRIPTS.parent / 'wall').as_posix()}"
+            refuse(f"у испытуемого места {LIVE_SCRIPTS} нет службы, а тонкие клиенты без неё отвечают только "
+                   f"«служба не найдена» (код 69) — мерить ими нечего.\n   {e}\n   собрать службу: {build}")
+        _SERVICE["value"] = (wall, exe)
+    return _SERVICE["value"]
+
+
+def give_service(scripts):
+    """Каталогу скриптов стенда — адрес службы испытуемого места: wall-origin.txt, написанный для ЭТОГО каталога
+    (скопированный чужой перезаписывается). Клиент обязан найти именно её — проверяется тем же поиском, каким
+    ищет он сам (client_sees): адрес, по которому клиент не пойдёт, равен его отсутствию."""
+    service = tested_service()
+    if service is None:
+        return
+    wall, exe = service
+    try:
+        wall.write_origin(scripts, exe)
+        wall.client_sees(scripts, exe)
+    except wall.WallError as e:
+        refuse(f"адрес службы стенду не подставлен ({scripts}): {e}")
+
+
 def sandbox():
     """Копия каталога скриптов + копия базы, где память переписана на этот каталог."""
     d = mezo_stand.new("bite-forms-")
@@ -234,6 +322,7 @@ def sandbox():
     mezo_dir = d / ".mezosync"
     scripts = mezo_dir / "scripts"
     shutil.copytree(LIVE_SCRIPTS, scripts)
+    give_service(scripts)      # Э4: без адреса службы тонкие клиенты стенда отвечали бы только кодом 69
     db = mezo_dir / "mezosync.db"
     mezo_stand.snapshot_db(LIVE_DB, db)
     return d, scripts, db
@@ -258,6 +347,7 @@ def home_guard():
         d = mezo_stand.new("bite-home-")
         scripts = d / ".mezosync" / "scripts"
         shutil.copytree(LIVE_SCRIPTS, scripts)
+        give_service(scripts)  # Э4: тот же адрес службы, что у стендов sandbox()
         mezo_stand.snapshot_db(LIVE_DB, d / ".mezosync" / "mezosync.db")
         for name in ("mezo_stand.py", "mezo_paths.py"):
             shutil.copy2(TOOL.parent / name, scripts / name)
@@ -278,6 +368,36 @@ def run(scripts, db, *extra, tool=None):
                        capture_output=True, text=True, encoding="utf-8", timeout=600,
                        env=mezo_stand.stand_env(Path(db).parent.parent,
                                                 MEZO_TEMPLATE=str(mezo_paths.template_root())))
+    return (r.stdout or "") + (r.stderr or ""), r.returncode
+
+
+# tool_copy и run_copy вынесены из main() на уровень файла (Э4): ими пользуется и случай ②-бис, идущий
+# раньше случаев ⑩, где они были заведены.
+def tool_copy(stand, patches):
+    """Копия проверки форм ВНУТРИ песочницы (её контейнер — песочница), с порчей patches."""
+    # Копия кладётся в «домашний» контур (карточка #745, доработка): рядом с целой проверкой, в той же
+    # раскладке, — иначе поломка и целый код различались бы ещё и раскладкой, а не одной правкой.
+    home_guard()
+    tdir = HOME_GUARD["dir"] / ".mezosync" / ("tool-copy-" + stand.name)
+    tdir.mkdir(exist_ok=True)
+    for name in ("mezo_stand.py", "mezo_paths.py"):
+        shutil.copy2(TOOL.parent / name, tdir / name)
+    text = TOOL.read_text(encoding="utf-8")
+    for old, new in patches:
+        if text.count(old) != 1:
+            return None, f"поломка не легла: «{old[:60]}» найдено {text.count(old)} раз"
+        text = text.replace(old, new)
+    (tdir / TOOL.name).write_text(text, encoding="utf-8")
+    return tdir / TOOL.name, ""
+
+
+def run_copy(tool, stand, scripts_, db_, only="read-messages"):
+    r = subprocess.run([sys.executable, str(tool), "--scripts-root", str(scripts_), "--db", str(db_),
+                        "--only", only],
+                       capture_output=True, text=True, encoding="utf-8", timeout=600,
+                       # среда стенда — через stand_env: по нему check-acceptance-env.py видит
+                       # закрепление (записка #5921); прежний словарь вручную давал то же, но проверке невидимо
+                       env=mezo_stand.stand_env(stand, MEZO_TEMPLATE=str(mezo_paths.template_root())))
     return (r.stdout or "") + (r.stderr or ""), r.returncode
 
 
@@ -353,10 +473,14 @@ def direct_answers(name, scripts_dir, db_path):
                                encoding="utf-8", errors="replace", timeout=120,
                                env=mezo_stand.stand_env(Path(db_path).parent.parent))
             body = (r.stdout or "") + (r.stderr or "")
+            # Э4: примета ответа службы — внутренний сбой тела (код 70) или «служба не найдена» (69), теми же
+            # функциями, что у проверки форм. От кода 0 их и так отличает код; примета нужна answer_changed ниже
+            service = ("тело" if _glf().body_failure(r.returncode, body)
+                       else "служба" if _glf().no_service(r.returncode, body) else "")
             answers[(sub, tuple(flags))] = (r.returncode, "Traceback" in body,
-                                           "unrecognized" in body)
+                                           "unrecognized" in body, service)
         except subprocess.TimeoutExpired:
-            answers[(sub, tuple(flags))] = ("висит", False, False)
+            answers[(sub, tuple(flags))] = ("висит", False, False, "")
     return answers
 
 
@@ -365,6 +489,11 @@ def answer_changed(name, scripts_ok, db_ok, scripts_i, db_i):
     intact_answers = direct_answers(name, scripts_ok, db_ok)
     broken_answers = direct_answers(name, scripts_i, db_i)
     if not intact_answers:
+        return None
+    # Э4: служба не ответила уже на ЦЕЛОЙ копии — тогда совпадение ответов значит «обе копии получили отказ
+    # службы», а не «поломка не влияет». Оправдывать проверку таким совпадением нечем (так тонкий клиент в
+    # стенде без адреса службы отвечал 69 на обеих копиях и выглядел невидимым для поломки).
+    if any(answer[3] for answer in intact_answers.values()):
         return None
     return intact_answers != broken_answers
 
@@ -465,11 +594,27 @@ def main() -> int:
     d2, scripts2, db2 = sandbox()
     target = scripts2 / "role-rights.py"
     src = target.read_text(encoding="utf-8")
-    broken = src.replace('sql + " ORDER BY role, right_key", par',
-                         'sql + " ORDER BY role, right_key"')
-    if broken == src:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: место для поломки не найдено — инструмент менялся, правь приёмку")
-    target.write_text(broken, encoding="utf-8")
+    # ⚡ С Э4 (карточка 806) запрос к базе строит служба (тело role-rights), а скрипт — тонкий клиент.
+    # Класс дефекта 09.08 («параметр готовится и теряется по дороге в запрос») живёт теперь в ТЕЛЕ — туда
+    # и ставится поломка: копия исходников службы с поломкой собирается и подставляется клиенту стенда.
+    # Тело с ролью падает внутренним сбоем и отвечает ОДНОЙ строкой «тело role-rights: …» с кодом 70, без
+    # трассировки, — ровно тот ответ, который проверка форм до Э4-правки печатала «✅ отвечает».
+    # Испытуемое место старше переноса (role-rights.py сам строит запрос, службу не зовёт) — поломка в
+    # скрипте, как до Э4: класс дефекта живёт там, ответ — трассировка.
+    body_variant = "run_body(" in src
+    if body_variant:
+        try:
+            exe2 = mezo_stand.build_broken_service(LIVE_SCRIPTS / "role-rights.py", [(BODY_FILE, *BODY_BREAK)],
+                                                   d2 / "wall-broken")
+            mezo_stand.point_client_to(scripts2, exe2)
+        except mezo_stand.BrokenServiceRefused as e:
+            refuse(f"поломка тела role-rights НЕ ЛЕГЛА в исходники службы: {e}")
+    else:
+        broken = src.replace(*SCRIPT_BREAK)
+        if broken == src:
+            refuse("место для поломки не найдено ни в теле службы (клиент её не зовёт), ни в скрипте — "
+                   "инструмент менялся, правь приёмку")
+        target.write_text(broken, encoding="utf-8")
     # 29.08: живые памяти сжались и унесли последнюю ЗАПУСКАЕМУЮ форму этого механизма —
     # случай покраснел от чужого движения данных, не от прибора. Приёмка не судит живую
     # память: запускаемую форму подсаживаем сами, как делает встречный к девятому случаю.
@@ -478,13 +623,45 @@ def main() -> int:
     # …), прибор сливает одинаковые сигнатуры в группу и наследует «сокращено» — подсадка
     # тонула бы в чужих записях. Стенд делаем полностью управляемым: в КОПИИ гасим всю
     # память и оставляем ЕДИНСТВЕННУЮ подсаженную форму — судится ровно она.
+    # Э4: подсаживается и форма БЕЗ флага — её ответ «✅» доказывает, что поломка бьёт ровно по роли,
+    # а не роняет механизм целиком (тогда находку дал бы любой отказ службы).
     seed_source(db2, chr(10) + "```" + chr(10) + f"python {path2}/role-rights.py list --role PROTO"
                 + chr(10) + "```" + chr(10), wipe=True)
+    seed_source(db2, chr(10) + "```" + chr(10) + f"python {path2}/role-rights.py list" + chr(10) + "```" + chr(10))
     out, code = run(scripts2, db2, "--only", "role-rights")
-    ok &= case("② сломан разбор параметра — проверка КРАСНЕЕТ",
-               code != 0 and "ПАДАЕТ" in out,
-               "форма без флага работает, с флагом падает: ровно то, что прожило незамеченным",
+    f2 = forms(out, "role-rights.py")
+    role_red = [s for s in f2["red"] if " --role" in s]
+    plain_ok = [s for s in f2["ok"] if " --role" not in s]
+    plain_red = [s for s in f2["red"] if " --role" not in s]
+    want2 = ("🔴 ПАДАЕТ (внутренний сбой тела службы): тело role-rights: " if body_variant else "🔴 ПАДАЕТ: ")
+    why2 = next((l.strip() for l in out.splitlines() if want2 in l), "")
+    ok &= case("② сломан параметр роли на пути в запрос — форма с --role находка, форма без флага «✅»"
+               + (" (поломка в теле службы)" if body_variant else " (поломка в скрипте: место старше Э4)"),
+               code != 0 and bool(role_red) and bool(why2) and bool(plain_ok) and not plain_red,
+               f"код {code} · с --role: {'находка' if role_red else 'НЕТ находки'} · без флага: "
+               f"{'✅' if plain_ok and not plain_red else 'НЕ отвечает'} · причина: {why2[:130] or 'не та, ждали ' + want2}",
                differ=True)
+
+    # ── ②-бис ВСТРЕЧНЫЙ к ②: ветка кода 70 выключена — та же форма снова «✅ отвечает» ──────────
+    # Без него ② проходил бы и тогда, когда находку дала не новая ветка, а любая другая примета. На копии
+    # проверки без ветки «внутренний сбой тела службы» форма с упавшим телом обязана снова печататься
+    # «✅» — так было до Э4-правки, и ровно так класс дефекта 09.08 становился невидимым.
+    title2b = ("②-бис поломка «сбой тела засчитан» (ветка кода 70 выключена): форма с упавшим телом снова "
+               "«✅ отвечает» — значит, ② держит именно эта ветка")
+    if not body_variant:
+        case_skip(title2b, "испытуемый role-rights.py сам строит запрос и службу не зовёт (место старше Э4) — "
+                           "внутреннего сбоя тела службы на этой форме не построить")
+    else:
+        counted70, why_counted70 = tool_copy(d2, [BODY_BRANCH_PATCH])
+        if counted70 is None:
+            ok &= case(title2b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_counted70}", differ=True)
+        else:
+            out2b, code2b = run_copy(counted70, d2, scripts2, db2, only="role-rights")
+            f2b = forms(out2b, "role-rights.py")
+            role_ok = [s for s in f2b["ok"] if " --role" in s]
+            ok &= case(title2b, bool(role_ok) and not f2b["red"],
+                       f"код {code2b} · форма с --role: {'«✅»' if role_ok else 'НЕ «✅»'} (ждём «✅») · "
+                       f"находок {len(f2b['red'])} (ждём 0)", differ=True)
 
     # ── ③ скрипт исчез ────────────────────────────────────────────────────────
     # 🩹 ДОГОН (карточка #667): та же беда, что у ①/②, на другом механизме — без своей
@@ -996,32 +1173,6 @@ def main() -> int:
                     "--role <РОЛЬ> --limit 1" + chr(10) + "```" + chr(10))
         return d_, scripts_, db_
 
-    def tool_copy(stand, patches):
-        """Копия проверки форм ВНУТРИ песочницы (её контейнер — песочница), с порчей patches."""
-        # Копия кладётся в «домашний» контур (карточка #745, доработка): рядом с целой проверкой, в той же
-        # раскладке, — иначе поломка и целый код различались бы ещё и раскладкой, а не одной правкой.
-        home_guard()
-        tdir = HOME_GUARD["dir"] / ".mezosync" / ("tool-copy-" + stand.name)
-        tdir.mkdir(exist_ok=True)
-        for name in ("mezo_stand.py", "mezo_paths.py"):
-            shutil.copy2(TOOL.parent / name, tdir / name)
-        text = TOOL.read_text(encoding="utf-8")
-        for old, new in patches:
-            if text.count(old) != 1:
-                return None, f"поломка не легла: «{old[:60]}» найдено {text.count(old)} раз"
-            text = text.replace(old, new)
-        (tdir / TOOL.name).write_text(text, encoding="utf-8")
-        return tdir / TOOL.name, ""
-
-    def run_copy(tool, stand, scripts_, db_):
-        r = subprocess.run([sys.executable, str(tool), "--scripts-root", str(scripts_), "--db", str(db_),
-                            "--only", "read-messages"],
-                           capture_output=True, text=True, encoding="utf-8", timeout=600,
-                           # среда стенда — через stand_env: по нему check-acceptance-env.py видит
-                           # закрепление (записка #5921); прежний словарь вручную давал то же, но проверке невидимо
-                           env=mezo_stand.stand_env(stand, MEZO_TEMPLATE=str(mezo_paths.template_root())))
-        return (r.stdout or "") + (r.stderr or ""), r.returncode
-
     def seeded_form(out_):
         """Наша форма (read-messages.py --limit --role) в выводе: ('ok'|'red'|None, причина)."""
         got = forms(out_, "read-messages.py")
@@ -1305,6 +1456,64 @@ def main() -> int:
                    "значит, ⑬ держит именно разрешение путей контура в копию стенда",
                    len(marks13b) == 1,
                    f"код {code13b} · новых меток маяка {len(marks13b)} (ждём 1)", differ=True)
+
+    # ═══ ⑭ Э4 (карточка 806): служба не найдена — находка «СЛУЖБА НЕ НАЙДЕНА», а не «✅ отвечает» ═══════════
+    # Тонкий клиент без службы отвечает одной строкой «служба не найдена или не запустилась: …» и кодом 69 —
+    # любая его форма мертва. До Э4-правки проверка печатала её «✅»: так стенды без адреса службы и проходили
+    # без предмета. Стенд здесь — обычный, но адрес службы у его каталога скриптов убран: клиент ищет службу
+    # от стенда и находит контур стенда без службы (поиск на этом останавливается, дальше не идёт).
+    title14 = "⑭ служба не найдена (у стенда нет адреса службы): форма тонкого клиента — находка «СЛУЖБА НЕ НАЙДЕНА»"
+    title14b = ("⑭-бис поломка «отказ службы засчитан» (ветка кода 69 выключена): та же форма снова «✅ отвечает» "
+                "— значит, ⑭ держит именно эта ветка")
+    service14 = tested_service()
+    if service14 is None:
+        why14 = "у испытуемого места нет mezo_wall.py — выпуск до службы, тонких клиентов нет"
+        case_skip(title14, why14)
+        case_skip(title14b, why14)
+    else:
+        wall14 = service14[0]
+        stand14, scripts14, db14 = sandbox()
+        subject14 = next(((name, tail) for name, tail in THIN_FORMS
+                          if (scripts14 / name).is_file()
+                          and "run_body(" in (scripts14 / name).read_text(encoding="utf-8", errors="ignore")), None)
+        if subject14 is None:
+            why14 = (f"ни один из {', '.join(n for n, _ in THIN_FORMS)} в испытуемом месте не зовёт службу — "
+                     "форме тонкого клиента взяться неоткуда")
+            case_skip(title14, why14)
+            case_skip(title14b, why14)
+        else:
+            name14, tail14 = subject14
+            (scripts14 / wall14.ORIGIN_NAME).unlink()
+            try:
+                wall14.locate(scripts14 / name14)
+                unreachable14 = False
+            except wall14.WallError:
+                unreachable14 = True
+            path14 = str(scripts14).replace("\\", "/")
+            seed_source(db14, chr(10) + "```" + chr(10) + f"python {path14}/{name14} {tail14}" + chr(10) + "```"
+                        + chr(10), wipe=True)
+            out14, code14 = run(scripts14, db14, "--only", name14.replace(".py", ""))
+            f14 = forms(out14, name14)
+            why14 = next((l.strip() for l in out14.splitlines()
+                          if "🔴 СЛУЖБА НЕ НАЙДЕНА — механизм не работает: служба не найдена" in l), "")
+            # ⚠️ Строку клиента («служба не найдена или не запустилась: …») в пояснение НЕ переносим: bite-all.py
+            # считает вывод с этими словами отказом мерить (skip_count) и принятую приёмку записал бы в
+            # «не запустилась» — поймано первым прогоном под bite-all.py 05.12.
+            ok &= case(title14,
+                       unreachable14 and code14 != 0 and bool(f14["red"]) and not f14["ok"] and bool(why14),
+                       f"{name14} {tail14} · служба от стенда {'не находится' if unreachable14 else 'НАХОДИТСЯ — предмета нет'}"
+                       f" · код {code14} · находок {len(f14['red'])} · «✅» {len(f14['ok'])} · причина: "
+                       + ("«СЛУЖБА НЕ НАЙДЕНА — механизм не работает» по коду 69 и строке клиента о службе" if why14
+                          else "не та — ждали «СЛУЖБА НЕ НАЙДЕНА»"), differ=True)
+            counted69, why_counted69 = tool_copy(stand14, [NO_SERVICE_BRANCH_PATCH])
+            if counted69 is None:
+                ok &= case(title14b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_counted69}", differ=True)
+            else:
+                out14b, code14b = run_copy(counted69, stand14, scripts14, db14, only=name14.replace(".py", ""))
+                f14b = forms(out14b, name14)
+                ok &= case(title14b, bool(f14b["ok"]) and not f14b["red"],
+                           f"код {code14b} · {name14} {tail14}: {'«✅»' if f14b['ok'] else 'НЕ «✅»'} (ждём «✅») · "
+                           f"находок {len(f14b['red'])} (ждём 0)", differ=True)
 
     print()
     print(f"{'✅ ПРОВЕРКА ПРИНЯТА' if ok else '🔴 НЕ ПРИНЯТ'} — случаев {CASES}, различающих {DIFFER}"

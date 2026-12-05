@@ -19,7 +19,8 @@
 
 ТРИ ИСХОДА, НИКОГДА НЕ ДВА:
     ✅ отвечает          запустилась, вернула 0 или осмысленный отказ
-    🔴 ПАДАЕТ / НЕТ ФАЙЛА  роль получит traceback или «can't open file»
+    🔴 ПАДАЕТ / НЕТ ФАЙЛА  роль получит traceback или «can't open file», а у тонкого
+                          клиента — строку «тело <имя>: …» (код 70) или «служба не найдена» (69)
     ⚠️ НЕ ПРОВЕРЕНА      названа причина: вне контура · двигает курсор · нет способа
                           указать копию базы. «Не проверена» — это НЕ «в порядке».
 
@@ -221,6 +222,34 @@ def role_absent(out, names):
         return any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", span) for n in names if n)
     return next((line for line in out.splitlines()
                  if any(named(m.group(0)) for m in ROLE_ABSENT.finditer(line))), None)
+
+
+# ── Э4 (тела механизмов перенесены в службу GordiWall): тонкий клиент на сбой отвечает НЕ
+# трассировкой, а ОДНОЙ строкой. Тело упало внутри службы — «тело <имя>: <причина>» и код 70;
+# службы нет или она не поднялась — «служба не найдена или не запустилась: …» и код 69.
+# Ветка «ПАДАЕТ» ищет трассировку и обе пропускала: форма с упавшим телом печаталась
+# «✅ отвечает» — класс дефекта 09.08 (`role-rights.py list --role` падал) снова стал невидим.
+# ⚖️ Нужны И код, И строка: по одному коду судить нельзя (законные отказы тоже ненулевые),
+# по одной строке — тоже: механизм печатает и чужие слова (карточка #680).
+# Числа равны Bodies.InternalErrorCode службы и mezo_wall.NO_SERVICE_CODE. Держу их здесь, а не
+# беру из mezo_wall: копия проверки в стенде несёт с собой только mezo_stand и mezo_paths.
+BODY_FAILURE_CODE = 70
+NO_SERVICE_CODE = 69
+
+
+def body_failure(code, out):
+    """Строка «тело <имя>: <причина>» при коде 70 — внутренний сбой тела службы; иначе None."""
+    if code != BODY_FAILURE_CODE:
+        return None
+    return next((line.strip() for line in out.splitlines()
+                 if line.startswith("тело ") and ": " in line), None)
+
+
+def no_service(code, out):
+    """Строка со словами «служба не найдена» при коде 69 — механизм не работает вовсе; иначе None."""
+    if code != NO_SERVICE_CODE:
+        return None
+    return next((line.strip() for line in out.splitlines() if "служба не найдена" in line), None)
 
 # запускать НЕЛЬЗЯ: последствие необратимо для роли или выходит за копию базы
 FORBIDDEN = {
@@ -539,6 +568,14 @@ def main() -> int:
             reds.append((shown, f"🔴 ПАДАЕТ: {last}", where))
             if a.verbose:
                 print(out)
+        elif refused and (line := body_failure(r.returncode, out)):
+            # Э4: тело упало ВНУТРИ службы — роль получит одну строку и код 70 вместо ответа
+            red += 1
+            reds.append((shown, f"🔴 ПАДАЕТ (внутренний сбой тела службы): {line[:110]}", where))
+        elif refused and (line := no_service(r.returncode, out)):
+            # Э4: службы нет — тонкий клиент не ответит ничем, кроме отказа, и любая его форма мертва
+            red += 1
+            reds.append((shown, f"🔴 СЛУЖБА НЕ НАЙДЕНА — механизм не работает: {line[:110]}", where))
         elif refused and ("unrecognized arguments" in out or "invalid choice" in out):
             bad = re.search(r"unrecognized arguments: (.+)|invalid choice: (.+)", out)
             red += 1

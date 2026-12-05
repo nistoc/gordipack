@@ -181,8 +181,9 @@ internal static class SetRuleBody
         return l == long.MaxValue ? new BigInteger(l) + 1 : (object)(l + 1);
     }
 
-    /// <summary>Имя класса исключения модуля sqlite3 по коду SQLite (таблица CPython: основной код, не расширенный).</summary>
-    private static string PyErrorClass(int code) => (code & 0xFF) switch
+    /// <summary>Имя класса исключения модуля sqlite3 по коду SQLite (таблица CPython: основной код, не расширенный).
+    /// Зовёт и тело role-rights: отказ записи пометки координатора называет класс так же.</summary>
+    internal static string PyErrorClass(int code) => (code & 0xFF) switch
     {
         2 or 12 => "InternalError",
         7 => "MemoryError",
