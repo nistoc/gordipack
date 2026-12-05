@@ -69,7 +69,9 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 в поток ошибок, что идёт мимо службы, и **всегда** отказывает пишущим вызовам: иначе обход
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
-Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py` и `owner-word.py`) **пишет** в базу контура, и это не обход:
+Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py` и
+`set-registry.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status, comment, criterion,
+edit; у `track.py` тело `track`, у `set-registry.py` — `set-registry`) **пишет** в базу контура, и это не обход:
 функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (таблицы `rules` и `owner_words`), принадлежит коду
 службы и регистрируется в обоих режимах одним и тем же вызовом `RegisterWritesOnlyFunction`. Соединение без неё (обычный Python, сырой SQL)
 получает «no such function» и ничего не меняет. Это защита от случайной записи, не от умысла. Состояние отказа показывает поле

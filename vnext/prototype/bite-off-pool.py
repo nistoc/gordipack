@@ -14,6 +14,11 @@ bite-off-pool.py — приёмка П① пула (план «Роли не з�
   ⑤ frozen С условием → принят; в list --status frozen виден 🧊 и само условие
   ⑥ frozen НЕ в открытых: обычный list его не несёт
   ⑦ ОБРАТНЫЙ ХОД: ворота frozen сняты в копии инструмента → ④ проходит молча (краснеет)
+     Способ поломки (этап Э4, карточка #806): перевод состояния исполняет служба (тело «backlog-write»
+     на C#, BacklogWriteBody.Status.cs), а backlog.py — тонкий клиент, править его текст бесполезно.
+     Проверка условия снимается в КОПИИ исходников службы, копия собирается и подставляется копии
+     клиента (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся или копия не
+     собралась — ⑦ «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана».
   ⑧ контроль: живая база прогоном не изменилась — по своим следам (роль ZZR, пул TRACK-ZZOFF),
      а не по размеру и времени файла: те меняет любая чужая запись (карточка #483)
 """
@@ -153,20 +158,30 @@ case("⑥ открытый list замороженную НЕ несёт", f"#{z
 # (ast.walk по import/from-import), а не именами руками — тем самым классом
 # «поодиночке не работают 43 из 60 в .mezosync/scripts», который этот помощник
 # и закрывает.
+# ЭТАП Э4 (карточка #806): проверка «заморозить без условия нельзя» переехала в службу
+# (BacklogWriteBody.Status.cs), правка текста клиента её больше не снимает. Снимается она в копии
+# исходников службы: условие отказа сравнивает новое состояние со словом, которого среди состояний нет,
+# и потому не срабатывает никогда (постоянное «ложь» сборка службы не пропускает: недостижимый код
+# у неё — ошибка). Копии клиента на стенде подставляется собранная поломанная служба.
+GATE_OFF = [("BacklogWriteBody.Status.cs",
+             'if (newStatus == "frozen" && PyText.Strip(note).Length == 0)',
+             'if (newStatus == "поломка: проверка условия снята" && PyText.Strip(note).Length == 0)')]
 weak = stand / "weak"
 copied_backlog = mezo_stand.copy_tool(BK, weak)
-src = copied_backlog.read_text(encoding="utf-8")
-ANCHOR = 'if a.new_status == "frozen" and not note.strip():'
-if ANCHOR not in src:
-    raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь ворот frozen не найден — "
-                     "случай ④ мог зеленеть не тем кодом")
-copied_backlog.write_text(src.replace(ANCHOR, "if False:"), encoding="utf-8")
 con = sqlite3.connect(str(db))
 zzid2 = con.execute("SELECT id FROM backlog WHERE title='проба в пуле'").fetchone()[0]
 con.close()
-rc7, out7 = run(copied_backlog, "status", str(zzid2), "frozen", "--actor", "ZZR", db=db)
-case("⑦ обратный ход: проверка условия снята → заморозка без условия ПРОХОДИТ (④ краснеет)",
-     rc7 == 0 and "УСЛОВИЯ РАЗМОРОЗКИ" not in out7)
+try:
+    weak_exe = mezo_stand.build_broken_service(BK, GATE_OFF, stand / "wall-weak")
+    mezo_stand.point_client_to(weak, weak_exe)
+except mezo_stand.BrokenServiceRefused as e:
+    print(f"🔴 ⑦ НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (проверка условия разморозки): {e}. "
+          "Это НЕ «защита цела» и НЕ «поймана».")
+    FAIL += 1
+else:
+    rc7, out7 = run(copied_backlog, "status", str(zzid2), "frozen", "--actor", "ZZR", db=db)
+    case("⑦ обратный ход: проверка условия снята → заморозка без условия ПРОХОДИТ (④ краснеет)",
+         rc7 == 0 and "УСЛОВИЯ РАЗМОРОЗКИ" not in out7)
 
 live_after = mezo_stand.traces(LIVE_DB, MARKS)
 case("⑧ живая база прогоном не изменилась (своих следов в ней не прибавилось)",

@@ -18,11 +18,15 @@ bite-overdue-claim.py — приёмка П② пула: ворота итера
   ⑧ сон: живое объявление в пуле → потолок УЧАСТНИЦЫ прижат к 15 мин; ВСТРЕЧНЫЕ:
      без живых объявлений → прежний потолок; НЕ участница → прежний потолок
   ⑨ ОБРАТНЫЙ ХОД: предикат отключён в копии → ① гаснет (строки нет)
+     Способ поломки (этап Э4, карточка #806): список печатает служба (тело «backlog-read» на C#),
+     а backlog.py — тонкий клиент, править его текст бесполезно. Отключается вызов предиката в КОПИИ
+     исходников службы, копия собирается и подставляется копии клиента (mezo_stand.build_broken_service,
+     point_client_to). Якорь не нашёлся, копия не собралась или клиент с поломкой не напечатал шапку
+     списка — ⑨ «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана».
   ⑩ контроль: живая база прогоном не изменилась — по своим следам (роли ZZ*, пул TRACK-ZZOD),
      а не по размеру и времени файла: те меняет любая чужая запись (карточка #483)
 """
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -212,16 +216,14 @@ case("⑧ живых объявлений нет → потолок прежни
      r_dead["minutes"] > 15, f"{r_dead['minutes']} мин")
 
 # ⑨ обратный ход: предикат отключён → ① гаснет
+# Строку «молчит над» в списке печатает служба (BacklogReadBody.cs), поэтому отключается вызов
+# предиката в копии её исходников: перечень просроченных становится пустым того же вида. Копия клиента
+# едет на стенд со всеми соседями (copy_tool), и ей подставляется собранная поломанная служба.
+WEAK_PREDICATE = [("BacklogReadBody.cs",
+                   "var (_, overdue) = CardsCommon.LiveAndOverdue(conn, CardsCommon.PoolOpenIds(conn, pools));",
+                   "var overdue = new List<(long Id, object? Actor, string Until, string Note, long? Hours)>();")]
 weak = stand / "weak"
-weak.mkdir()
-for name in ("backlog.py", "mezo_paths.py", "dryrun.py", "refs_check.py", "backlog_view.py"):
-    shutil.copy(SCRIPTS / name, weak / name)
-src = (weak / "backlog.py").read_text(encoding="utf-8")
-ANCHOR = "_, overdue = live_and_overdue(conn, pool_open_ids(conn, pools))"
-if ANCHOR not in src:
-    raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь предиката просрочки не найден — "
-                     "случай ① мог зеленеть не тем кодом")
-(weak / "backlog.py").write_text(src.replace(ANCHOR, "overdue = []"), encoding="utf-8")
+weak_tool = mezo_stand.copy_tool(BK, weak)
 con = sqlite3.connect(str(db))
 # Подсадка — от роли ZZX БЕЗ событий после срока: у ZZW на этой карточке уже есть
 # release ПОСЛЕ срока, и предикат ПРАВ, что молчания нет (первый прогон поймал это).
@@ -233,9 +235,23 @@ con.close()
 _, chk = run(BK, "list", "--role", "ZZV", db=db)
 if "молчит над" not in chk:
     raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: подсадка ⑨ не воспроизвела просрочку живым кодом")
-_, out9 = run(weak / "backlog.py", "list", "--role", "ZZV", db=db)
-case("⑨ обратный ход: предикат отключён → строка гаснет (① краснеет)",
-     "молчит над" not in out9)
+out9 = None
+try:
+    weak_exe = mezo_stand.build_broken_service(BK, WEAK_PREDICATE, stand / "wall-weak")
+    mezo_stand.point_client_to(weak, weak_exe)
+    rc9, out9 = run(weak_tool, "list", "--role", "ZZV", db=db)
+    if rc9 != 0 or "📋 backlog" not in out9:
+        # Клиент с поломанной службой не напечатал шапку списка: «строки нет» было бы верно и у
+        # упавшего запуска — такой исход не «поймана», а отказ запуска.
+        raise mezo_stand.BrokenServiceRefused(
+            f"клиент с поломанной службой не напечатал список (код {rc9}): {out9.strip()[:200]!r}")
+except mezo_stand.BrokenServiceRefused as e:
+    print(f"🔴 ⑨ НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (предикат просрочки): {e}. Это НЕ «защита цела» и НЕ «поймана».")
+    FAIL += 1
+    out9 = None
+if out9 is not None:
+    case("⑨ обратный ход: предикат отключён → строка гаснет (① краснеет)",
+         "молчит над" not in out9)
 
 live_after = mezo_stand.traces(LIVE_DB, MARKS)
 case("⑩ живая база прогоном не изменилась (своих следов в ней не прибавилось)",

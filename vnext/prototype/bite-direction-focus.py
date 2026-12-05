@@ -30,6 +30,10 @@ r"""ПРИЁМКА ступени А направления-фокуса — к�
     состояний мира)                                                       КОНТРОЛЬ
   ⑬ ОБРАТНЫЙ ХОД: в копии инструмента запись события в ветке «направления
     нет» снята → случай ⑩ гаснет — краснеет ровно своя половина           РАЗЛИЧАЮЩИЙ
+    Способ (этап Э4, карточка #806): взятие исполняет служба (тело «backlog-write» на C#,
+    BacklogWriteBody.Claim.cs) — запись события убирается в КОПИИ её исходников, копия собирается
+    и подставляется копии клиента (mezo_stand.build_broken_service, point_client_to). Якорь не
+    нашёлся или копия не собралась — ⑬ «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана».
 
 ⛔ Живой базы не касается: копия в песочнице; в копии второй активный набор ставится
 на паузу, чтобы направление стало единственным (на живой это решает слово владельца).
@@ -268,17 +272,28 @@ def main() -> int:
                "журнал «вне направления» обязан значить ровно это")
 
     # ⑬ ОБРАТНЫЙ ХОД: копия инструмента без записи события в ветке «направления нет».
-    src = pathlib.Path(BACKLOG).read_text(encoding="utf-8")
-    anchor_marker = 'иначе летопись '
-    assert anchor_marker in src, "ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь ветки #405 не найден в инструменте"
-    broken_tool = stand / "backlog_broken.py"
-    patched_text = src.replace('_event(conn, a.id, a.actor, "off_pool", off.strip())\n'
-                               '            print("📝 направления сейчас НЕТ',
-                               'print("📝 направления сейчас НЕТ')
-    if patched_text == src:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь замены ⑬ не совпал — "
-                         "обратный ход не поставлен, зелёное было бы ложным")
-    broken_tool.write_text(patched_text, encoding="utf-8")
+    # Этап Э4 (карточка #806): взятие исполняет служба (BacklogWriteBody.Claim.cs), backlog.py — тонкий
+    # клиент, правка его текста ничего не ломает. Запись события убирается в КОПИИ исходников службы,
+    # копия собирается и подставляется копии клиента (файл wall-origin.txt рядом с ней).
+    broken_dir = stand / "broken"
+    broken_dir.mkdir()
+    broken_tool = broken_dir / pathlib.Path(BACKLOG).name
+    shutil.copyfile(BACKLOG, broken_tool)
+    try:
+        broken_exe = mezo_stand.build_broken_service(
+            BACKLOG,
+            [("BacklogWriteBody.Claim.cs",
+              '                Event(cards, id, actor, "off_pool", PyText.Strip(off));\n'
+              '                io.Print("📝 направления сейчас НЕТ',
+              '                io.Print("📝 направления сейчас НЕТ')],
+            broken_dir / "wall")
+        mezo_stand.point_client_to(broken_dir, broken_exe)
+    except mezo_stand.BrokenServiceRefused as e:
+        print(f"🔴 ⑬ НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (запись события снята): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+        print()
+        print(f"🔴 НЕ ПРИНЯТО — случаев {CASES}, различающих {DIFFER}; обратный ход ⑬ не запустился")
+        return 1
     con = sqlite3.connect(db)
     con.execute("UPDATE tracks SET status='active' WHERE track_id=?", (SECOND_TRACK,))
     con.execute("DELETE FROM backlog_events WHERE backlog_id=? AND event_type='off_pool'",

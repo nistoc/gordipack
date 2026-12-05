@@ -18,6 +18,10 @@ internal static class Bodies
     {
         ["owner-word"] = OwnerWordBody.Run,
         ["set-rule"] = SetRuleBody.Run,
+        ["backlog-read"] = BacklogReadBody.Run,
+        ["backlog-write"] = BacklogWriteBody.Run,
+        ["track"] = TrackBody.Run,
+        ["set-registry"] = SetRegistryBody.Run,
         ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,
         ["text-op"] = TextOpBody,

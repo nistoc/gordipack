@@ -15,8 +15,13 @@ bite-pool-step0.py — приёмка шага 0 пула: «карточки п
   ⑦ ВСТРЕЧНЫЙ-2: ПРОМЕЖУТОЧНАЯ смена (in_progress) карточки пула статус НЕ трогает
   ⑧ карточки вне пула НЕ перепривязаны: parent_track всех посторонних карточек
      после всех прогонов побайтно тот же
-  ⑨ ОБРАТНЫЙ ХОД: в копии backlog.py пул-ветка ключа сортировки ослаблена —
+  ⑨ ОБРАТНЫЙ ХОД: пул-ветка ключа сортировки ослаблена —
      случай ① обязан ПОКРАСНЕТЬ (карточка пула тонет)                        РАЗЛИЧАЮЩИЙ
+     Способ поломки (этап Э4, карточка #806): список печатает служба (тело «backlog-read» на C#,
+     ключ — CardsCommon.PoolSortKey), а backlog.py — тонкий клиент, править его текст бесполезно.
+     Ослабляется КОПИЯ исходников службы, копия собирается и подставляется копии клиента
+     (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся, копия не собралась или
+     клиент с поломкой не напечатал ни одной карточки — ⑨ «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана».
   ⑩ контроль: в живой базе НЕТ следов этой приёмки. Суд — ПО СВОИМ СЛЕДАМ ПОИМЁННО (строки с пробными
      именами: роли ZZR/ZZEMPTY, пул TRACK-ZZPROBE-POOL; вопрос — mezo_stand.traces, все столбцы всех
      таблиц, точное совпадение; судится ПРИБАВКА следов, прежние — чужая история), а не по разнице
@@ -254,20 +259,34 @@ case("⑧ parent_track посторонних карточек не тронут
      outside_before == outside_after, f"карточек сверено: {len(outside_after)}")
 con.close()
 
-# ⑨ ОБРАТНЫЙ ХОД: ослабить пул-ветку ключа в КОПИИ backlog.py → ① краснеет
+# ⑨ ОБРАТНЫЙ ХОД: ослабить пул-ветку ключа → ① краснеет.
+# Ключ сортировки списка живёт в службе (CardsCommon.PoolSortKey), поэтому ослабляется копия её
+# исходников: карточка набора получает тот же первый разряд ключа, что и посторонняя. Копия клиента
+# едет на стенд со всеми соседями (copy_tool), и ей подставляется собранная поломанная служба.
+# Исходники службы ищутся от файла приёмки: испытуемые скрипты под общим прогоном лежат во
+# временном контуре, где исходников нет, а приёмка — в дереве пакета.
+WEAK_KEY = [("CardsCommon.cs",
+             "(pools.Count > 0 && parentTrack is string track && pools.Contains(track) ? 0 : 1, PriorityRank(priority), id);",
+             "(pools.Count > 0 && parentTrack is string track && pools.Contains(track) ? 1 : 1, PriorityRank(priority), id);")]
 weak_dir = stand / "weak"
-weak_dir.mkdir()
-for name in ("backlog.py", "mezo_paths.py", "dryrun.py", "refs_check.py", "backlog_view.py"):
-    shutil.copy(SCRIPTS / name, weak_dir / name)
-src = (weak_dir / "backlog.py").read_text(encoding="utf-8")
-ANCHOR = "return (0 if (pools and r[-1] in pools) else 1,"
-if ANCHOR not in src:
-    raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь пул-ветки ключа не найден в backlog.py — "
-                     "обратный ход ⑨ ослаблять нечего, случаи выше могли зеленеть не тем кодом")
-(weak_dir / "backlog.py").write_text(src.replace(ANCHOR, "return (1,"), encoding="utf-8")
-_, out9 = run(weak_dir / "backlog.py", "list", "--role", "ZZR", db=db)
-case("⑨ обратный ход: ключ ослаблен → карточка пула БОЛЬШЕ НЕ первая (① краснеет)",
-     "#9002" not in first_card_line(out9), f"первая строка: {first_card_line(out9)[:80]}")
+weak_tool = mezo_stand.copy_tool(SCRIPTS / "backlog.py", weak_dir)
+out9 = None
+try:
+    weak_exe = mezo_stand.build_broken_service(Path(__file__), WEAK_KEY, stand / "wall-weak")
+    mezo_stand.point_client_to(weak_dir, weak_exe)
+    _, out9 = run(weak_tool, "list", "--role", "ZZR", db=db)
+    if not first_card_line(out9):
+        # Клиент с поломанной службой не напечатал ни одной карточки: «#9002 не первая» было бы верно
+        # и у упавшего запуска — такой исход не «поймана», а отказ запуска.
+        raise mezo_stand.BrokenServiceRefused(
+            f"клиент с поломанной службой не напечатал ни одной карточки: {out9.strip()[:200]!r}")
+except mezo_stand.BrokenServiceRefused as e:
+    print(f"🔴 ⑨ НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (ключ сортировки): {e}. Это НЕ «защита цела» и НЕ «поймана».")
+    FAIL += 1
+    out9 = None
+if out9 is not None:
+    case("⑨ обратный ход: ключ ослаблен → карточка пула БОЛЬШЕ НЕ первая (① краснеет)",
+         "#9002" not in first_card_line(out9), f"первая строка: {first_card_line(out9)[:80]}")
 
 # ⑩ в живой базе нет следов приёмки — суд ПО СВОИМ СЛЕДАМ поимённо (карточка #483).
 # Разница состояния файла не судится: чужая честная запись в базу за время прогона её меняет.

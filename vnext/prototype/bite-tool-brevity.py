@@ -57,6 +57,11 @@ check-dangling-refs.py, write-message.py, read-messages.py как встречн
      role=(a.role or "").upper() (без mezo_hints.кто_читает) — сценарий ⑱ на этой
      копии ОБЯЗАН покраснеть (приёмка умеет ловить именно эту беду); на настоящем
      инструменте тем же сценарием — снова зелёный (проверено случаем ⑱ выше)
+     Способ поломок ⑪ и ⑱-бис (этап Э4, карточка #806): строку взятия и выбор читателя подсказки
+     исполняет служба (тело «backlog-write» на C#: BacklogWriteBody.Claim.cs, BacklogWriteBody.Add.cs),
+     backlog.py — тонкий клиент. Поломка делается в КОПИИ исходников службы, копия собирается и
+     подставляется копии клиента (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся
+     или копия не собралась — случай «НЕ ЗАПУСТИЛАСЬ» и проваливается, а не считается пойманным.
   ⑲ то же для backlog.py list (ключ «backlog-list-full»): --actor COORD дважды,
      затем --role PROTO БЕЗ --actor и БЕЗ MEZO_ROLE в окружении подпроцесса —
      показ засчитан себе (PROTO), не унаследован от чужого --actor
@@ -379,26 +384,34 @@ def main() -> int:
     # ═══ ⑪ НАРОЧНАЯ ПОЛОМКА в КОПИИ каталога инструментов ═══════════════════════════
     broken_stand = mezo_stand.new("bite-tool-brevity-broken-")
     broken_tool = mezo_stand.copy_tool(Path(BACKLOG), broken_stand)
-    text11 = broken_tool.read_text(encoding="utf-8")
-    MARKER11 = 'print(f"🔧 ВЗЯТО В РАБОТУ #{a.id}{foreign_mark} «{title[:50]}» до {until[:16]} UTC")'
-    if MARKER11 not in text11:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь строки «ВЗЯТО В РАБОТУ» не найден "
-                         "в backlog.py — обратный ход ⑪ ставить не на чем")
-    corrupted11 = text11.replace(
-        MARKER11, 'print(f"🔧 нечто иное #{a.id}{foreign_mark} «{title[:50]}» до {until[:16]} UTC")', 1)
-    if corrupted11 == text11:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена ⑪ не сработала — обратный ход "
-                         "не поставлен, зелёное было бы ложным")
-    broken_tool.write_text(corrupted11, encoding="utf-8")
+    # Этап Э4 (карточка #806): строку «ВЗЯТО В РАБОТУ» печатает служба (BacklogWriteBody.Claim.cs),
+    # backlog.py — тонкий клиент: правка его текста ничего не ломала, а копия без названного контейнера
+    # падала до службы, и «строки нет» читалось как пойманная поломка. Строка портится в КОПИИ
+    # исходников службы, копия собирается и подставляется копии клиента; контейнер копии назван средой.
+    built11 = True
+    try:
+        wall11 = mezo_stand.build_broken_service(
+            Path(BACKLOG),
+            [("BacklogWriteBody.Claim.cs", "🔧 ВЗЯТО В РАБОТУ #{number}", "🔧 нечто иное #{number}")],
+            broken_stand / "wall-11")
+        mezo_stand.point_client_to(broken_stand, wall11)
+    except mezo_stand.BrokenServiceRefused as refusal11:
+        built11 = False
+        print(f"🔴 ⑪ НЕ ЗАПУСТИЛАСЬ — служба с нарочной поломкой не построена: {refusal11}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    env11 = os.environ.copy()
+    env11["MEZO_CONTAINER"] = str(CONTAINER)
 
     rc11add, out11add = run(BACKLOG, db, "add", "--role", "PROTO", "--actor", "PROTO",
                             "--title", "приёмка 586 случай одиннадцать: нарочная поломка",
                             "--body", "тело карточки для проверки нарочной поломки claim",
                             "--done-when", "стендовый критерий приёмки: не судится")
     bid11 = extract_card_id(out11add)
-    rc11a, out11a = run(str(broken_tool), db, "claim", bid11, "--actor", "PROTO",
-                        "--note", "взятие на СЛОМАННОЙ копии инструментов")
-    red_caught = "🔧 ВЗЯТО В РАБОТУ" not in out11a
+    rc11a, out11a = run_env(str(broken_tool), db, env11, "claim", bid11, "--actor", "PROTO",
+                            "--note", "взятие на СЛОМАННОЙ копии инструментов")
+    # Поймана — когда копия с поломанной службой отработала и напечатала испорченную строку; копия,
+    # которая не запустилась вовсе, тоже «не печатает» прежнюю строку, но это не пойманная поломка.
+    red_caught = built11 and "🔧 ВЗЯТО В РАБОТУ" not in out11a and "🔧 нечто иное" in out11a
     rc11b, out11b = run(BACKLOG, db, "claim", bid11, "--actor", "PROTO",
                         "--note", "взятие на настоящем инструменте после поломки")
     green_again = "🔧 ВЗЯТО В РАБОТУ" in out11b
@@ -549,23 +562,23 @@ def main() -> int:
 
     broken_stand18 = mezo_stand.new("bite-tool-brevity-broken-actor-")
     broken18 = mezo_stand.copy_tool(Path(BACKLOG), broken_stand18)
-    text18 = broken18.read_text(encoding="utf-8")
-    OLD_LINE18 = (
-        'mezo_hints.подсказка(conn, mezo_hints.кто_читает(a.actor, a.role), '
-        '"backlog-add-три-вопроса",\n'
-        '                         QUESTIONS_TEXT, full=a.full)'
-    )
-    if OLD_LINE18 not in text18:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь вызова кто_читает() не найден "
-                         "в backlog.py — обратный ход ⑱-бис ставить не на чем")
-    corrupted18 = text18.replace(
-        OLD_LINE18,
-        'mezo_hints.подсказка(conn, (a.role or "").upper(), "backlog-add-три-вопроса",\n'
-        '                         QUESTIONS_TEXT, full=a.full)', 1)
-    if corrupted18 == text18:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена ⑱-бис не сработала — обратный ход "
-                         "не поставлен, зелёное было бы ложным")
-    broken18.write_text(corrupted18, encoding="utf-8")
+    # Этап Э4 (карточка #806): читателя подсказки выбирает служба (BacklogWriteBody.Add.cs,
+    # Hints.Reader), backlog.py — тонкий клиент: правка его текста ничего не ломала (замер 05.12:
+    # «поломка НЕ поймана», коды 0/0/0). Прежний выбор — владелец карточки вместо руки — возвращается
+    # в КОПИИ исходников службы, копия собирается и подставляется копии клиента.
+    built18 = True
+    try:
+        wall18 = mezo_stand.build_broken_service(
+            Path(BACKLOG),
+            [("BacklogWriteBody.Add.cs",
+              "var reader = Hints.Reader(a.Actor, a.Role, a.EnvRole);",
+              'var reader = PyText.Upper(a.Role ?? "");')],
+            broken_stand18 / "wall-18")
+        mezo_stand.point_client_to(broken_stand18, wall18)
+    except mezo_stand.BrokenServiceRefused as refusal18:
+        built18 = False
+        print(f"🔴 ⑱-бис НЕ ЗАПУСТИЛАСЬ — служба с нарочной поломкой не построена: {refusal18}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
 
     env18_broken = os.environ.copy()
     env18_broken["MEZO_CONTAINER"] = str(CONTAINER)   # см. докстринг сценарий_18: снимаем «второй
@@ -573,8 +586,8 @@ def main() -> int:
     ok18_broken, detail18_broken = scenario_18(str(broken18), env=env18_broken)
     case("⑱-бис НАРОЧНАЯ ПОЛОМКА (вернули role=(a.role or \"\").upper()) → случай ⑱ "
            "на СЛОМАННОЙ копии ОБЯЗАН покраснеть",
-           (not ok18_broken),
-           ("ждём красное — получено красное: " + detail18_broken) if not ok18_broken
+           built18 and (not ok18_broken),
+           ("ждём красное — получено красное: " + detail18_broken) if (built18 and not ok18_broken)
            else "🔴 поломка НЕ поймана — эта приёмка не умеет ловить класс беды #4930: " + detail18_broken)
     mezo_stand.release(broken_stand18)
 
