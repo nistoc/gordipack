@@ -88,12 +88,14 @@ init-group.py в конце сборки пробует его запуском:
   fold-hand-literal ......... ⑫ (рука переноса снова по умолчанию PROTO)
   rule-actor-literal ........ ⑬ (--actor у set-rule снова по умолчанию COORD)
   registry-actor-literal .... ⑭ (--actor у set-registry снова по умолчанию COORD)
-  backlog-hint-literal ...... ⑮ (подсказка снова называет COORD)
+  backlog-hint-literal ...... ⑮ (подсказка снова называет COORD; тело команды исполняет служба,
+                              поэтому правится КОПИЯ её исходников, копия собирается и
+                              подставляется копиям механизма в стенде — нужен dotnet SDK 10)
   gordi-hint-literal ........ ⑯ (подсказка снова называет PROTO)
   phoenix-help-literal ...... ⑰ (справка снова называет PROTO)
   retired-pattern-restored .. ⑱ (в образец возвращены три чужих имени)
   stand-no-rules-to-skills .. ⑪ (сборщик подсказок не положен в образец стенда; провал обязан
-                              нести слова шага схемы, а не быть молчаливым)
+                              нести слова шага схемы или шага доставки правил, а не быть молчаливым)
   pack-schema-untracked ..... ⑳ (схема образца снова берётся вместе с неотслеживаемыми файлами)
   stand-no-service .......... ⑪ (служба не положена в образец стенда; провал обязан нести слова
                               тонкого клиента о службе, а не быть молчаливым)
@@ -158,6 +160,7 @@ ARCHIVE_STEP = "20260905-messages-archive"   # шаг, заводящий арх
 
 # Нарочные поломки: имя → (номер случая, [(ключ инструмента, якорь, замена)], что ломаем).
 # Якорь обязан найтись в копии РОВНО ОДИН раз — иначе поломка «не легла» и прогон не засчитывается.
+SERVICE_KEY = "service:"   # ключ правки в КОПИИ исходников службы: «service:<имя файла в GordiWall>»
 BREAKS = {
     "init-roles": ("①", [("init",
                           'ap.add_argument("--roles", nargs="*", default=None,',
@@ -221,9 +224,11 @@ BREAKS = {
                                       '        p.add_argument("--actor", default=None,',
                                       '        p.add_argument("--actor", default="COORD",')],
                                "--actor у set-registry снова по умолчанию COORD"),
-    "backlog-hint-literal": ("⑮", [("backlog",
-                                    'closer = find_coordinator(conn).name or "<координатор>"',
-                                    'closer = "COORD"')],
+    # Тело backlog.py status исполняет служба (Э4, карточка #806): правка текста тонкого клиента попала бы
+    # в неисполняемый код и ничего не сломала. Ключ «service:<файл>» — правка КОПИИ исходников службы.
+    "backlog-hint-literal": ("⑮", [(SERVICE_KEY + "BacklogWriteBody.Status.cs",
+                                    'var closer = string.IsNullOrEmpty(name) ? "<координатор>" : name;',
+                                    'var closer = string.IsNullOrEmpty(name) ? "COORD" : "COORD";')],
                              "подсказка про закрытие issue снова называет COORD"),
     "gordi-hint-literal": ("⑯", [("gissue",
                                   'f"add --role {_card_owner(a, conn)} --title ',
@@ -248,10 +253,14 @@ BREAKS = {
 # 📋 СПИСОК ПРОВАЛОВ КАЖДОЙ ПОЛОМКИ — записан ДО прогона. Прогон с --break сверяет с ним.
 BREAK_FAILS = {name: [spec[0]] for name, spec in BREAKS.items()}
 # Поломка, чей провал обязан нести СЛОВА причины, а не только номер случая: без сборщика подсказок
-# init-group.py останавливается на шаге схемы и называет его — молчаливый провал ⑪ не засчитывается.
+# init-group.py останавливается и называет шаг — молчаливый провал ⑪ не засчитывается. Слов два вида,
+# годится любой: при схеме образца v5 шаг 20260904-rule-skill-delivery зовётся в общем ряду шагов схемы
+# («шаг схемы … отказал»), при схеме v6 его зовёт блок решения о доставке правил (карточка #696) и называет
+# отказ своими словами. Прежде ждали только первых слов, и со схемой v6 поломка не засчитывалась.
 # Без службы в образце сборщик доходит до пробы собранного и называет backlog.py словами тонкого клиента.
-BREAK_WORDS = {"stand-no-rules-to-skills": "шаг схемы «20260904-rule-skill-delivery» отказал",
-               "stand-no-service": "backlog.py — служба не найдена"}
+BREAK_WORDS = {"stand-no-rules-to-skills": ("шаг схемы «20260904-rule-skill-delivery» отказал",
+                                            "решение о доставке правил не проставлено"),
+               "stand-no-service": ("backlog.py — служба не найдена",)}
 
 RULES_TO_SKILLS = "rules-to-skills.py"   # сборщик подсказок: его зовёт шаг схемы rule-skill-delivery
 HONOR_GIT = True                         # схема образца — только отслеживаемая git (поломка снимает)
@@ -668,7 +677,20 @@ def build_stand(tools_dir: Path, scripts_dir: Path, break_name: str | None) -> S
     st.contours.mkdir()
     if break_name:
         _num, edits, _what = BREAKS[break_name]
+        service_edits = [(key[len(SERVICE_KEY):], anchor, replacement)
+                         for key, anchor, replacement in edits if key.startswith(SERVICE_KEY)]
+        if service_edits:
+            # Поломка тела, которое исполняет служба: копия исходников (тех же, что легли в образец стенда)
+            # правится по якорю, собирается и подставляется копиям механизма в стенде файлом wall-origin.txt.
+            try:
+                exe = mezo_stand.build_broken_service(service_src / "GordiWall" / "GordiWall.csproj",
+                                                      service_edits, st.root / "wall-break")
+                mezo_stand.point_client_to(st.sut, exe)
+            except mezo_stand.BrokenServiceRefused as e:
+                raise NotRun(f"⛔ НЕ ПРОВЕРЕНО: поломка «{break_name}» НЕ ЛЕГЛА — {e}")
         for key, anchor, replacement in edits:
+            if key.startswith(SERVICE_KEY):
+                continue
             target = st.tools / TOOLS[key] if key in TOOLS else st.paths[key]
             text = target.read_bytes().decode("utf-8")
             found = text.count(anchor)
@@ -1484,9 +1506,10 @@ def run_cases(tools_dir: Path, scripts_dir: Path, break_name: str | None) -> int
         expected = set(BREAK_FAILS[break_name])
         actual = set(FAILED)
         words = BREAK_WORDS.get(break_name)
-        words_ok = words is None or any(words in d for d in FAILED_DETAILS)
+        words_ok = words is None or any(w in d for w in words for d in FAILED_DETAILS)
         if words:
-            print(f"   слова причины «{words}» в провале: {'есть' if words_ok else 'НЕТ — провал молчаливый'}")
+            shown = " или ".join(f"«{w}»" for w in words)
+            print(f"   слова причины {shown} в провале: {'есть' if words_ok else 'НЕТ — провал молчаливый'}")
         if actual == expected and words_ok:
             print(f"🧪 ожидание поломки «{break_name}» ПОДТВЕРДИЛОСЬ: провален ровно {' '.join(sorted(actual))}")
             mezo_stand.expected_break()
