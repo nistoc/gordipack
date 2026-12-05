@@ -9,8 +9,9 @@ namespace GordiWall;
 /// Порядок запросов и печати — как у скрипта, тексты — дословно. Разбор командной строки, путь базы и предупреждение
 /// под чужим объявлением о правке остаются в тонком клиенте; сюда приходят готовые аргументы подкоманды.
 /// Подкоманды базу не меняют, кроме одной записи: list отмечает показ подсказки «backlog-list-full» (таблица hint_seen).
-/// Там, где скрипт падал трассировкой Python, тело печатает в поток ошибок ПОСЛЕДНЮЮ строку той трассировки
-/// (класс и текст ошибки) и выходит с кодом 1, как выходил скрипт; напечатанное до падения остаётся.
+/// Там, где скрипт падал трассировкой Python, тело отвечает как все тела службы на внутренний сбой: одна строка
+/// «тело backlog-read: причина» в потоке ошибок и код 70 (у скрипта были трассировка и код 1). Причина в известных
+/// местах падения — ПОСЛЕДНЯЯ строка той трассировки (класс и текст ошибки); напечатанное до падения остаётся.
 /// Здесь — запрос, исполнение и подкоманда list; show и queue — в BacklogReadBody.Show.cs.
 /// </summary>
 internal static partial class BacklogReadBody
@@ -103,30 +104,9 @@ internal static partial class BacklogReadBody
         {
             return e.Code;
         }
-        catch (PyFailure e)
-        {
-            io.PrintErr(e.Message);
-            return 1;
-        }
-        catch (SqliteException e)
-        {
-            // Последняя строка трассировки у скрипта: «sqlite3.<класс>: <сообщение библиотеки>»
-            io.PrintErr($"sqlite3.{PyErrorClass(e.Code)}: {e.Message}");
-            return 1;
-        }
+        // Остальное (PyFailure, ошибка библиотеки SQLite, текст не в UTF-8) здесь НЕ ловится: внутренний сбой
+        // печатает общий обработчик тел (Bodies.Run) — строка «тело backlog-read: причина» и код 70, один вид на все тела.
     }
-
-    /// <summary>Имя класса исключения модуля sqlite3 по коду SQLite (таблица CPython: основной код, не расширенный).</summary>
-    private static string PyErrorClass(int code) => (code & 0xFF) switch
-    {
-        2 or 12 => "InternalError",
-        7 => "MemoryError",
-        1 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 13 or 14 or 15 or 16 or 17 => "OperationalError",
-        19 or 20 => "IntegrityError",
-        18 => "DataError",
-        21 or 25 => "InterfaceError",
-        _ => "DatabaseError",
-    };
 
     // ───────────── срез критерия для списка ─────────────
 

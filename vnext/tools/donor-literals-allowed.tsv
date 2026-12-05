@@ -28,6 +28,12 @@
 #
 # 28.10 (PROTO, issue #38 пакета): снята запись scripts/guard-all.py · PROTO · shown — строка
 # «память ПО РАЗДЕЛАМ» переписана, литерала роли («@PROTO #3051») в ней больше нет; класс printed −1.
+#
+# 05.12 (PROTO, этап Э4, карточка #806): сняты 4 записи, оставшиеся без попадания после переноса
+# инструментов за службу: три строки scripts/set-rule.py (подсказка «--source-ref», «сообщи COORD»,
+# значение locked_by по умолчанию) и строка scripts/track.py («свод — COORD владельцу»). Эти строки
+# теперь в телах службы (vnext/service/GordiWall), а тонкие клиенты их не содержат; исходники службы
+# эта проверка не читает. Классы: printed −3 · schema −1.
 file	name	kind	class	text	reason
 scripts/backlog.py	COORD	shown	printed	f"и о нём стоит сказать @COORD.", file=sys.stderr)	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/check-errors.py	COORD	shown	printed	help="Пометить сообщения как resolved (COORD подтвердил фикс)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
@@ -49,12 +55,8 @@ scripts/role-prompts.py	COORD	code	printed	"неотличимо от испра
 scripts/save-phoenix.py	COORD	shown	printed	parser.add_argument("--role", required=True, help="Роль (COORD, CORE, ...)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/save-phoenix.py	CORE	shown	printed	parser.add_argument("--role", required=True, help="Роль (COORD, CORE, ...)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/schema_journal.py	PROTO	code	provenance	"Замер @PROTO 2026-08-09: откат оставлял таблицу и стирал запись о ней. "	«Замер @PROTO 2026-08-09» — история решения
-scripts/set-rule.py	COORD	code	printed	("source_ref",    "--source-ref",    "ГДЕ это сказано («#3385» · «чат COORD 2026-08-08 10:29 UTC»)"),	пример в справке флага --source-ref
-scripts/set-rule.py	COORD	shown	printed	+ ("совпадают" if agree else "⛔ РАЗОШЛИСЬ — сообщи COORD"))	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/set-rule.py	COORD	shown	printed	ap.add_argument("--source-ref", dest="source_ref", help="где сказано: «#3385» или «чат COORD ... UTC»")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/set-rule.py	coord	code	schema	ap.add_argument("--locked-by", choices=["owner", "coord"])	словарь схемы, а не имя роли донора: значение поля rules.locked_by ('owner' | 'coord', DEFAULT 'coord' во всех версиях схемы пакета v1–v6); решение PROTO 2026-10-05, этап Э3 — владелец вправе переиграть
-scripts/set-rule.py	coord	code	schema	locked_by = args.locked_by or (old[1] if old else "coord")	словарь схемы, а не имя роли донора: значение поля rules.locked_by ('owner' | 'coord', DEFAULT 'coord' во всех версиях схемы пакета v1–v6); решение PROTO 2026-10-05, этап Э3 — владелец вправе переиграть
-scripts/track.py	COORD	shown	printed	"роли-хозяина за одну переходную сверку; свод — COORD владельцу")	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/write-message.py	COORD	shown	printed	parser.add_argument("--role", required=True, help="Роль писателя (COORD, CORE, ...)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/write-message.py	CORE	shown	printed	parser.add_argument("--role", required=True, help="Роль писателя (COORD, CORE, ...)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/write-message.py	ING	shown	printed	parser.add_argument("--file", help="Файл с текстом ноты (дифф ING #2036, применён 16.07 18:38 UTC). "	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
