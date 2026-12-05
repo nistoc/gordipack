@@ -25,7 +25,10 @@
      («любая, не писавшая правку») своим не считается
   ⑩ холостой прогон status --dry-run --reviewer — ни поля, ни событий не прибавилось
 
-Нарочные поломки (--break), каждая на своей копии backlog.py:
+Нарочные поломки (--break). Способ (этап Э4, карточка #806): show, queue и status исполняет служба на C#
+(тела «backlog-read» и «backlog-write»), backlog.py — тонкий клиент; каждая поломка делается в своей КОПИИ
+исходников службы, копия собирается и подставляется копии клиента (mezo_stand.build_broken_service,
+point_client_to). Якорь не нашёлся или копия не собралась — «НЕ ЗАПУСТИЛАСЬ», код 2:
   show-silent ............ show печатает приёмщика только назначенного         → ②
   queue-no-reviewer ...... в строке очереди приёмщика нет                       → ③ ④
   no-reviewer-event ...... смена приёмщика события не пишет                     → ⑤
@@ -57,30 +60,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand  # noqa: E402
 sys.path.pop(0)
 
-SHOW_LINE = "    print(f\"🫱 приёмщик: {(reviewer or '').strip() or 'не назначен'}\")\n"
-QUEUE_PART = "f\"{age_text(age_hours)} · приёмщик: {(reviewer or '').strip() or 'не назначен'} · \"\n"
-EVENT_IF = "    if reviewer_name and reviewer_name != previous_reviewer:\n"
-STATUS_EVENT = "    _event(conn, a.id, a.actor, \"status_change\", note, old, a.new_status)\n"
-MINE_SORT = "        rows = sorted(rows, key=lambda r: 0 if is_mine(r[6]) else 1)\n"
-MINE_CMP = "        return bool(asker) and (reviewer or \"\").strip().upper() == asker\n"
+# Нарочные поломки — правки КОПИИ исходников службы (этап Э4, карточка #806): show, queue и status исполняет
+# служба на C#, backlog.py — тонкий клиент, правка его текста ничего не ломает. Каждая правка —
+# (файл в GordiWall, якорь, замена); якорь обязан встретиться ровно один раз. Условия заменяются на такие,
+# что не постоянны для сборки: недостижимый код она считает ошибкой.
+REVIEWER_EVENT_IF = ("if (reviewerName.Length > 0 && "
+                     "!string.Equals(reviewerName, previousReviewer, StringComparison.Ordinal))")
 
 BREAKS = {
     "show-silent": (
-        [(SHOW_LINE, "    if reviewer:\n        print(f\"🫱 приёмщик: {reviewer}\")\n")], {"②"}),
+        [("BacklogReadBody.Show.cs",
+          'io.Print($"🫱 приёмщик: {(reviewerText.Length > 0 ? reviewerText : "не назначен")}");',
+          'if (reviewerText.Length > 0) io.Print($"🫱 приёмщик: {reviewerText}");')], {"②"}),
     "queue-no-reviewer": (
-        [(QUEUE_PART, "f\"{age_text(age_hours)} · \"\n")], {"③", "④"}),
-    "no-reviewer-event": ([(EVENT_IF, "    if False:\n")], {"⑤"}),
+        [("BacklogReadBody.Show.cs",
+          '+ $"{ageText} · приёмщик: {(reviewerText.Length > 0 ? reviewerText : "не назначен")} · "',
+          '+ $"{ageText} · {(reviewerText.Length > 0 ? "" : "")}"')], {"③", "④"}),
+    "no-reviewer-event": (
+        [("BacklogWriteBody.Status.cs", REVIEWER_EVENT_IF,
+          REVIEWER_EVENT_IF.replace("reviewerName.Length > 0", "reviewerName.Length < 0"))], {"⑤"}),
     "reviewer-in-status-body": (
-        [(STATUS_EVENT,
-          "    _event(conn, a.id, a.actor, \"status_change\", "
-          "(note + f\" · приёмщик: {reviewer_name}\") if reviewer_name else note, old, a.new_status)\n")],
+        [("BacklogWriteBody.Status.cs",
+          'Event(cards, id, actorArg, "status_change", note, old, newStatus);',
+          'Event(cards, id, actorArg, "status_change", '
+          'reviewerName.Length > 0 ? note + $" · приёмщик: {reviewerName}" : note, old, newStatus);')],
         {"⑥"}),
-    "event-on-repeat": ([(EVENT_IF, "    if reviewer_name:\n")], {"⑥"}),
-    "no-mine-first": ([(MINE_SORT, "        rows = list(rows)\n")], {"⑦", "⑧"}),
+    "event-on-repeat": (
+        [("BacklogWriteBody.Status.cs", REVIEWER_EVENT_IF, "if (reviewerName.Length > 0)")], {"⑥"}),
+    "no-mine-first": (
+        [("BacklogReadBody.Show.cs",
+          "rows = rows.OrderBy(r => IsMine(r[6]) ? 0 : 1).ToList();",
+          "rows = rows.ToList();")], {"⑦", "⑧"}),
     "case-sensitive": (
-        [(MINE_CMP,
-          "        return bool(asker) and (reviewer or \"\").strip() == "
-          "(getattr(a, \"role\", None) or \"\").strip()\n")],
+        [("BacklogReadBody.Show.cs",
+          'asker.Length > 0 && PyText.Upper(PyText.Strip(PyText.Truthy(reviewer) ? PyText.Show(reviewer) : "")) == asker;',
+          'asker.Length > 0 && PyText.Strip(PyText.Truthy(reviewer) ? PyText.Show(reviewer) : "") '
+          '== PyText.Strip(a.Role ?? "");')],
         {"⑧"}),
 }
 
@@ -119,15 +134,14 @@ def main() -> int:
 
     tool = mezo_stand.copy_tool(TARGET, stand / "tools")
     if a.break_name:
-        text = tool.read_bytes().decode("utf-8").replace("\r\n", "\n")
-        for old, new in BREAKS[a.break_name][0]:
-            if text.count(old) != 1:
-                print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                      f"(образец найден {text.count(old)} раз): {old.strip()[:70]}")
-                return mezo_stand.finish(2)
-            text = text.replace(old, new)
-        # байтами: запись текстом на Windows сменила бы окончания строк копии
-        tool.write_bytes(text.encode("utf-8"))
+        # Поломка — в копии исходников службы; копии клиента в стенде подставляется собранная сборка.
+        try:
+            broken_wall = mezo_stand.build_broken_service(TARGET, BREAKS[a.break_name][0], stand / "wall-break")
+            mezo_stand.point_client_to(stand / "tools", broken_wall)
+        except mezo_stand.BrokenServiceRefused as e:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда — {e}. "
+                  "Это НЕ «защита цела» и НЕ «поймана».")
+            return mezo_stand.finish(2)
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.break_name}» ВЛОЖЕНА. Ждём провала РОВНО: "
               f"{' '.join(sorted(BREAKS[a.break_name][1]))}")
 

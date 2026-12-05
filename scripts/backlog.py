@@ -1316,6 +1316,41 @@ def show_form_refusal(tail):
             f"     одна карточка целиком           — backlog.py show {number or '<номер>'}"]
 
 
+def build_write_request(a):
+    """Запрос телу «backlog-write» службы (Э4, карточка 806): разобранные аргументы пишущей подкоманды и то,
+    что зависит от расположения скрипта и от среды — путь проверки ссылок, интерпретатор, MEZO_ROLE.
+    Пути файлов (--body-file и подобные) идут абсолютными: читает их тело, а не скрипт. Аргумента, которого
+    у подкоманды нет, в запросе нет тоже — стоит null (флаг — false)."""
+    import os
+
+    def absolute(path):
+        return os.path.abspath(path) if path else path
+
+    def flag(name):
+        return bool(getattr(a, name, False))
+
+    return {
+        "cmd": a.cmd, "db": a.db, "dry_run": flag("dry_run"), "full": flag("full"),
+        "id": getattr(a, "id", None), "actor": getattr(a, "actor", None), "role": getattr(a, "role", None),
+        "title": getattr(a, "title", None), "body": getattr(a, "body", None),
+        "body_file": absolute(getattr(a, "body_file", None)),
+        "priority": getattr(a, "priority", None), "tags": getattr(a, "tags", None),
+        "parent": getattr(a, "parent", None), "track": getattr(a, "track", None),
+        "done_when": getattr(a, "done_when", None),
+        "done_when_file": absolute(getattr(a, "done_when_file", None)),
+        "text": getattr(a, "text", None), "text_file": absolute(getattr(a, "text_file", None)),
+        "new_status": getattr(a, "new_status", None), "foreign": getattr(a, "foreign", None),
+        "note": getattr(a, "note", None), "note_file": absolute(getattr(a, "note_file", None)),
+        "interviewed": flag("interviewed"), "reviewer": getattr(a, "reviewer", None),
+        "minutes": getattr(a, "minutes", None), "release": flag("release"),
+        "off_pool": getattr(a, "off_pool", None),
+        # Проверка ссылок — подпроцесс Python: где она лежит и чем её звать, знает только скрипт.
+        # Модуль refs_check не подключился — null: тело скажет об этом теми же словами, что и прежде.
+        "refs_checker": str(refs_check.CHECKER) if refs_check is not None else None,
+        "python": sys.executable, "env_role": os.environ.get("MEZO_ROLE"),
+    }
+
+
 READ_CMDS = {"show", "list", "queue"}
 # ═══ Карточка #391: читающее/пишущее — СПИСКОМ подкоманд, не эвристикой ══════════════
 # Под чужим объявлением о правке (lease.py) читающие подкоманды получают ПРЕДУПРЕЖДЕНИЕ
@@ -1325,6 +1360,24 @@ READ_CMDS = {"show", "list", "queue"}
 # Пишущие (add/criterion/status/claim/comment) — отказ, как прежде: правка во время
 # чужой отладки смешала бы две работы. Новую подкоманду сюда вносить ТОЛЬКО если она
 # не пишет в базу совсем — предупреждение вместо отказа у пишущей молча снимет замок.
+
+
+def build_read_request(a):
+    """Запрос телу «backlog-read» службы для читающих подкоманд (list, show, queue).
+
+    В запросе — разобранные аргументы подкоманды как есть, путь базы (уже от resolve_db) и переменная
+    среды MEZO_ROLE: по ней тело решает, какой роли засчитать показ подсказки (mezo_hints.кто_читает).
+    Аргументов, которых у подкоманды нет, в запросе нет — тело читает только поля своей подкоманды."""
+    import os
+    request = {"cmd": a.cmd, "db": a.db, "env_role": os.environ.get("MEZO_ROLE")}
+    if a.cmd == "list":
+        request.update(role=a.role, status=a.status, only_mine=a.only_mine,
+                       older_than_days=a.older_than_days, full=a.full, actor=a.actor)
+    elif a.cmd == "show":
+        request.update(id=a.id)
+    elif a.cmd == "queue":
+        request.update(role=a.role, since=a.since)
+    return request
 
 
 def main():
@@ -1571,6 +1624,18 @@ def main():
     a = p.parse_args()
     # R15a: от расположения скрипта, не от CWD · #391: характер вызова назван списком выше
     a.db = str(resolve_db(a.db, __file__, readonly=(a.cmd in READ_CMDS)))
+    # ── Все подкоманды исполняет служба (vnext/service/GordiWall): читающие (list, show, queue) — тело
+    # «backlog-read», пишущие — тело «backlog-write». Здесь остались разбор аргументов, отказы до разбора
+    # и расчёт путей. Служба не найдена — одна строка в stderr и код 69 (как у set-rule.py).
+    try:
+        import mezo_wall
+    except ImportError as e:
+        sys.stderr.write(f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
+                         f"его кладёт обновление контура: update-tools.py --apply\n")
+        sys.exit(69)
+    if a.cmd in READ_CMDS:
+        sys.exit(mezo_wall.run_body(__file__, "backlog-read", build_read_request(a)))
+    sys.exit(mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
     # ⚠️ getattr, а не a.dry_run: у читающих подкоманд флага НЕТ по замыслу —
     # ставить его туда, где нечего сохранять, значит учить, что он бывает бесполезен.
     conn = _conn(a.db, getattr(a, "dry_run", False))

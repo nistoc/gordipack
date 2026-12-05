@@ -29,6 +29,10 @@
   ⑨  ВСТРЕЧНЫЙ: снятие С итогом ...... тихо, ход прежний, тело события ДОСЛОВНО
   ⑩  итог из одних пробелов .......... как отсутствие: события не прибавилось
   Р2 лечение снято ................... копия ПИШЕТ событие при пустом итоге
+  Способ обоих обратных ходов (этап Э4, карточка #806): взятие и снятие исполняет служба (тело
+  «backlog-write» на C#, BacklogWriteBody.Claim.cs) — ослабляется КОПИЯ её исходников, копия
+  собирается и подставляется копии клиента (mezo_stand.build_broken_service, point_client_to).
+  Якорь не нашёлся или копия не собралась — обратный ход «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана».
 
 Зовут так:
     python <КОНТУР>/vnext-tools/bite-claim-second-hand.py
@@ -38,6 +42,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -84,13 +89,20 @@ def call_tool(tool: pathlib.Path, *args: str, extra_env=None) -> tuple[int, str]
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-def weaken(live_path: pathlib.Path, out_dir: pathlib.Path, anchor: str, replacement: str) -> pathlib.Path:
-    text = live_path.read_bytes().decode("utf-8")
-    if text.count(anchor) != 1:
-        raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь «{anchor}» найден "
-                         f"{text.count(anchor)} раз в {live_path.name} (нужен ровно 1)")
-    copy_path = out_dir / live_path.name
-    copy_path.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+def weaken(client: pathlib.Path, folder: pathlib.Path, edits: list) -> pathlib.Path:
+    """Копия клиента, которой подставлена служба с нарочной поломкой. Вернуть путь копии.
+
+    Этап Э4 (карточка #806): тело инструмента карточек исполняет служба на C#, backlog.py — тонкий
+    клиент, правка его текста ничего не ломает. Поломка делается в КОПИИ исходников службы:
+    edits — список (файл в GordiWall, якорь, замена), якорь обязан встретиться ровно один раз.
+    Копия собирается и подставляется копии клиента в folder (файл wall-origin.txt рядом с ней);
+    соседей клиент по-прежнему берёт по PYTHONPATH из каталога испытуемого.
+    Якорь не нашёлся или копия не собралась — mezo_stand.BrokenServiceRefused."""
+    folder.mkdir()
+    copy_path = folder / client.name
+    shutil.copyfile(client, copy_path)
+    exe = mezo_stand.build_broken_service(client, edits, folder / "wall")
+    mezo_stand.point_client_to(folder, exe)
     return copy_path
 
 
@@ -228,34 +240,60 @@ def main() -> int:
         rc == 0 and "объявление НЕ снято" in out and releases8 == 1, out)
 
     # Р2 ОБРАТНЫЙ ХОД (критерий ④): лечение снято — пустое снятие снова пишет событие
-    weak_rev2 = weaken(BACKLOG, d, "return  # 451: пустое снятие не записывается",
-                    "pass  # 451 ослаблено приёмкой")
-    bid9 = card("проба-Р2")
-    call_tool(BACKLOG, "--db", str(db), "claim", str(bid9), "--actor", "STUB1",
-        "--minutes", "60", "--note", "держу для Р2")
-    _, out_blind2 = call_tool(weak_rev2, "--db", str(db), "claim", str(bid9), "--actor", "STUB1",
-                       "--release", extra_env={"PYTHONPATH": str(SCRIPTS)})
-    con = sqlite3.connect(str(db))
-    releases9 = con.execute("SELECT COUNT(*) FROM backlog_events WHERE backlog_id=? "
-                           "AND event_type='claim_release'", (bid9,)).fetchone()[0]
-    con.close()
-    case("Р2 лечение снято: копия ПИШЕТ событие при пустом итоге (случай ⑧ на ней упал бы)",
-        releases9 == 1, out_blind2)
+    # Служба (BacklogWriteBody.Claim.cs): после слов «объявление НЕ снято» убран выход — снятие без
+    # итога снова доходит до записи события.
+    try:
+        weak_rev2 = weaken(BACKLOG, d / "weak-r2", [(
+            "BacklogWriteBody.Claim.cs",
+            '                return;\n            }\n            Event(cards, id, actor, "claim_release", note);',
+            '            }\n            Event(cards, id, actor, "claim_release", note);')])
+    except mezo_stand.BrokenServiceRefused as e:
+        weak_rev2 = None
+        cases += 1
+        failures.append("Р2 не запустилась")
+        print(f"🔴 Р2 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (лечение снято): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if weak_rev2 is not None:
+        bid9 = card("проба-Р2")
+        call_tool(BACKLOG, "--db", str(db), "claim", str(bid9), "--actor", "STUB1",
+            "--minutes", "60", "--note", "держу для Р2")
+        _, out_blind2 = call_tool(weak_rev2, "--db", str(db), "claim", str(bid9), "--actor", "STUB1",
+                           "--release", extra_env={"PYTHONPATH": str(SCRIPTS)})
+        con = sqlite3.connect(str(db))
+        releases9 = con.execute("SELECT COUNT(*) FROM backlog_events WHERE backlog_id=? "
+                               "AND event_type='claim_release'", (bid9,)).fetchone()[0]
+        con.close()
+        case("Р2 лечение снято: копия ПИШЕТ событие при пустом итоге (случай ⑧ на ней упал бы)",
+            releases9 == 1, out_blind2)
 
     # ── Р1 обратный ход: условие срока ослеплено — ① гаснет на копии ────────────
     env_vars = {"PYTHONPATH": str(SCRIPTS)}
-    weak_rev1 = weaken(BACKLOG, d, "if m and m.group(1) > now_text:", "if False:")
-    bid6 = card("проба-обратный-ход")
-    call_tool(BACKLOG, "--db", str(db), "claim", str(bid6), "--actor", "STUB1",
-        "--minutes", "60", "--note", "держу для Р1")
-    _, out_blind = call_tool(weak_rev1, "--db", str(db), "claim", str(bid6), "--actor", "STUB2",
-                      "--minutes", "30", "--note", "вторая рука, слепая копия",
-                      extra_env=env_vars)
-    _, out_live = call_tool(BACKLOG, "--db", str(db), "claim", str(bid6), "--actor", "STUB2",
-                     "--minutes", "30", "--note", "вторая рука, живой")
-    case("Р1 условие ослеплено: копия МОЛЧИТ о чужом взятии, живой называет имя",
-        HOLDS not in out_blind and f"{HOLDS} STUB1" in out_live,
-        f"слепая: {out_blind[:150]} · живой: {out_live[:150]}")
+    # Служба (BacklogWriteBody.Claim.cs): условие «срок чужого взятия не истёк» дополнено тем, что
+    # выполняется всегда, — любое чужое взятие пропускается. Постоянное «истина» не годится: сборка
+    # службы считает недостижимый код ошибкой.
+    try:
+        weak_rev1 = weaken(BACKLOG, d / "weak-r1", [(
+            "BacklogWriteBody.Claim.cs",
+            "PyText.CompareCodePoints(holderUntil, nowText) <= 0) continue;",
+            "PyText.CompareCodePoints(holderUntil, nowText) <= 0 || holderNote.Length >= 0) continue;")])
+    except mezo_stand.BrokenServiceRefused as e:
+        weak_rev1 = None
+        cases += 1
+        failures.append("Р1 не запустилась")
+        print(f"🔴 Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (условие срока ослеплено): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if weak_rev1 is not None:
+        bid6 = card("проба-обратный-ход")
+        call_tool(BACKLOG, "--db", str(db), "claim", str(bid6), "--actor", "STUB1",
+            "--minutes", "60", "--note", "держу для Р1")
+        rc_blind, out_blind = call_tool(weak_rev1, "--db", str(db), "claim", str(bid6), "--actor", "STUB2",
+                          "--minutes", "30", "--note", "вторая рука, слепая копия",
+                          extra_env=env_vars)
+        _, out_live = call_tool(BACKLOG, "--db", str(db), "claim", str(bid6), "--actor", "STUB2",
+                         "--minutes", "30", "--note", "вторая рука, живой")
+        case("Р1 условие ослеплено: копия МОЛЧИТ о чужом взятии, живой называет имя",
+            rc_blind == 0 and HOLDS not in out_blind and f"{HOLDS} STUB1" in out_live,
+            f"слепая: {out_blind[:150]} · живой: {out_live[:150]}")
 
     print("-" * 76)
     if failures:

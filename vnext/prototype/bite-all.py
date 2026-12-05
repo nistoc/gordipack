@@ -82,8 +82,9 @@ def env_for(target: str, laid_out: bool = False) -> dict:
     """Окружение прогона. ⛔ Для НЕ-живой копии ставится запрет молчаливого займа:
     без него приёмка, не нашедшая файл в шаблоне, тихо возьмёт его из живого — и прогон
     «по шаблону» на деле проверит оригинал (ровно дефект, ради которого всё заведено).
-    laid_out — копию разложил контуром сам набор (lay_out_contour): MEZO_CONTAINER вызывающего
-    снимается, контур испытуемые находят по признаку, как на живом."""
+    laid_out — копию разложил контуром сам набор (lay_out_contour).
+    MEZO_CONTAINER вызывающего снимается у ЛЮБОЙ не-живой цели — и у разложенной набором, и у копии,
+    которая уже лежит контуром (own_contour): контур испытуемые находят по признаку, как на живом."""
     env = dict(os.environ)
     env["MEZO_SCRIPTS_ROOT"] = target
     live = live_scripts_str()
@@ -95,9 +96,12 @@ def env_for(target: str, laid_out: bool = False) -> dict:
         env["MEZO_FORBID_LIVE"] = "1"
     else:
         env.pop("MEZO_FORBID_LIVE", None)
-    if laid_out:
+    if laid_out or not same_as_live:
         # Урок 13.09 (mezo_paths.mezo_root): копия с MEZO_CONTAINER живого записала meta Atlas.
         # Среда стоит ПЕРВОЙ в container_root — унаследованная увела бы испытуемых мимо стенда.
+        # То же у копии, которая уже лежит контуром: набор её не раскладывает, а с переменной
+        # вызывающего её испытуемые ушли бы в ЕГО контейнер. Запрет займа этого не закрывает:
+        # он про скрипты, а не про контейнер.
         env.pop("MEZO_CONTAINER", None)
     return env
 
@@ -396,7 +400,7 @@ def run_core_set(entries, where: str, env: dict, timeout: int, verbose: bool) ->
             continue
         started = time.monotonic()
         try:
-            r = subprocess.run([sys.executable, path], capture_output=True, text=True, encoding="utf-8",
+            r = subprocess.run([sys.executable, path], capture_output=True, text=True, encoding="utf-8",  # env: caller — среда приходит параметром: её строит env_for (цель, запрет займа, MEZO_CONTAINER снята у не-живой цели)
                                errors="replace", timeout=timeout, env=env, cwd=where)
         except subprocess.TimeoutExpired:
             print(f"⚠️  {head} · не запустилась: потолок {timeout} с")
@@ -520,7 +524,7 @@ def main() -> int:
     green = red = stuck = skipped = 0
     for name in names:
         try:
-            r = subprocess.run([sys.executable, os.path.join(where, name)],
+            r = subprocess.run([sys.executable, os.path.join(where, name)],  # env: caller — среду строит env_for двумя строками ниже: цель, запрет займа, MEZO_CONTAINER снята у не-живой цели
                                capture_output=True, text=True, encoding="utf-8",
                                timeout=timeout, env=env_for(target, laid_out=bool(stand)))
             out, code = (r.stdout or "") + (r.stderr or ""), r.returncode
