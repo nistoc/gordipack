@@ -27,8 +27,13 @@ r"""bite-brief-views.py — приёмка карточки #593, задание
            ответы владельцу) — та же подсказка mezo_hints, три вызова подряд.
   (а)      НАРОЧНАЯ ПОЛОМКА guard-all.py: check() без учёта `ok` в кратком виде глотает
            КРАСНОЕ — случай ⑦ на такой копии обязан покраснеть.
-  (б)      НАРОЧНАЯ ПОЛОМКА backlog.py: cmd_list пропускает замороженную карточку в
-           кратком виде — случай ② на такой копии обязан покраснеть.
+  (б)      НАРОЧНАЯ ПОЛОМКА списка карточек: замороженная карточка пропускается в
+           кратком виде — случай ② на такой копии обязан покраснеть. Способ (этап Э4,
+           карточка #806): список печатает служба (тело «backlog-read» на C#, BacklogReadBody.cs),
+           backlog.py — тонкий клиент, править его текст бесполезно. Пропуск вставляется в КОПИЮ
+           исходников службы, копия собирается и подставляется копии клиента
+           (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся или копия не
+           собралась — поломка (б) «НЕ ЗАПУСТИЛАСЬ», приёмка кончается провалом, а не «поймана».
   (в)      НАРОЧНАЯ ПОЛОМКА guard-all.py: ответ по полю reply-to не входит в краткий счёт
            моста — случай ⑩ на такой копии обязан покраснеть (этап Э6, карточка #680).
   (г)      НАРОЧНАЯ ПОЛОМКА guard-all.py: строка перечня наших писем старого вида, которая
@@ -741,42 +746,49 @@ def main() -> int:
     # подтвердил: копия backlog.py list БЕЗ MEZO_CONTAINER падает на «контейнер группы
     # НЕ НАЙДЕН» ДО первой печатаемой строки — картотека карточек тут ни при чём, и без
     # починки поломка (б) была бы неотличима от «инструмент вообще не запустился».
+    # ЭТАП Э4 (карточка #806): строку карточки печатает служба (BacklogReadBody.cs), клиент backlog.py
+    # тонкий — правка его текста ничего не ломала (замер 05.12: «кратко 3 карточек, полно 3»). Пропуск
+    # замороженной карточки вставляется перед строкой печати в КОПИИ исходников службы; копия клиента
+    # со всеми соседями получает собранную поломанную службу.
     broken_stand_b = mezo_stand.new("bite-brief-views-broken-backlog-")
     broken_b = mezo_stand.copy_tool(Path(BACKLOG), broken_stand_b)
-    text_b = broken_b.read_text(encoding="utf-8")
-    ANCHOR_B = '        print(f"  {pool_mark}#{bid} {icon.get(status,\'?\')} {pr}{mark} {title}{shared}  {tg}")'
-    if ANCHOR_B not in text_b:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь строки печати карточки не найден в "
-                         "backlog.py — поломку (б) ставить не на чем")
-    spoiled_b = text_b.replace(
-        ANCHOR_B,
-        '        if not a.full and status == "frozen":\n            continue\n' + ANCHOR_B, 1)
-    if spoiled_b == text_b:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена (б) не сработала — обратный ход "
-                         "не поставлен, зелёное было бы ложным")
-    broken_b.write_text(spoiled_b, encoding="utf-8")
+    ANCHOR_B = ('            io.Print($"  {poolMark}#{bid} {StatusIcon(status)} {PriorityIcon(r[4])}{mark} '
+                '{PyText.Show(r[2])}{shared}  {tg}");\n')
+    built_b = False
+    try:
+        wall_b = mezo_stand.build_broken_service(
+            Path(BACKLOG),
+            [("BacklogReadBody.cs", ANCHOR_B,
+              '            if (!a.Full && status == "frozen") continue;\n' + ANCHOR_B)],
+            broken_stand_b / "wall-b")
+        mezo_stand.point_client_to(broken_stand_b, wall_b)
+        built_b = True
+    except mezo_stand.BrokenServiceRefused as e:
+        print(f"🔴 поломка (б) НЕ ЗАПУСТИЛАСЬ: {e}. Это НЕ «защита цела» и НЕ «поймана».")
+        results.append(("поломка (б): не запустилась — служба с поломкой не построена", False))
 
-    env_b = os.environ.copy()
-    env_b["MEZO_CONTAINER"] = str(CONTAINER)
-    rc_b_brief, out_b_brief_broken = run_env(str(broken_b), db, env_b, "list", "--role", "PROTO",
-                                             "--status", "all", "--actor", "PROTO")
-    rc_b_full, out_b_full_broken = run_env(str(broken_b), db, env_b, "list", "--role", "PROTO",
-                                           "--status", "all", "--actor", "PROTO", "--full")
-    cards_b_brief = find_cards(out_b_brief_broken)
-    cards_b_full = find_cards(out_b_full_broken)
-    if not cards_b_brief and not cards_b_full:
-        raise SystemExit(
-            "ПРИЁМКА НЕ СОСТОЯЛАСЬ: копия backlog.py с поломкой (б) не напечатала НИ ОДНОЙ "
-            "карточки ни в кратком, ни в полном виде — это отказ ЗАПУСКА (окружение/путь), "
-            "а не сигнал поломки; исход неотличим от «не поймала». Вывод кратко: "
-            f"{out_b_brief_broken[:300]!r}")
-    flagged_b = cards_b_brief != cards_b_full
-    case("поломка (б): cmd_list пропускает frozen-карточку в кратком виде → случай ② "
-           "на этой копии ОБЯЗАН покраснеть",
-           flagged_b,
-           ("поломка (б) покрасила: да — " if flagged_b else
-            "🔴 поломка (б) покрасила: нет — приёмка не ловит эту беду; ")
-           + f"кратко {len(cards_b_brief)} карточек, полно {len(cards_b_full)}")
+    if built_b:
+        env_b = os.environ.copy()
+        env_b["MEZO_CONTAINER"] = str(CONTAINER)
+        rc_b_brief, out_b_brief_broken = run_env(str(broken_b), db, env_b, "list", "--role", "PROTO",
+                                                 "--status", "all", "--actor", "PROTO")
+        rc_b_full, out_b_full_broken = run_env(str(broken_b), db, env_b, "list", "--role", "PROTO",
+                                               "--status", "all", "--actor", "PROTO", "--full")
+        cards_b_brief = find_cards(out_b_brief_broken)
+        cards_b_full = find_cards(out_b_full_broken)
+        if not cards_b_brief and not cards_b_full:
+            raise SystemExit(
+                "ПРИЁМКА НЕ СОСТОЯЛАСЬ: копия backlog.py с поломкой (б) не напечатала НИ ОДНОЙ "
+                "карточки ни в кратком, ни в полном виде — это отказ ЗАПУСКА (окружение/путь), "
+                "а не сигнал поломки; исход неотличим от «не поймала». Вывод кратко: "
+                f"{out_b_brief_broken[:300]!r}")
+        flagged_b = cards_b_brief != cards_b_full
+        case("поломка (б): cmd_list пропускает frozen-карточку в кратком виде → случай ② "
+               "на этой копии ОБЯЗАН покраснеть",
+               flagged_b,
+               ("поломка (б) покрасила: да — " if flagged_b else
+                "🔴 поломка (б) покрасила: нет — приёмка не ловит эту беду; ")
+               + f"кратко {len(cards_b_brief)} карточек, полно {len(cards_b_full)}")
     mezo_stand.release(broken_stand_b)
 
     mezo_stand.release(stand)

@@ -147,7 +147,7 @@ internal static class SetRuleBody
     };
 
     /// <summary>f"{значение:N}": текст прижат влево, число вправо, ширина в знаках Unicode, длинное не режется; None — TypeError.</summary>
-    private static string Width(object? value, int width)
+    internal static string Width(object? value, int width)
     {
         switch (value)
         {
@@ -264,18 +264,21 @@ internal static class SetRuleBody
     // ───────────── кто пишет ─────────────
 
     /// <summary>named_actor: флаг --actor (как дан, без крайних пробелов) либо MEZO_ROLE в верхнем регистре; иначе null. Базу не читает.</summary>
-    private static string? NamedActor(Args a)
+    private static string? NamedActor(Args a) => NamedActor(a.Actor, a.EnvRole);
+
+    /// <summary>То же по двум значениям запроса: флаг --actor и переменная среды MEZO_ROLE. Зовёт и тело set-registry.</summary>
+    internal static string? NamedActor(string? actorFlag, string? envRole)
     {
-        var flag = PyText.Strip(a.Actor ?? "");
+        var flag = PyText.Strip(actorFlag ?? "");
         if (flag.Length > 0) return flag;
-        var env = PyText.Upper(PyText.Strip(a.EnvRole ?? ""));
+        var env = PyText.Upper(PyText.Strip(envRole ?? ""));
         return env.Length > 0 ? env : null;
     }
 
-    private sealed record Coordinator(string? Name, List<string> Found, string? Error);
+    internal sealed record Coordinator(string? Name, List<string> Found, string? Error);
 
     /// <summary>find_coordinator(conn): кто назван координатором из данных (живые роли, слово «координатор» без учёта регистра).</summary>
-    private static Coordinator FindCoordinator(SqliteDb conn)
+    internal static Coordinator FindCoordinator(SqliteDb conn)
     {
         List<SqliteRow> rows;
         try

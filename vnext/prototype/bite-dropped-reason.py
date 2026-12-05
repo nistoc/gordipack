@@ -15,10 +15,19 @@
   · соседние ворота (done без критерия) и свободные переходы (blocked) НЕ сломаны.
 
 ⚠️ ЖИВАЯ БАЗА НЕ МУТИРУЕТСЯ: испытывается КОПИЯ. Скрипт — живой, через mezo_target.
+
+НАРОЧНЫЕ ПОЛОМКИ (--selftest) — этап Э4, карточка #806. Тело backlog.py исполняет служба на C#
+(тела «backlog-read» и «backlog-write»), сам скрипт — тонкий клиент: правка его текста ничего не
+ломает, и живой скрипт самопроверка больше не переписывает. Каждая поломка делается в КОПИИ
+исходников службы, копия собирается и подставляется копии клиента (mezo_stand.build_broken_service,
+point_client_to); случаи гонятся на этой копии клиента. Якорь не нашёлся, копия не собралась или
+клиент с поломкой не завёл пробную карточку — поломка «НЕ ЗАПУСТИЛАСЬ» и считается выжившей, а не
+пойманной.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import sqlite3
@@ -35,6 +44,9 @@ BACKLOG = mezo_target.script("backlog.py")
 LIVE_DB = mezo_paths.live_db()
 
 CASES: list[tuple[str, bool, str]] = []
+# Среда запуска испытуемого: None — как у вызывающего. Самопроверка ставит свою на время прогона по
+# копии клиента: копия лежит вне контейнера и находит его только по переменной MEZO_CONTAINER.
+RUN_ENV: dict | None = None
 
 
 def case(name: str, ok: bool, detail: str = "") -> None:
@@ -44,7 +56,7 @@ def case(name: str, ok: bool, detail: str = "") -> None:
 
 def run(db: Path, *args: str) -> tuple[int, str]:
     r = subprocess.run([sys.executable, str(BACKLOG), "--db", str(db), *args],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", env=RUN_ENV)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -151,43 +163,73 @@ def main() -> int:
     return 0
 
 
-# ══ МУТАНТЫ: нарочные поломки живого скрипта (с откатом). Не вставший = ВЫЖИВШИЙ. ══
+# ══ НАРОЧНЫЕ ПОЛОМКИ службы (в копии её исходников). Не вставшая = ВЫЖИВШАЯ. ══
+# Каждая — список правок (файл в GordiWall, якорь, замена); якорь обязан встретиться ровно один раз.
+# Условие заменяется на такое, которое не выполняется никогда, но не постоянно: постоянное «ложь»
+# сборка службы не пропускает (недостижимый код у неё — ошибка).
 MUTANTS = {
-    "M1-ворота-dropped-сняты": lambda s: s.replace(
-        'if a.new_status == "dropped" and not note.strip():',
-        'if False:'),
-    "M2-причина-ушла-из-списка": lambda s: s.replace(
-        'if status == "dropped":\n            why', 'if False:\n            why'),
-    "M3-потомки-не-печатаются": lambda s: s.replace(
-        'if children:', 'if False:'),
-    "M4-подпись-снова-врёт-составом": lambda s: s.replace(
-        'if len(состав) > 1:', 'if False:'),
-    "M5-старше-суток-не-фильтрует": lambda s: s.replace(
-        'if getattr(a, "older_than_days", None) is not None:', 'if False:'),
+    "M1-ворота-dropped-сняты": [(
+        "BacklogWriteBody.Status.cs",
+        'if (newStatus == "dropped" && PyText.Strip(note).Length == 0)',
+        'if (newStatus == "поломка: проверка причины снята" && PyText.Strip(note).Length == 0)')],
+    "M2-причина-ушла-из-списка": [(
+        "BacklogReadBody.cs",
+        'if (status == "dropped")',
+        'if (status == "поломка: причина не печатается")')],
+    "M3-потомки-не-печатаются": [(
+        "BacklogReadBody.Show.cs",
+        'if (children.Count > 0)',
+        'if (children.Count < 0)')],
+    "M4-подпись-снова-врёт-составом": [(
+        "BacklogReadBody.cs",
+        'var summaryLine = statusCounts.Count > 1',
+        'var summaryLine = statusCounts.Count < 0')],
+    "M5-старше-суток-не-фильтрует": [(
+        "BacklogReadBody.cs",
+        'if (a.OlderThanDays is not null)',
+        'if (a.OlderThanDays is not null && a.OlderThanDays.Length < 0)')],
 }
 
 
 def selftest() -> int:
+    global BACKLOG, RUN_ENV
     print("═══ чистый прогон ═══")
     if main() != 0:
         print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
         return 1
     survived = 0
-    orig = BACKLOG.read_text(encoding="utf-8")
-    for name, mut in MUTANTS.items():
-        bad = mut(orig)
-        if bad == orig:
-            print(f"⚠️ {name}: паттерн не найден — нарочная поломка НЕ ВСТАЛА, считаю ВЫЖИВШИМ")
+    healthy = BACKLOG
+    # Копии клиента лежат на стенде, вне контейнера: контейнер им называет переменная среды
+    # (тот же приём, что у поломок bite-brief-views.py).
+    env = dict(os.environ, MEZO_CONTAINER=str(mezo_paths.container_root(__file__)))
+    stand = mezo_stand.new("dropped-reason-selftest-")
+    for number, (name, edits) in enumerate(MUTANTS.items(), 1):
+        work = stand / f"m{number}"
+        try:
+            client = mezo_stand.copy_tool(healthy, work / "client")
+            exe = mezo_stand.build_broken_service(healthy, edits, work / "wall")
+            mezo_stand.point_client_to(work / "client", exe)
+        except mezo_stand.BrokenServiceRefused as e:
+            print(f"⚠️ {name}: НЕ ЗАПУСТИЛАСЬ — {e}. Нарочная поломка НЕ ВСТАЛА, считаю ВЫЖИВШИМ")
             survived += 1
             continue
-        BACKLOG.write_text(bad, encoding="utf-8")
+        BACKLOG, RUN_ENV = client, env
         try:
             print(f"═══ нарочная поломка {name} ═══")
-            caught = main() != 0
+            code = main()
         finally:
-            BACKLOG.write_text(orig, encoding="utf-8")
+            BACKLOG, RUN_ENV = healthy, None
+        if code == 2:
+            # Клиент с поломанной службой не завёл даже пробную карточку: это отказ запуска копии,
+            # а не провал случая — «поймал» тут было бы ложным.
+            print(f"⚠️ {name}: НЕ ЗАПУСТИЛАСЬ — копия клиента с поломанной службой не завела пробную "
+                  "карточку. Считаю ВЫЖИВШИМ")
+            survived += 1
+            continue
+        caught = code != 0
         print(f"{'✅ поймал' if caught else '🔴 НЕ ПОЙМАЛ'}: {name}")
         survived += 0 if caught else 1
+    mezo_stand.release(stand)
     print(f"\nИТОГ: {len(MUTANTS)-survived}/{len(MUTANTS)} нарочных поломок поймано")
     return 1 if survived else 0
 

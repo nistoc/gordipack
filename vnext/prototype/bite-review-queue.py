@@ -15,6 +15,10 @@
   ⑤  --since <час между сдачами> → поздняя помечена 🆕, ранняя — нет
   Р1 ветка пустоты ослеплена → ④ на копии: слова «ПУСТА» нет — «пусто»
      снова неотличимо от «не смотрел»
+     Способ (этап Э4, карточка #806): очередь печатает служба (тело «backlog-read» на C#,
+     BacklogReadBody.Show.cs) — строка о пустой очереди убирается в КОПИИ её исходников, копия
+     собирается и подставляется копии клиента (mezo_stand.build_broken_service, point_client_to).
+     Якорь не нашёлся или копия не собралась — Р1 «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана»
 
 Зовут так:
     python <КОНТУР>/vnext-tools/bite-review-queue.py
@@ -25,6 +29,7 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -70,13 +75,21 @@ def зов(инструмент: pathlib.Path, *args: str, окружение=No
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-def ослабить(живой, каталог, якорь, замена):
-    текст = живой.read_bytes().decode("utf-8")
-    if текст.count(якорь) != 1:
-        raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь найден {текст.count(якорь)} раз")
-    копия = каталог / живой.name
-    копия.write_bytes(текст.replace(якорь, замена).encode("utf-8"))
-    return копия
+def weaken(client, folder, edits):
+    """Копия клиента, которой подставлена служба с нарочной поломкой. Вернуть путь копии.
+
+    Этап Э4 (карточка #806): тело инструмента карточек исполняет служба на C#, backlog.py — тонкий
+    клиент, правка его текста ничего не ломает. Поломка делается в КОПИИ исходников службы:
+    edits — список (файл в GordiWall, якорь, замена), якорь обязан встретиться ровно один раз.
+    Копия собирается и подставляется копии клиента в folder (файл wall-origin.txt рядом с ней);
+    соседей клиент по-прежнему берёт по PYTHONPATH из каталога испытуемого.
+    Якорь не нашёлся или копия не собралась — mezo_stand.BrokenServiceRefused."""
+    folder.mkdir()
+    copy = folder / client.name
+    shutil.copyfile(client, copy)
+    exe = mezo_stand.build_broken_service(client, edits, folder / "wall")
+    mezo_stand.point_client_to(folder, exe)
+    return copy
 
 
 def main() -> int:
@@ -169,14 +182,25 @@ def main() -> int:
         rc4 == 0 and "ПУСТА" in out4 and "ролей просмотрено 2" in out4, out4)
 
     # ── Р1 обратный ход: ветка пустоты ослеплена ───────────────────────────────
-    к_р1 = ослабить(BACKLOG, d,
-                    'print("   очередь приёмок ПУСТА: карточек на приёмке (in_review) — 0")',
-                    "pass  # ослаблено приёмкой")
-    rc_r1, out_r1 = зов(к_р1, "--db", str(db0), "queue",
-                        окружение={"PYTHONPATH": str(BACKLOG.parent)})
-    суд("Р1 ветка пустоты ослеплена: слова «ПУСТА» нет — ④ пал бы, «пусто» снова "
-        "неотличимо от «не смотрел»",
-        rc_r1 == 0 and "ПУСТА" not in out_r1, out_r1)
+    # Этап Э4 (карточка #806): очередь печатает служба (BacklogReadBody.Show.cs) — строка о пустой
+    # очереди убирается в КОПИИ её исходников, копия клиента получает собранную поломанную службу.
+    try:
+        к_р1 = weaken(BACKLOG, d / "weak-r1", [(
+            "BacklogReadBody.Show.cs",
+            'io.Print("   очередь приёмок ПУСТА: карточек на приёмке (in_review) — 0");',
+            "// ослаблено приёмкой: слова о пустой очереди нет")])
+    except mezo_stand.BrokenServiceRefused as e:
+        к_р1 = None
+        судов += 1
+        провалы.append("Р1 не запустилась")
+        print(f"🔴 Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (ветка пустоты ослеплена): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if к_р1 is not None:
+        rc_r1, out_r1 = зов(к_р1, "--db", str(db0), "queue",
+                            окружение={"PYTHONPATH": str(BACKLOG.parent)})
+        суд("Р1 ветка пустоты ослеплена: слова «ПУСТА» нет — ④ пал бы, «пусто» снова "
+            "неотличимо от «не смотрел»",
+            rc_r1 == 0 and "ПУСТА" not in out_r1, out_r1)
 
     print("-" * 76)
     if провалы:

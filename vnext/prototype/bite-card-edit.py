@@ -16,6 +16,12 @@
   ⑤  edit без полей ........ ОТКАЗ «скажи, ЧТО правишь» — не тихая запись
   Р1 след ослеплён ......... копия пишет событие БЕЗ прежнего имени — случай ①
                              на ней падает, живой держит
+                             Способ (этап Э4, карточка #806): событие пишет служба (тело
+                             «backlog-write» на C#, BacklogWriteBody.Edit.cs) — ослепляется
+                             КОПИЯ её исходников, копия собирается и подставляется копии
+                             клиента (mezo_stand.build_broken_service, point_client_to).
+                             Якорь не нашёлся или копия не собралась — Р1 «НЕ ЗАПУСТИЛАСЬ»,
+                             это провал, а не «поймана»
 
 Зовут так:
     python <КОНТУР>/vnext-tools/bite-card-edit.py
@@ -25,6 +31,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -71,13 +78,21 @@ def зов(инструмент: pathlib.Path, *args: str, окружение=No
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-def ослабить(живой, каталог, якорь, замена):
-    текст = живой.read_bytes().decode("utf-8")
-    if текст.count(якорь) != 1:
-        raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь найден {текст.count(якорь)} раз")
-    копия = каталог / живой.name
-    копия.write_bytes(текст.replace(якорь, замена).encode("utf-8"))
-    return копия
+def weaken(client, folder, edits):
+    """Копия клиента, которой подставлена служба с нарочной поломкой. Вернуть путь копии.
+
+    Этап Э4 (карточка #806): тело инструмента карточек исполняет служба на C#, backlog.py — тонкий
+    клиент, правка его текста ничего не ломает. Поломка делается в КОПИИ исходников службы:
+    edits — список (файл в GordiWall, якорь, замена), якорь обязан встретиться ровно один раз.
+    Копия собирается и подставляется копии клиента в folder (файл wall-origin.txt рядом с ней);
+    соседей клиент по-прежнему берёт по PYTHONPATH из каталога испытуемого.
+    Якорь не нашёлся или копия не собралась — mezo_stand.BrokenServiceRefused."""
+    folder.mkdir()
+    copy = folder / client.name
+    shutil.copyfile(client, copy)
+    exe = mezo_stand.build_broken_service(client, edits, folder / "wall")
+    mezo_stand.point_client_to(folder, exe)
+    return copy
 
 
 def main() -> int:
@@ -163,19 +178,28 @@ def main() -> int:
         rc != 0 and "ЧТО правишь" in out, out)
 
     # ── Р1 обратный ход: след ослеплён — прежнее имя пропадает из события ──────
-    к_р1 = ослабить(BACKLOG, d,
-                    'f"ПРЕЖНЕЕ имя: «{old_title}» → новое: «{a.title.strip()}»"',
-                    'f"имя обновлено"')
-    rc, out = зов(к_р1, "--db", str(db), "edit", str(к1), "--actor", "STUB1",
-                  "--title", "имя после ослепления",
-                  окружение={"PYTHONPATH": str(BACKLOG.parent)})
-    следы_р1 = события(к1, "retitle")
-    # Событий retitle к этому суду ТРИ: случай ①, случай ③-бис и ход слепой копии.
-    # Судится ПОСЛЕДНИЙ: слепая копия обязана оставить след без прежнего имени.
-    суд("Р1 след ослеплён: копия пишет событие БЕЗ прежнего имени — случай ① пал бы",
-        rc == 0 and len(следы_р1) == 3 and следы_р1[-1] == "имя обновлено"
-        and "правка второй руки" not in следы_р1[-1],
-        " | ".join(следы_р1))
+    try:
+        к_р1 = weaken(BACKLOG, d / "weak-r1", [(
+            "BacklogWriteBody.Edit.cs",
+            '$"ПРЕЖНЕЕ имя: «{PyText.Show(oldTitle)}» → новое: «{newTitle}»" + reasonTail);',
+            '"имя обновлено" + reasonTail);')])
+    except mezo_stand.BrokenServiceRefused as e:
+        к_р1 = None
+        судов += 1
+        провалы.append("Р1 не запустилась")
+        print(f"🔴 Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (след ослеплён): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if к_р1 is not None:
+        rc, out = зов(к_р1, "--db", str(db), "edit", str(к1), "--actor", "STUB1",
+                      "--title", "имя после ослепления",
+                      окружение={"PYTHONPATH": str(BACKLOG.parent)})
+        следы_р1 = события(к1, "retitle")
+        # Событий retitle к этому суду ТРИ: случай ①, случай ③-бис и ход слепой копии.
+        # Судится ПОСЛЕДНИЙ: слепая копия обязана оставить след без прежнего имени.
+        суд("Р1 след ослеплён: копия пишет событие БЕЗ прежнего имени — случай ① пал бы",
+            rc == 0 and len(следы_р1) == 3 and следы_р1[-1] == "имя обновлено"
+            and "правка второй руки" not in следы_р1[-1],
+            " | ".join(следы_р1))
 
     print("-" * 76)
     if провалы:

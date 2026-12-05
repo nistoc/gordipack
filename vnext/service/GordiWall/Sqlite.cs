@@ -159,6 +159,10 @@ internal sealed class SqliteDb : IDisposable
 
     private SqliteDb(IntPtr handle) => _handle = handle;
 
+    /// <summary>Указатель соединения библиотеки — для вызовов, которых у этого слоя нет (снятие копии базы в память,
+    /// признак открытой транзакции: см. CardsCommon.cs). После Dispose равен нулю.</summary>
+    internal IntPtr Handle => _handle;
+
     /// <summary>
     /// Имя функции без аргументов, возвращающей 1. Её регистрируют все соединения пишущих команд службы; по ней
     /// триггеры таблиц rules и owner_words узнают запись службы (тело триггера зовёт её и отказывает, если ответ не 1).

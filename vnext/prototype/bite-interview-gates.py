@@ -29,6 +29,12 @@
   Р1 вид выключен .......... ① на копии теряет «вид: правило/норма»
   Р2 тишина флага снята .... ⑤ на копии получает предупреждение при --interviewed
   Р3 «ноль → молчание» снят  ⑧ на копии оставляет след секции
+  Способ Р1 и Р2 (этап Э4, карточка #806): вид карточки и предупреждение о выносе считает служба
+  (тело «backlog-write» на C#: BacklogWriteBody.Add.cs, BacklogWriteBody.Status.cs), backlog.py —
+  тонкий клиент. Ослабляется КОПИЯ исходников службы, копия собирается и подставляется копии клиента
+  (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся или копия не собралась —
+  обратный ход «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана». Р3 и Р4 ломают role-brief.py — он
+  остался на Python, там по-прежнему правится текст копии.
 
 Зовут так:
     python <КОНТУР>/vnext-tools/bite-interview-gates.py
@@ -39,6 +45,7 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -102,6 +109,23 @@ def weaken(live_path: pathlib.Path, out_dir: pathlib.Path, anchor: str, replacem
                          f"{text.count(anchor)} раз в {live_path.name} (нужен ровно 1)")
     copy_path = out_dir / live_path.name
     copy_path.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    return copy_path
+
+
+def weaken_service(client: pathlib.Path, folder: pathlib.Path, edits: list) -> pathlib.Path:
+    """Копия клиента, которой подставлена служба с нарочной поломкой. Вернуть путь копии.
+
+    Этап Э4 (карточка #806): тело инструмента карточек исполняет служба на C#, backlog.py — тонкий
+    клиент, правка его текста ничего не ломает. Поломка делается в КОПИИ исходников службы:
+    edits — список (файл в GordiWall, якорь, замена), якорь обязан встретиться ровно один раз.
+    Копия собирается и подставляется копии клиента в folder (файл wall-origin.txt рядом с ней);
+    соседей клиент по-прежнему берёт по PYTHONPATH из каталога испытуемого.
+    Якорь не нашёлся или копия не собралась — mezo_stand.BrokenServiceRefused."""
+    folder.mkdir()
+    copy_path = folder / client.name
+    shutil.copyfile(client, copy_path)
+    exe = mezo_stand.build_broken_service(client, edits, folder / "wall")
+    mezo_stand.point_client_to(folder, exe)
     return copy_path
 
 
@@ -212,19 +236,43 @@ def main() -> int:
     # ── обратные ходы: ослабление одной ветки роняет ровно свой случай ───────
     env_vars = {"PYTHONPATH": str(SCRIPTS)}
 
-    weak_rev1 = weaken(BACKLOG, d, "if tag_set & kind_keys:", "if False:")
-    _, out_r1 = call_tool(weak_rev1, "--db", str(db), "add", "--role", "TEST",
-                    "--title", "проба-Р1", "--tags", "rules",
-                    "--body", "тело", "--done-when", "критерий", extra_env=env_vars)
-    case("Р1 вид выключен: rules-карточка потеряла «вид: правило/норма»",
-        "вид: правило/норма" not in out_r1 and "вид: прочее" in out_r1, out_r1)
+    # Р1 и Р2 ломают службу (этап Э4): условия заменяются на такие, что не постоянны для сборки —
+    # постоянное «ложь» или «истина» она не пропускает (недостижимый код у неё — ошибка).
+    try:
+        weak_rev1 = weaken_service(BACKLOG, d / "weak-r1", [(
+            "BacklogWriteBody.Add.cs",
+            "if (keys.Any(tagSet.Contains))",
+            "if (keys.Any(tagSet.Contains) && tagSet.Count < 0)")])
+    except mezo_stand.BrokenServiceRefused as e:
+        weak_rev1 = None
+        cases += 1
+        failures.append("Р1 не запустилась")
+        print(f"🔴 Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (вид выключен): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if weak_rev1 is not None:
+        _, out_r1 = call_tool(weak_rev1, "--db", str(db), "add", "--role", "TEST",
+                        "--title", "проба-Р1", "--tags", "rules",
+                        "--body", "тело", "--done-when", "критерий", extra_env=env_vars)
+        case("Р1 вид выключен: rules-карточка потеряла «вид: правило/норма»",
+            "вид: правило/норма" not in out_r1 and "вид: прочее" in out_r1, out_r1)
 
-    weak_rev2 = weaken(BACKLOG, d, "and not a.interviewed:", "and True:")
-    _, out_r2 = call_tool(weak_rev2, "--db", str(db), "status", str(bid3), "awaiting_word",
-                    "--actor", "TEST", "--note", "вопрос", "--interviewed",
-                    extra_env=env_vars)
-    case("Р2 тишина флага снята: --interviewed получает предупреждение (⑤ бы упал)",
-        WARNING in out_r2, out_r2)
+    try:
+        weak_rev2 = weaken_service(BACKLOG, d / "weak-r2", [(
+            "BacklogWriteBody.Status.cs",
+            'if (newStatus == "awaiting_word" && !a.Interviewed)',
+            'if (newStatus == "awaiting_word" && (!a.Interviewed || a.Interviewed))')])
+    except mezo_stand.BrokenServiceRefused as e:
+        weak_rev2 = None
+        cases += 1
+        failures.append("Р2 не запустилась")
+        print(f"🔴 Р2 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (тишина флага снята): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if weak_rev2 is not None:
+        _, out_r2 = call_tool(weak_rev2, "--db", str(db), "status", str(bid3), "awaiting_word",
+                        "--actor", "TEST", "--note", "вопрос", "--interviewed",
+                        extra_env=env_vars)
+        case("Р2 тишина флага снята: --interviewed получает предупреждение (⑤ бы упал)",
+            WARNING in out_r2, out_r2)
 
     # якорь с контекстом: голое «if not rows:» в файле встречается трижды (права, умения)
     weak_rev3 = weaken(BRIEF, d,

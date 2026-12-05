@@ -77,6 +77,7 @@ import mezo_paths  # noqa: E402
 import mezo_target  # noqa: E402
 
 import mezo_stand
+import mezo_wall  # адрес службы для копий клиента (этап Э4)
 
 BACKLOG = mezo_target.script("backlog.py")
 LEASE = mezo_target.script("lease.py")
@@ -136,6 +137,15 @@ def weaken(live_path, out_dir, anchor, replacement):
         raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь найден {text.count(anchor)} раз")
     copy_path = out_dir / live_path.name
     copy_path.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    # Этап Э4 (карточка #806): backlog.py — тонкий клиент, его тело исполняет служба. Поломки этой
+    # приёмки правят то, что осталось в самом скрипте (справка, разбор аргументов, отказы до разбора), —
+    # текст копии правится по-прежнему. Но копия лежит вне контура и без адреса службы находила её по
+    # MEZO_CONTAINER — службу контура, а не испытуемого выпуска (замер 05.12: «тела с таким именем нет»,
+    # код 64, падали и встречные). Копии кладётся адрес той же службы, которую находит исходный инструмент.
+    try:
+        mezo_stand.point_client_to(out_dir, mezo_wall.locate(BACKLOG))
+    except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
+        pass    # службы у испытуемого нет или адрес не лёг: клиент сам откажет своим кодом и словами
     return copy_path
 
 

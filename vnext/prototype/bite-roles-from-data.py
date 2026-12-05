@@ -65,6 +65,13 @@ MEZO_ROLE), затем — из данных (координатор конту�
 20260904-rule-skill-delivery требует сборщик подсказок rules-to-skills.py — стенд кладёт его в
 vnext/prototype своего образца, откуда init-group.py берёт его звеном, как у настоящего пакета.
 
+СЛУЖБА В ОБРАЗЦЕ (Э4, вторая часть, карточка #806). backlog.py стал тонким клиентом службы, а
+init-group.py в конце сборки пробует его запуском: образец без vnext/service даёт контур, который
+сборщик сам не принимает («backlog.py — служба не найдена…»), и ⑪ судил бы не роли. Стенд кладёт в
+образец исходники службы и её готовую сборку, как в настоящем пакете. Исходники ищутся вверх от
+механизма, вверх от приёмки, затем в образцах пакета; первыми берутся те, чей отпечаток равен
+отпечатку службы испытуемого механизма, а если таких нет — первые найденные, и об этом строка ⚠️.
+
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>): на КОПИИ инструмента в стенде возвращается прежний литерал;
 ждём провала РОВНО названного случая (список записан ниже ДО прогона, в BREAK_FAILS).
   init-roles ......... ① (--roles снова по умолчанию COORD)
@@ -88,6 +95,8 @@ vnext/prototype своего образца, откуда init-group.py берё
   stand-no-rules-to-skills .. ⑪ (сборщик подсказок не положен в образец стенда; провал обязан
                               нести слова шага схемы, а не быть молчаливым)
   pack-schema-untracked ..... ⑳ (схема образца снова берётся вместе с неотслеживаемыми файлами)
+  stand-no-service .......... ⑪ (служба не положена в образец стенда; провал обязан нести слова
+                              тонкого клиента о службе, а не быть молчаливым)
   --break all........ все подряд, итог «поломок N, ожидание подтвердилось N»
 
 Зовут так:
@@ -115,6 +124,7 @@ sys.path.insert(0, str(HERE))
 import mezo_paths  # noqa: E402 — где лежит образец пакета (схема для баз второй части)
 import mezo_stand  # noqa: E402 — стенд убирается при успехе, сохраняется при провале
 import mezo_target  # noqa: E402 — какой каталог механизма испытываем (живой или копия)
+import mezo_wall  # noqa: E402 — служба в образце пакета: исходники, отпечаток, готовая сборка (⑪)
 
 TOOLS = {
     "init": "init-group-vnext.py",
@@ -232,12 +242,16 @@ BREAKS = {
                                  "сборщик подсказок rules-to-skills.py не положен в образец стенда"),
     "pack-schema-untracked": ("⑳", [],
                               "схема образца снова берётся вместе с файлами, которых нет в git"),
+    "stand-no-service": ("⑪", [],
+                         "служба (vnext/service) не положена в образец стенда"),
 }
 # 📋 СПИСОК ПРОВАЛОВ КАЖДОЙ ПОЛОМКИ — записан ДО прогона. Прогон с --break сверяет с ним.
 BREAK_FAILS = {name: [spec[0]] for name, spec in BREAKS.items()}
 # Поломка, чей провал обязан нести СЛОВА причины, а не только номер случая: без сборщика подсказок
 # init-group.py останавливается на шаге схемы и называет его — молчаливый провал ⑪ не засчитывается.
-BREAK_WORDS = {"stand-no-rules-to-skills": "шаг схемы «20260904-rule-skill-delivery» отказал"}
+# Без службы в образце сборщик доходит до пробы собранного и называет backlog.py словами тонкого клиента.
+BREAK_WORDS = {"stand-no-rules-to-skills": "шаг схемы «20260904-rule-skill-delivery» отказал",
+               "stand-no-service": "backlog.py — служба не найдена"}
 
 RULES_TO_SKILLS = "rules-to-skills.py"   # сборщик подсказок: его зовёт шаг схемы rule-skill-delivery
 HONOR_GIT = True                         # схема образца — только отслеживаемая git (поломка снимает)
@@ -359,6 +373,8 @@ class Stand:
         self.schema_name = ""
         self.schema_notes: list[str] = []   # строки ℹ️: что из схем образца не взято и почему
         self.rts_src: Path | None = None    # откуда взят сборщик подсказок (None — не положен)
+        self.service_src: Path | None = None    # откуда взяты исходники службы образца (None — не положена)
+        self.service_note = ""              # строка ⚠️: отпечаток исходников не тот, что у службы механизма
 
 
 def case(label: str, subs: list[tuple[str, bool, str]], differ: bool = True) -> bool:
@@ -514,6 +530,52 @@ def find_rules_to_skills(tools_dir: Path, scripts_dir: Path) -> Path | None:
     return None
 
 
+def mechanism_wall_digest(scripts_dir: Path) -> str | None:
+    """Отпечаток службы, которую зовёт испытуемый механизм: из описания сборки рядом с её исполняемым файлом.
+    Службы у механизма нет или описание не читается — None (тогда сверять исходники не с чем)."""
+    try:
+        exe = mezo_wall.locate(scripts_dir / SUT["backlog"])
+        stamp = json.loads((exe.parent / mezo_wall.STAMP_NAME).read_text(encoding="utf-8"))
+    except (mezo_wall.WallError, OSError, ValueError):
+        return None
+    digest = stamp.get("digest") if isinstance(stamp, dict) else None
+    return digest if isinstance(digest, str) else None
+
+
+def find_service(scripts_dir: Path) -> tuple[Path | None, str]:
+    """Исходники службы (каталог vnext/service) для образца стенда и строка ⚠️ (или пустая).
+
+    Порядок поиска: вверх от механизма, вверх от приёмки, образцы пакета. Берутся первые, чей отпечаток равен
+    отпечатку службы испытуемого механизма: тела клиентов живут в службе, и образец с другой службой был бы
+    смесью двух выпусков. Равных нет — берутся первые найденные, а расхождение называется строкой: ⑪ судит
+    роли и координатора, и служба другого выпуска, отвечающая на backlog.py list, этому суду не мешает."""
+    found: list[Path] = []
+    for start in (scripts_dir, HERE):
+        service = mezo_wall.tree_service_dir(start)
+        if service is not None and service not in found:
+            found.append(service)
+    for root in template_roots():
+        service = (root / "vnext" / "service").resolve()
+        if (service / "GordiWall" / "GordiWall.csproj").is_file() and service not in found:
+            found.append(service)
+    if not found:
+        return None, ""
+    want = mechanism_wall_digest(scripts_dir)
+    if want is None:
+        return found[0], ""
+    seen: list[str] = []
+    for service in found:
+        try:
+            digest = mezo_wall.source_digest(service)
+        except mezo_wall.WallError:
+            continue
+        if digest == want:
+            return service, ""
+        seen.append(f"{service} ({digest[:mezo_wall.DIGEST_SHORT]})")
+    return found[0], (f"⚠️ служба образца: исходников с отпечатком службы испытуемого механизма "
+                      f"({want[:mezo_wall.DIGEST_SHORT]}) нет — взяты первые найденные; смотрели: {'; '.join(seen)}")
+
+
 def build_stand(tools_dir: Path, scripts_dir: Path, break_name: str | None) -> Stand:
     global HONOR_GIT
     HONOR_GIT = break_name != "pack-schema-untracked"
@@ -533,6 +595,11 @@ def build_stand(tools_dir: Path, scripts_dir: Path, break_name: str | None) -> S
         raise NotRun(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: сборщика подсказок {RULES_TO_SKILLS} нет ни в {tools_dir}, "
                      f"ни в {scripts_dir}, ни в vnext/prototype образца — шаг схемы "
                      f"20260904-rule-skill-delivery без него отказывает, и ⑪ судил бы не роли")
+    service_src, service_note = find_service(scripts_dir)
+    if service_src is None:
+        raise NotRun(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: исходников службы (vnext/service/GordiWall) нет ни вверх от "
+                     f"{scripts_dir}, ни вверх от {HERE}, ни в образце пакета — {SUT['backlog']} без службы "
+                     f"не отвечает, сборщик контура такой контур не принимает, и ⑪ судил бы не роли")
     st = Stand(mezo_stand.new("bite-roles-from-data-"))
     st.schema_notes = schema_notes
     st.scripts.mkdir(parents=True)
@@ -582,6 +649,20 @@ def build_stand(tools_dir: Path, scripts_dir: Path, break_name: str | None) -> S
     if break_name != "stand-no-rules-to-skills":
         shutil.copy2(rts_src, st.pack / "vnext" / "prototype" / RULES_TO_SKILLS)
         st.rts_src = rts_src
+    # Служба — в vnext/service образца, как в настоящем пакете (карточка #806): исходники нужны сборщику для
+    # отпечатка, готовая сборка кладётся рядом ОДИН раз — иначе каждая сборка контура в ⑪ звала бы dotnet.
+    if break_name != "stand-no-service":
+        pack_service = st.pack / "vnext" / "service"
+        (pack_service / "GordiWall").mkdir(parents=True)
+        try:
+            for src in mezo_wall._sources(service_src):
+                shutil.copyfile(src, pack_service / "GordiWall" / src.name)
+            mezo_wall.install(service_src, pack_service / "wall-build", log=lambda _line: None)
+        except (mezo_wall.WallError, OSError) as e:
+            raise NotRun(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: служба в образец стенда не легла (исходники: "
+                         f"{service_src}) — {e}")
+        st.service_src = service_src
+        st.service_note = service_note
     st.paths["initg"] = st.pack / "scripts" / SUT["initg"]
     st.dbs.mkdir()
     st.contours.mkdir()
@@ -1352,6 +1433,12 @@ def run_cases(tools_dir: Path, scripts_dir: Path, break_name: str | None) -> int
         print(f"   сборщик подсказок {RULES_TO_SKILLS} положен в vnext/prototype образца стенда из: {st.rts_src}")
     else:
         print(f"   сборщик подсказок {RULES_TO_SKILLS} в образец стенда НЕ положен")
+    if st.service_src:
+        print(f"   служба положена в vnext/service образца стенда из: {st.service_src}")
+        if st.service_note:
+            print(f"   {st.service_note}")
+    else:
+        print("   служба в образец стенда НЕ положена")
     safe_case("① init-group-vnext.py: роли названы вызовом, умолчания нет", lambda: case_init(st, tools_dir))
     safe_case("② guard-printed-forms.py, observe(): без роли память не читается",
               lambda: case_guard_observe(st))
