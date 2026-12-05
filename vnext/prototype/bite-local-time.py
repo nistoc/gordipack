@@ -3,9 +3,12 @@
 
 Судит МОДУЛЬ (единственное место конвертации) различающими и встречными случаями;
 живой показ пятью инструментами проверяется отдельным живым вызовом (см. тело карточки).
+Э4: инструмент из пяти, ставший тонким клиентом, сам ничего не печатает — его час переводит тело
+службы (LocalTime.cs, перенос local_time.py на C#). Случай ⑧ судит такой инструмент по телу.
 Зона в опытах ①–④ подставляется ПАРАМЕТРОМ — это и есть обратный ход «подменённая зона
 меняет скобки»; зона host OS судится случаем ⑤ без подмены.
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -97,21 +100,55 @@ else:
     print("🔴 ⑦ guard-utc красный — конвертация есть где-то КРОМЕ local_time.py:")
     print("   " + (r.stdout or r.stderr).strip()[-400:])
 
-# ⑧ пять инструментов зовут ОБЩИЙ модуль, своих конвертаций не держат
+# ⑧ пять инструментов зовут ОБЩИЙ модуль, своих конвертаций не держат.
+# Э4 (карточка 806): инструмент, ставший тонким клиентом (зовёт службу через run_body), сам ничего не
+# печатает, и импорт local_time ему не нужен: час переводит тело службы. Требовать от него импорт значило бы
+# держать в клиенте неисполняемый код ради приёмки — так она и сломалась, когда из backlog.py убрали прежний
+# Python. Тонкий клиент судится по телу: хотя бы одно тело, которое он зовёт, обязано звать
+# LocalTime.UtcToLocal, а перевод зоны в исходниках службы — жить только в LocalTime.cs (то же правило,
+# что случай ⑦ держит для Python). Исходников службы рядом нет (приёмка стоит в контуре, а не в дереве
+# пакета) — тело не судится, и это названо вслух.
 FIVE = ["read-messages.py", "backlog.py", "read-broadcasts.py", "stats.py", "check-errors.py"]
-bad = []
+SERVICE_SRC = Path(__file__).resolve().parent.parent / "service" / "GordiWall"
+BODY_CALL = re.compile(r'run_body\(\s*__file__\s*,\s*"([\w-]+)"')
+BODY_CLASS = re.compile(r'\["([\w-]+)"\]\s*=\s*(\w+)\.Run')
+bad, thin, unjudged = [], [], []
 for name in FIVE:
     body = (SCRIPTS / name).read_text(encoding="utf-8", errors="replace")
-    if "from local_time import" not in body:
-        bad.append(f"{name}: не зовёт local_time")
     if "astimezone" in body:
         bad.append(f"{name}: своя конвертация — расползание")
+    called = sorted(set(BODY_CALL.findall(body)))
+    if not called:
+        if "from local_time import" not in body:
+            bad.append(f"{name}: не зовёт local_time")
+        continue
+    thin.append(name)
+    if not (SERVICE_SRC / "Bodies.cs").is_file():
+        unjudged.append(name)
+        continue
+    classes = dict(BODY_CLASS.findall((SERVICE_SRC / "Bodies.cs").read_text(encoding="utf-8", errors="replace")))
+    unknown = [b for b in called if b not in classes]
+    if unknown:
+        bad.append(f"{name}: тела {', '.join(unknown)} нет в перечне тел службы")
+        continue
+    sources = [p for b in called for p in sorted(SERVICE_SRC.glob(classes[b] + "*.cs"))]
+    if not any("LocalTime.UtcToLocal(" in p.read_text(encoding="utf-8", errors="replace") for p in sources):
+        bad.append(f"{name}: ни одно его тело ({', '.join(called)}) не зовёт LocalTime.UtcToLocal")
+if thin and not unjudged:
+    stray = sorted(p.name for p in SERVICE_SRC.glob("*.cs")
+                   if p.name != "LocalTime.cs" and "TimeZoneInfo" in p.read_text(encoding="utf-8", errors="replace"))
+    if stray:
+        bad.append("перевод зоны в исходниках службы вне LocalTime.cs: " + ", ".join(stray))
 if bad:
     red += 1
     print("🔴 ⑧ пять инструментов: " + " · ".join(bad))
 else:
     ok += 1
-    print("✅ ⑧ все пять зовут общий модуль, своей конвертации ни у одного")
+    print("✅ ⑧ все пять берут час из общего места, своей конвертации ни у одного")
+    if thin:
+        print(f"   тонкие клиенты ({', '.join(thin)}): час переводит тело службы — "
+              + ("исходников службы рядом нет, тело здесь НЕ судилось" if unjudged
+                 else "тело зовёт LocalTime.UtcToLocal, перевод зоны только в LocalTime.cs"))
 
 print(f"\n{'🔴 НЕ ПРИНЯТ' if red else '✅ ПРИНЯТ'} — зелёных {ok} · красных {red}")
 sys.exit(1 if red else 0)
