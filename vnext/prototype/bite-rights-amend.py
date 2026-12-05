@@ -14,6 +14,12 @@
 🔬 Случаи ①–⑪ ниже (⑩ и ⑪ — на поле «причина отзыва», карточка #776); у каждого сказано, ЧТО он различает. Случай, который нельзя
 заставить покраснеть, засчитывать нельзя — поэтому набор рассчитан на прогон
 и по испорченной копии инструмента (см. --tool).
+
+🎯 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>, с Э4, карточка 806). Тело инструмента живёт в службе GordiWall
+(RoleRightsBody.cs), скрипт — тонкий клиент: испорченная копия ТЕКСТА скрипта логику правки больше
+не задевает. Поломка правит КОПИЮ ИСХОДНИКОВ службы, на стенде собирается служба с поломкой, и копии
+клиента подставляется именно она. BREAK_FAILS — какие случаи каждая обязана провалить, записано ДО
+прогона; прогон с --break сверяет ожидание с фактом и говорит вслух, совпало ли.
 """
 import argparse
 import os
@@ -35,6 +41,80 @@ import mezo_stand  # noqa: E402 — уборка временного катал
 LIVE_DB = mezo_paths.live_db(__file__)
 DEFAULT_TOOL = Path(mezo_target.scripts_root()) / "role-rights.py"
 ВЫДУМАННЫЙ_ЧАС = "2026-08-08 15:56"
+
+# ═══ НАРОЧНЫЕ ПОЛОМКИ — правки копии исходников службы: (файл в GordiWall, якорь, замена) ═══
+# Якорь обязан встретиться в файле РОВНО ОДИН раз, иначе прогон отказывает «НЕ ЗАПУСТИЛОСЬ».
+# Замена — условие, которое не выполняется никогда, но не постоянная «ложь»: служба собирается
+# с предупреждениями как ошибками, и недостижимый код не собрался бы.
+BODY = "RoleRightsBody.cs"
+WHY_CHECK = ('        if (string.IsNullOrEmpty(a.Why))\n'
+             '            throw CardsCommon.Die(io, "⛔ правка без причины')
+BY_CHECK = ('        if (string.IsNullOrEmpty(a.By))\n'
+            '            throw CardsCommon.Die(io, "⛔ нужен --by: кто правит. Правка без руки неотличима от того, что запись "\n'
+            '                                      + "всегда была такой.");\n'
+            '        if (a.GrantedAt is null')
+ROW_CHECK = ('        // ⛔ отсутствие записи — ОТКАЗ, а не тихий успех: «поправил» при нулевой правке читается как сделанная работа\n'
+             '        if (row is null) throw CardsCommon.Die(io, $"⛔ права #{Number(id)} нет. Ничего не изменено.");\n')
+BREAKS = {
+    "same-writes": (
+        [(BODY, '        if (changes.Count == 0 && a.NoteAppend is null)\n', '        if (changes.Count < 0)\n')],
+        "повтор той же правки пишет след о несделанном"),
+    "no-why-check": (
+        [(BODY, WHY_CHECK, WHY_CHECK.replace("if (string.IsNullOrEmpty(a.Why))",
+                                             "if (a.Why is null && a.Cmd.Length < 0)"))],
+        "правка без причины проходит"),
+    "no-by-check": (
+        # без проверки скрипт падал на «a.by.upper()» (AttributeError) — служба отказывает тем же местом,
+        # кодом 70 и без слов о руке
+        [(BODY, BY_CHECK, '        if (a.By is null)\n'
+                          '            throw new InvalidOperationException("поломка: у скрипта здесь AttributeError");\n'
+                          '        if (a.GrantedAt is null')],
+        "правка без руки правившего не отвергается своими словами"),
+    "no-exist-check": (
+        [(BODY, ROW_CHECK, ROW_CHECK.replace(
+            'throw CardsCommon.Die(io, $"⛔ права #{Number(id)} нет. Ничего не изменено.");',
+            'throw new InvalidOperationException("поломка: у скрипта здесь TypeError при разборе пустой строки");'))],
+        "правка несуществующей записи отвергается не своими словами, без номера"),
+    "action-moves": (
+        [(BODY, '        sets.Add("note = COALESCE(note || \' | \', \'\') || ?");\n',
+          '        sets.Add("revoked_at = NULL, note = COALESCE(note || \' | \', \'\') || ?");\n')],
+        "правка свидетельства снимает отзыв — действие права сдвигается"),
+    "revoked-why-refused": (
+        [(BODY, '        if (a.RevokedWhy is not null && !SameText(oldRwhy, a.RevokedWhy))\n',
+          '        if (a.RevokedWhy is not null && a.Cmd.Length < 0)\n')],
+        "причину отзыва у отозванной записи исправить нельзя (граница по имени поля)"),
+    "live-revoked-why": (
+        [(BODY, '        if (a.RevokedWhy is not null && !Truthy(revoked))\n',
+          '        if (a.RevokedWhy is not null && a.Cmd.Length < 0)\n')],
+        "живому праву записывается причина отзыва, которого не было"),
+}
+# 📋 СПИСОК ПРОВАЛОВ КАЖДОЙ ПОЛОМКИ — ЗАПИСАН ДО ПРОГОНА.
+BREAK_FAILS = {
+    "same-writes": ["③"],
+    # ⑤ — третьим голосом: проверка руки цела и отказывает своими словами, но поле уже сдвинул ④
+    "no-why-check": ["④", "⑤"],
+    "no-by-check": ["⑤"],
+    "no-exist-check": ["⑥"],
+    # ⑩ — следом: после ⑦ запись #2 уже не отозвана, и правка её причины отзыва отвергается
+    "action-moves": ["⑦", "⑩"],
+    "revoked-why-refused": ["⑩"],
+    "live-revoked-why": ["⑪"],
+}
+
+
+def service_copy(base_tool: Path, edits, label: str) -> Path:
+    """Копия клиента на стенде (вместе с соседями), которой подставлена служба, собранная из КОПИИ
+    исходников с правками edits. Поломка не построилась — «НЕ ЗАПУСТИЛОСЬ»: поломка, не попавшая в
+    код, не доказывает ничего."""
+    folder = mezo_stand.new(f"rights-amend-{label}-")
+    client = mezo_stand.copy_tool(base_tool, folder / "client")
+    try:
+        exe = mezo_stand.build_broken_service(base_tool, edits, folder / "wall")
+        mezo_stand.point_client_to(client.parent, exe)
+    except mezo_stand.BrokenServiceRefused as e:
+        print(f"⛔ НЕ ЗАПУСТИЛОСЬ: поломка «{label}» не легла в исходники службы: {e}")
+        sys.exit(2)
+    return client
 
 
 def таблица_из_живой() -> str:
@@ -92,10 +172,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка: исправление записи реестра прав")
     ap.add_argument("--tool", default=str(DEFAULT_TOOL),
                     help="какой инструмент испытывать (для порчи — копия)")
+    ap.add_argument("--break", dest="break_name", choices=sorted(BREAKS),
+                    help="нарочная поломка: прогнать все случаи по службе, собранной из ПОРЧЕНОЙ копии исходников")
     a = ap.parse_args()
     tool = Path(a.tool)
     if not tool.exists():
         sys.exit(f"⛔ НЕ ЗАПУСТИЛОСЬ: инструмента нет: {tool}")
+    if a.break_name:
+        edits, expectation = BREAKS[a.break_name]
+        tool = service_copy(tool, edits, a.break_name)
+        print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.break_name}»: {expectation}")
+        print(f"   ждём провала РОВНО: {' '.join(BREAK_FAILS[a.break_name])} "
+              f"(записано в BREAK_FAILS до прогона)\n")
     print(f"⚖️ испытуется: {tool.name}"
           f"{' (ЖИВОЙ)' if tool == DEFAULT_TOOL else ' — КОПИЯ, живой не тронут'}")
 
@@ -300,8 +388,20 @@ def main() -> int:
         print("🔴 " + b)
     итог = f"{ok} из 11"
     print(("✅ ИТОГ: " if not bad else "🔴 ИТОГ: ") + итог)
+    if a.break_name:
+        # номер случая — первый знак строки провала; сверка с ожиданием, записанным до прогона
+        failed = sorted({b[0] for b in bad})
+        expected = sorted(BREAK_FAILS[a.break_name])
+        if failed == expected:
+            print(f"🧪 ожидание поломки «{a.break_name}» ПОДТВЕРДИЛОСЬ: провалены ровно {' '.join(failed)}")
+            # поломка поймана как записано — стенд хранить незачем; код выхода прежний
+            mezo_stand.expected_break()
+        else:
+            print(f"⚠️ ожидание поломки «{a.break_name}» НЕ ПОДТВЕРДИЛОСЬ: ждали {' '.join(expected)}, "
+                  f"провалены {' '.join(failed) or 'ничего'}")
+            return 1
     return 0 if not bad else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(mezo_stand.finish(main()))
