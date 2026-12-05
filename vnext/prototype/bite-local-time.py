@@ -105,13 +105,20 @@ else:
 # печатает, и импорт local_time ему не нужен: час переводит тело службы. Требовать от него импорт значило бы
 # держать в клиенте неисполняемый код ради приёмки — так она и сломалась, когда из backlog.py убрали прежний
 # Python. Тонкий клиент судится по телу: хотя бы одно тело, которое он зовёт, обязано звать
-# LocalTime.UtcToLocal, а перевод зоны в исходниках службы — жить только в LocalTime.cs (то же правило,
-# что случай ⑦ держит для Python). Исходников службы рядом нет (приёмка стоит в контуре, а не в дереве
-# пакета) — тело не судится, и это названо вслух.
+# LocalTime.UtcToLocal, а взять местный час в исходниках службы можно только в LocalTime.cs.
+# «Взять местный час» здесь — конечный перечень записей (STRAY_ZONE): TimeZoneInfo · ToLocalTime( ·
+# DateTime.Now · DateTimeOffset.Now · .LocalDateTime. Он шире одного слова, которым случай ⑦ судит Python
+# (astimezone), и всё равно конечен: запись вне перечня пройдёт — это граница случая, а не обещание.
+# 🩸 05.12.2026, замечание приёмщика уборки: по одному слову TimeZoneInfo случай пропускал
+# DateTime.UtcNow.ToLocalTime() и DateTime.Now в соседнем файле тела. Суд идёт по ТЕКСТУ файла: запись
+# в комментарии тоже находка — так же судит и случай ⑦.
+# Исходников службы рядом нет (приёмка стоит в контуре, а не в дереве пакета) — тело не судится, и это
+# названо вслух.
 FIVE = ["read-messages.py", "backlog.py", "read-broadcasts.py", "stats.py", "check-errors.py"]
 SERVICE_SRC = Path(__file__).resolve().parent.parent / "service" / "GordiWall"
 BODY_CALL = re.compile(r'run_body\(\s*__file__\s*,\s*"([\w-]+)"')
 BODY_CLASS = re.compile(r'\["([\w-]+)"\]\s*=\s*(\w+)\.Run')
+STRAY_ZONE = re.compile(r"TimeZoneInfo|ToLocalTime\s*\(|DateTime(?:Offset)?\.Now\b|\.LocalDateTime\b")
 bad, thin, unjudged = [], [], []
 for name in FIVE:
     body = (SCRIPTS / name).read_text(encoding="utf-8", errors="replace")
@@ -135,10 +142,16 @@ for name in FIVE:
     if not any("LocalTime.UtcToLocal(" in p.read_text(encoding="utf-8", errors="replace") for p in sources):
         bad.append(f"{name}: ни одно его тело ({', '.join(called)}) не зовёт LocalTime.UtcToLocal")
 if thin and not unjudged:
-    stray = sorted(p.name for p in SERVICE_SRC.glob("*.cs")
-                   if p.name != "LocalTime.cs" and "TimeZoneInfo" in p.read_text(encoding="utf-8", errors="replace"))
+    stray = []
+    for p in sorted(SERVICE_SRC.rglob("*.cs")):          # и вложенные каталоги: тело могут положить в подпапку
+        if p.name == "LocalTime.cs" or {"bin", "obj"} & set(p.relative_to(SERVICE_SRC).parts):
+            continue
+        found = sorted({m.group(0).rstrip("( ").lstrip(".")
+                        for m in STRAY_ZONE.finditer(p.read_text(encoding="utf-8", errors="replace"))})
+        if found:
+            stray.append(f"{p.relative_to(SERVICE_SRC).as_posix()} ({', '.join(found)})")
     if stray:
-        bad.append("перевод зоны в исходниках службы вне LocalTime.cs: " + ", ".join(stray))
+        bad.append("местный час в исходниках службы взят вне LocalTime.cs: " + " · ".join(stray))
 if bad:
     red += 1
     print("🔴 ⑧ пять инструментов: " + " · ".join(bad))
@@ -148,7 +161,7 @@ else:
     if thin:
         print(f"   тонкие клиенты ({', '.join(thin)}): час переводит тело службы — "
               + ("исходников службы рядом нет, тело здесь НЕ судилось" if unjudged
-                 else "тело зовёт LocalTime.UtcToLocal, перевод зоны только в LocalTime.cs"))
+                 else "тело зовёт LocalTime.UtcToLocal, местный час берётся только в LocalTime.cs"))
 
 print(f"\n{'🔴 НЕ ПРИНЯТ' if red else '✅ ПРИНЯТ'} — зелёных {ok} · красных {red}")
 sys.exit(1 if red else 0)
