@@ -6,7 +6,7 @@ backlog_tests, templates.
 НЕ по забывчивости — у них просто НЕТ ПИСАТЕЛЯ:
     tracks        — читает export-markdown.py, писать нечем
     invariants    — читает export-markdown.py, писать нечем
-    backlog_tests — читает backlog.py (cmd_show:125), писать нечем
+    backlog_tests — читает показ карточки (backlog.py show; с Э4 — тело backlog-read службы), писать нечем
     templates     — не читает и не пишет никто
 Тот же класс, что находка STUD #1959 про двойную запись: читатель есть,
 правило ссылается, а механизма нет. Данные, залитые руками мимо инструмента,
