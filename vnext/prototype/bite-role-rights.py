@@ -57,10 +57,14 @@
   ㉛ `list --all` печатает причину отзыва у отозванных записей                    РАЗЛИЧАЮЩИЙ
   ㉜ встречный: пустая причина печатается словами «причина не названа», не молчанием РАЗЛИЧАЮЩИЙ
 
-🎯 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>). Словарь BREAKS — что именно сломать в КОПИИ инструмента;
-BREAK_FAILS — какие случаи каждая обязана провалить, записано ДО прогона. Прогон с --break
-печатает ожидание до случаев и сверяет его с фактом после. Копия лежит на стенде вместе с
-соседями инструмента; живой файл не трогается.
+🎯 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>). Словарь BREAKS — что именно сломать; BREAK_FAILS — какие
+случаи каждая обязана провалить, записано ДО прогона. Прогон с --break печатает ожидание до
+случаев и сверяет его с фактом после.
+⚡ С Э4 (карточка 806) тело инструмента живёт в службе GordiWall (RoleRightsBody.cs), а скрипт —
+тонкий клиент. Поэтому поломка правит КОПИЮ ИСХОДНИКОВ службы: на стенде собирается служба с
+поломкой, и копии клиента (вместе с соседями) подставляется именно она. Справку печатает сам
+клиент — её поломка (help-no-example) правит текст копии клиента. Живые файлы и готовая сборка
+службы не трогаются.
    literal-coord    вернуть литерал: отзывает роль с вписанным именем, а не названная в данных
    none-passes      координатор не определён — и чужое право всё равно отзывается
    show-literal     показ называет вписанное имя вместо найденного в данных
@@ -70,8 +74,8 @@ BREAK_FAILS — какие случаи каждая обязана провал
    no-alive-check   нет проверки «роль живая»
    old-keeps-root   прежнему координатору пишется текст с корнем «координатор» (ловушка)
    no-audit         запись в журнал изменений не делается
-   no-postcheck     нет проверки после записи (случай ㉘ идёт по копии с нарочным сбоем:
-                    назначенная роль закрывается внутри той же транзакции)
+   no-postcheck     нет проверки после записи (случай ㉘ идёт по базе с нарочным сбоем:
+                    триггер закрывает назначенную роль внутри той же транзакции)
    no-word-check    нет требования --actor и слова владельца
    help-no-example  в справке нет примера вызова
    reason-hidden    причина отзыва не печатается (㉛)
@@ -244,55 +248,74 @@ FULL = ["--authorized-by", "owner", "--granted-at", "2026-08-08 15:56 UTC",
         "--source-ref", "чат PROTO 2026-08-08 15:56 UTC"]
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ ═══════════════════════════════════════════════════════════
-# Каждая — список пар (было → стало) для КОПИИ инструмента; «было» обязано встретиться в
-# копии РОВНО ОДИН раз, иначе прогон отказывает кодом 2 «поломка не легла» (поправь приёмку,
-# а не инструмент). Вторая и третья пары — только там, где одной строки мало.
+# Каждая — (где, правки, ожидание). «service» — правки КОПИИ исходников службы: тройки (файл в
+# GordiWall, якорь, замена); «client» — пары (было → стало) для копии скрипта-клиента. Якорь
+# обязан встретиться РОВНО ОДИН раз, иначе прогон отказывает кодом 2 «поломка не легла» (поправь
+# приёмку, а не инструмент). Замена — условие, которое не выполняется никогда, но не постоянная
+# «ложь»: служба собирается с предупреждениями как ошибками, и недостижимый код не собрался бы.
+BODY = "RoleRightsBody.cs"
 BREAKS = {
     "literal-coord": (
-        [('        if by != coordinator.name:\n', '        if by != "COORD":\n')],
+        "service",
+        [(BODY, '            if (by != coordinator.Name)\n', '            if (by != "COORD")\n')],
         "отзывает роль с вписанным именем, а не та, что названа координатором в данных"),
     "none-passes": (
-        [('        if coordinator.name is None:\n', '        if False:\n'),
-         ('        if by != coordinator.name:\n',
-          '        if coordinator.name is not None and by != coordinator.name:\n')],
+        "service",
+        [(BODY, '            if (coordinator.Name is null)\n', '            if (coordinator.Found.Count < 0)\n'),
+         (BODY, '            if (by != coordinator.Name)\n',
+          '            if (coordinator.Name is not null && by != coordinator.Name)\n')],
         "координатор не определён — и чужое право всё равно отзывается"),
     "show-literal": (
-        [('        print(f"Координатор контура — {lookup.name}")\n',
-          '        print(f"Координатор контура — COORD")\n')],
+        "service",
+        [(BODY, '            io.Print($"Координатор контура — {lookup.Name}");\n',
+          '            io.Print("Координатор контура — COORD");\n')],
         "показ называет вписанное имя вместо найденного в данных"),
     "dryrun-writes": (
-        [('    if not a.apply:\n', '    if False:\n')],
+        "service",
+        [(BODY, '        if (!a.Apply)\n', '        if (a.Cmd == "поломка: пробный прогон пишет")\n')],
         "без --apply команда всё равно пишет"),
     "drops-old-text": (
-        [("        new_reason = f\"{mark}; {plan['old_reason']}\"\n", "        new_reason = mark\n")],
+        "service",
+        [(BODY, '            newReason = $"{mark}; {ShowValue(plan.OldReason)}";\n', '            newReason = mark;\n')],
         "прежний текст причины назначенной роли затирается"),
     "no-exist-check": (
-        [('    if row is None:\n', '    if False:\n')],
+        # без проверки скрипт падал на «row[0]» (TypeError); служба падает тем же местом — отказом кодом 70
+        "service",
+        [(BODY, '        if (current is null)\n            return (MissingRoleWords(conn, role), null);\n',
+          '        if (current is null)\n            throw Trace("поломка: проверки «роль есть» нет");\n')],
         "нет проверки «роль есть в таблице ролей»"),
     "no-alive-check": (
-        [('    if row[0] != "alive":\n', '    if False:\n')],
+        "service",
+        [(BODY, '        if (!SameText(lifecycle, "alive"))\n', '        if (role.Length < 0)\n')],
         "нет проверки «роль живая»"),
     "old-keeps-root": (
-        [('FORMER_MARK = "прежняя ведущая роль контура; пометка снята {hour} UTC"\n',
-          'FORMER_MARK = "бывший координатор контура; пометка снята {hour} UTC"\n')],
+        "service",
+        [(BODY, '$"прежняя ведущая роль контура; пометка снята {hour} UTC"',
+          '$"бывший координатор контура; пометка снята {hour} UTC"')],
         "прежнему координатору пишется текст с корнем «координатор» — ловушка"),
     "no-audit": (
-        [('        write_coordinator_audit(conn, actor, role, diff)\n', '        pass\n')],
+        "service",
+        [(BODY, '            WriteCoordinatorAudit(db, actor, role, diff);\n', '            _ = diff;\n')],
         "запись в журнал изменений не делается"),
     "no-postcheck": (
-        [('        if after.name != role:\n', '        if False:\n')],
-        "нет проверки после записи (случай ㉘ идёт по копии с нарочным сбоем)"),
+        "service",
+        [(BODY, '            if (after.Name != role)\n', '            if (after.Found.Count < 0)\n')],
+        "нет проверки после записи (случай ㉘ идёт по базе с нарочным сбоем)"),
     "no-word-check": (
-        [('    if not actor or not word:\n', '    if False:\n')],
+        "service",
+        [(BODY, '        if (actor.Length == 0 || word.Length == 0)\n', '        if (actor.Length < 0)\n')],
         "нет требования --actor и слова владельца"),
     "help-no-example": (
+        "client",
         [('Пример вызова:\n', 'Example:\n')],
         "в справке нет примера вызова"),
     "reason-hidden": (
-        [('            print(f"      причина отзыва: {rwhy}")\n', '            pass\n')],
+        "service",
+        [(BODY, '                io.Print($"      причина отзыва: {ShowValue(rwhy)}");\n', '                _ = rwhy;\n')],
         "причина отзыва у отозванной записи не печатается"),
     "reason-silent": (
-        [('        elif revoked:\n', '        elif False:\n')],
+        "service",
+        [(BODY, '            else if (Truthy(revoked))\n', '            else if (a.Cmd == "поломка: пустая причина молчит")\n')],
         "у отозванной записи с пустой причиной печать молчит"),
 }
 # 📋 СПИСОК ПРОВАЛОВ КАЖДОЙ ПОЛОМКИ — ЗАПИСАН ДО ПРОГОНА. Прогон с --break сверяет с ним факт
@@ -314,12 +337,28 @@ BREAK_FAILS = {
     "reason-silent": ["㉜"],
 }
 # Нарочный сбой для случая ㉘: назначенная роль закрывается ВНУТРИ той же транзакции, прямо
-# перед проверкой после записи. Инструмент с проверкой обязан откатить всё и отказать;
-# без неё (поломка no-postcheck) запись ушла бы в базу.
-FAULT_ANCHOR = "        after = mezo_paths.find_coordinator(conn)\n"
-FAULT_PAIR = (FAULT_ANCHOR,
-              "        conn.execute(\"UPDATE roles SET lifecycle = 'closed' WHERE role = ?\", "
-              "(role,))\n" + FAULT_ANCHOR)
+# в момент записи её новой причины, — до проверки после записи. Инструмент с проверкой обязан
+# откатить всё и отказать; без неё (поломка no-postcheck) запись ушла бы в базу.
+# ⚡ С Э4 (карточка 806) сбой живёт в БАЗЕ случая (триггер), а не в копии инструмента: тело
+# переехало в службу, и копия со сбоем значила бы отдельную сборку службы на каждый прогон.
+# Триггер срабатывает одинаково под любым вариантом инструмента, в том числе под поломкой.
+FAULT_TRIGGER = ("CREATE TRIGGER fault_close_assigned AFTER UPDATE OF lifecycle_reason ON roles "
+                 "WHEN NEW.role = 'COORD-B' "
+                 "BEGIN UPDATE roles SET lifecycle = 'closed' WHERE role = NEW.role; END")
+
+
+def service_copy(base_tool, edits, label):
+    """Копия клиента на стенде (вместе с соседями), которой подставлена служба, собранная из КОПИИ
+    исходников с правками edits. Поломка не построилась (нет якоря, сборка не вышла) — отказ мерить:
+    поломка, не попавшая в код, не доказывает ничего."""
+    folder = mezo_stand.new(f"bite-rights-{label}-")
+    client = mezo_stand.copy_tool(base_tool, folder / "client")
+    try:
+        exe = mezo_stand.build_broken_service(base_tool, edits, folder / "wall")
+        mezo_stand.point_client_to(client.parent, exe)
+    except mezo_stand.BrokenServiceRefused as e:
+        refuse_to_measure(f"поломка «{label}» НЕ ЛЕГЛА в исходники службы: {e}")
+    return str(client)
 
 
 def tool_copy(base_tool, pairs, label):
@@ -347,8 +386,9 @@ def main() -> int:
     a = ap.parse_args()
     break_name = a.break_name
     if break_name:
-        pairs, expectation = BREAKS[break_name]
-        CLI = tool_copy(Path(CLI), pairs, break_name)
+        where, edits, expectation = BREAKS[break_name]
+        CLI = (service_copy(Path(CLI), edits, break_name) if where == "service"
+               else tool_copy(Path(CLI), edits, break_name))
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{break_name}»: {expectation}")
         print(f"   ждём провала РОВНО: {' '.join(BREAK_FAILS[break_name])} "
               f"(записано в BREAK_FAILS до прогона)\n")
@@ -657,15 +697,18 @@ def main() -> int:
                f"{(audit_rows[0][0], audit_rows[0][1], audit_rows[0][2]) if audit_rows else '—'}",
                differ=True)
 
-    # ㉘ ОТКАТ. Копия инструмента с нарочным сбоем: назначенная роль закрывается внутри той же
+    # ㉘ ОТКАТ. База с нарочным сбоем (FAULT_TRIGGER): назначенная роль закрывается внутри той же
     # транзакции. Поиск после записи не вернёт её — инструмент обязан откатить ВСЁ (таблица
-    # ролей, журнал, права равны прежним) и отказать. Копия строится от ИСПЫТУЕМОГО варианта,
-    # поэтому поломка no-postcheck доезжает и до неё.
-    fault_tool = tool_copy(Path(CLI), [FAULT_PAIR], "fault")
+    # ролей, журнал, права равны прежним) и отказать. Испытывается тот же вариант инструмента,
+    # что и в прочих случаях, поэтому поломка no-postcheck доезжает и сюда.
     db_r = build([])
+    con_f = sqlite3.connect(db_r)
+    con_f.execute(FAULT_TRIGGER)
+    con_f.commit()
+    con_f.close()
     snap_r = snapshot(db_r)
     out_r, code_r = run(db_r, "coordinator", "--set", "COORD-B", "--actor", "PROTO",
-                        "--word", WORD, "--apply", tool=fault_tool)
+                        "--word", WORD, "--apply")
     ok &= case("㉘ запись, после которой поиск не вернул бы назначенную роль, откатывается — "
                "и таблицы равны прежним",
                code_r != 0 and "ПОМЕТКА НЕ ПОСТАВЛЕНА" in out_r and "откатано" in out_r

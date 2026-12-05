@@ -22,6 +22,7 @@ internal static class Bodies
         ["backlog-write"] = BacklogWriteBody.Run,
         ["track"] = TrackBody.Run,
         ["set-registry"] = SetRegistryBody.Run,
+        ["role-rights"] = RoleRightsBody.Run,
         ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,
         ["text-op"] = TextOpBody,
