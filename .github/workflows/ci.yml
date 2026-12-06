@@ -106,8 +106,13 @@ jobs:
       # 17.11.2026 копия базы, оставленная в корне временной папки, семь часов подменяла базу копиям
       # инструментов в стендах, и эта приёмка давала 11 случаев из 16. Здесь такой файл подложен нарочно:
       # временная папка шага — отдельный каталог с непустым mezosync.db, стенд приёмки ложится внутрь него.
-      # Итог обязан быть обычным: проходят все случаи.
+      # Итог обязан быть обычным: проходят все случаи. Испытуемая копия и источник схемы названы средой:
+      # owner-word.py и find-owner-word.py лежат в vnext/prototype, в каталоге скриптов контура их нет —
+      # без MEZO_SCRIPTS_ROOT приёмка отвечает «НЕ ЗАПУСТИЛАСЬ» (первый прогон этого шага так и кончился).
       - name: Приёмка регистра слов владельца при постороннем файле базы у предка стенда (bite-owner-word-case.py)
+        env:
+          MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
+          MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
         run: |
           mkdir -p "$RUNNER_TEMP/stray-root"
           python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE stray (x)'); c.commit(); c.close()" "$RUNNER_TEMP/stray-root/mezosync.db"

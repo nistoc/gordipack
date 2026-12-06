@@ -83,7 +83,7 @@ python pack/vnext/prototype/bite-wall-install.py            # приёмка у�
 python pack/vnext/prototype/bite-wall-guard.py              # приёмка отказа записи мимо службы (в CI)
 python pack/vnext/prototype/bite-stand-cleanup.py           # приёмка уборки временных каталогов проверок (в CI, и на Windows)
 python pack/vnext/prototype/bite-db-ancestor.py             # приёмка выбора базы у каталога-предка (в CI, и на Windows)
-python pack/vnext/prototype/bite-owner-word-case.py         # приёмка регистра слов владельца; в CI — при постороннем файле базы у предка стенда (только Linux)
+MEZO_SCRIPTS_ROOT=<ws>/pack/vnext/prototype MEZO_LIVE_DB=<ws>/.mezosync/mezosync.db python pack/vnext/prototype/bite-owner-word-case.py   # приёмка регистра слов владельца: копия и источник схемы названы средой; в CI — при постороннем файле базы у предка стенда (только Linux)
 python pack/vnext/prototype/bite-tool-brevity.py            # приёмка краткости подсказок инструментов (в CI, только Linux)
 python pack/vnext/tools/guard-wall-writers.py               # перечень прямых писателей rules и owner_words (в CI)
 python pack/vnext/prototype/bite-wall-writers.py            # приёмка этой проверки (в CI)
