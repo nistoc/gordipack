@@ -35,6 +35,7 @@ scripts/guard-all.py
 scripts/guard-command-targets.py
 scripts/guard-cursor-segments.py
 scripts/guard-scripts-drift.py
+scripts/guard-stray-db.py
 scripts/guard-stub-expectations.py
 scripts/guard-utc.py
 scripts/guard-wall.py

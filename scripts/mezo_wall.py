@@ -438,6 +438,17 @@ def _is_db_file(path: Path) -> bool:
         return False
 
 
+def _db_owns_script(root: Path, script_dir: Path) -> bool:
+    """База в каталоге root — база этого скрипта: он рядом с ней или под root/scripts (правило и его причина —
+    в mezo_paths.db_owns_script, карточка #799). Файл базы у предка, до которого от скрипта идти через каталог
+    с другим именем, — посторонний: признаком контура он не считается."""
+    try:
+        rel = script_dir.relative_to(root)
+    except ValueError:
+        return False
+    return not rel.parts or rel.parts[0] == "scripts"
+
+
 def locate(script_file) -> Path:
     """Путь к исполняемому файлу службы для скрипта script_file (порядок поиска — в шапке файла)."""
     script_dir = Path(script_file).resolve().parent
@@ -456,7 +467,7 @@ def locate(script_file) -> Path:
                 return exe
             raise WallError(f"в дереве пакета {ancestor.as_posix()} нет сборки службы для текущих исходников ({name}); "
                             f"соберите: {build_cmd}")
-        if _is_db_file(ancestor / "mezosync.db"):
+        if _is_db_file(ancestor / "mezosync.db") and _db_owns_script(ancestor, script_dir):
             return _from_current(ancestor / "wall", "контур", CONTOUR_HINT)
         if _is_db_file(ancestor / ".mezosync" / "mezosync.db"):
             return _from_current(ancestor / ".mezosync" / "wall", "контур", CONTOUR_HINT)

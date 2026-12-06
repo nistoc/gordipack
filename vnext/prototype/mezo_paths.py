@@ -97,6 +97,48 @@ def _empty_db_note(walk_from, exact=()) -> str:
                    for f in seen[:3])
 
 
+# ═══ БАЗА У ПРЕДКА — СВОЯ ИЛИ ПОСТОРОННЯЯ (карточка #799) ═══
+# Признак «файл не пуст» отличает базу от пустышки, но не свою базу от чужой. 17.11.2026 копия базы
+# стенда, положенная командой cp в корень временной папки системы, семь часов была «корнем мезосинка»
+# для копий инструментов в стендах всех ролей: корень временной папки — их общий предок, а стенд без
+# своей базы поднимался до него.
+# Своя база узнаётся по МЕСТУ инструмента: он лежит рядом с ней или в её каталоге scripts (на любой
+# глубине под ним — scripts/migrations, scripts/guards). Файл у предка, до которого от инструмента
+# идти через каталог с другим именем, — посторонний: поиск его пропускает и называет в отказе.
+# ⚖️ Почему место, а не содержимое: посторонний файл 17.11 был настоящей базой со всеми таблицами —
+# по содержимому он от своей не отличался ничем.
+# ⛔ Граница: правило — для файла прямо в каталоге-предке (mezo_root). Вид .mezosync/mezosync.db
+# (container_root) не тронут: каталог контура по замыслу держит инструменты на любой глубине.
+TOOLS_DIR_NAME = "scripts"
+
+
+def db_owns_script(root, script_dir) -> bool:
+    """База в каталоге root — база инструмента из script_dir: он рядом с ней или под root/scripts."""
+    try:
+        rel = Path(script_dir).resolve().relative_to(Path(root).resolve())
+    except (ValueError, OSError):
+        return False
+    return not rel.parts or rel.parts[0] == TOOLS_DIR_NAME
+
+
+def _foreign_db_note(files) -> str:
+    """Строки отказа о посторонних файлах базы, которые поиск пропустил: путь, размер, час изменения.
+    Беда чтения — строка без размера: подсказка не вправе уронить отказ, которому помогает."""
+    from datetime import datetime, timezone
+    lines = []
+    for f in list(files)[:3]:
+        try:
+            st = Path(f).stat()
+            when = datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            facts = f" ({st.st_size} байт, изменён {when})"
+        except (OSError, ValueError, OverflowError):
+            facts = ""
+        lines.append(f"     ⚠️ посторонний файл {Path(f).as_posix()}{facts} — пропущен: инструмент лежит не "
+                     f"рядом с ним и не в его каталоге {TOOLS_DIR_NAME}. Так выглядит копия базы, оставленная "
+                     "в каталоге выше стендов; базой контура она не считается.\n")
+    return "".join(lines)
+
+
 # ═══ НУЖЕН ЛИ ВЫЗЫВАЮЩЕМУ ВТОРОЙ ЗАМОК — ЭТО ВЫЧИСЛЯЕТСЯ, А НЕ УГАДЫВАЕТСЯ ═══
 # Врезано 2026-09-06 по приёмке @COORD карточки #575 (её разбор — событие карточки,
 # 2026-09-06 04:48 UTC). Прежде здесь и в тексте приёмки стояло основание «в точке отказа
@@ -257,9 +299,12 @@ def mezo_root(script_file) -> Path:
     тот же принцип, по которому гард ⑤ судит фантомную БД по «ноль таблиц», а не по месту.
     """
     p = Path(script_file).resolve().parent
+    foreign = []                               # посторонние файлы базы у предков — карточка #799
     for cand in (p, *p.parents):
         if _is_db_file(cand / DB_NAME):
-            return cand
+            if db_owns_script(cand, p):
+                return cand
+            foreign.append(cand / DB_NAME)
     # ⛔ ГРОМКО, А НЕ ТИХО — сведено 2026-08-20 06:10 UTC по заявке @PROTO (записка #3697 ②).
     # Прежде здесь стоял возврат «ожидаемого места» (parent.parent). Он выглядел безобидной
     # предметностью сообщения, а на деле отдавал ПУТЬ, по которому следующий же
@@ -307,10 +352,14 @@ def mezo_root(script_file) -> Path:
                 return cand
     paths_file = _paths_file_for_advice(loc, script_file)
     sys.exit(
-        f"ERR: корень мезосинка НЕ НАЙДЕН: файла {DB_NAME} нет ни в одном предке.\n"
+        "ERR: корень мезосинка НЕ НАЙДЕН: "
+        + (f"у предков есть только ПОСТОРОННИЕ файлы {DB_NAME} — они названы ниже.\n" if foreign
+           else f"файла {DB_NAME} нет ни в одном предке.\n")
+        +
         f"     Искал вверх от: {Path(script_file).resolve().parent}\n"
         + _empty_db_note(Path(script_file).resolve().parent,
                          exact=(Path(env) if env else None, loc_dir))
+        + _foreign_db_note(foreign)
         + (f"     MEZO_CONTAINER={env} — задана, но {DB_NAME} по ней не найден.\n"
            if env else "")
         + (f"     файл путей: container={loc_dir} — задан, но {DB_NAME} по нему не найден.\n"
