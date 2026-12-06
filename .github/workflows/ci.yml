@@ -104,8 +104,9 @@ jobs:
           python vnext/tools/guard-wall-writers.py
           python vnext/prototype/bite-wall-writers.py
 
-      # Гоняет backlog.py, read-messages.py и write-message.py контура на подставной базе; случаи ⑪ и ⑱-бис собирают
-      # две копии службы с нарочной поломкой. Код 2 («не проверено») здесь — провал шага: в CI мерить есть чем.
+      # Гоняет backlog.py, read-messages.py, write-message.py и read-phoenix.py контура на подставной базе;
+      # случаи ⑪ и ⑱-бис собирают две копии службы с нарочной поломкой. Код 2 («не проверено») здесь —
+      # провал шага: в CI мерить есть чем.
       - name: Приёмка краткости подсказок инструментов (bite-tool-brevity.py)
         run: python pack/vnext/prototype/bite-tool-brevity.py
 
