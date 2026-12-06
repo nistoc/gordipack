@@ -92,11 +92,31 @@ jobs:
       - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
         run: python pack/vnext/prototype/bite-stand-cleanup.py
 
+      # Копия инструмента в стенде не берёт за базу контура посторонний mezosync.db у каталога-предка.
+      # Ни контура, ни службы ей не нужно: каталоги она заводит во временной папке и убирает сама.
+      - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
+        run: python pack/vnext/prototype/bite-db-ancestor.py
+
       - name: Приёмка установки службы (bite-wall-install.py)
         run: python pack/vnext/prototype/bite-wall-install.py
 
       - name: Приёмка отказа записи мимо службы (bite-wall-guard.py)
         run: python pack/vnext/prototype/bite-wall-guard.py
+
+      # 17.11.2026 копия базы, оставленная в корне временной папки, семь часов подменяла базу копиям
+      # инструментов в стендах, и эта приёмка давала 11 случаев из 16. Здесь такой файл подложен нарочно:
+      # временная папка шага — отдельный каталог с непустым mezosync.db, стенд приёмки ложится внутрь него.
+      # Итог обязан быть обычным: проходят все случаи. Испытуемая копия и источник схемы названы средой:
+      # owner-word.py и find-owner-word.py лежат в vnext/prototype, в каталоге скриптов контура их нет —
+      # без MEZO_SCRIPTS_ROOT приёмка отвечает «НЕ ЗАПУСТИЛАСЬ» (первый прогон этого шага так и кончился).
+      - name: Приёмка регистра слов владельца при постороннем файле базы у предка стенда (bite-owner-word-case.py)
+        env:
+          MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
+          MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
+        run: |
+          mkdir -p "$RUNNER_TEMP/stray-root"
+          python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE stray (x)'); c.commit(); c.close()" "$RUNNER_TEMP/stray-root/mezosync.db"
+          TMPDIR="$RUNNER_TEMP/stray-root" python pack/vnext/prototype/bite-owner-word-case.py
 
       - name: Перечень прямых писателей rules и owner_words (guard-wall-writers.py и её приёмка)
         working-directory: pack
@@ -170,6 +190,10 @@ jobs:
       # Та же приёмка, что в задании python: там дочерний процесс случая (30) идёт через /bin/sh, здесь — через cmd.
       - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
         run: python vnext/prototype/bite-stand-cleanup.py
+
+      # Исходный случай был на Windows: посторонний файл базы лежал в корне временной папки системы.
+      - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
+        run: python vnext/prototype/bite-db-ancestor.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

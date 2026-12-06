@@ -18,11 +18,11 @@
 
 | Каталог | Что в нём |
 |---|---|
-| `scripts/` | инструменты контура (73 `.py`); `init-group.py` копирует их в `<контейнер>/.mezosync/scripts/` |
+| `scripts/` | инструменты контура (74 `.py`); `init-group.py` копирует их в `<контейнер>/.mezosync/scripts/` |
 | `scripts/migrations/` | шаги схемы `YYYYMMDD-тема.py`; порядок — `STEPS` в `scripts/schema_step_order.py` |
 | `schema/` | DDL `mezosync_v1…v6.sql`; сборка контура берёт самый свежий файл |
 | `rules/` | `universal.sql` (посев правил), `domain-specific/*.sql`, `annex/*.md`, `pack-rules.db` (собранная база правил пакета, лежит в git) |
-| `vnext/prototype/` | приёмки `bite-*.py` (240 шт.), проверки `guard-*` / `check-*` / `measure-*`, запускатель `bite-all.py`, список ядра `core-bites.txt` |
+| `vnext/prototype/` | приёмки `bite-*.py` (241 шт.), проверки `guard-*` / `check-*` / `measure-*`, запускатель `bite-all.py`, список ядра `core-bites.txt` |
 | `vnext/tools/` | инструменты самого пака: `guard-donor-literals.py` + `core-files.txt`, `build-pack-rules-db.py`, `gen-schema.py` |
 | `vnext/*.md` | проектные заметки следующей версии |
 | `templates/` | 7 архетипов ролей |
@@ -36,8 +36,9 @@
 
 Проверено в Linux VM 2026-10-27 на Python 3.12, 3.13 и 3.14 и Node 22. Инструментам пака зависимости не нужны
 (только stdlib); тестам `tests/` нужен pytest (`tests/requirements.txt`). CI (`.github/workflows/ci.yml`) гоняет
-те же команды на Linux, а тесты `tests/`, `turn-status` и приёмку `bite-stand-cleanup.py` — ещё и на Windows.
-Приёмка `bite-tool-brevity.py` идёт в CI только на Linux.
+те же команды на Linux, а тесты `tests/`, `turn-status` и приёмки `bite-stand-cleanup.py` и `bite-db-ancestor.py` —
+ещё и на Windows. Приёмка `bite-tool-brevity.py` идёт в CI только на Linux; там же, только на Linux, идёт
+`bite-owner-word-case.py` — при постороннем файле базы, подложенном во временную папку шага.
 
 ```bash
 # синтаксис всех .py; SyntaxWarning — ошибка
@@ -73,7 +74,7 @@ python -m pytest tests/test_schema.py --update-snapshots    # схема изм�
 ```bash
 cd <ws>
 python pack/scripts/init-group.py --name ci --path "<ws>/.mezosync" --domain data-platform --roles coord core stud taxo
-python .mezosync/scripts/guard-all.py                       # «ВСЕ ГАРДЫ ЗЕЛЁНЫЕ (42 проверок)»
+python .mezosync/scripts/guard-all.py                       # «ВСЕ ГАРДЫ ЗЕЛЁНЫЕ (43 проверок)»
 python .mezosync/scripts/read-phoenix.py --role COORD
 python .mezosync/scripts/rules-from-pack.py --summary --source <ws>/pack
 python pack/vnext/prototype/bite-fresh-circuit.py           # приёмка сборки с нуля, ≈40 с
@@ -81,6 +82,8 @@ python pack/vnext/prototype/bite-core-fixture.py            # «ИТОГ: 16/16�
 python pack/vnext/prototype/bite-wall-install.py            # приёмка установки службы (в CI)
 python pack/vnext/prototype/bite-wall-guard.py              # приёмка отказа записи мимо службы (в CI)
 python pack/vnext/prototype/bite-stand-cleanup.py           # приёмка уборки временных каталогов проверок (в CI, и на Windows)
+python pack/vnext/prototype/bite-db-ancestor.py             # приёмка выбора базы у каталога-предка (в CI, и на Windows)
+MEZO_SCRIPTS_ROOT=<ws>/pack/vnext/prototype MEZO_LIVE_DB=<ws>/.mezosync/mezosync.db python pack/vnext/prototype/bite-owner-word-case.py   # приёмка регистра слов владельца: копия и источник схемы названы средой; в CI — при постороннем файле базы у предка стенда (только Linux)
 python pack/vnext/prototype/bite-tool-brevity.py            # приёмка краткости подсказок инструментов (в CI, только Linux)
 python pack/vnext/tools/guard-wall-writers.py               # перечень прямых писателей rules и owner_words (в CI)
 python pack/vnext/prototype/bite-wall-writers.py            # приёмка этой проверки (в CI)
