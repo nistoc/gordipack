@@ -87,6 +87,11 @@ jobs:
       - name: Приёмка подставной базы приёмок ядра (bite-core-fixture.py)
         run: python pack/vnext/prototype/bite-core-fixture.py
 
+      # Ни контура, ни службы ей не нужно: свои каталоги она заводит во временной папке и убирает сама.
+      # Случай (30) зовёт дочерний процесс через оболочку: здесь это /bin/sh, в задании windows — cmd.
+      - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
+        run: python pack/vnext/prototype/bite-stand-cleanup.py
+
       - name: Приёмка установки службы (bite-wall-install.py)
         run: python pack/vnext/prototype/bite-wall-install.py
 
@@ -98,6 +103,11 @@ jobs:
         run: |
           python vnext/tools/guard-wall-writers.py
           python vnext/prototype/bite-wall-writers.py
+
+      # Гоняет backlog.py, read-messages.py и write-message.py контура на подставной базе; случаи ⑪ и ⑱-бис собирают
+      # две копии службы с нарочной поломкой. Код 2 («не проверено») здесь — провал шага: в CI мерить есть чем.
+      - name: Приёмка краткости подсказок инструментов (bite-tool-brevity.py)
+        run: python pack/vnext/prototype/bite-tool-brevity.py
 
   node:
     name: Node (turn-status, srcclient)
@@ -155,6 +165,10 @@ jobs:
         run: |
           python -m pip install -r tests/requirements.txt
           python -m pytest tests
+
+      # Та же приёмка, что в задании python: там дочерний процесс случая (30) идёт через /bin/sh, здесь — через cmd.
+      - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
+        run: python vnext/prototype/bite-stand-cleanup.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
