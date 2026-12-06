@@ -385,6 +385,17 @@ CORE_TIMEOUT = 1800
 # (37 из 37), bite-guard-skip.py — 294 с (30 из 30), замер 03.12.2026 поодиночке. Потолок ловит зависшую приёмку,
 # а не медленную; запас — примерно вдвое от самой долгой исправной
 NORMAL_TIMEOUT = 600
+# Приёмки, которым общего потолка заведомо мало: имя → свой потолок, сек. Основание — замер, а не запас на
+# глаз: bite-guard-verify-line.py идёт 998 с без нагрузки и 1494 с под нагрузкой (замер приёмщика, 05.12.2026) —
+# под потолком 600 с она не запускалась бы никогда, а под 1800 с набора ядра — на гружёной машине.
+# Свой потолок — нижняя граница для потолка ПО УМОЛЧАНИЮ. Потолок, названный ключом --timeout, — выбор
+# зовущего: он действует на все приёмки как назван, и на долгие тоже.
+LONG_BITES = {"bite-guard-verify-line.py": 3600}
+
+
+def ceiling_for(name: str, timeout: int, named: bool) -> int:
+    """Потолок одной приёмки, сек: названный ключом — как назван; по умолчанию — не ниже своего из LONG_BITES."""
+    return timeout if named else max(timeout, LONG_BITES.get(name, 0))
 
 
 def core_set(where: str):
@@ -405,7 +416,7 @@ def core_set(where: str):
     return entries, broken
 
 
-def run_core_set(entries, where: str, env: dict, timeout: int, verbose: bool) -> int:
+def run_core_set(entries, where: str, env: dict, timeout: int, verbose: bool, named: bool = False) -> int:
     """Прогнать набор ядра по одной. Код: 0 — всё совпало · 1 — есть РАЗОШЛОСЬ · 2 — расхождений нет,
     но не запустилась хоть одна (сверять не с чем: это не «совпало»)."""
     env = dict(env)
@@ -414,6 +425,7 @@ def run_core_set(entries, where: str, env: dict, timeout: int, verbose: bool) ->
     for name, _state, want in entries:
         path = os.path.join(where, name)
         head = f"{name:40} было {want[0]} · {want[1]} · {want[2]}"
+        limit = ceiling_for(name, timeout, named)
         if not os.path.isfile(path):
             print(f"⚠️  {head} · не запустилась: файла нет")
             stuck += 1
@@ -421,9 +433,9 @@ def run_core_set(entries, where: str, env: dict, timeout: int, verbose: bool) ->
         started = time.monotonic()
         try:
             r = subprocess.run([sys.executable, path], capture_output=True, text=True, encoding="utf-8",  # env: caller — среда приходит параметром: её строит env_for (цель, запрет займа, MEZO_CONTAINER снята у не-живой цели)
-                               errors="replace", timeout=timeout, env=env, cwd=where)
+                               errors="replace", timeout=limit, env=env, cwd=where)
         except subprocess.TimeoutExpired:
-            print(f"⚠️  {head} · не запустилась: потолок {timeout} с")
+            print(f"⚠️  {head} · не запустилась: потолок {limit} с")
             stuck += 1
             continue
         took = time.monotonic() - started
@@ -459,7 +471,10 @@ def main() -> int:
                     "2 — сломанных нет, но есть не запустившиеся (проверить не удалось: это не «чисто»)")
     ap.add_argument("--only", default="", help="подстрока имени: прогнать лишь совпавшие")
     ap.add_argument("--timeout", type=int, default=None,
-                    help=f"потолок на одну приёмку, сек ({NORMAL_TIMEOUT}; с --set core — {CORE_TIMEOUT})")
+                    help=f"потолок на одну приёмку, сек (по умолчанию {NORMAL_TIMEOUT}; с --set core — "
+                         f"{CORE_TIMEOUT}; у долгих по замеру — свой, не ниже: "
+                         + ", ".join(f"{n} {s}" for n, s in sorted(LONG_BITES.items()))
+                         + "). Названный ключом потолок действует на все приёмки, и на долгие тоже")
     ap.add_argument("--set", choices=("core",), default="",
                     help=f"набор по списку: core — приёмки ядра из {CORE_LIST} в каталоге приёмок; "
                          "строка на приёмку — числа прогона против «было» из списка")
@@ -477,6 +492,7 @@ def main() -> int:
     where = os.path.abspath(args.dir)
     target = resolve_target(args.target)
     timeout = args.timeout or (CORE_TIMEOUT if args.set else NORMAL_TIMEOUT)
+    named = bool(args.timeout)
     entries = None
     if args.set == "core":
         try:
@@ -534,7 +550,8 @@ def main() -> int:
     print("=" * 78)
 
     if entries is not None:
-        code = run_core_set(entries, where, env_for(target, laid_out=bool(stand)), timeout, args.verbose)
+        code = run_core_set(entries, where, env_for(target, laid_out=bool(stand)), timeout, args.verbose,
+                            named)
         print(f"ИСПЫТАНО — {banner}")
         if not live:
             print("⚖️ И про живой контур этот прогон не говорит ничего.")
@@ -543,14 +560,15 @@ def main() -> int:
 
     green = red = stuck = skipped = 0
     for name in names:
+        limit = ceiling_for(name, timeout, named)
         try:
             r = subprocess.run([sys.executable, os.path.join(where, name)],  # env: caller — среду строит env_for двумя строками ниже: цель, запрет займа, MEZO_CONTAINER снята у не-живой цели
                                capture_output=True, text=True, encoding="utf-8",
-                               timeout=timeout, env=env_for(target, laid_out=bool(stand)))
+                               timeout=limit, env=env_for(target, laid_out=bool(stand)))
             out, code = (r.stdout or "") + (r.stderr or ""), r.returncode
         except subprocess.TimeoutExpired:
-            out, code = f"потолок {timeout} с исчерпан", 1
-            print(f"⚠️  {name:32} не запустилась — потолок времени")
+            out, code = f"потолок {limit} с исчерпан", 1
+            print(f"⚠️  {name:32} не запустилась — потолок времени ({limit} с)")
             stuck += 1
             continue
 

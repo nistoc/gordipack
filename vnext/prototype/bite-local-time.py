@@ -106,9 +106,13 @@ else:
 # держать в клиенте неисполняемый код ради приёмки — так она и сломалась, когда из backlog.py убрали прежний
 # Python. Тонкий клиент судится по телу: хотя бы одно тело, которое он зовёт, обязано звать
 # LocalTime.UtcToLocal, а взять местный час в исходниках службы можно только в LocalTime.cs.
-# «Взять местный час» здесь — конечный перечень записей (STRAY_ZONE): TimeZoneInfo · ToLocalTime( ·
-# DateTime.Now · DateTimeOffset.Now · .LocalDateTime. Он шире одного слова, которым случай ⑦ судит Python
-# (astimezone), и всё равно конечен: запись вне перечня пройдёт — это граница случая, а не обещание.
+# «Взять местный час» здесь — конечный перечень записей (STRAY_ZONE): TimeZoneInfo · TimeZone.CurrentTimeZone ·
+# ToLocalTime( · DateTime.Now · DateTimeOffset.Now · DateTime.Today · .LocalDateTime. Он шире одного слова,
+# которым случай ⑦ судит Python (astimezone), и всё равно конечен: запись вне перечня пройдёт — это граница
+# случая, а не обещание.
+# 🩸 05.12.2026, находки приёмщика правки приёмки: DateTime.Today (местная дата) и TimeZone.CurrentTimeZone
+# в перечень не входили; а освобождён был любой файл с ИМЕНЕМ LocalTime.cs — второй такой файл во вложенном
+# каталоге не судился вовсе. Освобождён один файл — LocalTime.cs в корне исходников службы, по пути.
 # 🩸 05.12.2026, замечание приёмщика уборки: по одному слову TimeZoneInfo случай пропускал
 # DateTime.UtcNow.ToLocalTime() и DateTime.Now в соседнем файле тела. Суд идёт по ТЕКСТУ файла: запись
 # в комментарии тоже находка — так же судит и случай ⑦.
@@ -118,7 +122,8 @@ FIVE = ["read-messages.py", "backlog.py", "read-broadcasts.py", "stats.py", "che
 SERVICE_SRC = Path(__file__).resolve().parent.parent / "service" / "GordiWall"
 BODY_CALL = re.compile(r'run_body\(\s*__file__\s*,\s*"([\w-]+)"')
 BODY_CLASS = re.compile(r'\["([\w-]+)"\]\s*=\s*(\w+)\.Run')
-STRAY_ZONE = re.compile(r"TimeZoneInfo|ToLocalTime\s*\(|DateTime(?:Offset)?\.Now\b|\.LocalDateTime\b")
+STRAY_ZONE = re.compile(r"TimeZoneInfo|TimeZone\.CurrentTimeZone\b|ToLocalTime\s*\(|DateTime(?:Offset)?\.Now\b"
+                        r"|DateTime\.Today\b|\.LocalDateTime\b")
 bad, thin, unjudged = [], [], []
 for name in FIVE:
     body = (SCRIPTS / name).read_text(encoding="utf-8", errors="replace")
@@ -144,7 +149,7 @@ for name in FIVE:
 if thin and not unjudged:
     stray = []
     for p in sorted(SERVICE_SRC.rglob("*.cs")):          # и вложенные каталоги: тело могут положить в подпапку
-        if p.name == "LocalTime.cs" or {"bin", "obj"} & set(p.relative_to(SERVICE_SRC).parts):
+        if p == SERVICE_SRC / "LocalTime.cs" or {"bin", "obj"} & set(p.relative_to(SERVICE_SRC).parts):
             continue
         found = sorted({m.group(0).rstrip("( ").lstrip(".")
                         for m in STRAY_ZONE.finditer(p.read_text(encoding="utf-8", errors="replace"))})
