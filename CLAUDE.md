@@ -37,6 +37,7 @@
 Проверено в Linux VM 2026-10-27 на Python 3.12, 3.13 и 3.14 и Node 22. Инструментам пака зависимости не нужны
 (только stdlib); тестам `tests/` нужен pytest (`tests/requirements.txt`). CI (`.github/workflows/ci.yml`) гоняет
 те же команды на Linux, а тесты `tests/`, `turn-status` и приёмку `bite-stand-cleanup.py` — ещё и на Windows.
+Приёмка `bite-tool-brevity.py` идёт в CI только на Linux.
 
 ```bash
 # синтаксис всех .py; SyntaxWarning — ошибка
@@ -80,6 +81,7 @@ python pack/vnext/prototype/bite-core-fixture.py            # «ИТОГ: 16/16�
 python pack/vnext/prototype/bite-wall-install.py            # приёмка установки службы (в CI)
 python pack/vnext/prototype/bite-wall-guard.py              # приёмка отказа записи мимо службы (в CI)
 python pack/vnext/prototype/bite-stand-cleanup.py           # приёмка уборки временных каталогов проверок (в CI, и на Windows)
+python pack/vnext/prototype/bite-tool-brevity.py            # приёмка краткости подсказок инструментов (в CI, только Linux)
 python pack/vnext/tools/guard-wall-writers.py               # перечень прямых писателей rules и owner_words (в CI)
 python pack/vnext/prototype/bite-wall-writers.py            # приёмка этой проверки (в CI)
 python pack/vnext/prototype/bite-db-q.py                    # одна приёмка
