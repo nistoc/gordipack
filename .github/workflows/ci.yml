@@ -87,6 +87,11 @@ jobs:
       - name: Приёмка подставной базы приёмок ядра (bite-core-fixture.py)
         run: python pack/vnext/prototype/bite-core-fixture.py
 
+      # Ни контура, ни службы ей не нужно: свои каталоги она заводит во временной папке и убирает сама.
+      # Случай (30) зовёт дочерний процесс через оболочку: здесь это /bin/sh, в задании windows — cmd.
+      - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
+        run: python pack/vnext/prototype/bite-stand-cleanup.py
+
       - name: Приёмка установки службы (bite-wall-install.py)
         run: python pack/vnext/prototype/bite-wall-install.py
 
@@ -155,6 +160,10 @@ jobs:
         run: |
           python -m pip install -r tests/requirements.txt
           python -m pytest tests
+
+      # Та же приёмка, что в задании python: там дочерний процесс случая (30) идёт через /bin/sh, здесь — через cmd.
+      - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
+        run: python vnext/prototype/bite-stand-cleanup.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

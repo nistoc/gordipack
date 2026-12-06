@@ -70,6 +70,14 @@ check-dangling-refs.py, write-message.py, read-messages.py как встречн
   ㉑ переменная среды MEZO_ROLE: list --role PROTO БЕЗ --actor, в окружении
      подпроцесса MEZO_ROLE=COORD → показ в hint_seen копии засчитан COORD
 
+═══ ТРЕТИЙ ИСХОД — «не проверено» и отказ мерить (карточка #805) ═══
+  · check-dangling-refs.py не найден ни в одном из трёх мест (<контейнер>/vnext-tools, испытуемый
+    каталог, каталог самой приёмки) — случаи ④ и ⑫ отвечают «не проверено», а не провалом: мерить
+    нечем. Остальные приняты — итог «ПРИНЯТА, не проверено 2», код 2, пропуск объявлен mezo_stand;
+  · служба не найдена или не запустилась (тонкий клиент backlog.py ответил своим кодом «службы нет») —
+    отказ мерить кодом 2 на первом же вызове, со словами клиента: в них команда сборки. Прежде случаи
+    ①②③ проваливались, а ⑦ ронял приёмку трассой.
+
 ═══ ГРАНИЦЫ — чего эта приёмка НЕ проверяет (сказано вслух, а не скрыто) ═══
   · конкурентную запись в hint_seen (два процесса, одна пара роль+ключ одновременно);
   · поведение при ЗАБЛОКИРОВАННОЙ базе (файл занят другим соединением) — код
@@ -124,20 +132,41 @@ SAVE_PHOENIX = str(SCRIPTS / "save-phoenix.py")                    # случа�
 # несуществующий файл, молча выходит кодом 2 БЕЗ трассы — и случаи ④/⑫ читают это как
 # «полного текста нет» (находка этой правки, не домысел: воспроизведено прогоном на pcK).
 # Берём первый путь, который СУЩЕСТВУЕТ на этом контуре — тот же принцип, что у REFS_CANDIDATES.
+# Карточка #805 (замеры COORD 18.11 и OPSSRE 06.12): мест ТРИ — третье рядом с самой приёмкой. В клоне
+# пакета проверка лежит именно там (vnext/prototype), и её же берёт refs_check.py испытуемого каталога;
+# без третьего места приёмка не находила то, что находит испытуемый инструмент. Не нашлось нигде —
+# REFS пуст, и случаи ④ и ⑫ отвечают «не проверено»: звать несуществующий файл и читать код 2 от python
+# как «полного текста нет» значит ставить провал там, где мерить нечем.
 _REFS_CANDIDATES = (CONTAINER / "vnext-tools" / "check-dangling-refs.py",
-                    SCRIPTS / "check-dangling-refs.py")
-REFS = str(next((p for p in _REFS_CANDIDATES if p.exists()), _REFS_CANDIDATES[0]))
+                    SCRIPTS / "check-dangling-refs.py",
+                    Path(__file__).resolve().parent / "check-dangling-refs.py")
+_REFS_FOUND = next((p for p in _REFS_CANDIDATES if p.exists()), None)
+REFS = str(_REFS_FOUND) if _REFS_FOUND is not None else None
 
 sys.path.insert(0, str(SCRIPTS))
 import mezo_hints  # noqa: E402 — помощник карточки #586, для случаев ⑧⑨⑩ зовём напрямую
 
+# Код тонкого клиента «служба не найдена или не запустилась» берём у его хозяина, а не числом здесь.
+try:
+    from mezo_wall import NO_SERVICE_CODE  # noqa: E402
+except ImportError:   # место старше службы: такого кода там нет, и отказа по нему не будет
+    NO_SERVICE_CODE = None
+
 results: list[tuple[str, bool]] = []
+skipped: list[tuple[str, str]] = []
 
 
 def case(name: str, ok: bool, detail: str) -> None:
     results.append((name, ok))
     print(f"{'✅' if ok else '🔴'} {name}")
     print(f"   {detail}")
+
+
+def case_skip(name: str, reason: str) -> None:
+    """Третий исход: случаю нечем мерить — это не провал и не «прошёл» (карточка #805)."""
+    skipped.append((name, reason))
+    print(f"⚪ {name}")
+    print(f"   пропущен: не проверено: {reason}")
 
 
 def run(tool: str, db: Path, *args: str) -> tuple[int, str]:
@@ -218,6 +247,17 @@ def main() -> int:
                     "--title", "приёмка 586 случай один: первый показ",
                     "--body", "тело стендовой заявки приёмки карточки пятьсот восемьдесят шесть, случай один",
                     "--done-when", "стендовый критерий приёмки: не судится")
+    if NO_SERVICE_CODE is not None and rc1 == NO_SERVICE_CODE:
+        # Карточка #805 (замер OPSSRE 06.12): без службы случаи ①②③ проваливались, а ⑦ ронял приёмку
+        # трассой TypeError — номера карточки нет, и в команду уходил None. backlog.py — тонкий клиент
+        # службы, с ним работают случаи ①②③⑦⑪⑱⑲㉑: мерить нечем. Это отказ мерить, а не провал.
+        mezo_stand.release(stand)
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: служба не найдена или не запустилась — backlog.py ответил кодом {rc1}.")
+        print("   Слова клиента (в них команда сборки):")
+        for line in out1.strip().splitlines()[-4:]:
+            print(f"      {line}")
+        print("   Код 2 — отказ мерить, а не провал: кроме предпосылки ⓪, ни один случай не судился.")
+        return 2
     bid1 = extract_card_id(out1)
     THREE_QUESTIONS = (
         "есть ли путь дешевле (альтернатива)?",
@@ -257,21 +297,26 @@ def main() -> int:
     conn4 = sqlite3.connect(str(db))
     rows_before4 = conn4.execute("SELECT COUNT(*) FROM hint_seen").fetchone()[0]
     conn4.close()
-    rc4a, out4a = run(REFS, db, "--file", str(tmp4))
-    rc4b, out4b = run(REFS, db, "--file", str(tmp4))
-    conn4 = sqlite3.connect(str(db))
-    rows_after4 = conn4.execute("SELECT COUNT(*) FROM hint_seen").fetchone()[0]
-    conn4.close()
 
     def full_tail_refs(output: str) -> bool:
         return ("📌 Это ПРЕДУПРЕЖДЕНИЕ" in output
                 and "📖 СЛОВА, КОТОРЫЕ ПРОВЕРКА СЧИТАЕТ ПОЯСНЯЮЩИМИ" in output)
 
-    case("④ роль не задана (дважды) → ПОЛНЫЙ текст оба раза, hint_seen копии не тронута",
-           rc4a == 1 and rc4b == 1 and full_tail_refs(out4a) and full_tail_refs(out4b)
-           and rows_before4 == rows_after4,
-           f"полный текст: {full_tail_refs(out4a)}/{full_tail_refs(out4b)}, "
-           f"строк в hint_seen: {rows_before4} → {rows_after4}")
+    NO_REFS = ("check-dangling-refs.py не найден ни в одном из мест: "
+               + " · ".join(p.as_posix() for p in _REFS_CANDIDATES))
+    if REFS is None:
+        case_skip("④ роль не задана (дважды) → ПОЛНЫЙ текст оба раза, hint_seen копии не тронута", NO_REFS)
+    else:
+        rc4a, out4a = run(REFS, db, "--file", str(tmp4))
+        rc4b, out4b = run(REFS, db, "--file", str(tmp4))
+        conn4 = sqlite3.connect(str(db))
+        rows_after4 = conn4.execute("SELECT COUNT(*) FROM hint_seen").fetchone()[0]
+        conn4.close()
+        case("④ роль не задана (дважды) → ПОЛНЫЙ текст оба раза, hint_seen копии не тронута",
+               rc4a == 1 and rc4b == 1 and full_tail_refs(out4a) and full_tail_refs(out4b)
+               and rows_before4 == rows_after4,
+               f"полный текст: {full_tail_refs(out4a)}/{full_tail_refs(out4b)}, "
+               f"строк в hint_seen: {rows_before4} → {rows_after4} · проверка: {Path(REFS).as_posix()}")
 
     # ═══ ⑤ ВСТРЕЧНЫЙ: read-messages.py вне механизма подсказок ═════════════════════
     # mezo_hints этот файл не зовёт вовсе — случай подтверждает, что работа над #586
@@ -333,17 +378,23 @@ def main() -> int:
                           "--done-when", "стендовый критерий приёмки: не судится")
     bid7 = extract_card_id(out7add)
     forget_keys(db, "PROTO", ["backlog-claim-как-снять"])
-    rc7a, out7a = run(BACKLOG, db, "claim", bid7, "--actor", "PROTO",
-                      "--note", "стендовое взятие, первый показ")
-    rc7b, out7b = run(BACKLOG, db, "claim", bid7, "--actor", "PROTO",
-                      "--note", "стендовое взятие, второй показ")
     tail_marker = "Видно коллегам при пробуждении"
-    case("⑦ «🔧 ВЗЯТО В РАБОТУ» присутствует и при полном хвосте, и при строке-ссылке",
-           rc7a == 0 and rc7b == 0
-           and "🔧 ВЗЯТО В РАБОТУ" in out7a and "🔧 ВЗЯТО В РАБОТУ" in out7b
-           and tail_marker in out7a and tail_marker not in out7b,
-           f"backlog #{bid7}: первый показ полный — {tail_marker in out7a}, "
-           f"второй сокращён — {tail_marker not in out7b}")
+    if bid7 is None:
+        # Номера нет — брать нечего. Прежде None уходил в команду, и приёмка падала трассой TypeError
+        # вместо строки исхода (замер OPSSRE 06.12, карточка #805).
+        case("⑦ «🔧 ВЗЯТО В РАБОТУ» присутствует и при полном хвосте, и при строке-ссылке", False,
+               f"🔴 карточка для взятия НЕ заведена (код {rc7add}): {out7add[-200:]!r}")
+    else:
+        rc7a, out7a = run(BACKLOG, db, "claim", bid7, "--actor", "PROTO",
+                          "--note", "стендовое взятие, первый показ")
+        rc7b, out7b = run(BACKLOG, db, "claim", bid7, "--actor", "PROTO",
+                          "--note", "стендовое взятие, второй показ")
+        case("⑦ «🔧 ВЗЯТО В РАБОТУ» присутствует и при полном хвосте, и при строке-ссылке",
+               rc7a == 0 and rc7b == 0
+               and "🔧 ВЗЯТО В РАБОТУ" in out7a and "🔧 ВЗЯТО В РАБОТУ" in out7b
+               and tail_marker in out7a and tail_marker not in out7b,
+               f"backlog #{bid7}: первый показ полный — {tail_marker in out7a}, "
+               f"второй сокращён — {tail_marker not in out7b}")
 
     # ═══ ⑧⑨⑩ mezo_hints.подсказка()/забыть() напрямую ═══════════════════════════════
     conn89 = sqlite3.connect(str(db))
@@ -407,21 +458,26 @@ def main() -> int:
                             "--body", "тело карточки для проверки нарочной поломки claim",
                             "--done-when", "стендовый критерий приёмки: не судится")
     bid11 = extract_card_id(out11add)
-    rc11a, out11a = run_env(str(broken_tool), db, env11, "claim", bid11, "--actor", "PROTO",
-                            "--note", "взятие на СЛОМАННОЙ копии инструментов")
-    # Поймана — когда копия с поломанной службой отработала и напечатала испорченную строку; копия,
-    # которая не запустилась вовсе, тоже «не печатает» прежнюю строку, но это не пойманная поломка.
-    red_caught = built11 and "🔧 ВЗЯТО В РАБОТУ" not in out11a and "🔧 нечто иное" in out11a
-    rc11b, out11b = run(BACKLOG, db, "claim", bid11, "--actor", "PROTO",
-                        "--note", "взятие на настоящем инструменте после поломки")
-    green_again = "🔧 ВЗЯТО В РАБОТУ" in out11b
-    case("⑪ НАРОЧНАЯ ПОЛОМКА в копии каталога инструментов → приёмка ловит красное, "
-           "на настоящем инструменте — снова зелёное",
-           red_caught and green_again,
-           ("ждём красное — получено красное" if red_caught
-            else "🔴 поломка НЕ поймана — красное ожидалось, а его нет")
-           + "; " + ("на настоящем инструменте снова зелено" if green_again
-                     else "🔴 настоящий инструмент тоже красен — приёмка отравлена своей же подсадкой"))
+    title11 = ("⑪ НАРОЧНАЯ ПОЛОМКА в копии каталога инструментов → приёмка ловит красное, "
+               "на настоящем инструменте — снова зелёное")
+    if bid11 is None:
+        # Тот же случай, что у ⑦: без номера карточки в команду уходил None — трасса вместо исхода.
+        case(title11, False, f"🔴 карточка для взятия НЕ заведена (код {rc11add}): {out11add[-200:]!r}")
+    else:
+        rc11a, out11a = run_env(str(broken_tool), db, env11, "claim", bid11, "--actor", "PROTO",
+                                "--note", "взятие на СЛОМАННОЙ копии инструментов")
+        # Поймана — когда копия с поломанной службой отработала и напечатала испорченную строку; копия,
+        # которая не запустилась вовсе, тоже «не печатает» прежнюю строку, но это не пойманная поломка.
+        red_caught = built11 and "🔧 ВЗЯТО В РАБОТУ" not in out11a and "🔧 нечто иное" in out11a
+        rc11b, out11b = run(BACKLOG, db, "claim", bid11, "--actor", "PROTO",
+                            "--note", "взятие на настоящем инструменте после поломки")
+        green_again = "🔧 ВЗЯТО В РАБОТУ" in out11b
+        case(title11,
+               red_caught and green_again,
+               ("ждём красное — получено красное" if red_caught
+                else "🔴 поломка НЕ поймана — красное ожидалось, а его нет")
+               + "; " + ("на настоящем инструменте снова зелено" if green_again
+                         else "🔴 настоящий инструмент тоже красен — приёмка отравлена своей же подсадкой"))
     mezo_stand.release(broken_stand)
 
     # ═══ ⑫ ДВЕ РОЛИ с ОДНИМ ключом ══════════════════════════════════════════════════
@@ -430,12 +486,15 @@ def main() -> int:
     tmp12 = stand / "случай12.md"
     tmp12.write_text("вторая стендовая проверка: голая #712 без слова-типа рядом",
                      encoding="utf-8")
-    rc12a, out12a = run(REFS, db, "--file", str(tmp12), "--role", "PROTO")
-    rc12b, out12b = run(REFS, db, "--file", str(tmp12), "--role", "CORE")
-    case("⑫ ДВЕ РОЛИ с ОДНИМ ключом — обе видят ПОЛНЫЙ текст при СВОЁМ первом показе",
-           rc12a == 1 and rc12b == 1 and full_tail_refs(out12a) and full_tail_refs(out12b),
-           f"PROTO полный={full_tail_refs(out12a)}, CORE полный={full_tail_refs(out12b)} "
-           "— чужая история роли не заслоняет собственный первый показ")
+    if REFS is None:
+        case_skip("⑫ ДВЕ РОЛИ с ОДНИМ ключом — обе видят ПОЛНЫЙ текст при СВОЁМ первом показе", NO_REFS)
+    else:
+        rc12a, out12a = run(REFS, db, "--file", str(tmp12), "--role", "PROTO")
+        rc12b, out12b = run(REFS, db, "--file", str(tmp12), "--role", "CORE")
+        case("⑫ ДВЕ РОЛИ с ОДНИМ ключом — обе видят ПОЛНЫЙ текст при СВОЁМ первом показе",
+               rc12a == 1 and rc12b == 1 and full_tail_refs(out12a) and full_tail_refs(out12b),
+               f"PROTO полный={full_tail_refs(out12a)}, CORE полный={full_tail_refs(out12b)} "
+               "— чужая история роли не заслоняет собственный первый показ")
 
     # ═══ ⑬⑭⑮⑯ mezo_hints.подсказка(..., db_path=...) — отметка через mode=ro ═══════════
     # Отдельные короткие mode=ro-соединения к ТОЙ ЖЕ копии базы — как открывает её
@@ -672,12 +731,23 @@ def main() -> int:
     print("")
     print("=" * 78)
     failed = [title for title, ok in results if not ok]
-    print(f"РАЗЛИЧАЮЩИХ СЛУЧАЕВ {len(results)} (⓪ предпосылка + ①…⑯, ⑱+⑱-бис, ⑲, ⑳, ㉑)")
+    print(f"РАЗЛИЧАЮЩИХ СЛУЧАЕВ {len(results)} (⓪ предпосылка + ①…⑯, ⑱+⑱-бис, ⑲, ⑳, ㉑)"
+          + (f" · не проверено {len(skipped)}" if skipped else ""))
     print("⚖️ ГРАНИЦА: конкурентная запись в hint_seen, заблокированная база и экономия")
     print("   в символах этой приёмкой НЕ проверяются (последнее — measure-tool-brevity.py).")
+    if skipped:
+        print(f"⚪ не проверено {len(skipped)}: " + " · ".join(name for name, _ in skipped))
     if failed:
         print(f"🔴 ПРОВАЛЕНО {len(failed)}: {' · '.join(failed)}")
         return 1
+    if skipped:
+        # Пропуск при принятом вердикте — не отказ мерить: стенды убираются (карточка #729). Через
+        # getattr: mezo_stand испытуемого места может быть старше объявления о пропуске.
+        print(f"✅ ПРИНЯТА — пройдено {len(results)}, не проверено {len(skipped)}; код 2")
+        declare_skips = getattr(mezo_stand, "accepted_with_skips", None)
+        if declare_skips is not None:
+            declare_skips()
+        return 2
     print("✅ ВСЕ СЛУЧАИ ПРОЙДЕНЫ")
     return 0
 

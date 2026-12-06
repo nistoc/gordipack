@@ -25,15 +25,17 @@
   ②-5 ВСТРЕЧНЫЙ: строка начинается с ``` и в ней же закрывается (код внутри строки) — это не
        начало блока: у ограничителя из ` в остатке строки знака ` не бывает
   ③    холостой разбор ВСЕХ записок копии базы новой функцией (импорт функции из файла инструмента):
-       «записок N · срабатываний M». Копия берётся только на чтение, путь — --scan-db; без него случай
-       честно говорит «проверять нечем» и НЕ проходит молча
+       «записок N · срабатываний M». Копия берётся только на чтение, путь — --scan-db; без него
+       (и когда в названной копии нет ни одной записки) случаи ③ и ④-3 отвечают «не проверено»:
+       итог «ПРИНЯТА, не проверено 2», код 2 — не провал и не молчаливый проход (карточка #805)
   ④    нарочная поломка внутри приёмки: копия инструмента, где проверка выключена, — ①-1 проходит
        молча с кодом 0 (поломка видна), ②-1 и ③ целы
 
 Живой базы приёмка не открывает, когда названа --scan-db: схема для стенда берётся из неё (только на
 чтение). Без --scan-db схему берёт живая база контура (тоже только на чтение, через empty_db).
 Испытуемый write-message.py — по MEZO_SCRIPTS_ROOT (mezo_target), по умолчанию — установленный в контуре.
-Код выхода: 0 — всё сошлось; 1 — не сошлось; 2 — отказ мерить (нет инструмента или базы).
+Код выхода: 0 — всё сошлось; 1 — не сошлось; 2 — отказ мерить (нет инструмента или базы) либо
+принята с пропуском: остальные случаи сошлись, а ③ и ④-3 мерить было не на чём.
 """
 from __future__ import annotations
 
@@ -60,6 +62,14 @@ BREAK_ANCHOR = b"_open_fence = find_open_fence(args.body)"
 BREAK_REPLACEMENT = b"_open_fence = None"
 
 OK = FAIL = 0
+SKIPPED: list[tuple[str, str]] = []
+
+
+def case_skip(key: str, name: str, reason: str) -> None:
+    """Третий исход: случаю нечем мерить — это не провал и не «прошёл» (карточка #805)."""
+    SKIPPED.append((key, reason))
+    print("⚪ " + key + " " + name)
+    print("     пропущен: не проверено: " + reason)
 
 
 def case(key: str, name: str, cond: bool, detail: str = "") -> bool:
@@ -242,10 +252,13 @@ def main() -> int:
                      lines(FENCE3 + "код" + FENCE3 + " и текст после него", "обычная строка следом"))
 
         # ③ холостой разбор всех записок копии базы
+        # Карточка #805: без копии базы (и с копией без записок) случаю мерить не на чём — это
+        # «не проверено», а не провал: прежде приёмщик видел провал при целом инструменте.
         hits_good = None
+        nothing_to_scan = None          # причина, по которой ③ и ④-3 не судятся; None — судятся
         if scan_db is None:
-            case("③", "холостой разбор всех записок — проверять нечем: не назван --scan-db", False,
-                 "назови копию базы: --scan-db <путь> (читается только на чтение)")
+            nothing_to_scan = "не назван --scan-db: назови копию базы — --scan-db <путь> (читается только на чтение)"
+            case_skip("③", "холостой разбор всех записок копии базы", nothing_to_scan)
         else:
             function = load_function(good.tool)
             if function is None:
@@ -255,10 +268,12 @@ def main() -> int:
                 print(f"     записок {total} · срабатываний {len(hits_good)}")
                 for note_id, line_number, head in hits_good:
                     print(f"     срабатывание: записка #{note_id}, строка {line_number}: {head}")
-                case("③", "холостой разбор всех записок копии базы — срабатываний нет",
-                     total > 0 and not hits_good,
-                     f"записок {total} · срабатываний {len(hits_good)}"
-                     + ("" if total > 0 else " — в копии нет ни одной записки, судить нечем"))
+                if total == 0:
+                    nothing_to_scan = f"в копии базы {scan_db.as_posix()} нет ни одной записки — судить нечем"
+                    case_skip("③", "холостой разбор всех записок копии базы", nothing_to_scan)
+                else:
+                    case("③", "холостой разбор всех записок копии базы — срабатываний нет",
+                         not hits_good, f"записок {total} · срабатываний {len(hits_good)}")
 
         # ④ нарочная поломка: проверка выключена в копии инструмента
         broken = Stand(root, "broken", schema_db, tool_source, breaker=True)
@@ -274,8 +289,8 @@ def main() -> int:
         case("④-2", "при поломке встречный случай ②-1 цел: код 0 и без предупреждения",
              rc == 0 and "незакрытый блок кода" not in out and after == before + 1,
              f"код {rc} (ждём 0) · записок {before} → {after}")
-        if scan_db is None:
-            case("④-3", "при поломке случай ③ цел — проверять нечем: не назван --scan-db", False)
+        if nothing_to_scan is not None:
+            case_skip("④-3", "при поломке случай ③ цел", nothing_to_scan)
         else:
             function = load_function(broken.tool)
             total_b, hits_b = scan_all(function, scan_db) if function else (0, None)
@@ -286,6 +301,16 @@ def main() -> int:
         mezo_stand.release(root)
 
     print("-" * 78)
+    if SKIPPED:
+        print(f"⚪ не проверено {len(SKIPPED)}: " + " · ".join(key for key, _ in SKIPPED))
+    if FAIL == 0 and SKIPPED:
+        # Пропуск при принятом вердикте — не отказ мерить: стенды убираются (карточка #729). Через
+        # getattr: mezo_stand рядом может быть старше объявления о пропуске.
+        print(f"✅ ИТОГ: ПРИНЯТА — {OK} из {OK}, не проверено {len(SKIPPED)}; код 2")
+        declare_skips = getattr(mezo_stand, "accepted_with_skips", None)
+        if declare_skips is not None:
+            declare_skips()
+        return mezo_stand.finish(2)
     print(f"{'✅' if FAIL == 0 else '🔴'} ИТОГ: {OK} из {OK + FAIL}")
     return mezo_stand.finish(0 if FAIL == 0 else 1)
 
