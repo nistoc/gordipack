@@ -42,6 +42,13 @@ bite-bridge-own-letters.py — её провал случая ⑤ на ново�
     Случаи ⑧–⑪, ⑬, ⑮, ⑯, ⑰ гоняют сам bite-all.py подложенным каталогом приёмок (--dir) и подложенной копией
     «лежащей контуром» (--target): код выхода и текст читаются у настоящего набора, а не у его функции.
 
+═══ НАХОДКА ПРИЁМКИ 05.12.2026 (потолок времени долгой приёмки)
+    ⑳  у приёмки сверки тел (bite-guard-verify-line.py) свой потолок: без ключа --timeout он выше замера под
+        нагрузкой (1494 с) и в полном наборе, и в наборе ядра; у прочих приёмок — общий
+    ㉑  ВСТРЕЧНЫЙ к ⑳: потолок, названный ключом --timeout, действует и на неё — настоящий набор с подложенной
+        долгой приёмкой под этим именем и «--timeout 1» печатает «не запустилась — потолок времени», код 2
+    ㉒  ОБРАТНЫЙ ХОД: прежнее правило (один потолок на всех) — общий потолок ниже замера без нагрузки (998 с)
+
 ═══ ГРАНИЦА
 Судится функция приговора verdict() из самого bite-all.py (берётся из исходника, не
 переписана здесь). Какие приметы вообще считать признаком незапуска — приёмка не судит.
@@ -112,11 +119,12 @@ def main() -> int:
                 word7 == "не запустилась", f"приговор: {mark7} {word7}")
 
     exit_code_and_skip_cases(runner)
+    ceiling_cases(runner)
 
     failed = [n for n, ok, _ in results if not ok]
     print("")
     print(f"{'🔴 НЕ ПРИНЯТО' if failed else '✅ ПРИГОВОР ОБЩЕГО ПРОГОНА — ПРИНЯТО'} — случаев {len(results)},"
-          f" встречных 10, обратный ход 3")
+          f" встречных 11, обратный ход 4")
     return 1 if failed else 0
 
 
@@ -276,6 +284,34 @@ def exit_code_and_skip_cases(runner) -> None:
     record_case("⑯ ВСТРЕЧНЫЙ к ⑮: без --verbose — ровно шесть последних непустых строк, строки «ИТОГ: …» нет",
                 got16 == LONG_LINES[-6:] and "ИТОГ: прошло 48 · пало 0" not in got16,
                 f"код {code16}; напечатано строк {len(got16)}, ждали 6")
+
+
+# ═══ НАХОДКА ПРИЁМКИ 05.12.2026: свой потолок времени у долгой приёмки ═══
+LONG_NAME = "bite-guard-verify-line.py"
+MEASURED_IDLE, MEASURED_LOADED = 998, 1494   # сек, замер приёмщика 05.12.2026: без нагрузки и под нагрузкой
+SLOW_BITE = 'import time\ntime.sleep(8)\nprint("✅ случай")\n'
+
+
+def ceiling_cases(runner) -> None:
+    by_default = runner.ceiling_for(LONG_NAME, runner.NORMAL_TIMEOUT, False)
+    in_core = runner.ceiling_for(LONG_NAME, runner.CORE_TIMEOUT, False)
+    plain = runner.ceiling_for("bite-zz-a.py", runner.NORMAL_TIMEOUT, False)
+    record_case("⑳ у приёмки сверки тел свой потолок: без ключа --timeout он выше замера под нагрузкой и в полном "
+                "наборе, и в наборе ядра; у прочих приёмок — общий",
+                by_default > MEASURED_LOADED and in_core > MEASURED_LOADED and plain == runner.NORMAL_TIMEOUT,
+                f"полный набор: {by_default} с · набор ядра: {in_core} с · замер под нагрузкой {MEASURED_LOADED} с · "
+                f"прочая приёмка: {plain} с (общий {runner.NORMAL_TIMEOUT})")
+    code21, out21 = run_set(RUNNER, {"bite-zz-a.py": PASS_BITE, LONG_NAME: SLOW_BITE}, ("--timeout", "1"))
+    slow_line = line_of(out21, LONG_NAME)
+    record_case("㉑ ВСТРЕЧНЫЙ к ⑳: потолок, названный ключом --timeout, действует и на неё — подложенная долгая "
+                "приёмка под этим именем при «--timeout 1» не запустилась, код набора 2",
+                "не запустилась — потолок времени" in slow_line and code21 == 2
+                and runner.ceiling_for(LONG_NAME, 1, True) == 1,
+                f"код {code21}; строка приёмки: {slow_line!r}")
+    record_case("㉒ ОБРАТНЫЙ ХОД: прежнее правило (один потолок на всех) — общий потолок ниже замера без нагрузки",
+                runner.NORMAL_TIMEOUT < MEASURED_IDLE,
+                f"общий потолок {runner.NORMAL_TIMEOUT} с против {MEASURED_IDLE} с замера: под прежним правилом приёмка "
+                f"не запускалась бы никогда; разница двух правил и есть починка")
 
 
 if __name__ == "__main__":

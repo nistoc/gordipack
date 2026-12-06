@@ -44,7 +44,7 @@ UPGRADE.md ............................................ в таблице вып
 UPGRADE-2026-12-05-e4-rights-body.md .................. этот документ
 scripts/role-rights.py ................................ тонкий клиент: остались описание в шапке, разбор аргументов со справкой, путь базы
                                                           по умолчанию и сборка запроса к службе. Было 657 строк, стало 172; убраны
-                                                          15 имён верхнего уровня (перечень — в разделе «Что нового для контура»)
+                                                          15 имён верхнего уровня и два import — sqlite3, mezo_paths (перечень — в разделе «Что нового для контура»)
 vnext/service/GordiWall/RoleRightsBody.cs ............. новый файл: тело «role-rights» — команды grant, spend, revoke, amend, list, coordinator.
                                                           Порядок проверок и тексты — как у прежнего скрипта
 vnext/service/GordiWall/Bodies.cs ..................... тело записано в перечень тел службы (одна строка)
@@ -92,7 +92,9 @@ vnext/prototype/bite-launcher-forms.py ................ стенды получ�
                          проверьте: код 1 теперь значит только отказ словами
 имена в role-rights.py . из файла убраны: connect, cmd_grant, cmd_spend, cmd_revoke, cmd_amend, cmd_list, cmd_coordinator,
                          show_coordinator, plan_coordinator, coordinator_texts, coordinator_state_words, write_coordinator_audit,
-                         COORDINATOR_MARK, FORMER_MARK, MISSING. Оставлены: DEFAULT_DB, SELF_PATH, COORDINATOR_HELP_EPILOG, main;
+                         COORDINATOR_MARK, FORMER_MARK, MISSING — и два import верхнего уровня, sqlite3 и mezo_paths: как имена
+                         этого файла они тоже больше не видны (уточнение по замечанию приёмщика выпуска, 05.12).
+                         Оставлены: DEFAULT_DB, SELF_PATH, COORDINATOR_HELP_EPILOG, main;
                          новое — REQUEST_KEYS. Имя файла с дефисом обычным import не берётся; свой скрипт контура, который подключает
                          этот файл через importlib и зовёт убранное имя, после обновления не запустится. В пакете таких нет
 справка ................ вывод --help у скрипта и у каждой подкоманды прежний, знак в знак: его печатает клиент

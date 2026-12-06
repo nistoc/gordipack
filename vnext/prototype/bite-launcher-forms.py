@@ -57,6 +57,11 @@
   ⑭ Э4: у стенда нет адреса службы — форма тонкого клиента (код 69, «служба не найдена»)
      — находка «СЛУЖБА НЕ НАЙДЕНА», а не «✅ отвечает»                    РАЗЛИЧАЮЩИЙ
   ⑭-бис ВСТРЕЧНЫЙ к ⑭: копия проверки без ветки кода 69 — та же форма снова «✅» РАЗЛИЧАЮЩИЙ
+  ⑮ сбой тела службы судит один код 70 (находка приёмки 05.12.2026): строка «тело <имя>: …» с начала,
+     приклеенная к хвосту вывода, с отступом или вовсе отсутствующая — всё сбой тела; та же строка
+     при кодах 0, 1, 2 и 64 — не сбой тела                              РАЗЛИЧАЮЩИЙ
+  ⑮-бис ВСТРЕЧНЫЙ к ⑮: копия проверки с прежним признаком (строка с начала) — три вида вывода
+     из четырёх снова «не сбой тела»                                    РАЗЛИЧАЮЩИЙ
 
 СЛУЖБА (Э4). Каталог скриптов каждого стенда получает адрес службы ИСПЫТУЕМОГО места (wall-origin.txt,
 написанный для каталога стенда), иначе тонкие клиенты в стенде отвечали бы только кодом 69. Службы у
@@ -190,6 +195,16 @@ BODY_BRANCH_PATCH = ("        elif refused and (line := body_failure(",
                      "        elif False and (line := body_failure(")
 NO_SERVICE_BRANCH_PATCH = ("        elif refused and (line := no_service(",
                            "        elif False and (line := no_service(")
+# Случай ⑮: четыре вида вывода упавшего тела. Второй и третий — пробы приёмщика (05.12.2026): клиент успел
+# напечатать часть ответа без перевода строки, и строка причины приклеилась к хвосту; строка с отступом
+BODY_OUTPUTS = (("с начала строки", "тело role-rights: IndexError: 1\n"),
+                ("приклеена к хвосту", "часть ответа без перевода строкитело role-rights: IndexError: 1\n"),
+                ("с отступом", "   тело role-rights: IndexError: 1\n"),
+                ("строки нет", "напечатано другое\n"))
+# поломка ⑮-бис: прежний признак — строка, НАЧИНАЮЩАЯСЯ словом «тело »
+BODY_LINE_START_PATCH = ("    found = BODY_LINE.search(out)\n",
+                         "    return next((line.strip() for line in out.splitlines()\n"
+                         "                 if line.startswith(\"тело \") and \": \" in line), None)\n")
 # Случай ⑭: тонкие клиенты и их заведомо годные формы — первый, чей файл в испытуемом месте зовёт службу
 THIN_FORMS = (("role-rights.py", "list"), ("set-rule.py", "--list"))
 
@@ -1226,7 +1241,7 @@ def main() -> int:
     # ═══ ⑩-кватер…⑩-секст: граница признака «роли нет» (возврат OPSSRE, записка #5935) ══════════
     # Исход определяет только текст строки, поэтому функция проверки зовётся напрямую — из копии
     # файла проверки (с поломкой или без), без прогона форм.
-    def role_absent_of(patches, tag):
+    def role_absent_of(patches, tag, attr="role_absent"):
         text = TOOL.read_text(encoding="utf-8")
         for old, new in patches:
             if text.count(old) != 1:
@@ -1243,7 +1258,7 @@ def main() -> int:
             spec.loader.exec_module(mod)
         finally:
             sys.path.pop(0)
-        return mod.role_absent, ""
+        return getattr(mod, attr), ""
 
     absent, why_absent = role_absent_of([], "as-is")
     if absent is None:
@@ -1310,6 +1325,35 @@ def main() -> int:
                        len(hit) == len(OWNER_LINES) and len(real) == len(ROLE_REFUSALS),
                        f"«у роли …» отказом {len(hit)} из {len(OWNER_LINES)} · настоящих отказов "
                        f"{len(real)} из {len(ROLE_REFUSALS)}", differ=True)
+
+    # ═══ ⑮, ⑮-бис: сбой тела службы судит один код 70 (находка приёмки 05.12.2026) ════════════════════
+    # Исход определяют только код и текст вывода, поэтому функция зовётся напрямую — из копии файла
+    # проверки (целой или с поломкой), как у ⑩-кватер.
+    title15 = ("⑮ сбой тела при коде 70 узнан на всех четырёх видах вывода (строка с начала · приклеена к "
+               "хвосту · с отступом · строки нет); та же строка при кодах 0, 1, 2 и 64 — не сбой тела")
+    failure, why_failure = role_absent_of([], "body-as-is", attr="body_failure")
+    if failure is None:
+        ok &= case(title15, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_failure}", differ=True)
+    else:
+        got70 = {kind: failure(70, text) for kind, text in BODY_OUTPUTS}
+        with_line = [kind for kind, _ in BODY_OUTPUTS[:3]
+                     if (got70[kind] or "").startswith("тело role-rights: IndexError")]
+        bare = got70["строки нет"] or ""
+        other = [code for code in (0, 1, 2, 64) if failure(code, BODY_OUTPUTS[0][1]) is not None]
+        ok &= case(title15,
+                   len(with_line) == 3 and "код 70" in bare and "напечатано другое" in bare and not other,
+                   f"причина строкой «тело …» у {len(with_line)} видов из 3 · без строки: «{bare[:80]}» · "
+                   f"сбой тела при чужих кодах: {other or 'ни при одном'} (ждём ни при одном)", differ=True)
+    title15b = ("⑮-бис поломка «признак — строка с начала»: приклеенная к хвосту, с отступом и отсутствующая "
+                "строка снова «не сбой тела» — значит, ⑮ держит именно суд по коду")
+    old_rule, why_old = role_absent_of([BODY_LINE_START_PATCH], "body-line-start", attr="body_failure")
+    if old_rule is None:
+        ok &= case(title15b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_old}", differ=True)
+    else:
+        missed = [kind for kind, text in BODY_OUTPUTS if old_rule(70, text) is None]
+        ok &= case(title15b, missed == [kind for kind, _ in BODY_OUTPUTS[1:]],
+                   f"под поломкой не сбой тела: {', '.join(missed) or 'ни один вид'} "
+                   "(ждём три: приклеена к хвосту, с отступом, строки нет)", differ=True)
 
     # ═══ ⑪ КАРТОЧКА #720: форма без --db дольше предела — строка «ВИСНЕТ», итог, внуки погашены ═══════
     stand11, scripts11, db11 = sandbox()
