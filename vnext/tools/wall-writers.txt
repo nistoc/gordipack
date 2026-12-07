@@ -45,11 +45,13 @@ vnext/prototype/bite-rule-status.py · стенд
 vnext/prototype/bite-rules-annex.py · стенд
 vnext/prototype/bite-rules-from-pack.py · стенд
 vnext/prototype/bite-rules-mirror-search.py · стенд
+vnext/prototype/bite-scratch-folders.py · стенд
 vnext/prototype/bite-seed-rules.py · стенд
 vnext/prototype/bite-send-ban-pause.py · стенд
 vnext/prototype/bite-set-rule-revoke.py · стенд
 vnext/prototype/bite-skills-foreign-contour.py · стенд
 vnext/prototype/bite-skills-fresh.py · стенд
+vnext/prototype/bite-stand-needed-signs.py · стенд
 vnext/prototype/bite-sync-backoff.py · стенд
 vnext/prototype/bite-wall-guard.py · стенд
 vnext/prototype/guard-role-standard.py · стенд

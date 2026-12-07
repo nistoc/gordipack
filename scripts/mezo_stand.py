@@ -138,6 +138,16 @@ janitor-stands.py. Инструмент, запущенный С КОПИИ на
   · temp_dir(prefix) — то же для блока with, вместо TemporaryDirectory с глушением отказов уборки.
   Строка одна, а не три: общий прогон показывает короткий хвост вывода приёмки, и длинное
   предупреждение вытеснило бы из него итог.
+ПРИЗНАКИ «НУЖЕН» — общий код для уборки стендов и черновых папок (раздел в конце файла). Правило:
+стенд и подпапка черновой папки роли живут, пока нужны; ненужное роль убирает сама, без слова
+владельца, в Корзину. «Нужен» = верен хоть один признак: ① им пользуются сейчас (правка внутри за
+последний час, жив процесс из метки стенда) · ② он назван путём в открытой карточке, её комментарии
+или в записке за последние 7 суток · ③ хозяин объявил срок строкой «держу до <дата UTC>: <зачем>» в
+карточке, записке (для черновых папок — ещё и в памяти роли), и срок не истёк. Здесь только признаки:
+needed_signs() отвечает причинами словами, решение об уборке принимает вызывающий. Поведение уборки
+этого помощника (срок хранения, прежний провал) признаки пока НЕ меняют. Уборка без слова владельца —
+только в контуре, чей свод несёт оба правила этого порядка: rules_allow_cleanup() читает таблицу rules
+(True — действуют, False — каких нет, None — прочитать не удалось: это не «правил нет»).
 """
 import ast
 import atexit
@@ -163,7 +173,10 @@ __all__ = ["new", "release", "finish", "keep_reason", "copy_tool", "neighbours_o
            "base_unreadable", "first_traces",
            "traces_words", "exit_code3", "traces_counter_cases", "crlf_twin", "expected_break",
            "known_prefixes", "prefixes_from_sources", "tool_dirs", "stand_size", "max_age_hours",
-           "accepted_with_skips", "remove_tree", "temp_dir"]
+           "accepted_with_skips", "remove_tree", "temp_dir",
+           "SignsUnreadable", "reference_texts", "hold_texts", "path_spellings", "named_in", "sign_in_use",
+           "sign_live_run", "sign_named", "sign_hold", "hold_until", "needed_signs", "rules_allow_cleanup",
+           "CLEANUP_RULE_KEYS"]
 
 _stands: list[Path] = []
 _prefixes: set[str] = set()           # начала имён, которыми этот прогон заводил стенды
@@ -2259,3 +2272,466 @@ def _at_exit() -> None:
         if previous:
             print(f"📂 стенды прежних неудачных прогонов этого вызова сохранены: {len(previous)} "
                   f"(успех их не убирает; старые уберёт janitor-stands.py)")
+
+
+# ═══ ПРИЗНАКИ «НУЖЕН»: стенд и подпапка черновой папки живут, пока нужны ═══════════════════
+# «Нужен» = верен хоть один признак (правило — в шапке файла):
+#   ① им пользуются сейчас ... правка внутри за последний час, идёт прогон (жив процесс из метки стенда)
+#   ② он назван путём ........ в ОТКРЫТОЙ карточке (или её комментарии) или в записке за последние 7 суток
+#   ③ хозяин объявил срок .... строка «держу до <дата UTC>: <зачем>» в карточке, записке (для черновых
+#                              папок — ещё и в памяти роли); срок истёк — признак снят
+# ⚖️ НАПРАВЛЕНИЕ ОШИБКИ выбрано заранее: ложное «нужен» безопасно (каталог остаётся), ложное «не нужен» —
+# нет. Поэтому написаний пути несколько, а у чтения базы ТРИ исхода: прочитано · данных нет · не смог
+# прочитать. Третье никогда не становится вторым: неудача чтения — исключение SignsUnreadable, и
+# needed_signs() отвечает на него «нужен», а не «нигде не назван».
+# Здесь только признаки. Уборку они не делают и уборку этого помощника (срок хранения) пока не меняют.
+
+SIGN_FRESH_S = 3600                   # ① правка моложе — каталогом пользуются
+SIGN_NOTE_DAYS = 7                    # ② записки за столько суток называют каталог
+SIGN_WALK_LIMIT = 200_000             # ① предел записей обхода дерева; упёрся — «нужен: не досчитал»
+SIGN_NAME_MIN = 12                    # имя каталога — отдельное написание пути, если не короче
+SIGN_CLOSED_STATUSES = ("done", "dropped")   # карточка в этих статусах — не открытая
+_HOLD_WORDS = re.compile(r"держу\s+до", re.IGNORECASE)
+# ③ дата обязательна, час — по желанию; «UTC» принимается и без пробела, а его отсутствие не отменяет
+# срок: в контуре время всегда UTC, и строгость здесь дала бы ложное «не нужен»
+_HOLD_RE = re.compile(r"держу\s+до\s+(\d{4}-\d{2}-\d{2})(?:[ T]+(\d{1,2}):(\d{2}))?(?:\s*UTC)?",
+                      re.IGNORECASE)
+# SQL LIKE регистр кириллицы не сводит: «держу» и «Держу» ловятся общей частью, «ДЕРЖУ» — своей
+_HOLD_LIKE = ("%ержу%", "%ЕРЖУ%")
+_PID_ALIVE_CODE = 259                 # STILL_ACTIVE у GetExitCodeProcess
+_NORM_CACHE: dict = {}                # исходный текст → сведённый (разделители и регистр); один на процесс
+
+
+class SignsUnreadable(Exception):
+    """База не прочиталась — признаки ② и ③ НЕ проверены (это не «данных нет»).
+
+    errors — что именно не прочиталось, словами; partial — подписанные тексты, которые успели
+    прочитаться (для показа; решать по ним об уборке нельзя)."""
+
+    def __init__(self, errors, partial=()):
+        super().__init__("; ".join(errors))
+        self.errors = list(errors)
+        self.partial = list(partial)
+
+
+def _ro_connect(db_path):
+    """Соединение СТРОГО на чтение: URI mode=ro и query_only. Нет файла — исключение, а не пустая база:
+    sqlite3.connect() на отсутствующий путь без mode=ro молча создал бы новую пустую базу."""
+    import urllib.parse
+    p = Path(db_path)
+    if not p.is_file():
+        raise sqlite3.OperationalError("файла нет")
+    uri = "file:" + urllib.parse.quote(p.resolve().as_posix(), safe="/:") + "?mode=ro"
+    con = sqlite3.connect(uri, uri=True, timeout=10)
+    con.execute("PRAGMA query_only = ON")
+    return con
+
+
+def _has_table(con, name: str) -> bool:
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                       (name,)).fetchone() is not None
+
+
+def _memory_texts(con, texts: list, errors: list, holds_only: bool) -> None:
+    """Память ролей (таблица phoenix): «память <РОЛЬ> · <раздел>». Ошибка — в errors, а не тишина."""
+    try:
+        for role, section, body in con.execute("SELECT role, section, body FROM phoenix ORDER BY role, section"):
+            if holds_only and not _HOLD_WORDS.search(body or ""):
+                continue
+            texts.append((f"память {(role or '').upper()} · {section}", body or ""))
+    except sqlite3.Error as e:
+        errors.append(f"память ролей: {e}")
+
+
+def reference_texts(db_path, *, days=SIGN_NOTE_DAYS, with_memory=False, now=None) -> list[tuple[str, str]]:
+    """Тексты, где каталог может быть НАЗВАН (признак ②): [(подпись источника, текст)].
+
+    «карточка #N» — открытая карточка (статус не done и не dropped): заголовок, тело, критерий приёмки,
+    причина блокировки — и каждый её комментарий отдельным текстом; «записка #N» — записки за последние
+    days суток (отсчёт от now, по умолчанию — сейчас); при with_memory — «память <РОЛЬ> · <раздел>».
+    Записки — только из messages: свёртка ленты (messages-fold) не уносит записки моложе 7 суток,
+    так что окно в days ≤ 7 суток целиком лежит в живой ленте.
+    Пустой список — данных нет. Не прочиталось хоть что-то — SignsUnreadable (с прочитанным в .partial)."""
+    stamp = time.time() if now is None else float(now)
+    try:
+        con = _ro_connect(db_path)
+    except (sqlite3.Error, OSError) as e:
+        raise SignsUnreadable([f"база {db_path}: {e}"]) from e
+    texts: list = []
+    errors: list = []
+    open_cards = f"status NOT IN ({', '.join(repr(s) for s in SIGN_CLOSED_STATUSES)})"
+    try:
+        try:
+            for cid, title, body, done_when, blocked in con.execute(
+                    "SELECT id, title, body_md, done_when, blocked_reason FROM backlog "
+                    f"WHERE {open_cards}"):
+                texts.append((f"карточка #{cid}", "\n".join(x or "" for x in (title, body, done_when, blocked))))
+        except sqlite3.Error as e:
+            errors.append(f"карточки: {e}")
+        try:
+            for cid, body in con.execute(
+                    "SELECT e.backlog_id, e.body_md "
+                    "FROM backlog_events e JOIN backlog b ON b.id = e.backlog_id "
+                    f"WHERE b.{open_cards}"):
+                texts.append((f"карточка #{cid}", body or ""))
+        except sqlite3.Error as e:
+            errors.append(f"комментарии карточек: {e}")
+        try:
+            for mid, body in con.execute(
+                    "SELECT id, body_md FROM messages WHERE timestamp >= datetime(?, 'unixepoch', ?)",
+                    (stamp, f"-{days} days")):
+                texts.append((f"записка #{mid}", body or ""))
+        except sqlite3.Error as e:
+            errors.append(f"записки: {e}")
+        if with_memory:
+            _memory_texts(con, texts, errors, holds_only=False)
+    finally:
+        con.close()
+    if errors:
+        raise SignsUnreadable(errors, texts)
+    return texts
+
+
+def hold_texts(db_path, *, with_memory=False) -> list[tuple[str, str]]:
+    """Тексты ЛЮБОГО возраста и статуса со словами «держу до» (признак ③): [(подпись, текст)].
+
+    Карточки (все статусы — заголовок, тело, критерий, причина блокировки), их комментарии, записки
+    из трёх таблиц: живая лента (messages), унесённые свёрткой ленты (messages_archive) и ретро-импорт
+    прежних каналов (messages_history); при with_memory — память ролей. Архива и истории записок у
+    контура может не быть — это «данных нет», а не ошибка; ошибка чтения СУЩЕСТВУЮЩЕЙ таблицы — в
+    errors. Срок ограничивает сама дата в строке, а не возраст записки и не статус карточки. Ошибки —
+    как у reference_texts(): SignsUnreadable, а не пустой список."""
+    try:
+        con = _ro_connect(db_path)
+    except (sqlite3.Error, OSError) as e:
+        raise SignsUnreadable([f"база {db_path}: {e}"]) from e
+    texts: list = []
+    errors: list = []
+    like = " OR ".join(["body_md LIKE ?"] * len(_HOLD_LIKE))
+
+    def take(label: str, text) -> None:
+        if text and _HOLD_WORDS.search(text):
+            texts.append((label, text))
+
+    try:
+        try:
+            for cid, title, body, done_when, blocked in con.execute(
+                    "SELECT id, title, body_md, done_when, blocked_reason FROM backlog"):
+                take(f"карточка #{cid}", "\n".join(x or "" for x in (title, body, done_when, blocked)))
+        except sqlite3.Error as e:
+            errors.append(f"карточки: {e}")
+        try:
+            for cid, body in con.execute(f"SELECT backlog_id, body_md FROM backlog_events WHERE {like}", _HOLD_LIKE):
+                take(f"карточка #{cid}", body)
+        except sqlite3.Error as e:
+            errors.append(f"комментарии карточек: {e}")
+        for table in ("messages", "messages_archive", "messages_history"):
+            try:
+                if table != "messages" and not _has_table(con, table):
+                    continue                  # архива и истории записок у контура может не быть — «данных нет»
+                for mid, body in con.execute(f"SELECT id, body_md FROM {table} WHERE {like}", _HOLD_LIKE):
+                    take(f"записка #{mid}", body)
+            except sqlite3.Error as e:
+                errors.append(f"записки ({table}): {e}")
+        if with_memory:
+            _memory_texts(con, texts, errors, holds_only=True)
+    finally:
+        con.close()
+    if errors:
+        raise SignsUnreadable(errors, texts)
+    return texts
+
+
+def path_spellings(path, *, with_name=True) -> list[str]:
+    """Написания пути, по которым его ищут в тексте.
+
+    Полный путь с «/» и с «\\» — и в том виде, как назван, и с раскрытыми ссылками и короткими именами;
+    хвост из двух последних частей без диска (в записках пути пишут без диска: «github/s803»); имя
+    каталога — если оно не короче SIGN_NAME_MIN знаков (with_name=False — без него: вызывающий ищет имя
+    своим, более точным правилом). Сравнение без учёта регистра и вида разделителя (_spelled_in)."""
+    forms: list = []
+    for full in (os.path.abspath(path), os.path.realpath(path)):
+        p = full.replace("\\", "/").rstrip("/")
+        if p.startswith("//?/"):
+            p = p[4:]
+        parts = [x for x in os.path.splitdrive(p)[1].split("/") if x]
+        cands = [p, p.replace("/", "\\")]
+        if len(parts) >= 2:
+            tail = "/".join(parts[-2:])
+            cands += [tail, tail.replace("/", "\\")]
+        if with_name and parts and len(parts[-1]) >= SIGN_NAME_MIN:
+            cands.append(parts[-1])
+        for c in cands:
+            if c and c not in forms:
+                forms.append(c)
+    return forms
+
+
+def _normalized(text: str) -> str:
+    """Текст для сравнения с написанием: «\\» → «/», повторы «/» — один, регистр сведён."""
+    got = _NORM_CACHE.get(text)
+    if got is None:
+        if len(_NORM_CACHE) > 50_000:
+            _NORM_CACHE.clear()
+        got = re.sub(r"/{2,}", "/", text.replace("\\", "/")).casefold()
+        _NORM_CACHE[text] = got
+    return got
+
+
+def _spelled_in(norm_text: str, spellings) -> bool:
+    """Есть ли в сведённом тексте хоть одно написание ЦЕЛИКОМ: «s803» не находится в «s8031» и в
+    «s803.bak», а «…/scratchpad/w1» — в «…/scratchpad/w12». Перед написанием — не знак имени, после —
+    не знак имени и не «.знак» (точка в конце фразы границу не портит)."""
+    for sp in spellings:
+        n = _normalized(sp)
+        if not n or n not in norm_text:
+            continue
+        if re.search(r"(?<![\w.\-])" + re.escape(n) + r"(?![\w\-]|\.[\w\-])", norm_text):
+            return True
+    return False
+
+
+def named_in(path, texts, *, with_name=True) -> list[str]:
+    """Подписи текстов, где путь назван хоть одним написанием, — по порядку, без повторов."""
+    spellings = path_spellings(path, with_name=with_name)
+    found: list = []
+    for label, text in texts:
+        if label not in found and _spelled_in(_normalized(text or ""), spellings):
+            found.append(label)
+    return found
+
+
+def _few(labels) -> str:
+    return " · ".join(labels[:3]) + (f" и ещё {len(labels) - 3}" if len(labels) > 3 else "")
+
+
+def sign_named(path, texts, *, with_name=True) -> str | None:
+    """Признак ②: путь назван в одном из текстов (обычно — reference_texts()). Ответ — с подписью источника."""
+    labels = named_in(path, texts, with_name=with_name)
+    return f"назван путём: {_few(labels)}" if labels else None
+
+
+def _hold_deadline(m) -> float | None:
+    """Конец срока строки «держу до …» в секундах UTC; дата без часа — до конца этих суток UTC.
+    Дата или час не существуют (2026-02-30, 25:00) — None: такой строкой срок не объявлен."""
+    try:
+        day = dt.datetime.strptime(m.group(1), "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+    if m.group(2) is None:
+        return (day + dt.timedelta(days=1)).timestamp()
+    hours, minutes = int(m.group(2)), int(m.group(3))
+    if hours > 23 or minutes > 59:
+        return None
+    return (day + dt.timedelta(hours=hours, minutes=minutes)).timestamp()
+
+
+def _line_holds(line: str, moment: float) -> list:
+    """Неистёкшие сроки одной строки: [(конец срока, «держу до …» как написано)]."""
+    found = []
+    for m in _HOLD_RE.finditer(line):
+        end = _hold_deadline(m)
+        if end is not None and moment < end:
+            found.append((end, m.group(0).strip()))
+    return found
+
+
+def hold_until(line: str, *, now=None) -> str | None:
+    """Неистёкший срок «держу до …» в ОДНОЙ строке (самый поздний) — как написан; нет или истёк — None.
+    Путь строки здесь не сверяется: это делает sign_hold() или вызывающий своим правилом ссылки."""
+    found = _line_holds(line, time.time() if now is None else float(now))
+    return max(found)[1] if found else None
+
+
+def sign_hold(path, texts, *, now=None, with_name=True) -> str | None:
+    """Признак ③: в ОДНОЙ строке текста есть написание пути и «держу до <ГГГГ-ММ-ДД>[ <ЧЧ:ММ>] UTC», и срок
+    не истёк. Строка «держу до» без пути в ней — не признак; истёкший срок — не признак. Ответ — со сроком
+    и подписью источника; срок самый поздний из найденных."""
+    moment = time.time() if now is None else float(now)
+    spellings = path_spellings(path, with_name=with_name)
+    best = None
+    for label, text in texts:
+        if not text or not _HOLD_WORDS.search(text):
+            continue
+        for line in text.splitlines():
+            if not _HOLD_WORDS.search(line) or not _spelled_in(_normalized(line), spellings):
+                continue
+            for end, phrase in _line_holds(line, moment):
+                if best is None or end > best[0]:
+                    best = (end, phrase, label)
+    if best is None:
+        return None
+    return f"срок объявлен: «{best[1]}» — {best[2]}"
+
+
+def _pid_alive(pid: int) -> bool:
+    """Жив ли процесс — только спросить, ничего не посылая (на Windows os.kill его бы убил).
+    Не узнать (нет прав на чужой процесс) — живым: ошибка в безопасную сторону."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = k.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5           # ERROR_ACCESS_DENIED: процесс есть, прав нет
+        try:
+            code = wintypes.DWORD()
+            if not k.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == _PID_ALIVE_CODE
+        finally:
+            k.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def sign_live_run(path) -> str | None:
+    """Признак ① (идёт прогон): в метке стенда номер процесса, и процесс жив. Метки нет — None;
+    метка есть, но не читается — «нужен»: чей это прогон, не узнать."""
+    marker = Path(path) / KEPT_MARKER
+    if not os.path.lexists(marker):
+        return None
+    try:
+        text = marker.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        return f"нужен: метка стенда не читается ({e})"
+    for line in text.splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name.strip() == "pid" and value.strip().isdigit():
+            pid = int(value.strip())
+            if _pid_alive(pid):
+                return f"идёт прогон: жив процесс {pid} из метки стенда"
+    return None
+
+
+def sign_in_use(path, *, now=None, window_s=SIGN_FRESH_S, limit=SIGN_WALK_LIMIT) -> str | None:
+    """Признак ①: самая свежая правка внутри (файл или каталог, час — os.lstat каждого: запись каталога у
+    файла, открытого на дописывание, отстаёт) моложе window_s, либо в метке стенда номер живого процесса.
+
+    Обход не ходит за ссылки и соединения каталогов и останавливается на limit записях — упёрся: «нужен:
+    не досчитал». Не читается часть дерева — «нужен»: свежесть непрочитанного не узнать. Каталога нет — None."""
+    moment = time.time() if now is None else float(now)
+    live = sign_live_run(path)
+    if live:
+        return live
+    top = str(path)
+    try:
+        newest = os.lstat(top).st_mtime
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return f"нужен: не читается {top} ({e.strerror or e})"
+
+    def fresh(mtime: float, where: str) -> str | None:
+        age = moment - mtime
+        if age < window_s:
+            return f"им пользуются: правка {max(age, 0) / 60:.0f} мин назад ({where})"
+        return None
+
+    said = fresh(newest, top)
+    if said:
+        return said
+    seen = 0
+    stack = [top]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as it:
+                entries = list(it)
+        except FileNotFoundError:
+            return f"им пользуются: каталог исчез во время обхода ({folder})"
+        except OSError as e:
+            return f"нужен: часть дерева не читается ({folder}: {e.strerror or e})"
+        for entry in entries:
+            seen += 1
+            if seen > limit:
+                return f"нужен: не досчитал — в дереве больше {limit} записей, обход остановлен"
+            try:
+                st = os.lstat(entry.path)
+                link = _is_link(entry)
+            except FileNotFoundError:
+                return f"им пользуются: исчезло во время обхода ({entry.path})"
+            except OSError as e:
+                return f"нужен: не читается {entry.path} ({e.strerror or e})"
+            said = fresh(st.st_mtime, entry.path)
+            if said:
+                return said
+            if not link and stat.S_ISDIR(st.st_mode):
+                stack.append(entry.path)
+    return None
+
+
+CLEANUP_RULE_KEYS = ("stand-lives-while-needed", "own-scratch-folders")
+
+
+def rules_allow_cleanup(db_path, keys=CLEANUP_RULE_KEYS) -> tuple[bool | None, str]:
+    """Несёт ли свод правил контура (таблица rules его базы) ВСЕ ключи keys со status = 'active'.
+
+    Уборка ненужного без слова владельца — порядок, который контур берёт из пакета правилами; контур, ещё
+    не взявший их, живёт прежним порядком «удаление — только по слову владельца». Инструмент исполняет
+    правило контура, а не решает за контур. Ответ — (вердикт, слова):
+      True  — все ключи действуют;
+      False — слова называют недостающие (нет в своде · снято, со статусом);
+      None  — базу или таблицу rules прочитать не удалось, слова называют причину. Это не «правил нет»
+              и не «правила есть»: вызывающий обязан остановиться. База открывается только на чтение."""
+    keys = tuple(keys)
+    try:
+        con = _ro_connect(db_path)
+    except (sqlite3.Error, OSError) as e:
+        return None, f"база {db_path} не открылась: {e}"
+    try:
+        marks = ", ".join("?" * len(keys))
+        rows = con.execute(f"SELECT rule_key, status FROM rules WHERE rule_key IN ({marks})", keys).fetchall()
+    except sqlite3.Error as e:
+        return None, f"таблица rules не читается: {e}"
+    finally:
+        con.close()
+    status = {key: (state or "").strip().lower() for key, state in rows}
+    absent = [k for k in keys if k not in status]
+    retired = [f"{k} (status={status[k] or 'пусто'})" for k in keys if k in status and status[k] != "active"]
+    if absent or retired:
+        parts = ([f"нет в своде: {', '.join(absent)}"] if absent else []) + \
+                ([f"снято: {', '.join(retired)}"] if retired else [])
+        return False, " · ".join(parts)
+    return True, f"в своде действуют: {', '.join(keys)}"
+
+
+def needed_signs(path, *, db_path=None, now=None, with_memory=False, note_unchecked=False) -> list[str]:
+    """Почему каталог НУЖЕН — причины человеческими словами; пустой список — не нужен ни по одному признаку.
+
+    ① проверяется всегда; ② и ③ — по базе db_path (with_memory — ③ ищется и в памяти ролей).
+    db_path=None — ② и ③ не проверялись: молча (только ①), а с note_unchecked=True — отдельной причиной
+    «не проверены», и тогда список не пуст: непроверенное считается нужным.
+    База не прочиталась — причина «базу прочитать не удалось — считаю нужным: …»: неудача чтения обязана
+    останавливать удаление, а не читаться как «нигде не назван»."""
+    reasons: list = []
+    used = sign_in_use(path, now=now)
+    if used:
+        reasons.append(used)
+    if db_path is None:
+        if note_unchecked:
+            reasons.append("признаки ② и ③ не проверены: база не названа — считаю нужным")
+        return reasons
+    try:
+        refs = reference_texts(db_path, now=now)
+        holds = hold_texts(db_path, with_memory=with_memory)
+    except SignsUnreadable as e:
+        reasons.append(f"базу прочитать не удалось — считаю нужным: {'; '.join(e.errors)}")
+        return reasons
+    for said in (sign_named(path, refs), sign_hold(path, holds, now=now)):
+        if said:
+            reasons.append(said)
+    return reasons
