@@ -130,6 +130,26 @@ jobs:
       - name: Приёмка краткости подсказок инструментов (bite-tool-brevity.py)
         run: python pack/vnext/prototype/bite-tool-brevity.py
 
+      # Проверка форм на своём контуре не исполняет форму с флагом, пишущим мимо копии базы, долгие
+      # по природе сверяет по --help, приёмки не исполняет (карточка #843). На свежем контуре случай ⑨
+      # мерить нечем — в памяти ролей нет форм, — и приёмка отвечает кодом 2 со словами «ПРОВЕРКА ПРИНЯТА»
+      # и числом пропущенных: это не провал шага. Код 2 без этих слов — отказ мерить, код 1 — провал:
+      # оба шаг роняют. Испытуемая копия и база названы средой, как в ACCEPTING-A-BRANCH.md.
+      - name: Приёмка проверки форм запуска (bite-launcher-forms.py)
+        env:
+          MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/scripts
+          MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
+        run: |
+          set +e
+          python pack/vnext/prototype/bite-launcher-forms.py | tee "$RUNNER_TEMP/bite-launcher-forms.txt"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -eq 2 ] && grep -q "ПРОВЕРКА ПРИНЯТА" "$RUNNER_TEMP/bite-launcher-forms.txt"; then
+            echo "код 2 со словами «ПРОВЕРКА ПРИНЯТА»: пропущенные случаи названы выше — шаг прошёл"
+            exit 0
+          fi
+          exit "$code"
+
   node:
     name: Node (turn-status, srcclient)
     runs-on: ubuntu-latest
