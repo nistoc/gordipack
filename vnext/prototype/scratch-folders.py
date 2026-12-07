@@ -1,15 +1,20 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 r"""
-scratch-folders.py — черновая папка роли: замер каждое пробуждение, уборка только по слову
-владельца, сводка по контуру для COORD.
+scratch-folders.py — черновая папка роли: замер каждое пробуждение, уборка ненужного рукой самой
+роли, сводка по контуру для COORD.
 
-ПРАВИЛО (решение владельца ≤2026-10-02 22:55 UTC «Без постоянного разрешения», записки
-#5438 · #5439; договорились COORD, OPSSRE, PROTO — записки #5427 · #5428 · #5431 · #5432):
-черновые папки НАБЛЮДАЮТСЯ каждое пробуждение, а УБИРАЮТСЯ только словом владельца в
-собственном чате роли, каждый раз заново. Постоянного разрешения нет. Удаление — только в
-корзину Windows; корзину очищает только владелец; чужую черновую папку роль не трогает.
-Правило исключения из rule8-destructive НЕ делает: уборка — разрушающее действие.
+ПРАВИЛО. Подпапка черновой папки роли живёт, пока нужна; ненужное роль убирает сама, в корзину.
+«Нужна» = верен хоть один признак (общий код — mezo_stand.py, раздел «ПРИЗНАКИ «НУЖЕН»»):
+① ею пользуются сейчас (правка внутри за последний час, жив процесс из метки стенда) · ② она
+названа в открытой карточке, её комментарии или в записке за последние 7 суток · ③ хозяин объявил
+срок строкой «держу до <дата UTC>: <зачем>» в карточке, записке или в памяти роли, и срок не истёк.
+Уборка без слова владельца — там, где свод контура несёт правила stand-lives-while-needed и
+own-scratch-folders (оба со status = 'active'). Контур, ещё не взявший их из пакета, живёт прежним
+порядком: уборка только по слову владельца (--owner-word), каждый раз заново. Удаление — только в
+корзину Windows; корзину очищает только владелец; чужую черновую папку роль не трогает. Уборка
+остаётся разрушающим действием: до неё — план (что убираю, сколько, что оставляю и почему), после —
+строка итога.
 
 ЧТО ТАКОЕ ЧЕРНОВАЯ ПАПКА РОЛИ. Папка scratchpad живого чата роли под корнем %TEMP%\claude.
   Приложение раскладывало её двумя способами, и у одного номера чата бывают ОБЕ папки:
@@ -38,9 +43,13 @@ scratch-folders.py — черновая папка роли: замер кажд
   (по умолчанию)   ЗАМЕР своей папки — ничего не меняет. По каждой подпапке верхнего
                    уровня: место на диске · час последней правки внутри · копии базы
                    координации (сколько и сколько из них старше 7 суток) · решение. Код 0.
-  --apply --owner-word "<дословно и час UTC вида 2026-10-03 09:00 UTC>"
+  --apply [--owner-word "<дословно и час UTC вида 2026-10-03 09:00 UTC>"]
                    подпапки с решением «убрать» — В КОРЗИНУ. Только своя папка, только живая
-                   база контура (без --db или --db, равный живой). Код 0 — всё убрано; 1 —
+                   база контура (без --db или --db, равный живой). Без --owner-word — только
+                   если свод контура несёт оба правила уборки; иначе отказ кодом 2 с именами
+                   недостающих, а свод не прочитался — отказ кодом 2 «прочитать не удалось».
+                   Слово дано — уборка идёт в любом контуре, как прежде, и слово повторяется в
+                   выводе. До уборки — план, после — строка итога. Код 0 — всё убрано; 1 —
                    были отказы или уборку остановил отказ среды.
   --contour        сводка по папкам контура (для COORD, раз в неделю): размер, чья
                    (роль по transcript_id или «закрытый чат, роли нет»), старые копии базы.
@@ -72,10 +81,17 @@ scratch-folders.py — черновая папка роли: замер кажд
        комментариях ОТКРЫТОЙ карточки (статус не done/dropped) и в записках за 7 суток. Имя
        сверяется ЦЕЛИКОМ («w12» не бережёт «w1»), а в «scratchpad w12/d1002/full/» упомянута
        только w12. Одноимённая папка другого чата тоже бережёт — ошибка в безопасную сторону.
+       Те же тексты ищутся и по написаниям пути подпапки (mezo_stand.path_spellings: полный путь
+       с «/» или «\», хвост «scratchpad/<имя>»); имя без пути — только правилом выше.
   «оставить: правка за последний час» — ею пользуются (работающий помощник, идущий прогон).
        Час правки — по os.stat каждого файла и каталога: запись каталога у файла, в который
        дописывают через открытый дескриптор, отстаёт до закрытия файла (замер 2026-10-03
        ~00:09 UTC: в записи каталога 2 часа назад, у os.stat — сейчас).
+  «оставить: идёт прогон …» — в метке стенда (.mezo_stand_kept) внутри подпапки номер живого процесса.
+  «оставить: срок объявлен: «держу до …» — <источник>» — в ОДНОЙ строке карточки (любого статуса),
+       записки (любого возраста) или памяти роли есть путь подпапки и «держу до <ГГГГ-ММ-ДД>[ <ЧЧ:ММ>]
+       UTC»; дата без часа — до конца этих суток UTC. Истёкший срок и строка без пути не держат.
+       Тексты со словами «держу до» не прочитались — то же, что ссылки: при --apply отказ кодом 2.
   «отказ: ссылка на другое место» · «отказ: путь длиннее 260 знаков» · «отказ: нет
        доступа» · «отказ: не читается» — НЕ обходятся: называются списком с размером.
        Путь от 260 знаков корзина не берёт, и Windows стёр бы его насовсем (260 — предел
@@ -133,8 +149,8 @@ scratch-folders.py — черновая папка роли: замер кажд
   MEZO_CONTAINER            контейнер контура (как у всех инструментов контура).
 
 ЧЕГО ИНСТРУМЕНТ НЕ ДЕЛАЕТ — названо прямо:
-  · не убирает папки прежних и закрытых чатов (--contour их только меряет; уборка
-    закрытых чатов — отдельной работой по слову владельца, рукой COORD);
+  · не убирает папки прежних и закрытых чатов (--contour их только меряет; папки закрытых
+    чатов убирает координатор контура своей рукой по тем же признакам);
   · не трогает файлы в корне своей папки — только подпапки верхнего уровня;
   · не очищает корзину и не пишет в базу контура (база открывается mode=ro).
   · стенды приёмок в корне %TEMP% (bite-* — карточка #657) не его предмет.
@@ -142,6 +158,7 @@ scratch-folders.py — черновая папка роли: замер кажд
     python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO
     python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO --brief
     python <КОНТУР>/vnext-tools/scratch-folders.py --contour
+    MEZO_ROLE=PROTO python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO --apply
     MEZO_ROLE=PROTO python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO --apply --owner-word "«…» 2026-10-03 09:00 UTC"
 """
 from __future__ import annotations
@@ -162,6 +179,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_stand  # noqa: E402 — признаки «нужна» и правила уборки контура: общий код со стендами
 
 GB = 1024 ** 3
 MB = 1024 ** 2
@@ -179,7 +197,6 @@ REF_WINDOW = 40                # имя подпапки ищется в сто�
 SQLITE_MAGIC = b"SQLite format 3\x00"
 MIN_DB_SIZE = 1024             # меньше двух страниц по 512 таблицы не бывает
 DB_PAGE_MIN = 512              # размер файла базы — целое число страниц от 512
-CLOSED_STATUSES = ("done", "dropped")
 CLOSED_CHAT = "закрытый чат, роли нет"
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 SELF = Path(__file__).resolve()
@@ -188,6 +205,7 @@ KEEP, REFUSE, REMOVE = "keep", "refuse", "remove"
 SCRATCH_WORD = re.compile(r"scratchpad", re.IGNORECASE)
 REF_TOKEN = re.compile(r"(?<![\w.\-\\/])[\w.\-]+")
 PLAIN_NAME = re.compile(r"[\w.\-]+")
+REF_LABEL = re.compile(r"^(карточка|записка) #(\d+)$")   # подписи источников общего кода (mezo_stand)
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 HEX16_RE = re.compile(r"[0-9a-f]{16}", re.IGNORECASE)   # имя каталога новой раскладки
 OLD_LAYOUT = "прежняя раскладка"   # %TEMP%\claude\<каталог контура>\<номер чата>\scratchpad
@@ -550,33 +568,41 @@ def skipped_words(skipped) -> str:
             + " — не мерена и не убирается")
 
 
-def load_reference_texts(con):
-    """→ ([(вид, номер, текст)], [ошибки чтения]). Вид: card — открытая карточка, note — записка."""
-    texts, errors = [], []
-    open_cards = f"status NOT IN ({', '.join(repr(s) for s in CLOSED_STATUSES)})"
+@dataclass
+class Sources:
+    """Тексты для решений по подпапкам, прочитанные общим кодом (mezo_stand, только на чтение)."""
+    labeled: list = field(default_factory=list)    # [(подпись, текст)] — открытые карточки и записки за 7 суток
+    holds: list = field(default_factory=list)      # [(подпись, текст)] — «держу до» любого возраста и статуса
+    hold_names: dict = field(default_factory=dict)  # имя подпапки → слова признака ③ по живой форме ссылки
+
+
+def ref_key(label: str):
+    """«карточка #N» → ("card", N); «записка #N» → ("note", N); иное (память роли) — None."""
+    m = REF_LABEL.match(label)
+    if not m:
+        return None
+    return ("card" if m.group(1) == "карточка" else "note", int(m.group(2)))
+
+
+def load_reference_texts(db: Path):
+    """→ ([(вид, номер, текст)], [ошибки чтения], Sources). Вид: card — открытая карточка, note — записка.
+
+    Тексты читает общий код: mezo_stand.reference_texts (признак ②) и hold_texts с памятью ролей
+    (признак ③). Неудача чтения — строкой в ошибках, а не пустым списком: при --apply она
+    останавливает уборку; при замере показывается то, что успело прочитаться."""
+    errors = []
     try:
-        for cid, title, body, done_when, blocked in con.execute(
-                "SELECT id, title, body_md, done_when, blocked_reason FROM backlog "
-                f"WHERE {open_cards}"):
-            texts.append(("card", cid, "\n".join(x or "" for x in (title, body, done_when, blocked))))
-    except sqlite3.Error as e:
-        errors.append(f"карточки: {e}")
+        labeled = mezo_stand.reference_texts(db, days=NOTE_WINDOW_DAYS)
+    except mezo_stand.SignsUnreadable as e:
+        labeled = e.partial
+        errors.extend(e.errors)
     try:
-        for cid, body in con.execute(
-                "SELECT e.backlog_id, e.body_md "
-                "FROM backlog_events e JOIN backlog b ON b.id = e.backlog_id "
-                f"WHERE b.{open_cards}"):
-            texts.append(("card", cid, body or ""))
-    except sqlite3.Error as e:
-        errors.append(f"комментарии карточек: {e}")
-    try:
-        for mid, body in con.execute(
-                "SELECT id, body_md FROM messages WHERE timestamp >= datetime('now', ?)",
-                (f"-{NOTE_WINDOW_DAYS} days",)):
-            texts.append(("note", mid, body or ""))
-    except sqlite3.Error as e:
-        errors.append(f"записки: {e}")
-    return texts, errors
+        holds = mezo_stand.hold_texts(db, with_memory=True)
+    except mezo_stand.SignsUnreadable as e:
+        holds = e.partial
+        errors.extend(f"«держу до»: {x}" for x in e.errors)
+    texts = [(*key, text) for key, text in ((ref_key(label), text) for label, text in labeled) if key]
+    return texts, errors, Sources(labeled, holds)
 
 
 def reference_index(texts, names) -> dict:
@@ -599,6 +625,42 @@ def reference_index(texts, names) -> dict:
                 if rx.search(window):
                     index.setdefault(n.lower(), set()).add((kind, num))
     return index
+
+
+def hold_index(sources, names, now: float) -> dict:
+    """имя подпапки (нижним регистром) → слова признака ③ по ЖИВОЙ форме ссылки контура.
+
+    Строка «держу до <срок>» с «scratchpad <имя>/» или «scratchpad <РОЛЬ> <имя>/» держит подпапку так
+    же, как строка с её путём (тот держит mezo_stand.sign_hold): правило ссылки — reference_index,
+    оно же у признака ②, но только в пределах ОДНОЙ строки и только при неистёкшем сроке."""
+    lines = []
+    for label, text in sources.holds:
+        for line in text.splitlines():
+            phrase = mezo_stand.hold_until(line, now=now)
+            if phrase:
+                lines.append((label, phrase, line))
+    found = reference_index([("hold", i, line) for i, (_lb, _ph, line) in enumerate(lines)], names)
+    out = {}
+    for name, keys in found.items():
+        label, phrase, _line = lines[min(i for _k, i in keys)]
+        out[name] = f"срок объявлен: «{phrase}» — {label}"
+    return out
+
+
+def path_refs(path: Path, sources) -> set:
+    """Ссылки на подпапку по написаниям её ПУТИ (общий код, без имени отдельно) → {(вид, номер)}."""
+    if sources is None:
+        return set()
+    return {k for k in map(ref_key, mezo_stand.named_in(path, sources.labeled, with_name=False)) if k}
+
+
+def signs_of(path: Path, name: str, sources, now: float) -> list:
+    """Признаки общего кода, которых не даёт замер дерева: ① идёт прогон (метка стенда) и ③ срок объявлен."""
+    signs = [mezo_stand.sign_live_run(path)]
+    if sources is not None:
+        signs.append(mezo_stand.sign_hold(path, sources.holds, now=now, with_name=False)
+                     or sources.hold_names.get(name.lower()))
+    return [s for s in signs if s]
 
 
 def refs_words(refs) -> str:
@@ -627,13 +689,15 @@ class SubReport:
     words: str
 
 
-def decide(scan: TreeScan, refs, now: float):
-    """→ (вид, слова). Сначала «оставить», потом отказы, остальное — «убрать»."""
+def decide(scan: TreeScan, refs, now: float, signs=()):
+    """→ (вид, слова). Сначала «оставить», потом отказы, остальное — «убрать».
+    signs — признаки общего кода словами (идёт прогон · срок объявлен), см. signs_of."""
     keep = []
     if refs:
         keep.append(refs_words(refs))
     if now - scan.last_edit < FRESH_SECONDS:
         keep.append("правка за последний час")
+    keep.extend(s for s in signs if s)
     if keep:
         return KEEP, "оставить: " + " · ".join(keep)
     if scan.is_link:
@@ -648,19 +712,23 @@ def decide(scan: TreeScan, refs, now: float):
     return REMOVE, "убрать"
 
 
-def measure_folder(scratch: Path, index: dict, now: float):
-    """→ (подпапки [SubReport], файлы корня TreeScan)."""
+def measure_folder(scratch: Path, index: dict, now: float, sources=None):
+    """→ (подпапки [SubReport], файлы корня TreeScan). sources — тексты признаков ② и ③ (Sources)."""
     reports = []
     root_files = TreeScan()
     with os.scandir(scratch) as it:
         entries = sorted(it, key=lambda e: e.name.lower())
     for entry in entries:
         path = Path(entry.path)
+        signs = []
+        refs = index.get(entry.name.lower(), set())
         if is_link_entry(entry):
             # ссылка верхнего уровня не мерится и не убирается никогда — свежесть ей не нужна
             scan = TreeScan(is_link=True, longest=u16len(entry.path))
         elif entry.is_dir(follow_symlinks=False):
             scan = scan_tree(path)
+            refs = refs | path_refs(path, sources)
+            signs = signs_of(path, entry.name, sources, now)
         else:
             try:
                 st = os.stat(entry.path, follow_symlinks=False)
@@ -668,7 +736,7 @@ def measure_folder(scratch: Path, index: dict, now: float):
                 continue
             add_file(root_files, entry.path, st, at_root=True)
             continue
-        kind, words = decide(scan, index.get(entry.name.lower(), set()), now)
+        kind, words = decide(scan, refs, now, signs)
         reports.append(SubReport(entry.name, path, scan, kind, words))
     return reports, root_files
 
@@ -969,17 +1037,55 @@ NO_ROLE_WORDS = (f"роль не названа: нет --role, нет MEZO_ROLE
 
 
 def owner_word_refusal(word):
-    """→ None — слово владельца названо; иначе слова отказа."""
+    """→ None — слово владельца годно; иначе слова отказа. Зовётся, только когда слово ДАНО: без слова
+    уборку разрешает или запрещает свод правил контура (cleanup_gate)."""
     word = (word or "").strip()
-    if not word:
-        return ("⛔ УБОРКА БЕЗ СЛОВА ВЛАДЕЛЬЦА НЕ ДЕЛАЕТСЯ: нужен --owner-word \"<дословно и час UTC "
-                "слова владельца в этом чате>\". Постоянного разрешения нет — перед КАЖДОЙ уборкой "
-                "вопрос с числами. Ничего не тронуто.")
     if not OWNER_WORD_TIME.search(word):
         return (f"⛔ В СЛОВЕ ВЛАДЕЛЬЦА НЕТ ЧАСА UTC: «{word}». Нужны дословный текст И час вида "
                 f"«2026-10-03 09:00 UTC» — по нему слово сверяется с записью разговора. "
                 f"Ничего не тронуто.")
     return None
+
+
+RULE_KEYS_WORDS = " и ".join(mezo_stand.CLEANUP_RULE_KEYS)
+
+
+def rules_from_pack_path() -> str:
+    """Где у этого контура программа сверки правил с пакетом (инструменты контура, .mezosync/scripts)."""
+    return (container_path() / ".mezosync" / "scripts" / "rules-from-pack.py").as_posix()
+
+
+def cleanup_gate(db: Path):
+    """Уборка БЕЗ слова владельца: → None — свод контура её разрешает; иначе слова отказа (код 2).
+
+    Разрешает свод правил контура, а не инструмент: оба правила уборки со status = 'active'. Контур, ещё не
+    взявший их из пакета, живёт прежним порядком — только по слову владельца. Свод не прочитался — это не
+    «правил нет» и не «правила есть»: отказ своими словами."""
+    allowed, why = mezo_stand.rules_allow_cleanup(db)
+    if allowed is None:
+        return (f"⛔ УБОРКА НЕ НАЧАТА: свод правил контура прочитать не удалось — {why}. Без него не узнать, "
+                f"разрешена ли здесь уборка без слова владельца. Ничего не тронуто.")
+    if not allowed:
+        rfp = rules_from_pack_path()
+        return (f"⛔ УБОРКА БЕЗ СЛОВА ВЛАДЕЛЬЦА В ЭТОМ КОНТУРЕ НЕ ДЕЛАЕТСЯ: в своде правил контура нет "
+                f"действующего порядка «ненужное убирается без слова» ({RULE_KEYS_WORDS}) — {why}. В этом "
+                f"контуре уборка пока только по слову владельца (--owner-word): --apply --owner-word "
+                f"\"<дословно и час UTC>\". "
+                f"Правила пакета: python {rfp} --state new (ключи, которых у контура нет) · python {rfp} "
+                f"--show <ключ> (текст и сравнение); взять в контур — python {rfp} --adopt <ключ> "
+                f"--word \"<кто разрешил · когда · где>\" --actor <РОЛЬ> --apply. Ничего не тронуто.")
+    return None
+
+
+def cleanup_hint(db: Path) -> str:
+    """Как убрать ненужное в ЭТОМ контуре — для подсказок замера."""
+    allowed, why = mezo_stand.rules_allow_cleanup(db)
+    if allowed:
+        return f"--apply (без слова владельца: в своде контура действуют {RULE_KEYS_WORDS})"
+    if allowed is None:
+        return f"--apply --owner-word \"<дословно и час UTC>\" (свод правил прочитать не удалось: {why})"
+    return (f"--apply --owner-word \"<дословно и час UTC>\" (уборка без слова владельца — там, где свод "
+            f"контура несёт правила {RULE_KEYS_WORDS}; здесь {why})")
 
 
 # ═══ РЕЖИМЫ ════════════════════════════════════════════════════════════════════════════
@@ -1050,7 +1156,7 @@ def brief_line(args) -> str:
     if scan.truncated:
         parts.append(f"замер оборван через {BRIEF_BUDGET_S:.0f} с — папка велика")
     if alarm or scan.truncated or unmeasured:
-        parts.append(f"разбор и уборка по слову владельца: python {SELF.as_posix()} --role {role}")
+        parts.append(f"разбор и уборка: python {SELF.as_posix()} --role {role}")
     mark = "⚠️" if alarm else "ℹ️"
     return mark + " " + " · ".join(parts)
 
@@ -1150,8 +1256,9 @@ def run_contour(args) -> int:
           f"≈{gb(disk_size(live))} · у закрытых чатов ≈{gb(disk_size(closed))} · копий базы старше "
           f"{OLD_COPY_DAYS} суток: {old_total} · пустых папок не перечислено: {empty} · замер "
           f"{time.monotonic() - t0:.0f} с")
-    print("   уборка закрытых чатов — отдельной работой по слову владельца (рукой COORD); "
-          "свою папку каждая роль убирает сама — тоже только по слову владельца")
+    print("   папки закрытых чатов убирает координатор контура своей рукой по тем же признакам «нужна» "
+          "(пользуются · названа · объявлен срок); свою папку каждая роль разбирает и убирает сама: "
+          f"python {SELF.as_posix()} --role <РОЛЬ>")
     return 0
 
 
@@ -1164,6 +1271,14 @@ def run_folder(args) -> int:
               f"и номер чата из другой базы не про этот контур. Ничего не тронуто.")
         return 2
     db = Path(args.db) if args.db else live_db
+    # уборка без слова владельца — только там, где свод контура несёт оба правила уборки; со словом —
+    # как прежде в любом контуре (годность слова проверена в main)
+    word = (args.owner_word or "").strip()
+    if args.apply and not word:
+        refusal = cleanup_gate(db)
+        if refusal:
+            print(refusal)
+            return 2
     con = open_db(db)
     try:
         role, source, env_role, session_role, roles_err = role_sources(args.role, con)
@@ -1186,9 +1301,9 @@ def run_folder(args) -> int:
         if not tid:
             print(f"⛔ {why} — папку роли не найти")
             return 2
-        texts, ref_errors = load_reference_texts(con)
     finally:
         con.close()
+    texts, ref_errors, sources = load_reference_texts(db)
 
     root, old_name = scratch_root(), contour_dir_name(container_path())
     found, skipped, why = own_folders(root, old_name, tid)
@@ -1224,17 +1339,21 @@ def run_folder(args) -> int:
     now = time.time()
     names = sorted({e.name for f in found for e in os.scandir(f.folder)})
     index = reference_index(texts, names)
+    sources.hold_names = hold_index(sources, names, now)
     # каждая папка меряется отдельно; дальше всё — по ВСЕМ папкам чата вместе
-    measured = [(f, *measure_folder(f.folder, index, now)) for f in found]
+    measured = [(f, *measure_folder(f.folder, index, now, sources)) for f in found]
     reports = [r for _f, reps, _rf in measured for r in reps]
     root_files = merged([rf for _f, _reps, rf in measured])
 
     cards = {n for k, n, _t in texts if k == "card"}
     notes = sum(1 for k, _n, _t in texts if k == "note")
-    mentioned = sorted(r.name for r in reports if r.name.lower() in index)
+    mentioned = sorted(r.name for r in reports if r.kind == KEEP and "упомянута в " in r.words)
+    held = sorted(r.name for r in reports if r.kind == KEEP and "срок объявлен:" in r.words)
     print(f"   ссылки искались: открытых карточек {len(cards)} (заголовок, тело, срок, причина "
           f"блокировки, комментарии) · записок за {NOTE_WINDOW_DAYS} суток {notes} · упомянуты "
           f"подпапки: {', '.join(mentioned) if mentioned else 'нет'}")
+    print(f"   сроки «держу до» искались: карточки и записки любого возраста, память ролей — текстов со "
+          f"словами «держу до» {len(sources.holds)} · срок держит подпапки: {', '.join(held) if held else 'нет'}")
 
     all_scans = [r.scan for r in reports] + [root_files]
     total_names = sum(s.size for s in all_scans)
@@ -1245,9 +1364,9 @@ def run_folder(args) -> int:
     refusals = [r for r in reports if r.kind == REFUSE]
     print(f"   размер: {size_words(total_names, total_disk)} · подпапок: {len(reports)} · файлов в "
           f"корне: {root_files.files} ({gb(root_files.disk)}; файлы корня не убираются)")
-    if not args.apply:
-        print("   это ЗАМЕР — ничего не меняет; уборка только по слову владельца в этом чате: "
-              "--apply --owner-word \"<дословно и час UTC>\"")
+    hint = None if args.apply else cleanup_hint(db)
+    if hint:
+        print(f"   это ЗАМЕР — ничего не меняет; уборка: {hint}")
     print("")
     parts_words = []
     for f, reps, rf in measured:
@@ -1284,11 +1403,35 @@ def run_folder(args) -> int:
 
     if not args.apply:
         if total_disk > threshold_bytes() or old_total:
-            print("👉 уборка — только по слову владельца в этом чате, перед КАЖДОЙ уборкой: "
-                  "вопрос с числами (что убираю · сколько ГБ · что оставляю)")
+            print(f"👉 уборка: {hint}; до переноса она печатает план (что убираю · сколько · что "
+                  f"оставляю и почему), после — строку итога")
         print(f"   замер {time.monotonic() - t0:.1f} с")
         return 0
     return apply_cleanup(args, reports, [f.folder for f in found], now)
+
+
+def trash_where(trash: Trash) -> str:
+    """Куда уезжают подпапки — словами для плана и итога."""
+    if trash.kind == "experiment":
+        return f"каталог опыта {trash.target} (вместо корзины)"
+    return f"корзина Windows тома {trash.drive}"
+
+
+def print_plan(reports, trash: Trash) -> None:
+    """План ДО переноса: что убираю и сколько · что оставляю и почему · чего не трогаю."""
+    rm = [r for r in reports if r.kind == REMOVE]
+    keep = [r for r in reports if r.kind == KEEP]
+    refuse = [r for r in reports if r.kind == REFUSE]
+    scans = [r.scan for r in rm]
+    print(f"📋 ПЛАН УБОРКИ: убираю {len(rm)} подпапок, "
+          f"{size_words(sum(s.size for s in scans), disk_size(scans))} → {trash_where(trash)} · "
+          f"оставляю {len(keep)} · отказов {len(refuse)}")
+    for r in rm:
+        print(f"   ➖ убираю {r.name} · {size_words(r.scan.size, r.scan.disk)}")
+    for r in keep:
+        print(f"   ✋ оставляю {r.name} · {r.words.removeprefix('оставить: ')}")
+    for r in refuse:
+        print(f"   ⛔ не трогаю {r.name} · {r.words.removeprefix('отказ: ')}")
 
 
 def apply_cleanup(args, reports, folders, now: float) -> int:
@@ -1303,15 +1446,21 @@ def apply_cleanup(args, reports, folders, now: float) -> int:
         return 2
     print("")
     print(trash.words)
-    print(f"   слово владельца: «{(args.owner_word or '').strip()}»")
+    word = (args.owner_word or "").strip()
+    # основание печатается отдельно от плана: слово владельца дано — оно повторено дословно
+    print("   основание: " + (f"слово владельца «{word}»" if word
+                               else f"свод контура — действуют {RULE_KEYS_WORDS} (уборка без слова владельца)"))
+    print_plan(reports, trash)
     room = trash.room
     moved, refused, stopped = [], [r for r in reports if r.kind == REFUSE], None
+    kept = sum(1 for r in reports if r.kind == KEEP)
     for r in [x for x in reports if x.kind == REMOVE]:
-        # перед переносом — перемер: подпапка могла ожить или стать отказом за время уборки
+        # перед переносом — перемер: подпапка могла ожить (правка, живой прогон) или стать отказом
         again = scan_tree(r.path)
-        kind, words = decide(again, set(), time.time())
+        kind, words = decide(again, set(), time.time(), [mezo_stand.sign_live_run(r.path)])
         if kind == KEEP:
             print(f"   ↩ {r.name}: перед переносом — {words}; оставлена")
+            kept += 1
             continue
         if kind == REFUSE:
             r.words = f"перед переносом — {words}"
@@ -1340,11 +1489,10 @@ def apply_cleanup(args, reports, folders, now: float) -> int:
         if room is not None:
             room -= again.size
         moved.append((r, again))
-        print(f"   ➜ в корзину: {r.name} · {size_words(again.size, again.disk)}")
     print("")
     print(f"ИТОГ УБОРКИ: перенесено {len(moved)} папок, "
-          f"{size_words(sum(a.size for _r, a in moved), disk_size([a for _r, a in moved]))} · "
-          f"оставлено {sum(1 for r in reports if r.kind == KEEP)} · отказов {len(refused)}"
+          f"{size_words(sum(a.size for _r, a in moved), disk_size([a for _r, a in moved]))} → "
+          f"{trash_where(trash)} · оставлено {kept} · отказов {len(refused)}"
           + (" · УБОРКА ОСТАНОВЛЕНА отказом среды" if stopped else ""))
     if refused:
         print("⛔ отказы — не тронуты, назови владельцу:")
@@ -1353,7 +1501,7 @@ def apply_cleanup(args, reports, folders, now: float) -> int:
     if stopped:
         r, e = stopped
         print(f"⛔ ОСТАНОВКА: отказ среды на папке {r.name} · {gb(r.scan.disk)} — {e}")
-        print("   остальные папки не тронуты; разберись с причиной и спроси владельца заново")
+        print("   остальные папки не тронуты; разберись с причиной, прежде чем звать уборку снова")
     print("   корзину очищает только владелец")
     return 1 if (refused or stopped) else 0
 
@@ -1365,16 +1513,20 @@ def main() -> int:
         except (AttributeError, ValueError):
             pass
     ap = argparse.ArgumentParser(
-        description="Черновая папка роли: замер (по умолчанию), уборка в корзину по слову "
-                    "владельца (--apply --owner-word), сводка по контуру (--contour), "
+        description="Черновая папка роли: замер (по умолчанию), уборка ненужного в корзину (--apply; "
+                    "без слова владельца — там, где свод контура несёт правила stand-lives-while-needed "
+                    "и own-scratch-folders, иначе с --owner-word), сводка по контуру (--contour), "
                     "строка для общего прогона (--brief).")
     ap.add_argument("--role", help="роль (по умолчанию MEZO_ROLE, затем номер чата в role_sessions)")
     ap.add_argument("--db", help="база контура (по умолчанию живая); открывается только на чтение; "
                                  "с --apply — только живая")
     ap.add_argument("--apply", action="store_true",
-                    help="убрать подпапки с решением «убрать» в корзину — только со словом владельца")
+                    help="убрать подпапки с решением «убрать» в корзину: до переноса — план, после — "
+                         "строка итога; без --owner-word — только если свод контура несёт оба правила "
+                         "уборки")
     ap.add_argument("--owner-word", help="дословно и час UTC (вида 2026-10-03 09:00 UTC) слова "
-                                         "владельца в своём чате")
+                                         "владельца в своём чате; нужен там, где свод контура правил "
+                                         "уборки не несёт, а дан — печатается основанием уборки")
     ap.add_argument("--contour", action="store_true",
                     help="сводка по всем черновым папкам контура (для COORD), только замер")
     ap.add_argument("--brief", action="store_true",
@@ -1382,13 +1534,15 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.contour and args.apply:
-        print("⛔ --apply с --contour не поддерживается: уборка закрытых чатов — отдельной работой "
-              "по слову владельца. Ничего не тронуто.")
+        print("⛔ --apply с --contour не поддерживается: папки закрытых чатов убирает координатор "
+              "контура своей рукой по тем же признакам; этот ключ пока только показывает. "
+              "Ничего не тронуто.")
         return 2
     if args.brief and (args.apply or args.contour):
         print("⛔ --brief — только замер своей папки; с --apply и --contour не сочетается")
         return 2
-    if args.apply:
+    if args.apply and (args.owner_word or "").strip():
+        # слово дано — оно обязано быть годным; не дано (или пустое) — решает свод контура (run_folder)
         refusal = owner_word_refusal(args.owner_word)
         if refusal is not None:
             print(refusal)

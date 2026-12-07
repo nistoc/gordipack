@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-r"""ПРИЁМКА scratch-folders.py — правило «черновые папки роли» (решение владельца
-≤2026-10-02 22:55 UTC «Без постоянного разрешения», записки #5438 · #5439).
+r"""ПРИЁМКА scratch-folders.py — правило «черновые папки роли» (own-scratch-folders): подпапка живёт,
+пока нужна (признаки ① ② ③ — общий код mezo_stand.py); уборка без слова владельца — только там, где
+свод контура несёт правила stand-lives-while-needed и own-scratch-folders, иначе по слову владельца.
 
 ГДЕ ИДЁТ. ТОЛЬКО на песочнице: копия базы (mezo_stand.snapshot_db) с подставными ролями
 и их transcript_id в role_sessions, подставной корень черновых папок MEZO_SCRATCH_ROOT
@@ -8,8 +9,12 @@ r"""ПРИЁМКА scratch-folders.py — правило «черновые па
 НИ В ОДНОМ вызове: каждый вызов инструмента получает MEZO_TRASH_DIR внутри песочницы, и
 приёмка отказывается звать инструмент, если корень или подменная корзина вне песочницы.
 Живая база не открывается на запись: снимок снимается строго на чтение. Для случаев
-«в базе нет таблицы/колонки» (⑳ ㉑) строятся маленькие базы с нужной нехваткой — их
+«в базе нет таблицы/колонки» (⑳ ㉑ ㉟ ㊴) строятся маленькие базы с нужной нехваткой — их
 предмет именно нехватка, а не содержимое.
+СВОД ПРАВИЛ (таблица rules) стенд берёт из копии базы — какой он у живого контура, такой и в копии.
+Чтобы случаи не зависели от контура, где идёт приёмка, правила уборки (stand-lives-while-needed,
+own-scratch-folders) приёмка сама снимает с копии до ⑥ и сама заводит заново перед ㊱ ㊲ ㊳
+(set_cleanup_rules); для ㊴ — маленькая база вовсе без таблицы rules.
 
 СЛУЧАИ (каждый — свой вызов на своём дереве, у каждого свой встречный):
   ① замер ничего не меняет: отпечаток дерева (пути · размеры · час правки) до и после
@@ -28,7 +33,9 @@ r"""ПРИЁМКА scratch-folders.py — правило «черновые па
   ⑤ путь ровно 260 знаков и путь в 258 знаков Python, но 261 знак UTF-16 (эмодзи) →
      «отказ», назван с размером, при --apply не тронут; встречный: путь 259 знаков →
      убран; код 1 (ФС не даёт создать такой путь — «не проверено», код 2, без подделки)
-  ⑥ --apply без --owner-word, с пустым, из пробелов и без часа UTC («.») → код 2, дерево не тронуто
+  ⑥ контур БЕЗ правил уборки в своде: --apply без --owner-word, с пустым, из пробелов → код 2
+     «БЕЗ СЛОВА ВЛАДЕЛЬЦА», названы оба правила и rules-from-pack с настоящими ключами; без часа
+     UTC («.») → код 2; дерево не тронуто
   ⑦ --apply со словом владельца → «убрать» уехала в MEZO_TRASH_DIR, «оставить» на месте,
      подмена корзины сказана вслух, слово владельца повторено
   ⑧ --role чужой роли при MEZO_ROLE своей → «ЧУЖАЯ ПАПКА»; без MEZO_ROLE и без номера
@@ -37,7 +44,8 @@ r"""ПРИЁМКА scratch-folders.py — правило «черновые па
   ⑨ мусор с именем mezosync.db и SQLite без таблицы messages копиями базы не считаются
   ⑩ --brief — одна строка и код 0: с папкой (и порогом), без роли, без transcript_id, без папки
   ⑪ --contour: папка закрытого чата — «закрытый чат, роли нет» (с подсказкой из истории
-     адресов), живого — с ролью; --contour --apply → код 2 словами, дерево не тронуто
+     адресов), живого — с ролью; --contour --apply → код 2 словами (папки закрытых чатов
+     убирает координатор контура своей рукой), дерево не тронуто
   ⑫ записки 1 и 6 суток назад берегут подпапку; встречные — записка 8 суток назад и
      имя-приставка («…-n1» при ссылке на «…-n12»)
   ⑬ роль по номеру чата (CLAUDE_CODE_SESSION_ID → role_sessions): узнана замером и
@@ -85,6 +93,22 @@ r"""ПРИЁМКА scratch-folders.py — правило «черновые па
      неизвестна», не мерена, при --apply на месте
   ㉙ каталог из 16 знаков сам ссылка на другое место → назван, не мерен, цель ссылки при
      --apply цела (ссылку создать не вышло — «не проверено», без подделки)
+
+  ПРИЗНАК ③ «ДЕРЖУ ДО» И УБОРКА ПО СВОДУ КОНТУРА (случаи и ожидания поломок записаны до первого
+  прогона). ㉚–㉞ — один замер на одном дереве, решение по каждой подпапке своим случаем.
+  ㉚ «держу до <дата> <час> UTC» с полным путём через «\» в ЗАКРЫТОЙ карточке → «оставить: срок
+     объявлен» с карточкой (статус карточки срок не отменяет)
+  ㉛ «держу до <дата>» без часа и «scratchpad/<имя>» в записке 9 суток назад → «оставить» с запиской
+  ㉜ «держу до» с путём через «/» в памяти роли → «оставить» с разделом памяти
+  ㉝ встречный: истёкший срок с путём подпапки → «убрать»
+  ㉞ встречный: «держу до» без пути в строке (путь — строкой ниже) → «убрать»
+  ㉟ --apply со словом при базе без памяти ролей (тексты «держу до» не прочитать) → код 2, причина
+     названа, дерево не тронуто
+  ㊱ свод несёт оба правила → --apply без слова: план (что убираю · что оставляю и почему) до
+     переноса, строка итога после; «убрать» уехала, «оставить» на месте
+  ㊲ в своде одно правило из двух → код 2, недостающее названо, дерево не тронуто
+  ㊳ правило снято (status = revoked) → код 2, снятое названо со статусом, дерево не тронуто
+  ㊴ свод не читается (нет таблицы rules) → код 2 «прочитать не удалось», дерево не тронуто
 
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — словарь BREAKS, ожидаемые провалы каждой записаны ДО
 прогона в BREAK_FAILS; прогон с --break печатает ожидание до случаев и сверяет с фактом
@@ -174,6 +198,9 @@ BREAKS = {
         "THRESHOLD_GB = 2.0 ",
         "THRESHOLD_GB = 200.0 ",
         "порог «пора убрать» 200 ГБ вместо 2"),
+    # 🩹 ссылки читает теперь общий код (mezo_stand.reference_texts): поломки card-ref-unread,
+    # open-cards-narrow и note-ref-unread ложатся в КОПИЮ mezo_stand.py рядом с копией инструмента
+    # (BREAK_TARGET ниже), ожидания прежние
     "card-ref-unread": (
         '"FROM backlog_events e JOIN backlog b ON b.id = e.backlog_id "',
         '"FROM backlog_events e JOIN backlog b ON 0 AND b.id = e.backlog_id "',
@@ -184,7 +211,7 @@ BREAKS = {
         "ссылкой считается только «scratchpad/<имя>» вплотную — живые формы «scratchpad <имя>/» "
         "и «scratchpad <РОЛЬ> <имя>/» не видны"),
     "open-cards-narrow": (
-        "    open_cards = f\"status NOT IN ({', '.join(repr(s) for s in CLOSED_STATUSES)})\"",
+        "    open_cards = f\"status NOT IN ({', '.join(repr(s) for s in SIGN_CLOSED_STATUSES)})\"",
         "    open_cards = \"status IN ('open', 'in_progress')\"",
         "открытыми считаются только open и in_progress (blocked/in_review/awaiting_word — закрыты)"),
     "fresh-not-kept": (
@@ -219,10 +246,11 @@ BREAKS = {
         '    return len(s.encode("utf-16-le", "surrogatepass")) // 2',
         "    return len(s)",
         "длина пути в знаках Python, а не UTF-16: эмодзи считается за один знак"),
+    # 🩹 без слова уборку теперь разрешает или запрещает свод контура: поломка снимает порог целиком
     "apply-without-word": (
-        "        if refusal is not None:",
-        "        if False:",
-        "«--apply без слова владельца проходит»"),
+        "    if args.apply and not word:",
+        "    if False:",
+        "«--apply без слова владельца проходит» при любом своде контура"),
     "owner-word-no-time": (
         "    if not OWNER_WORD_TIME.search(word):",
         "    if False:",
@@ -258,8 +286,8 @@ BREAKS = {
         '        owner = f"роль {role or \'COORD\'} (живой чат)"',
         "сводка контура приписывает папку закрытого чата роли"),
     "note-ref-unread": (
-        "\"SELECT id, body_md FROM messages WHERE timestamp >= datetime('now', ?)\"",
-        "\"SELECT id, body_md FROM messages WHERE 0 AND timestamp >= datetime('now', ?)\"",
+        "\"SELECT id, body_md FROM messages WHERE timestamp >= datetime(?, 'unixepoch', ?)\"",
+        "\"SELECT id, body_md FROM messages WHERE 0 AND timestamp >= datetime(?, 'unixepoch', ?)\"",
         "записки за 7 суток не смотрятся"),
     "prefix-match": (
         '                for cand in {token, token.rstrip(".")}:',
@@ -331,8 +359,8 @@ BREAKS = {
         "        known = is_old",
         "«искать только по прежнему имени каталога»: папка в каталоге из 16 знаков не находится"),
     "measure-first-only": (
-        "    measured = [(f, *measure_folder(f.folder, index, now)) for f in found]",
-        "    measured = [(f, *measure_folder(f.folder, index, now)) for f in found[:1]]",
+        "    measured = [(f, *measure_folder(f.folder, index, now, sources)) for f in found]",
+        "    measured = [(f, *measure_folder(f.folder, index, now, sources)) for f in found[:1]]",
         "меряется только первая из найденных папок чата: итог — не сумма"),
     "contour-new-layout-blind": (
         "        if link or not HEX16_RE.fullmatch(top_name):",
@@ -350,7 +378,60 @@ BREAKS = {
         '    if len(found) > 1:\n        print(f"   итог — СУММА по',
         '    if True:\n        print(f"   итог — СУММА по',
         "слово «СУММА» печатается и при единственной папке: читается так, будто их несколько"),
+    # ── признак ③ «держу до» (общий код mezo_stand.py) ──
+    "hold-cards-unread": (
+        'blocked_reason FROM backlog"):',
+        'blocked_reason FROM backlog WHERE 0"):',
+        "«держу до» в карточках не ищется"),
+    "hold-notes-unread": (
+        '    for table in ("messages", "messages_archive", "messages_history"):',
+        '    for table in ("messages_archive", "messages_history"):',
+        "«держу до» в записках живой ленты не ищется (только в архиве и истории записок)"),
+    "hold-memory-skipped": (
+        '        if holds_only and not _HOLD_WORDS.search(body or ""):',
+        "        if holds_only:",
+        "«держу до» в памяти ролей не ищется"),
+    "expiry-ignored": (
+        "        if end is not None and moment < end:",
+        "        if end is not None:",
+        "истёкший срок «держу до» всё ещё держит"),
+    "hold-any-line": (
+        "if not _HOLD_WORDS.search(line) or not _spelled_in(_normalized(line), spellings):",
+        "if not _HOLD_WORDS.search(line) or not _spelled_in(_normalized(text), spellings):",
+        "«держу до» держит каталог, названный в ЛЮБОЙ строке текста, а не в своей"),
+    "hold-errors-silent": (
+        '        errors.extend(f"«держу до»: {x}" for x in e.errors)',
+        "        pass",
+        "тексты «держу до» не прочитались — уборка этого не замечает"),
+    # ── уборка без слова владельца по своду контура ──
+    "no-word-always-refused": (
+        "    if not allowed:",
+        "    if True:",
+        "без слова уборка запрещена всегда, даже где свод несёт оба правила"),
+    "plan-silent": (
+        "    print_plan(reports, trash)",
+        "    pass",
+        "план уборки до переноса не печатается"),
+    "rules-any-one": (
+        "    if absent or retired:",
+        "    if len(absent) == len(keys) or retired:",
+        "хватает одного правила уборки из двух"),
+    "rules-status-ignored": (
+        '[f"{k} (status={status[k] or \'пусто\'})" for k in keys if k in status and status[k] != "active"]',
+        '[f"{k} (status={status[k] or \'пусто\'})" for k in keys if False]',
+        "снятое правило (status не active) считается действующим"),
+    "rules-none-as-true": (
+        '        return None, f"таблица rules не читается: {e}"',
+        '        return True, f"таблица rules не читается: {e}"',
+        "свод не прочитался — считается, что правила есть"),
 }
+
+# В какой файл копии ложится поломка: по умолчанию — в копию инструмента; поломки общего кода
+# (признаки и правила уборки) — в копию mezo_stand.py, которую copy_tool кладёт рядом.
+BREAK_TARGET = {name: "mezo_stand.py" for name in (
+    "card-ref-unread", "open-cards-narrow", "note-ref-unread",
+    "hold-cards-unread", "hold-notes-unread", "hold-memory-skipped", "expiry-ignored", "hold-any-line",
+    "rules-any-one", "rules-status-ignored", "rules-none-as-true")}
 
 # 📋 СПИСОК ПРОВАЛОВ КАЖДОЙ ПОЛОМКИ — ЗАПИСАН ДО ПРОГОНА (2026-10-03 ~00:20 UTC, до первого
 # прогона этой редакции). Расхождение с прогоном не исправляется молча: запись остаётся,
@@ -363,7 +444,7 @@ BREAK_FAILS = {
     "card-ref-unread": "③",
     "ref-live-forms": "③",
     "open-cards-narrow": "③",
-    "fresh-not-kept": "④⑦",
+    "fresh-not-kept": "④⑦㊱",
     "fresh-15min": "④",
     "mtime-top-only": "④",
     "dirent-mtime": "④",
@@ -371,9 +452,9 @@ BREAK_FAILS = {
     "long-path-300": "⑤",
     "long-path-gt": "⑤",
     "utf16-ignored": "⑤",
-    "apply-without-word": "⑥",
+    "apply-without-word": "⑥㊲㊳㊴",
     "owner-word-no-time": "⑥",
-    "trash-skipped": "⑤⑦⑧⑭⑲㉖",
+    "trash-skipped": "⑤⑦⑧⑭⑲㉖㊱",
     "foreign-role": "⑧⑬",
     "unknown-chat-proceeds": "⑧",
     "copy-by-name": "①②⑨⑰",
@@ -393,7 +474,7 @@ BREAK_FAILS = {
     "folder-unchecked": "⑱",
     "links-followed": "⑲",
     "contour-roles-silent": "⑳",
-    "ref-errors-apply-proceeds": "㉑",
+    "ref-errors-apply-proceeds": "㉑㉟",
     "apply-any-db": "㉑",
     "arrival-unchecked": "㉒",
     # 📋 22.11.2026 ~19:50 UTC, ДО первого прогона случаев ㉓–㉙ (карточка #807). Три прежние
@@ -410,6 +491,25 @@ BREAK_FAILS = {
     # записана 22.11.2026 ~19:51 UTC, после первого чистого прогона (он показал, что ㉓ не
     # покрыт ни одной поломкой) и ДО первого прогона с поломками
     "sum-claimed-for-one": "㉓㉔",
+    # 📋 Признаки «нужна» общим кодом и уборка без слова по своду контура — записано ДО первого
+    # прогона случаев ㉚–㊴. Прежние записи дополнены тем же ходом, тоже до прогона:
+    # «apply-without-word» — порог снят целиком, проходят и контуры без правил (⑥ ㊲ ㊳ ㊴);
+    # «ref-errors-apply-proceeds» + ㉟ (нечитаемые «держу до» — те же ссылки);
+    # «trash-skipped» + ㊱ (перенос при уборке без слова — тот же перенос);
+    # «fresh-not-kept» + ㊱ (в ㊱ «оставить» держит свежая правка).
+    "hold-cards-unread": "㉚",
+    "hold-notes-unread": "㉛",
+    "hold-memory-skipped": "㉜",
+    "expiry-ignored": "㉝",
+    "hold-any-line": "㉞",
+    "hold-errors-silent": "㉟",
+    "no-word-always-refused": "㊱",
+    # первый прогон этой поломки дал ⑦ ㊱: основание (слово владельца) печаталось внутри плана, и без
+    # плана ⑦ не видел слова. Основание вынесено из плана в инструменте; запись прежняя
+    "plan-silent": "㊱",
+    "rules-any-one": "㊲",
+    "rules-status-ignored": "㊳",
+    "rules-none-as-true": "㊴",
 }
 
 
@@ -475,9 +575,10 @@ def make_db(path: Path, with_messages: bool = True, wal: bool = False) -> None:
 
 
 def tiny_contour_db(path: Path, role: str, tid: str, with_tid: bool = True,
-                    with_events: bool = True) -> None:
-    """Маленькая база контура с НАРОЧНОЙ нехваткой: без колонки transcript_id или без
-    таблицы backlog_events. Предмет случаев ⑳ ㉑ — именно нехватка, а не содержимое."""
+                    with_events: bool = True, with_phoenix: bool = False) -> None:
+    """Маленькая база контура с НАРОЧНОЙ нехваткой: без колонки transcript_id, без таблицы
+    backlog_events, без памяти ролей (phoenix — по умолчанию её нет) и всегда без свода правил
+    (rules). Предмет случаев ⑳ ㉑ ㉟ ㊴ — именно нехватка, а не содержимое."""
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path))
     if with_tid:
@@ -491,6 +592,27 @@ def tiny_contour_db(path: Path, role: str, tid: str, with_tid: bool = True,
     if with_events:
         con.execute("CREATE TABLE backlog_events (id INTEGER PRIMARY KEY, backlog_id INTEGER, body_md TEXT)")
     con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, timestamp TEXT, body_md TEXT)")
+    if with_phoenix:
+        con.execute("CREATE TABLE phoenix (role TEXT, section TEXT, body TEXT, PRIMARY KEY (role, section))")
+    con.commit()
+    con.close()
+
+
+CLEANUP_KEYS = ("stand-lives-while-needed", "own-scratch-folders")   # правила уборки без слова — имена из пакета
+
+
+def set_cleanup_rules(db: Path, active=(), revoked=()) -> None:
+    """Свод копии базы: правила уборки CLEANUP_KEYS сначала убираются, затем заводятся заново —
+    active со status 'active', revoked — снятыми (со всеми обстоятельствами, как велит схема)."""
+    con = sqlite3.connect(str(db))
+    con.execute(f"DELETE FROM rules WHERE rule_key IN ({', '.join('?' * len(CLEANUP_KEYS))})", CLEANUP_KEYS)
+    for key in active:
+        con.execute("INSERT INTO rules (rule_key, body, status) VALUES (?, ?, 'active')",
+                    (key, f"приёмка: правило {key}"))
+    for key in revoked:
+        con.execute("INSERT INTO rules (rule_key, body, status, revoked_at, revoked_by, revoked_reason) "
+                    "VALUES (?, ?, 'revoked', datetime('now'), 'ACCSCR', 'приёмка: снято')",
+                    (key, f"приёмка: правило {key}"))
     con.commit()
     con.close()
 
@@ -644,14 +766,15 @@ def main() -> int:
         tool = mezo_stand.copy_tool(live_tool, SANDBOX / "tool")
         if break_name:
             before_text, after_text, expectation = BREAKS[break_name]
-            text = tool.read_text(encoding="utf-8")
+            target = tool.parent / BREAK_TARGET.get(break_name, tool.name)
+            text = target.read_text(encoding="utf-8")
             if text.count(before_text) != 1:
-                print(f"⛔ НЕ ПРОВЕРЕНО: поломка «{break_name}» НЕ ЛЕГЛА — искомое место "
-                      f"встречается {text.count(before_text)} раз; поправь приёмку, а не инструмент")
+                print(f"⛔ НЕ ПРОВЕРЕНО: поломка «{break_name}» НЕ ЛЕГЛА — искомое место встречается "
+                      f"{text.count(before_text)} раз в копии {target.name}; поправь приёмку, а не инструмент")
                 return 2
             # байтами, а не текстом: запись текстом на Windows сменила бы окончания строк копии
-            tool.write_bytes(text.replace(before_text, after_text).encode("utf-8"))
-            print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{break_name}»: {expectation}")
+            target.write_bytes(text.replace(before_text, after_text).encode("utf-8"))
+            print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{break_name}» (в копии {target.name}): {expectation}")
             print(f"   ждём провала РОВНО: {' '.join(BREAK_FAILS[break_name])} "
                   f"(записано в BREAK_FAILS до прогона)\n")
 
@@ -751,8 +874,20 @@ def main() -> int:
         note_fresh = add_note(f"вывод лежит в scratchpad/{n('n12')}/вывод.txt", 1)
         note_6d = add_note(f"вывод лежит в scratchpad/{n('n6d')}/вывод.txt", 6)
         note_old = add_note(f"вывод лежит в scratchpad/{n('nold')}/вывод.txt", 8)
+        # ③ «держу до» (случаи ㉚–㉞): срок в будущем — через двое суток, истёкший — трое суток назад
+        fut_dt = time.strftime("%Y-%m-%d %H:%M", time.gmtime(time.time() + 2 * DAY))
+        fut_d = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 2 * DAY))
+        past_d = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 3 * DAY))
+        hold_card = add_card("done", f"держу до {fut_dt} UTC: {scratch(30) / n('h30')}")
+        hold_note = add_note(f"держу до {fut_d}: вывод в scratchpad/{n('h31')}/out.txt", 9)
+        con.execute("INSERT OR REPLACE INTO phoenix (role, section, body) VALUES (?, 'state', ?)",
+                    (role, f"рабочие каталоги:\nдержу до {fut_dt} UTC — {(scratch(30) / n('h32')).as_posix()}"))
+        expired_note = add_note(f"держу до {past_d}: {scratch(30) / n('h33')}", 10)
+        nopath_note = add_note(f"держу до {fut_d}: вывод ниже\n{scratch(30) / n('h34')}", 10)
         con.commit()
         con.close()
+        # ⑥ — контур БЕЗ правил уборки в своде: правила, взятые копией у живой базы, сняты с копии
+        set_cleanup_rules(db)
 
         # ── ① замер ничего не меняет ──
         d = scratch(1) / n("wal")
@@ -887,21 +1022,30 @@ def main() -> int:
                  f"код {code} (ждём 1) · 260: «{d260}» · эмодзи: «{demo}» · 259: «{d259}» · отказы "
                  f"названы с размером: {named} · на месте: {kept5} · 259 в подменной корзине: {moved5}")
 
-        # ── ⑥ --apply без слова владельца ──
+        # ── ⑥ --apply без слова владельца в контуре БЕЗ правил уборки в своде ──
         folder(scratch(6), n("x6"))
         before = fingerprint(root(6))
         results = []
+        named6 = None
         for word_args, expect in (([], "БЕЗ СЛОВА ВЛАДЕЛЬЦА"), (["--owner-word", ""], "БЕЗ СЛОВА ВЛАДЕЛЬЦА"),
                                   (["--owner-word", "   "], "БЕЗ СЛОВА ВЛАДЕЛЬЦА"),
                                   (["--owner-word", "."], "НЕТ ЧАСА UTC")):
             c6, o6, _t = run_tool(tool, stand, root(6), trash(6), "--role", role, "--apply",
                                   *word_args, role=role)
             results.append((c6, expect in o6))
+            if named6 is None:
+                # отказ называет оба недостающих правила, порядок «только по слову владельца» и
+                # программу сверки правил с пакетом с её настоящими ключами
+                named6 = (f"нет в своде: {', '.join(CLEANUP_KEYS)}" in o6
+                          and "только по слову владельца (--owner-word)" in o6
+                          and "rules-from-pack.py --state new" in o6 and "--adopt <ключ>" in o6)
         after = fingerprint(root(6))
-        case("⑥ --apply без --owner-word, с пустым, из пробелов и без часа UTC («.») → код 2 словами, "
+        case("⑥ контур без правил уборки в своде: --apply без --owner-word, с пустым, из пробелов → код 2 "
+             "«БЕЗ СЛОВА ВЛАДЕЛЬЦА» с именами обоих правил и rules-from-pack; без часа UTC («.») → код 2; "
              "дерево не тронуто",
-             all(c == 2 and w for c, w in results) and before == after,
-             f"коды и слова: {results} (ждём четырежды (2, True)) · отпечаток: "
+             all(c == 2 and w for c, w in results) and named6 and before == after,
+             f"коды и слова: {results} (ждём четырежды (2, True)) · названы оба правила, порядок и "
+             f"rules-from-pack: {named6} · отпечаток: "
              f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
 
         # ── ⑦ --apply со словом владельца ──
@@ -991,9 +1135,11 @@ def main() -> int:
         after = fingerprint(root(11))
         line_closed = next((x for x in out.splitlines() if tid_closed in x), "")
         line_live = next((x for x in out.splitlines() if f" {tid} " in x), "")
-        refused = code_ap == 2 and "уборка закрытых чатов — отдельной работой по слову владельца" in out_ap
+        refused = (code_ap == 2 and "папки закрытых чатов убирает координатор контура" in out_ap
+                   and "по слову владельца" not in out_ap)
         case("⑪ --contour: папка закрытого чата — «закрытый чат, роли нет» (с подсказкой истории "
-             "адресов), живого — с ролью; --contour --apply → код 2 словами, дерево не тронуто",
+             "адресов), живого — с ролью; --contour --apply → код 2 словами (кто убирает папки "
+             "закрытых чатов), дерево не тронуто",
              code == 0 and "закрытый чат, роли нет" in line_closed and "ACCPAST" in line_closed
              and f"роль {role}" in line_live and "ИТОГ: папок 3" in out and refused and before == after,
              f"код {code} · строка закрытого: «{line_closed.strip()}» · строка живого: "
@@ -1351,6 +1497,106 @@ def main() -> int:
                  and before == after,
                  f"код {code} · назван: {named} · подпапки в замере нет: {not sub_line(out, n('j'))} "
                  f"· отпечаток цели: {'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㉚–㉞ признак ③ «держу до»: один замер на одном дереве, решение по каждой подпапке ──
+        for x in ("h30", "h31", "h32", "h33", "h34"):
+            folder(scratch(30), n(x))
+        code30, out30, _t = run_tool(tool, stand, root(30), trash(30), "--role", role)
+        got30 = {x: decision(out30, n(x)) for x in ("h30", "h31", "h32", "h33", "h34")}
+        want30 = f"оставить: срок объявлен: «держу до {fut_dt} UTC» — карточка #{hold_card}"
+        case("㉚ «держу до <дата> <час> UTC» с полным путём (через «\\») в ЗАКРЫТОЙ карточке → «оставить: "
+             "срок объявлен» с карточкой",
+             code30 == 0 and got30["h30"] == want30,
+             f"код {code30} · решение: «{got30['h30']}» (ждём «{want30}»)")
+        want31 = f"оставить: срок объявлен: «держу до {fut_d}» — записка #{hold_note}"
+        case("㉛ «держу до <дата>» без часа и «scratchpad/<имя>» в записке 9 суток назад → «оставить: срок "
+             "объявлен» с запиской (возраст записки срок не ограничивает)",
+             code30 == 0 and got30["h31"] == want31,
+             f"код {code30} · решение: «{got30['h31']}» (ждём «{want31}»)")
+        want32 = f"оставить: срок объявлен: «держу до {fut_dt} UTC» — память {role} · state"
+        case("㉜ «держу до» с путём через «/» в памяти роли → «оставить: срок объявлен» с разделом памяти",
+             code30 == 0 and got30["h32"] == want32,
+             f"код {code30} · решение: «{got30['h32']}» (ждём «{want32}»)")
+        case("㉝ истёкший срок «держу до» с путём подпапки (записка #%d) → «убрать»" % expired_note,
+             code30 == 0 and got30["h33"] == "убрать",
+             f"код {code30} · решение: «{got30['h33']}» (ждём «убрать»)")
+        case("㉞ «держу до» без пути в строке, путь — строкой ниже (записка #%d) → «убрать»" % nopath_note,
+             code30 == 0 and got30["h34"] == "убрать",
+             f"код {code30} · решение: «{got30['h34']}» (ждём «убрать»)")
+
+        # ── ㉟ тексты «держу до» не прочитались (нет памяти ролей) → уборка не начата ──
+        ctr35 = SANDBOX / "ctr35"
+        tiny_contour_db(ctr35 / ".mezosync" / "mezosync.db", role, tid)
+        folder(scratch(35, cont=contour_dir_name(ctr35)), n("x35"))
+        before = fingerprint(root(35))
+        code, out, _t = run_tool(tool, ctr35, root(35), trash(35), "--role", role, "--apply",
+                                 "--owner-word", word, role=role)
+        after = fingerprint(root(35))
+        said35 = "«держу до»: память ролей" in out and "без ссылок" in out
+        case("㉟ --apply со словом при базе без памяти ролей (тексты «держу до» не прочитать) → код 2, "
+             "причина названа, дерево не тронуто",
+             code == 2 and said35 and before == after,
+             f"код {code} (ждём 2) · названо «держу до»: память ролей и «без ссылок»: {said35} · отпечаток: "
+             f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊱ свод несёт оба правила → уборка без слова владельца: план до, итог после ──
+        set_cleanup_rules(db, active=CLEANUP_KEYS)
+        folder(scratch(36), n("rm36"))
+        folder(scratch(36), n("keep36"), seconds_ago=600)
+        code, out, _t = run_tool(tool, stand, root(36), trash(36), "--role", role, "--apply", role=role)
+        moved = (trash(36) / n("rm36")).is_dir() and not (scratch(36) / n("rm36")).exists()
+        kept = (scratch(36) / n("keep36")).is_dir()
+        plan_at, itog_at = out.find("📋 ПЛАН УБОРКИ"), out.find("ИТОГ УБОРКИ: перенесено 1 папок")
+        plan = (0 <= plan_at < itog_at and f"➖ убираю {n('rm36')}" in out
+                and f"✋ оставляю {n('keep36')} · правка за последний час" in out)
+        basis = "свод контура" in out and "слово владельца «" not in out
+        case("㊱ свод несёт stand-lives-while-needed и own-scratch-folders → --apply без слова владельца: "
+             "план (что убираю · что оставляю и почему) до переноса, строка итога после; «убрать» уехала, "
+             "«оставить» на месте",
+             code == 0 and moved and kept and plan and basis,
+             f"код {code} · «убрать» в подменной корзине: {moved} · «оставить» на месте: {kept} · план до "
+             f"итога с обеими строками: {plan} · основание — свод, не слово: {basis}")
+
+        # ── ㊲ одного правила нет ──
+        set_cleanup_rules(db, active=("own-scratch-folders",))
+        folder(scratch(37), n("x37"))
+        before = fingerprint(root(37))
+        code, out, _t = run_tool(tool, stand, root(37), trash(37), "--role", role, "--apply", role=role)
+        after = fingerprint(root(37))
+        said37 = "нет в своде: stand-lives-while-needed." in out      # только оно, без действующего соседа
+        case("㊲ в своде одно правило уборки из двух → --apply без слова: код 2, недостающее названо, "
+             "дерево не тронуто",
+             code == 2 and said37 and "rules-from-pack.py" in out and before == after,
+             f"код {code} (ждём 2) · названо недостающее stand-lives-while-needed: {said37} · "
+             f"rules-from-pack назван: {'rules-from-pack.py' in out} · отпечаток: "
+             f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊳ правило снято (status не active) ──
+        set_cleanup_rules(db, active=("own-scratch-folders",), revoked=("stand-lives-while-needed",))
+        folder(scratch(38), n("x38"))
+        before = fingerprint(root(38))
+        code, out, _t = run_tool(tool, stand, root(38), trash(38), "--role", role, "--apply", role=role)
+        after = fingerprint(root(38))
+        said38 = "снято: stand-lives-while-needed (status=revoked)" in out
+        case("㊳ правило уборки в своде снято (status = revoked) → --apply без слова: код 2, снятое "
+             "названо со статусом, дерево не тронуто",
+             code == 2 and said38 and before == after,
+             f"код {code} (ждём 2) · названо снятое со статусом: {said38} · отпечаток: "
+             f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊴ свод не читается (в базе нет таблицы rules) ──
+        ctr39 = SANDBOX / "ctr39"
+        tiny_contour_db(ctr39 / ".mezosync" / "mezosync.db", role, tid, with_phoenix=True)
+        folder(scratch(39, cont=contour_dir_name(ctr39)), n("x39"))
+        before = fingerprint(root(39))
+        code, out, _t = run_tool(tool, ctr39, root(39), trash(39), "--role", role, "--apply", role=role)
+        after = fingerprint(root(39))
+        said39 = "прочитать не удалось" in out and "таблица rules не читается" in out
+        case("㊴ свод правил не читается (нет таблицы rules) → --apply без слова: код 2 «прочитать не "
+             "удалось», а не «правил нет» и не «правила есть»; дерево не тронуто",
+             code == 2 and said39 and before == after,
+             f"код {code} (ждём 2) · «прочитать не удалось» с причиной: {said39} · отпечаток: "
+             f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
 
         # ═══ ИТОГ: счёт случаев и покрытие поломками — из словаря, а не числом в тексте ═══
         covered = set().union(*(set(v) for v in BREAK_FAILS.values()))

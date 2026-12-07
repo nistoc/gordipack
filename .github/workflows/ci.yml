@@ -92,6 +92,11 @@ jobs:
       - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
         run: python pack/vnext/prototype/bite-stand-cleanup.py
 
+      # Общий код признаков «каталог нужен» (mezo_stand.py): им судит инструмент черновых папок.
+      # Ни контура, ни службы ей не нужно: базы и каталоги случаев она строит сама во временной папке.
+      - name: Приёмка признаков «каталог нужен» и правил уборки в своде (bite-stand-needed-signs.py)
+        run: python pack/vnext/prototype/bite-stand-needed-signs.py
+
       # Копия инструмента в стенде не берёт за базу контура посторонний mezosync.db у каталога-предка.
       # Ни контура, ни службы ей не нужно: каталоги она заводит во временной папке и убирает сама.
       - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
@@ -210,6 +215,10 @@ jobs:
       # Та же приёмка, что в задании python: там дочерний процесс случая (30) идёт через /bin/sh, здесь — через cmd.
       - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
         run: python vnext/prototype/bite-stand-cleanup.py
+
+      # Та же приёмка, что в задании python: жив ли процесс из метки стенда, на Windows спрашивается иначе.
+      - name: Приёмка признаков «каталог нужен» и правил уборки в своде (bite-stand-needed-signs.py)
+        run: python vnext/prototype/bite-stand-needed-signs.py
 
       # Исходный случай был на Windows: посторонний файл базы лежал в корне временной папки системы.
       - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
