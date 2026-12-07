@@ -195,8 +195,11 @@ BREAK_FAILS = {
     "no-home": ["㉗", "㉙", "㉚"],
     "home-ignores-temp": ["㉘", "㉝"],
     # срок хранения: ④ — каталог без метки лежит до первого прогона, и срок без сверки снял бы его;
-    # ㊺ — молодой каталог верхнего уровня уносит вложенный старый
-    "sweep-age-ignored": ["④", "㊱", "㊲", "㊺", "㊼"],
+    # ㊺ — молодой каталог верхнего уровня уносит вложенный старый.
+    # До карточки #844 здесь стояло ["④", "㊱", "㊲", "㊺", "㊼"]. ④ снят 2026-12-07 ДО прогона, по коду: с #844
+    # уборка судит признак «им пользуются», а каталог ④ создан секунды назад — его держит признак, даже когда
+    # сверка срока выключена поломкой. ㊱ ㊲ ㊺ ㊼ остаются: их молодые каталоги (1–2 ч) старше окна признака (1 ч).
+    "sweep-age-ignored": ["㊱", "㊲", "㊺", "㊼"],
     "sweep-nested": ["㊹"],
     "sweep-no-stamp": ["㊽"],
     "sweep-any-prefix": ["㊲"],
@@ -909,7 +912,10 @@ def run_cases(root: Path, helper: Path) -> None:
 def aged(lab: Lab, name: str, hours: float = 72.0, kind: str | None = "failed", at_ts=None, stand=None,
          changed_hours: float | None = None, inside: Path | None = None) -> Path:
     """Стенд, состаренный рукой: каталог с файлом и (kind не None) меткой. Час метки и дата изменения
-    каталога — давностью hours (дату можно задать отдельно — changed_hours)."""
+    каталога — давностью hours (дату можно задать отдельно — changed_hours).
+    С карточки #844 уборка по сроку судит признак «им пользуются» (правка ВНУТРИ за последний час, номер
+    живого процесса в метке) — поэтому файлы внутри стареют вместе с каталогом, а в метке — номер
+    завершившегося процесса: pid=1 на Linux — живой init, и стенд считался бы «идёт прогон»."""
     d = (inside or lab.tmp) / name
     d.mkdir()
     (d / "data.txt").write_text("x", encoding="utf-8")
@@ -918,11 +924,25 @@ def aged(lab: Lab, name: str, hours: float = 72.0, kind: str | None = "failed", 
         (d / MARKER).write_text(
             f"script=C:/elsewhere/bite-x.py\nargs=[]\nroot=\nkind={kind}\n"
             f"stand={real(d) if stand is None else stand}\nreason=прогон провалился\n"
-            f"at=2026-10-10T00:00:00Z\nat_ts={repr(when) if at_ts is None else at_ts}\npid=1\n",
+            f"at=2026-10-10T00:00:00Z\nat_ts={repr(when) if at_ts is None else at_ts}\npid={dead_pid()}\n",
             encoding="utf-8")
     changed = time.time() - (hours if changed_hours is None else changed_hours) * HOUR
+    for inner in d.iterdir():
+        os.utime(inner, (changed, changed))
     os.utime(d, (changed, changed))
     return d
+
+
+_DEAD_PID: list = []
+
+
+def dead_pid() -> int:
+    """Номер процесса, который уже завершился (один на прогон приёмки)."""
+    if not _DEAD_PID:
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        _DEAD_PID.append(p.pid)
+    return _DEAD_PID[0]
 
 
 def set_stamp(lab: Lab, hours_ago: float | None) -> None:
@@ -1057,6 +1077,7 @@ def run_sweep_cases(root: Path, helper: Path) -> None:
     big = aged(lab, PREFIX + "big00001")
     (big / "big.bin").write_bytes(b"x" * 8192)
     when = time.time() - 72 * HOUR
+    os.utime(big / "big.bin", (when, when))      # иначе признак «им пользуются» (карточка #844) держит стенд
     os.utime(big, (when, when))
     _, out, rc = lab.run("ok", host="host-s", env_extra={"MEZO_STAND_TEST_BIN_MB": "0.001"})
     case("㊸", "Корзина на 1 КБ, стенд 8 КБ — не тронут, назван «Корзина мала, не тронуто: 1»",

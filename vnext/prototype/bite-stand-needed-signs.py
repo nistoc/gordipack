@@ -43,6 +43,17 @@ status = 'active'; свод не прочитался — ответ None, а н
      записка #N»; встречный: база без архива и без истории записок → не ошибка, признака нет
   ⑱ то же ТОЛЬКО в истории записок (messages_history) → держит; встречный: база с архивом, но без
      истории → не ошибка, запись истории другой базы не держит
+  Дополнение к карточке #844 (находки приёмщика части 1):
+  ⑲ Д1: «держу до: Д», «держу до `Д`», «держу до **Д 18:00 UTC**», «держу до «Д»», «держу до "Д"» с путём в
+     строке → держат, срок показан без знаков разметки; встречный: «держу до: скоро» без даты → нет
+  ⑳ Д1: «держу до Д 24:00 UTC» держит до конца суток Д: в полдень → да; в первую минуту следующих → нет;
+     встречный: «24:30» — срок не объявлен
+  ㉑ Д2: «дЕРжу до» в записке и «ДерЖу до» в комментарии карточки → держат; встречный: «держусь до» → нет;
+     чтений текстов базы столько же — по запросу на таблицу
+  ㉒ Д3: в метке стенда «pid=²», «pid=12ab», «pid=4294967296» → «нужен: номер процесса … не читается», без
+     исключения; встречный: номер завершившегося процесса → нет
+  ㉓ возврат PROTO В2: «держу до Д: 09:00 созвон по стенду» — двоеточие после даты начинает причину, срок —
+     сутки Д целиком: в полдень Д → держит; встречный: в первую минуту следующих суток → нет
 
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — список замен в копии помощника; ожидаемые провалы записаны
 ДО прогона в BREAK_FAILS; прогон с --break сверяет ожидание с фактом.
@@ -108,6 +119,21 @@ BREAKS = {
                              '        for table in ("messages", "messages_history"):')],
     "hold-history-unread": [('        for table in ("messages", "messages_archive", "messages_history"):',
                              '        for table in ("messages", "messages_archive"):')],
+    # дополнение к карточке #844 (Д1–Д3): каждая поломка возвращает ровно ту находку приёмщика части 1
+    "hold-marks-strict": [('_HOLD_MARK = r"[\\s:*`«»\\"]"', '_HOLD_MARK = r"\\s"')],
+    "hour-24-invalid": [("    if (hours, minutes) == (24, 0):", "    if False:")],
+    "hold-case-sensitive": [
+        ('con.execute("SELECT backlog_id, body_md FROM backlog_events"):',
+         'con.execute("SELECT backlog_id, body_md FROM backlog_events '
+         'WHERE body_md LIKE \'%ержу%\' OR body_md LIKE \'%ЕРЖУ%\'"):'),
+        ('con.execute(f"SELECT id, body_md FROM {table}"):',
+         'con.execute(f"SELECT id, body_md FROM {table} '
+         'WHERE body_md LIKE \'%ержу%\' OR body_md LIKE \'%ЕРЖУ%\'"):')],
+    "pid-unreadable-dropped": [(
+        '                return f"нужен: номер процесса в метке стенда не читается (pid={raw})"',
+        "                continue")],
+    # возврат PROTO В2: двоеточие между датой и часом снова допустимо — час берётся из начала причины
+    "hour-after-colon": [('_HOLD_GAP = r"[\\s*`«»\\"]"', '_HOLD_GAP = r"[\\s:*`«»\\"]"')],
 }
 
 # 📋 ОЖИДАЕМЫЕ ПРОВАЛЫ КАЖДОЙ ПОЛОМКИ — записаны ДО первого прогона. Расхождение с прогоном не
@@ -120,9 +146,12 @@ BREAK_FAILS = {
     "notes-any-age": "⑤",
     "tail-dropped": "⑥",
     "hold-cards-unread": "⑦",
-    # истёкший срок держит: падает ⑧ и встречный ⑨ (первая минута следующих суток)
-    "expiry-ignored": "⑧⑨",
-    "date-only-start-of-day": "⑨",
+    # истёкший срок держит: падает ⑧ и встречный ⑨ (первая минута следующих суток);
+    # ⑳ прибавлен дополнением к карточке #844 (Д1) до прогона: его первая минута следующих суток — тот же встречный;
+    # ㉓ прибавлен возвратом PROTO В2 до прогона: его встречный — тоже первая минута следующих суток
+    "expiry-ignored": "⑧⑨⑳㉓",
+    # ㉓ прибавлен возвратом PROTO В2 до прогона: срок «держу до <дата>: …» — дата без часа, как у ⑨
+    "date-only-start-of-day": "⑨㉓",
     "hold-any-line": "⑩",
     "hold-memory-skipped": "⑪",
     "unread-as-empty": "⑫",
@@ -133,9 +162,17 @@ BREAK_FAILS = {
     # записаны до первого прогона ⑰ ⑱
     "hold-archive-unread": "⑰",
     "hold-history-unread": "⑱",
+    # записаны до первого прогона ⑲–㉒ (дополнение к карточке #844)
+    "hold-marks-strict": "⑲",
+    "hour-24-invalid": "⑳",
+    "hold-case-sensitive": "㉑",
+    "pid-unreadable-dropped": "㉒",
+    # записано до первого прогона ㉓ (возврат PROTO В2)
+    "hour-after-colon": "㉓",
 }
 
-CASE_IDS = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱"]
+CASE_IDS = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫", "⑬", "⑭", "⑮", "⑯", "⑰", "⑱",
+            "⑲", "⑳", "㉑", "㉒", "㉓"]
 RESULTS: list[tuple[str, bool]] = []
 
 
@@ -449,6 +486,126 @@ def run_cases(root: Path, ms) -> None:
          "архивом без истории → не ошибка, этот путь не держит",
          s18 == want18 and e_hist is None and s18b is None,
          f"история: «{s18}» (ждём «{want18}»), ошибки {e_hist} · база с архивом: {s18b!r} (ждём None)")
+
+    # ── ⑲–㉒ находки приёмщика части 1 (дополнение к карточке #844: Д1, Д2, Д3) — одна база на ⑲–㉑ ──
+    db_d = root / "db" / "addendum.db"
+    con = make_db(db_d)
+
+    def note_d(body, days_ago=30):
+        return con.execute("INSERT INTO messages (timestamp, body_md) VALUES (datetime('now', ?), ?)",
+                           (f"-{days_ago} days", body)).lastrowid
+
+    marks = [  # (каталог, начало строки до пути, как срок покажется — без знаков разметки)
+        ("colon", f"держу до: {fut_d} —", f"держу до: {fut_d}"),
+        ("backtick", f"держу до `{fut_d}`", f"держу до {fut_d}"),
+        ("bold-hour", f"держу до **{fut_d} 18:00 UTC**:", f"держу до {fut_d} 18:00 UTC"),
+        ("guillemets", f"держу до «{fut_d}»", f"держу до {fut_d}"),
+        ("quotes", f'держу до "{fut_d}"', f"держу до {fut_d}"),
+    ]
+    p19 = []
+    for name, head, shown in marks:
+        p = old_dir(root / "t19" / name)
+        p19.append((p, note_d(f"{head} {p}"), shown))
+    p19x = old_dir(root / "t19" / "no-date")
+    note_d(f"держу до: скоро, {p19x}")
+    day20 = utc_text(now, "%Y-%m-%d")
+    p20 = old_dir(root / "t20" / "held-24h")
+    p20x = old_dir(root / "t20" / "held-24h30")
+    n20 = note_d(f"держу до {day20} 24:00 UTC: {p20}")
+    note_d(f"держу до {day20} 24:30 UTC: {p20x}")
+    p21a = old_dir(root / "t21" / "mixed-case-note")
+    p21b = old_dir(root / "t21" / "mixed-case-comment")
+    p21x = old_dir(root / "t21" / "not-a-hold")
+    n21 = note_d(f"дЕРжу до {fut_d}: {p21a}")
+    c21 = con.execute("INSERT INTO backlog (title, body_md, status) VALUES ('приёмка Д2', 'тело', 'done')").lastrowid
+    con.execute("INSERT INTO backlog_events (backlog_id, body_md) VALUES (?, ?)", (c21, f"ДерЖу до {fut_d} — {p21b}"))
+    note_d(f"держусь до {fut_d}: {p21x}")
+    p23 = old_dir(root / "t23" / "reason-after-colon")
+    n23 = note_d(f"держу до {day20}: 09:00 созвон по стенду {p23}")
+    con.commit()
+    con.close()
+
+    # чтения базы считаются на соединении испытуемого: Д2 не вправе их прибавить — по запросу на таблицу
+    seen_sql: list = []
+    real_connect = ms._ro_connect
+
+    def counting_connect(db_path):
+        c = real_connect(db_path)
+        c.set_trace_callback(seen_sql.append)
+        return c
+
+    ms._ro_connect = counting_connect
+    try:
+        holds_d = ms.hold_texts(db_d)
+    finally:
+        ms._ro_connect = real_connect
+    reads = [s for s in seen_sql if s.lstrip().upper().startswith("SELECT") and "sqlite_master" not in s]
+
+    # ── ⑲ Д1: двоеточие и разметка вокруг даты и часа ──
+    got19 = [ms.sign_hold(p, holds_d) for p, _n, _s in p19]
+    want19 = [f"срок объявлен: «{shown}» — записка #{n}" for _p, n, shown in p19]
+    s19x = ms.sign_hold(p19x, holds_d)
+    case("⑲", "«держу до: Д», «держу до `Д`», «держу до **Д 18:00 UTC**», «держу до «Д»», «держу до \"Д\"» с путём → "
+         "держит, срок показан без разметки; встречный: «держу до: скоро» без даты → нет",
+         got19 == want19 and s19x is None,
+         " · ".join(f"{name}: «{g}»" for (name, _h, _s), g in zip(marks, got19))
+         + f" · без даты: {s19x!r} (ждём None)"
+         + ("" if got19 == want19 else f" · ждали: {want19}"))
+
+    # ── ⑳ Д1: час «24:00» — конец этих суток UTC ──
+    noon20 = calendar.timegm(time.strptime(day20 + " 12:00", "%Y-%m-%d %H:%M"))
+    next20 = noon20 + 12 * HOUR + MIN
+    s20, s20b = ms.sign_hold(p20, holds_d, now=noon20), ms.sign_hold(p20, holds_d, now=next20)
+    s20x = ms.sign_hold(p20x, holds_d, now=noon20)
+    want20 = f"срок объявлен: «держу до {day20} 24:00 UTC» — записка #{n20}"
+    case("⑳", "«держу до Д 24:00 UTC» держит до конца суток Д: в полдень → да; в первую минуту следующих → нет; "
+         "встречный: «24:30» → срок не объявлен",
+         s20 == want20 and s20b is None and s20x is None,
+         f"полдень {utc_text(noon20)} UTC: «{s20}» · {utc_text(next20)} UTC: {s20b!r} (ждём None) · "
+         f"24:30: {s20x!r} (ждём None)")
+
+    # ── ㉑ Д2: смешанный регистр «дЕРжу», «ДерЖу» без лишних чтений базы ──
+    s21a, s21b, s21x = (ms.sign_hold(p, holds_d) for p in (p21a, p21b, p21x))
+    want21a = f"срок объявлен: «дЕРжу до {fut_d}» — записка #{n21}"
+    want21b = f"срок объявлен: «ДерЖу до {fut_d}» — карточка #{c21}"
+    case("㉑", "«дЕРжу до» в записке и «ДерЖу до» в комментарии закрытой карточки → держат; встречный: "
+         "«держусь до» → нет; чтений текстов базы — три (карточки, комментарии, записки), как прежде",
+         s21a == want21a and s21b == want21b and s21x is None and len(reads) == 3,
+         f"записка: «{s21a}» · комментарий: «{s21b}» · «держусь до»: {s21x!r} (ждём None) · "
+         f"чтений текстов: {len(reads)} (ждём 3)")
+
+    # ── ㉒ Д3: номер процесса в метке не читается — «нужен» с причиной, а не исключение ──
+    d22 = []
+    for name, raw in (("superscript", "²"), ("letters", "12ab"), ("too-big", "4294967296")):
+        d = root / "t22" / name
+        d.mkdir(parents=True)
+        (d / MARKER).write_text(f"script=probe\npid={raw}\n", encoding="utf-8")
+        age(d, 2 * HOUR)
+        d22.append((d, raw))
+    d22x = root / "t22" / "dead-run"
+    d22x.mkdir(parents=True)
+    (d22x / MARKER).write_text(f"script=probe\npid={gone}\n", encoding="utf-8")
+    age(d22x, 2 * HOUR)
+    got22 = []
+    for d in [d for d, _raw in d22] + [d22x]:
+        try:
+            got22.append(ms.sign_in_use(d))
+        except Exception as e:            # noqa: BLE001 — исключение здесь и есть провал случая
+            got22.append(f"исключение {type(e).__name__}: {e}")
+    want22 = [f"нужен: номер процесса в метке стенда не читается (pid={raw})" for _d, raw in d22] + [None]
+    case("㉒", "в метке «pid=²», «pid=12ab», «pid=4294967296» → «нужен: номер процесса … не читается» без "
+         "исключения; встречный: номер завершившегося процесса → нет",
+         got22 == want22,
+         " · ".join(f"pid={raw}: «{g}»" for (_d, raw), g in zip(d22, got22))
+         + f" · завершившийся ({gone}): {got22[-1]!r} (ждём None)")
+
+    # ── ㉓ возврат PROTO В2: двоеточие после даты начинает причину — час из причины не берётся ──
+    s23, s23b = ms.sign_hold(p23, holds_d, now=noon20), ms.sign_hold(p23, holds_d, now=next20)
+    want23 = f"срок объявлен: «держу до {day20}» — записка #{n23}"
+    case("㉓", "«держу до Д: 09:00 созвон по стенду» — срок сутки Д целиком (час из причины не берётся): "
+         "в полдень Д → держит; встречный: в первую минуту следующих суток → нет",
+         s23 == want23 and s23b is None,
+         f"полдень {utc_text(noon20)} UTC: «{s23}» (ждём «{want23}») · {utc_text(next20)} UTC: {s23b!r} (ждём None)")
 
 
 def main() -> int:

@@ -34,10 +34,38 @@ TMPDIR/TEMP/TMP самой приёмки, и каждый дочерний пр
 каталога. Прежде «ПРИЁМКА ПРОЙДЕНА» печаталась до уборки, и неудачная уборка дописывала ниже «ПРОВАЛЕНА»:
 читатель, обрезавший вывод, видел первую. CI пакета гоняет эту приёмку в двух заданиях — Linux и Windows:
 случай (30) зовёт дочерний процесс через оболочку, а она у них разная (/bin/sh и cmd).
+
+Карточка #844 (07.12.2026): уборка по сроку судит стенд признаками «нужен» (правило stand-lives-while-needed)
+ПЕРЕД переносом в Корзину. (31)–(41) — случаи этой правки; каждый стенд в них СТАРШЕ срока (72 ч при сроке
+48 ч), каждый случай — различающая пара (кроме контрольных). Где идут: у каждого случая своя песочница
+внутри каталога приёмки — временная папка, которую обходит уборка (TMP/TEMP/TMPDIR подставного прогона),
+каталог вместо Корзины (MEZO_STAND_TEST_BIN) и контуры с маленькими базами признаков (MEZO_CONTAINER или
+помощник, положенный внутрь контура). Живые временная папка, Корзина и база контура не трогаются.
+  (31) ① назван путём в открытой карточке → цел; та же карточка закрыта → в Корзине
+  (32) ② назван путём в записке 6 суток назад → цел; та же записка старше 7 суток → в Корзине
+  (33) ③ «держу до <будущая дата> UTC» с путём → цел; дата в прошлом → в Корзине
+  (34) ④ правка файла в подкаталоге 5 минут назад (верхний каталог — 72 ч) → цел; правка 2 ч назад → в Корзине
+  (35) ⑤ контроль: стенды без признаков (с меткой и без) → в Корзине, строка уборки — прежняя слово в слово
+  (36) метка, которую пишет сам помощник, несёт контур и роль; метка другого контура → цел, своего → в Корзине
+       (свой контур найден по расположению помощника, чужой назван MEZO_CONTAINER)
+  (37) контроль: метка прежнего вида без поля container → в Корзине, как прежде
+  (38) контура нет → ② и ③ не судятся (так и сказано), ① судится: правка в глубине → цел, без неё → в Корзине
+  (39) база контура не прочиталась (не база; файла нет) → все стенды старше срока целы, причина одной строкой
+  (40) оставленных семь → под строкой уборки пять строк и «и ещё 2»
+  (41) метка другого контура, которого НЕТ (нет каталога · каталог без базы · база — пустой файл) → в Корзине;
+       та же метка, когда контур есть с непустой базой → цел (возврат PROTO В1)
+НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — замены в копии mezo_stand.py; ожидаемые провалы записаны ДО прогона в
+BREAK_FAILS. Прогон с --break гоняет только (31)–(41) на сломанной копии (случаи (1)–(30) копию не берут)
+и сверяет провалы с ожиданием: совпало — «ожидание ПОДТВЕРДИЛОСЬ», код 1, как у соседних приёмок.
+
+    python bite-stand-cleanup.py
+    python bite-stand-cleanup.py --break <имя>        # имена — в --help
 """
+import argparse
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -64,11 +92,65 @@ TEMP_VARS = ("TMPDIR", "TEMP", "TMP")    # в этом порядке их чи�
 HOME_VARS = ("MEZO_STAND_HOME", "MEZO_STAND_HOME_TEMP")   # дом стендов вызывающего
 USER_HOME_VARS = ("HOME", "USERPROFILE")                  # домашний каталог: POSIX читает HOME, Windows — USERPROFILE
 
+# ── уборка по сроку судит признаками (карточка #844), случаи (31)–(41) ──
+MARKER = ".mezo_stand_kept"
+SWEEP_STAMP = ".mezo_stand_sweep"
+HOUR = 3600
+DAY = 86400
+SWEEP_ROLE = "ACCSWEEP"
+SWEEP_SAID = "→ в Корзину (проверочная, вместо Корзины):"
+# Среда вызывающего, которую подставной прогон уборки НЕ наследует: срок — по умолчанию помощника (48 ч), даже
+# если приёмку запустили с MEZO_STAND_MAX_AGE_H=0; контур и роль — только те, что назвал случай
+SWEEP_ENV_DROP = ("MEZO_KEEP_STANDS", "MEZO_SCRIPTS_ROOT", "MEZO_STAND_HOME", "MEZO_STAND_HOME_TEMP",
+                  "MEZO_STAND_MAX_AGE_H", "MEZO_STAND_TEST_BIN", "MEZO_STAND_TEST_BIN_MB", "MEZO_CONTAINER",
+                  "MEZO_ROLE")
+# Подставной прогон: первый new() — уборка по сроку во временной папке случая
+JUDGE_CODE = ("# -*- coding: utf-8 -*-\n"
+              "import sys\n"
+              "import mezo_stand\n"
+              "r = mezo_stand.new('jprobe-judge-')\n"
+              "(r / 'data.txt').write_text('x', encoding='utf-8')\n"
+              "print('STAND=' + str(r), flush=True)\n"
+              "sys.exit(mezo_stand.finish(%d))\n")
+
+# Нарочные поломки уборки по сроку: замены в копии mezo_stand.py. Каждая заменяемая строка обязана встретиться
+# ровно один раз — иначе помощник менялся, и приёмку надо править, а не гадать.
+BREAKS = {
+    # проверка признаков выключена: каждый стенд старше срока — в Корзину
+    "signs-off": [("        reasons = needed_signs(p, now=now, texts=texts)", "        reasons = []")],
+    # сверки чужого контура нет: стенд другого контура судится как свой
+    "foreign-off": [("        if theirs and _real(theirs) != own:", "        if False:")],
+    # есть ли контур из метки, не проверяется: любой другой контур — чужой, даже удалённый (возврат PROTO В1)
+    "alive-check-off": [("            alive = _container_alive(theirs)", "            alive = True")],
+    # непрочитанная база сведена к «данных нет»: признаки ② и ③ судятся по пустым текстам
+    "unread-as-empty": [('            unread = "; ".join(e.errors)', "            texts = ([], [])")],
+    # признак ① видит только верхний уровень стенда: правка в подкаталоге не замечается
+    "deep-edit-ignored": [("                stack.append(entry.path)", "                pass")],
+}
+# 📋 ОЖИДАЕМЫЕ ПРОВАЛЫ КАЖДОЙ ПОЛОМКИ — записаны ДО первого прогона. Расхождение с прогоном не исправляется
+# молча: запись остаётся, рядом пишется, что дал прогон и почему.
+BREAK_FAILS = {
+    "signs-off": ["(31)", "(32)", "(33)", "(34)", "(38)", "(40)"],
+    # (41) прибавлен возвратом PROTO В1 ДО прогона: без сверки чужой стенд существующего контура судится как
+    # свой и уходит в Корзину — вторая половина (41)
+    "foreign-off": ["(36)", "(41)"],
+    "unread-as-empty": ["(39)"],
+    "deep-edit-ignored": ["(34)", "(38)"],
+    # записано до первого прогона (41)
+    "alive-check-off": ["(41)"],
+}
+SWEEP_CASE_IDS = [f"({n})" for n in range(31, 42)]
+
+
+RESULTS: list[tuple[str, bool]] = []      # (номер случая «(N)», прошёл ли) — для сверки с BREAK_FAILS
+
 
 def case(title, ok, detail):
     global CASES, OK
     CASES += 1
     OK &= bool(ok)
+    number = re.match(r"\(\d+\)", title)
+    RESULTS.append((number.group(0) if number else title, bool(ok)))
     print(f"{'OK ' if ok else 'RED'} {title}\n    {detail}")
     return ok
 
@@ -256,9 +338,20 @@ def leave_own_temp(saved):
 
 
 def main():
+    ap = argparse.ArgumentParser(description="приёмка уборки временных каталогов проверок (mezo_stand.py, "
+                                             "janitor-stands.py)")
+    ap.add_argument("--break", dest="break_name", choices=sorted(BREAKS),
+                    help="нарочная поломка уборки по сроку: гоняются только случаи (31)–(41) на копии "
+                         "mezo_stand.py с этой поломкой; ожидаемые провалы — BREAK_FAILS")
+    a = ap.parse_args()
     saved = enter_own_temp()
+    verdict = None
     try:
-        code = run_cases()
+        if a.break_name:
+            verdict = run_break(a.break_name)
+            code = 1
+        else:
+            code = run_cases()
     finally:
         cleaned = leave_own_temp(saved)
     # Строка исхода — ОДНА и печатается ПОСЛЕ уборки своего каталога (карточка #802, замечание TAXO).
@@ -267,8 +360,42 @@ def main():
     if not cleaned:
         print(f"ПРИЁМКА ПРОВАЛЕНА — свой временный каталог не убран (строка выше); случаев {CASES}")
         return 1
+    if verdict is not None:
+        print(f"{verdict} — случаев {CASES}")
+        return code
     print(f"{'ПРИЁМКА ПРОЙДЕНА' if code == 0 else 'ПРИЁМКА ПРОВАЛЕНА'} — случаев {CASES}")
     return code
+
+
+def run_break(name):
+    """Случаи (31)–(41) на копии помощника с нарочной поломкой name. → строка исхода для main()."""
+    print("=" * 78)
+    print(f"ПРИЁМКА: уборка по сроку на нарочной поломке «{name}» — ждём провала РОВНО "
+          f"{' '.join(BREAK_FAILS[name])} (записано в BREAK_FAILS до прогона)")
+    print("=" * 78)
+    helper = apply_break(name, ROOT / "broken-844")
+    print(f"помощник под испытанием: {helper}")
+    sweep_cases(helper)
+    failed = [n for n, ok in RESULTS if not ok]
+    print("\n" + "=" * 78)
+    if set(failed) == set(BREAK_FAILS[name]):
+        return f"НАРОЧНАЯ ПОЛОМКА «{name}»: ожидание ПОДТВЕРДИЛОСЬ — провалены ровно {' '.join(failed)}"
+    return (f"НАРОЧНАЯ ПОЛОМКА «{name}»: ожидание НЕ ПОДТВЕРДИЛОСЬ — ждали {' '.join(BREAK_FAILS[name])}, "
+            f"провалены {' '.join(failed) or 'ничего'}")
+
+
+def apply_break(name, dest):
+    """Копия mezo_stand.py с заменами поломки name. Место не найдено или найдено не один раз — громкий отказ."""
+    src = (HERE / "mezo_stand.py").read_text(encoding="utf-8")
+    for old, new in BREAKS[name]:
+        if src.count(old) != 1:
+            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: место нарочной поломки «{name}» встречается {src.count(old)} раз вместо "
+                     f"одного — помощник менялся, правь приёмку:\n    {old!r}")
+        src = src.replace(old, new, 1)
+    dest.mkdir(parents=True, exist_ok=True)
+    broken = dest / "mezo_stand.py"
+    broken.write_text(src, encoding="utf-8")
+    return broken
 
 
 def run_cases():
@@ -434,6 +561,11 @@ def run_cases():
 
     new_cases()
     skip_cases()
+    sweep_cases(HERE / "mezo_stand.py")
+    covered = [n for n in SWEEP_CASE_IDS if any(n in fails for fails in BREAK_FAILS.values())]
+    print(f"\nнарочные поломки уборки по сроку (--break): "
+          + " · ".join(f"{name} → {' '.join(fails)}" for name, fails in BREAK_FAILS.items())
+          + f" · без поломки (контрольные): {' '.join(n for n in SWEEP_CASE_IDS if n not in covered) or 'нет'}")
 
     print("\n" + "=" * 78)
     return 0 if OK else 1        # строку исхода печатает main() — после уборки своего каталога
@@ -881,6 +1013,404 @@ def skip_cases():
              ok26 and not bad26,
              f"на целой: стенд сохранён и назван провалом · на поломке "
              f"{'провалился, как должен' if not bad26 else 'ПРОШЁЛ — приёмка слепа'}")
+    finally:
+        mezo_stand.remove_tree(work)
+
+
+# ═══ (31)–(41): уборка по сроку судит признаками «нужен» (карточка #844) ═══════════════════════════════
+
+def real(path) -> str:
+    """Путь для сравнения с полями метки — так их пишет помощник (_real)."""
+    return os.path.normcase(os.path.realpath(path))
+
+
+def age_tree(path, seconds_ago):
+    """Час правки всего дерева — снизу вверх, чтобы правка ребёнка не сдвинула родителя."""
+    when = time.time() - seconds_ago
+    for top, _dirs, files in os.walk(path, topdown=False):
+        for name in files:
+            os.utime(os.path.join(top, name), (when, when))
+        os.utime(top, (when, when))
+
+
+def touch(path, seconds_ago):
+    when = time.time() - seconds_ago
+    os.utime(path, (when, when))
+
+
+def dead_pid():
+    """Номер процесса, который уже завершился: метка стенда с ним — не «идёт прогон» (номер 1 на Linux жив)."""
+    p = subprocess.Popen([sys.executable, "-c", "pass"], env=child_env(ROOT))
+    p.wait()
+    return p.pid
+
+
+def sql(db, query, args=()):
+    """Одна правка базы признаков случая: соединение закрыто сразу — подставной прогон читает ту же базу."""
+    con = sqlite3.connect(str(db))
+    try:
+        rowid = con.execute(query, args).lastrowid
+        con.commit()
+    finally:
+        con.close()
+    return rowid
+
+
+def marker_fields(stand):
+    fields = {}
+    for line in (Path(stand) / MARKER).read_text(encoding="utf-8").splitlines():
+        name, sep, value = line.partition("=")
+        if sep:
+            fields[name] = value
+    return fields
+
+
+def restamp(stand, seconds_ago):
+    """Метка, которую написал помощник, — с часом сохранения давностью seconds_ago (поле at_ts)."""
+    path = Path(stand) / MARKER
+    lines = [f"at_ts={time.time() - seconds_ago!r}" if ln.startswith("at_ts=") else ln
+             for ln in path.read_text(encoding="utf-8").splitlines()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def said(text, phrase, n):
+    """Число n ЦЕЛЫМ словом после phrase: «: 1» не находится в «: 10»."""
+    return re.search(re.escape(phrase) + rf" {n}(?!\d)", text) is not None
+
+
+def sweep_line(out):
+    return next((ln for ln in out.splitlines() if ln.startswith("🧺")), "строки уборки нет")
+
+
+def spared_lines(out):
+    return [ln for ln in out.splitlines() if ln.startswith("   оставлен ")]
+
+
+class SweepLab:
+    """Песочница одного случая уборки по сроку — внутри каталога приёмки: временная папка tmp (её обходит
+    уборка подставного прогона), каталог bin вместо Корзины (MEZO_STAND_TEST_BIN), контуры с маленькими
+    базами признаков и каталоги подставных скриптов."""
+
+    def __init__(self, work, name, helper, pid):
+        self.base = work / name
+        self.tmp = self.base / "tmp"
+        self.tmp.mkdir(parents=True)
+        self.bin = self.base / "bin"
+        self.helper = helper
+        self.pid = pid
+
+    def contour(self, name="ctr", body=None):
+        """Контур случая <base>/<name>: в нём .mezosync/mezosync.db — маленькая база признаков с теми таблицами
+        и колонками, что читают признаки ② и ③ (образец — notes_db в bite-stand-needed-signs.py).
+        body — вместо базы файл с этими байтами (не база). → (каталог контура, путь базы)."""
+        root = self.base / name
+        db = root / ".mezosync" / "mezosync.db"
+        db.parent.mkdir(parents=True)
+        if body is not None:
+            db.write_bytes(body)
+            return root, db
+        con = sqlite3.connect(str(db))
+        try:
+            con.execute("CREATE TABLE backlog (id INTEGER PRIMARY KEY, title TEXT, body_md TEXT, done_when TEXT, "
+                        "blocked_reason TEXT, status TEXT)")
+            con.execute("CREATE TABLE backlog_events (id INTEGER PRIMARY KEY, backlog_id INTEGER, body_md TEXT)")
+            con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT, timestamp TEXT, "
+                        "body_md TEXT)")
+            con.commit()
+        finally:
+            con.close()
+        return root, db
+
+    def stand(self, name, hours=72.0, marked=True, container=None):
+        """Стенд старше срока: каталог с файлом и (marked) меткой; всё дерево — давностью hours.
+        container — поле контура в метке (None — метка прежнего вида, без поля)."""
+        d = self.tmp / name
+        d.mkdir()
+        (d / "data.txt").write_text("x", encoding="utf-8")
+        if marked:
+            (d / MARKER).write_text(
+                f"script=C:/elsewhere/bite-x.py\nargs=[]\nroot=\nkind=failed\nstand={real(d)}\n"
+                f"reason=прогон провалился\nat=2026-10-10T00:00:00Z\nat_ts={time.time() - hours * HOUR!r}\n"
+                f"pid={self.pid}\n" + (f"container={container}\n" if container is not None else ""),
+                encoding="utf-8")
+        age_tree(d, hours * HOUR)
+        return d
+
+    def reset_stamp(self):
+        """Уборка — не чаще раза в час на временную папку: перед вторым прогоном пары отметка снимается."""
+        stamp = self.tmp / SWEEP_STAMP
+        if stamp.exists():
+            stamp.unlink()
+
+    def run(self, code=0, container=None, role=None, host="host-s", name="judge.py", inside=None):
+        """Подставной прогон из <base>/<host> (или из каталога inside): первый new() — уборка по сроку в tmp.
+        container — MEZO_CONTAINER (None — переменной нет); role — MEZO_ROLE. → (вывод, код, стенды)."""
+        host_dir = inside or (self.base / host)
+        host_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self.helper, host_dir / "mezo_stand.py")
+        (host_dir / name).write_text(JUDGE_CODE % code, encoding="utf-8")
+        if not inside_root(self.bin) or not inside_root(host_dir):
+            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины или подставной скрипт ВНЕ каталога приёмки — "
+                     f"{self.bin} · {host_dir} (каталог приёмки: {ROOT})")
+        base = {k: v for k, v in os.environ.items() if k not in SWEEP_ENV_DROP}
+        base["MEZO_STAND_TEST_BIN"] = str(self.bin)
+        if container is not None:
+            base["MEZO_CONTAINER"] = str(container)
+        if role is not None:
+            base["MEZO_ROLE"] = role
+        p = subprocess.run([sys.executable, name], cwd=host_dir, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=child_env(self.tmp, base))
+        out = (p.stdout or "") + (p.stderr or "")
+        return out, p.returncode, [Path(m.strip()) for m in re.findall(r"STAND=(.+)", out)]
+
+    def in_bin(self, d):
+        """Стенд лежит в каталоге вместо Корзины — под своим именем с хвостом «.removing-<номер>»
+        (так проверяет bite-stand-keep-last.py, in_bin)."""
+        return self.bin.is_dir() and any(x.name.startswith(d.name) for x in self.bin.iterdir())
+
+    def gone(self, d):
+        return not d.exists() and self.in_bin(d)
+
+    def kept(self, d):
+        return d.exists() and not self.in_bin(d)
+
+
+def sweep_cases(helper):
+    """(31)–(41). helper — испытуемый mezo_stand.py (целый или копия с нарочной поломкой)."""
+    work = Path(tempfile.mkdtemp(prefix="sweep-844-"))
+    pid = dead_pid()
+    now = time.time()
+    fut = time.strftime("%Y-%m-%d", time.gmtime(now + 2 * DAY))
+    past = time.strftime("%Y-%m-%d", time.gmtime(now - 3 * DAY))
+    try:
+        # (31) ① назван путём в ОТКРЫТОЙ карточке → цел; та же карточка закрыта → в Корзине
+        lab = SweepLab(work, "c31", helper, pid)
+        ctr, db = lab.contour()
+        s = lab.stand("jprobe-judge-card0031")
+        card = sql(db, "INSERT INTO backlog (title, body_md, status) VALUES ('стенд приёмки', ?, 'open')",
+                   (f"рабочий стенд: {s}",))
+        out1, rc1, _ = lab.run(container=ctr)
+        kept1, line1 = lab.kept(s), sweep_line(out1)
+        named = f"оставлен {s.name} — назван путём: карточка #{card}" in out1
+        sql(db, "UPDATE backlog SET status = 'done' WHERE id = ?", (card,))
+        lab.reset_stamp()
+        out2, rc2, _ = lab.run(container=ctr)
+        case("(31) ① стенд 72 ч назван путём в открытой карточке — цел, назван под строкой уборки; та же карточка "
+             "закрыта — в Корзине",
+             rc1 == 0 and rc2 == 0 and kept1 and named and said(line1, "нужных не тронуто:", 1)
+             and lab.gone(s) and said(out2, SWEEP_SAID, 1),
+             f"открыта: цел {kept1}, назван {named} · {line1} · закрыта: в Корзине {lab.gone(s)} · "
+             f"{sweep_line(out2)}")
+
+        # (32) ② назван путём в записке моложе 7 суток → цел; та же записка старше 7 суток → в Корзине.
+        #      Стенд без метки: известное начало имени (его даёт подставной скрипт рядом с помощником)
+        lab = SweepLab(work, "c32", helper, pid)
+        ctr, db = lab.contour()
+        s = lab.stand("jprobe-judge-note0032", marked=False)
+        note = sql(db, "INSERT INTO messages (writer_role, timestamp, body_md) VALUES (?, datetime('now', "
+                       "'-6 days'), ?)", (SWEEP_ROLE, f"вывод прогона лежит в {s}"))
+        out1, rc1, _ = lab.run(container=ctr)
+        kept1, line1 = lab.kept(s), sweep_line(out1)
+        named = f"оставлен {s.name} — назван путём: записка #{note}" in out1
+        sql(db, "UPDATE messages SET timestamp = datetime('now', '-8 days') WHERE id = ?", (note,))
+        lab.reset_stamp()
+        out2, rc2, _ = lab.run(container=ctr)
+        case("(32) ② стенд 72 ч без метки назван путём в записке 6 суток назад — цел; та же записка 8 суток "
+             "назад — в Корзине",
+             rc1 == 0 and rc2 == 0 and kept1 and named and lab.gone(s) and said(out2, SWEEP_SAID, 1),
+             f"6 суток: цел {kept1}, назван {named} · {line1} · 8 суток: в Корзине {lab.gone(s)}")
+
+        # (33) ③ «держу до <будущая дата> UTC» с путём в той же строке → цел; дата в прошлом → в Корзине.
+        #      Записка 30 суток назад: признак ② её уже не видит, держит только срок
+        lab = SweepLab(work, "c33", helper, pid)
+        ctr, db = lab.contour()
+        s = lab.stand("jprobe-judge-hold0033")
+        note = sql(db, "INSERT INTO messages (writer_role, timestamp, body_md) VALUES (?, datetime('now', "
+                       "'-30 days'), ?)", (SWEEP_ROLE, f"держу до {fut} UTC: {s} — разбор провала"))
+        out1, rc1, _ = lab.run(container=ctr)
+        kept1, line1 = lab.kept(s), sweep_line(out1)
+        held = f"оставлен {s.name} — срок объявлен: «держу до {fut} UTC» — записка #{note}" in out1
+        sql(db, "UPDATE messages SET body_md = ? WHERE id = ?", (f"держу до {past} UTC: {s} — разбор провала", note))
+        lab.reset_stamp()
+        out2, rc2, _ = lab.run(container=ctr)
+        case(f"(33) ③ «держу до {fut} UTC» с путём стенда 72 ч — цел, срок назван; та же строка с {past} — "
+             "в Корзине",
+             rc1 == 0 and rc2 == 0 and kept1 and held and lab.gone(s) and said(out2, SWEEP_SAID, 1),
+             f"срок впереди: цел {kept1}, назван {held} · {line1} · срок прошёл: в Корзине {lab.gone(s)}")
+
+        # (34) ④ правка файла в ПОДКАТАЛОГЕ 5 минут назад, верхний каталог — 72 ч → цел; правка 2 ч назад →
+        #      в Корзине. Час изменения верхнего каталога правка в глубине не двигает — это и проверяется
+        lab = SweepLab(work, "c34", helper, pid)
+        ctr, db = lab.contour()
+        s = lab.stand("jprobe-judge-deep0034", marked=False)
+        deep = s / "sub" / "run" / "log.txt"
+        deep.parent.mkdir(parents=True)
+        deep.write_text("x", encoding="utf-8")
+        age_tree(s, 72 * HOUR)
+        touch(deep, 5 * 60)
+        top_old = time.time() - s.stat().st_mtime > 71 * HOUR
+        out1, rc1, _ = lab.run(container=ctr)
+        kept1, line1 = lab.kept(s), sweep_line(out1)
+        used = f"оставлен {s.name} — им пользуются: правка 5 мин назад" in out1
+        out2, rc2 = "", None
+        if kept1:                 # стенд уже унесён первым прогоном (поломка) — второй половине не на чем идти
+            touch(deep, 2 * HOUR)
+            lab.reset_stamp()
+            out2, rc2, _ = lab.run(container=ctr)
+        case("(34) ④ стенд 72 ч, правка файла в подкаталоге 5 минут назад — цел, признак назван; та же правка "
+             "2 ч назад — в Корзине",
+             rc1 == 0 and rc2 == 0 and top_old and kept1 and used and lab.gone(s) and said(out2, SWEEP_SAID, 1),
+             f"верхний каталог старше 71 ч: {top_old} · 5 минут: цел {kept1}, назван {used} · {line1} · "
+             f"2 ч: в Корзине {lab.gone(s)}")
+
+        # (35) ⑤ контроль: стенды без признаков (с меткой и без) при прочитанной базе → в Корзине; строка уборки
+        #      прежняя слово в слово — новые части при нулях не появляются
+        lab = SweepLab(work, "c35", helper, pid)
+        ctr, db = lab.contour()
+        sql(db, "INSERT INTO backlog (title, body_md, status) VALUES ('чужая работа', 'путей стендов нет', 'open')")
+        marked = lab.stand("jprobe-judge-ctl00035")
+        bare = lab.stand("jprobe-judge-ctl00036", marked=False)
+        out, rc, _ = lab.run(container=ctr)
+        want = f"🧺 стенды старше 48 ч {SWEEP_SAID} 2 (0.00 ГБ)"
+        case("(35) ⑤ контроль: стенды 72 ч без признаков (с меткой и без) — в Корзине, строка уборки прежняя",
+             rc == 0 and lab.gone(marked) and lab.gone(bare) and sweep_line(out) == want and not spared_lines(out),
+             f"с меткой в Корзине: {lab.gone(marked)} · без метки в Корзине: {lab.gone(bare)} · "
+             f"строка: «{sweep_line(out)}» (ждём «{want}»)")
+
+        # (36) метку пишет сам помощник: стенд контура A (помощник лежит ВНУТРИ A — контур по расположению) и
+        #      стенд контура B (назван MEZO_CONTAINER). Метки несут контур и роль. Состарены до 72 ч; уборка из
+        #      контура A: стенд A — в Корзину, стенд B — цел, «чужого контура не тронуто: 1»
+        # (37) метка прежнего вида без поля container — в Корзину, как прежде
+        lab = SweepLab(work, "c36", helper, pid)
+        ctr_a, _db_a = lab.contour("ctr-a")
+        ctr_b, _db_b = lab.contour("ctr-b")
+        host_a = ctr_a / ".mezosync" / "scripts"
+        out_a, rc_a, made_a = lab.run(code=1, inside=host_a, name="make.py", role=SWEEP_ROLE)
+        out_b, rc_b, made_b = lab.run(code=1, container=ctr_b, host="host-b", name="make.py", role=SWEEP_ROLE)
+        own = foreign = None
+        marks_ok = False
+        if len(made_a) == 1 and len(made_b) == 1 and (made_a[0] / MARKER).is_file() and (made_b[0] / MARKER).is_file():
+            own, foreign = made_a[0], made_b[0]
+            fa, fb = marker_fields(own), marker_fields(foreign)
+            marks_ok = (fa.get("container") == real(ctr_a) and fb.get("container") == real(ctr_b)
+                        and fa.get("role") == SWEEP_ROLE and fb.get("role") == SWEEP_ROLE)
+            for d in (own, foreign):
+                restamp(d, 72 * HOUR)
+                age_tree(d, 72 * HOUR)
+        old_kind = lab.stand("jprobe-judge-old00037")
+        lab.reset_stamp()
+        out, rc, _ = lab.run(inside=host_a, name="judge.py")
+        line = sweep_line(out)
+        if own is None:
+            case("(36) метка помощника несёт контур и роль; стенд другого контура цел, своего — в Корзине",
+                 False, f"стенды с меткой не получились: коды {rc_a}, {rc_b} · стенды {made_a}, {made_b}")
+        else:
+            listed = f"оставлен {foreign.name} — метка другого контура: {real(ctr_b)}" in out
+            case("(36) метка помощника несёт контур и роль; уборка из контура A (найден по расположению "
+                 "помощника): стенд контура A — в Корзине, стенд контура B (MEZO_CONTAINER) — цел и назван",
+                 rc_a == 1 and rc_b == 1 and rc == 0 and marks_ok and lab.gone(own) and lab.kept(foreign)
+                 and listed and said(line, "чужого контура не тронуто:", 1) and "контура нет" not in line,
+                 f"поля меток: {marks_ok} · свой в Корзине: {lab.gone(own)} · чужой цел: {lab.kept(foreign)} · "
+                 f"назван: {listed} · {line}")
+        case("(37) контроль: метка прежнего вида без поля container, 72 ч — в Корзине, как прежде",
+             rc == 0 and lab.gone(old_kind),
+             f"в Корзине: {lab.gone(old_kind)} · {line}")
+
+        # (38) контура нет (переменной нет, над помощником нет .mezosync/mezosync.db): признаки ② и ③ не судятся,
+        #      и это сказано; ① судится — правка в глубине держит стенд, стенд без неё — в Корзину
+        lab = SweepLab(work, "c38", helper, pid)
+        host = lab.base / "host-s"
+        found = [str(c) for c in (host, *host.parents)
+                 if (c / ".mezosync" / "mezosync.db").is_file() and (c / ".mezosync" / "mezosync.db").stat().st_size]
+        if found:
+            print(f"⚪ (38) не проверено: над каталогом приёмки лежит база контура ({found[0]}) — прогона без "
+                  f"контура здесь не поставить")
+        else:
+            used_dir = lab.stand("jprobe-judge-used0038")
+            deep = used_dir / "sub" / "log.txt"
+            deep.parent.mkdir()
+            deep.write_text("x", encoding="utf-8")
+            age_tree(used_dir, 72 * HOUR)
+            touch(deep, 5 * 60)
+            idle = lab.stand("jprobe-judge-idle0038")
+            out, rc, _ = lab.run()
+            line = sweep_line(out)
+            said_none = "признаки ② и ③ не судились: контура нет" in line
+            case("(38) контура нет — «признаки ② и ③ не судились: контура нет»; ① судится: правка в подкаталоге "
+                 "5 минут назад — цел, стенд без правки — в Корзине",
+                 rc == 0 and said_none and lab.kept(used_dir) and lab.gone(idle)
+                 and said(line, "нужных не тронуто:", 1),
+                 f"сказано: {said_none} · с правкой цел: {lab.kept(used_dir)} · без правки в Корзине: "
+                 f"{lab.gone(idle)} · {line}")
+
+        # (39) база контура не прочиталась — все стенды старше срока целы («считаю нужным»), причина — одной
+        #      строкой: файл, который не база, и база, которой нет (её файл не создаётся)
+        lab = SweepLab(work, "c39", helper, pid)
+        junk, _ = lab.contour("ctr-junk", body=b"not a database " * 200)
+        x = lab.stand("jprobe-judge-junk0039")
+        y = lab.stand("jprobe-judge-junk0040", marked=False)
+        out1, rc1, _ = lab.run(container=junk)
+        line1 = sweep_line(out1)
+        why1 = [ln for ln in out1.splitlines() if "база контура не прочиталась" in ln]
+        kept1 = lab.kept(x) and lab.kept(y)
+        nodb = lab.base / "ctr-none"
+        nodb.mkdir()
+        lab.reset_stamp()
+        out2, rc2, _ = lab.run(container=nodb)
+        why2 = [ln for ln in out2.splitlines() if "база контура не прочиталась" in ln]
+        kept2 = lab.kept(x) and lab.kept(y)
+        created = (nodb / ".mezosync" / "mezosync.db").exists()
+        case("(39) база контура не прочиталась (файл — не база; файла нет) — оба стенда 72 ч целы, причина одной "
+             "строкой, файл базы не создан",
+             rc1 == 0 and rc2 == 0 and kept1 and kept2 and len(why1) == 1 and len(why2) == 1
+             and "файла нет" in why2[0] and not created and said(line1, "нужных не тронуто:", 2)
+             and not spared_lines(out1) and not spared_lines(out2),
+             f"не база: целы {kept1} · {line1} · {why1[0].strip() if why1 else 'строки причины нет'} · "
+             f"файла нет: целы {kept2} · {why2[0].strip() if why2 else 'строки причины нет'} · "
+             f"файл базы появился: {created}")
+
+        # (40) оставленных семь (все названы в открытой карточке) — под строкой уборки пять строк и «и ещё 2»
+        lab = SweepLab(work, "c40", helper, pid)
+        ctr, db = lab.contour()
+        many = [lab.stand(f"jprobe-judge-many{i:04d}") for i in range(7)]
+        sql(db, "INSERT INTO backlog (title, body_md, status) VALUES ('семь стендов', ?, 'open')",
+            ("\n".join(str(d) for d in many),))
+        out, rc, _ = lab.run(container=ctr)
+        rows = spared_lines(out)
+        more = "   и ещё 2" in out.splitlines()
+        case("(40) оставленных стендов семь — под строкой уборки пять строк и «и ещё 2», все семь целы",
+             rc == 0 and all(lab.kept(d) for d in many) and len(rows) == 5 and more
+             and said(sweep_line(out), "нужных не тронуто:", 7),
+             f"целы: {sum(lab.kept(d) for d in many)} из 7 · строк об оставленных: {len(rows)} · «и ещё 2»: {more}"
+             f" · {sweep_line(out)}")
+
+        # (41) метка ДРУГОГО контура, которого НЕТ, судится как своя (возврат PROTO В1): контура нет вовсе,
+        #      каталог есть без файла базы, файл базы пуст → в Корзине; та же метка, когда контур есть с
+        #      непустой базой → цел и назван «метка другого контура»
+        lab = SweepLab(work, "c41", helper, pid)
+        ctr, _db = lab.contour()
+        gone_ctr = lab.base / "ctr-gone"
+        bare_ctr = lab.base / "ctr-bare"
+        bare_ctr.mkdir()
+        empty_ctr, _empty_db = lab.contour("ctr-empty", body=b"")
+        gone = lab.stand("jprobe-judge-gone0041", container=real(gone_ctr))
+        bare = lab.stand("jprobe-judge-bare0041", container=real(bare_ctr))
+        empty = lab.stand("jprobe-judge-empt0041", container=real(empty_ctr))
+        out1, rc1, _ = lab.run(container=ctr)
+        line1 = sweep_line(out1)
+        lab.contour("ctr-gone")                # тот же контур появился — с непустой базой
+        back = lab.stand("jprobe-judge-back0041", container=real(gone_ctr))
+        lab.reset_stamp()
+        out2, rc2, _ = lab.run(container=ctr)
+        line2 = sweep_line(out2)
+        listed = f"оставлен {back.name} — метка другого контура: {real(gone_ctr)}" in out2
+        case("(41) метка другого контура, которого нет (нет каталога · каталог без базы · база — пустой файл), "
+             "72 ч — в Корзине; та же метка, когда контур есть с непустой базой, — цел и назван",
+             rc1 == 0 and rc2 == 0 and lab.gone(gone) and lab.gone(bare) and lab.gone(empty)
+             and said(line1, SWEEP_SAID, 3) and "чужого контура" not in line1
+             and lab.kept(back) and listed and said(line2, "чужого контура не тронуто:", 1),
+             f"контура нет: в Корзине {lab.gone(gone)} · без базы: {lab.gone(bare)} · база пуста: "
+             f"{lab.gone(empty)} · {line1} · контур есть: цел {lab.kept(back)}, назван {listed} · {line2}")
     finally:
         mezo_stand.remove_tree(work)
 
