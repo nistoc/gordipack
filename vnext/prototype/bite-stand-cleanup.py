@@ -54,9 +54,24 @@ TMPDIR/TEMP/TMP самой приёмки, и каждый дочерний пр
   (40) оставленных семь → под строкой уборки пять строк и «и ещё 2»
   (41) метка другого контура, которого НЕТ (нет каталога · каталог без базы · база — пустой файл) → в Корзине;
        та же метка, когда контур есть с непустой базой → цел (возврат PROTO В1)
+  Замечания Р1–Р4 приёмщика части 2 (часть 3 карточки 806):
+  (42) Р1 два стенда старше срока: у одного метка с нулевым байтом в поле контура → цел и назван «узнать не
+       удалось»; второй без признаков → в Корзине (ошибка метки одного стенда не выключает уборку всей папки)
+  (43) Р2 шесть нужных и один «узнать не удалось» (контур из метки не проверить) → он среди пяти показанных
+       строк, первым; «и ещё 2»
+  (44) Р3 база контура не прочиталась: свои стенды — одной строкой ⚠️, стенд чужого контура назван строкой
+  (45) Р4 утилита уборки при нехватке места называет стенды контура, который есть, строкой на контур со счётом и
+       ГБ — «… — не тронуты; убирает их тот контур» (идёт среди (12)–(23): поломка — в копии утилиты)
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — замены в копии mezo_stand.py; ожидаемые провалы записаны ДО прогона в
-BREAK_FAILS. Прогон с --break гоняет только (31)–(41) на сломанной копии (случаи (1)–(30) копию не берут)
+BREAK_FAILS. Прогон с --break гоняет только (31)–(44) на сломанной копии (случаи (1)–(30) и (45) копию не берут)
 и сверяет провалы с ожиданием: совпало — «ожидание ПОДТВЕРДИЛОСЬ», код 1, как у соседних приёмок.
+
+Часть 3 карточки 806 (правило stand-lives-while-needed: ненужное — обычно в Корзину, насовсем — только при
+нехватке места на диске): утилита уборки судит кандидатов признаками и переносит в Корзину. Её запуск здесь
+получает каталог вместо Корзины и подставной замер (JANITOR_ENV_DROP, launch_janitor). Ожидания, которые
+сменились, и почему: (7) ждёт «В КОРЗИНУ: 1» вместо «УДАЛЕНО: 1»; (18) (19) (20) (23) идут с нехваткой места
+(удаление насовсем); подставные каталоги стареют целиком, вместе с файлами и соединениями внутри (иначе их
+держит признак ①); (21) ищет строку плана по имени в её начале. Случаи нехватки места — bite-stand-pressure.py.
 
     python bite-stand-cleanup.py
     python bite-stand-cleanup.py --break <имя>        # имена — в --help
@@ -116,8 +131,12 @@ JUDGE_CODE = ("# -*- coding: utf-8 -*-\n"
 # Нарочные поломки уборки по сроку: замены в копии mezo_stand.py. Каждая заменяемая строка обязана встретиться
 # ровно один раз — иначе помощник менялся, и приёмку надо править, а не гадать.
 BREAKS = {
-    # проверка признаков выключена: каждый стенд старше срока — в Корзину
-    "signs-off": [("        reasons = needed_signs(p, now=now, texts=texts)", "        reasons = []")],
+    # проверка признаков выключена: каждый стенд старше срока — в Корзину.
+    # Место поломки сменилось в части 3 карточки 806: суд один на уборку по сроку, janitor-stands.py и уборку
+    # прежнего провала (judge_stands), и строка суда передаёт ещё час конца прежнего прогона (run_ended).
+    # Прежнее место: "        reasons = needed_signs(p, now=now, texts=texts)"; ожидаемые провалы не менялись
+    "signs-off": [("        reasons = needed_signs(p, now=now, texts=texts, run_ended=(run_ended or {}).get(p))",
+                   "        reasons = []")],
     # сверки чужого контура нет: стенд другого контура судится как свой
     "foreign-off": [("        if theirs and _real(theirs) != own:", "        if False:")],
     # есть ли контур из метки, не проверяется: любой другой контур — чужой, даже удалённый (возврат PROTO В1)
@@ -126,20 +145,42 @@ BREAKS = {
     "unread-as-empty": [('            unread = "; ".join(e.errors)', "            texts = ([], [])")],
     # признак ① видит только верхний уровень стенда: правка в подкаталоге не замечается
     "deep-edit-ignored": [("                stack.append(entry.path)", "                pass")],
+    # ── замечания Р1–Р3 приёмщика части 2 (часть 3 карточки 806), случаи (42)–(44) ──
+    # Р1: ошибка разбора метки ОДНОГО стенда роняет всю уборку по сроку (как до правки)
+    "marker-error-fatal": [("        except (ValueError, OSError) as e:      # Р1: метка ОДНОГО стенда не "
+                            "разбирается — только он остаётся",
+                            "        except ZeroDivisionError as e:")],
+    # Р2: «узнать не удалось» не поднимается наверх — уходит в «и ещё K» за нужными
+    "unsure-not-first": [("    spared.sort(key=lambda item: 0 if _unsure(item[1]) else 1)", "    pass")],
+    # Р3: при непрочитанной базе стенды чужого контура посчитаны в хвосте, но не названы
+    "unread-foreign-unnamed": [("        spared = list(foreign) + list(unknown)", "        spared = list(unknown)")],
 }
 # 📋 ОЖИДАЕМЫЕ ПРОВАЛЫ КАЖДОЙ ПОЛОМКИ — записаны ДО первого прогона. Расхождение с прогоном не исправляется
 # молча: запись остаётся, рядом пишется, что дал прогон и почему.
 BREAK_FAILS = {
-    "signs-off": ["(31)", "(32)", "(33)", "(34)", "(38)", "(40)"],
+    # (43) дописан ДО прогона, часть 3 карточки 806, Р2: без признаков шесть нужных уходят в Корзину
+    "signs-off": ["(31)", "(32)", "(33)", "(34)", "(38)", "(40)", "(43)"],
     # (41) прибавлен возвратом PROTO В1 ДО прогона: без сверки чужой стенд существующего контура судится как
-    # свой и уходит в Корзину — вторая половина (41)
-    "foreign-off": ["(36)", "(41)"],
-    "unread-as-empty": ["(39)"],
+    # свой и уходит в Корзину — вторая половина (41).
+    # (42) (43) (44) дописаны ДО прогона, часть 3 карточки 806, Р1–Р3: без сверки контура метка с нулевым байтом
+    # не доходит до проверки контура и стенд уходит в Корзину (42); стенд, о контуре которого узнать не удалось,
+    # судится как свой и уходит в Корзину (43); чужой стенд при непрочитанной базе становится «нужным» без
+    # имени, и хвост «чужого контура» пропадает (44)
+    "foreign-off": ["(36)", "(41)", "(42)", "(43)", "(44)"],
+    # (44) дописан ДО прогона, часть 3 карточки 806, Р3: база читается как пустая — свои стенды уходят в Корзину
+    "unread-as-empty": ["(39)", "(44)"],
     "deep-edit-ignored": ["(34)", "(38)"],
-    # записано до первого прогона (41)
-    "alive-check-off": ["(41)"],
+    # записано до первого прогона (41).
+    # (42) (43) дописаны ДО прогона, часть 3 карточки 806, Р1–Р2: любой другой контур «есть» — метка с нулевым
+    # байтом названа чужим контуром, а не «узнать не удалось» (42); стенд с контуром, о котором узнать не
+    # удалось, назван просто чужим и уходит в «и ещё 2» (43)
+    "alive-check-off": ["(41)", "(42)", "(43)"],
+    # записаны ДО первого прогона, часть 3 карточки 806, Р1–Р3
+    "marker-error-fatal": ["(42)"],
+    "unsure-not-first": ["(43)"],
+    "unread-foreign-unnamed": ["(44)"],
 }
-SWEEP_CASE_IDS = [f"({n})" for n in range(31, 42)]
+SWEEP_CASE_IDS = [f"({n})" for n in range(31, 45)]
 
 
 RESULTS: list[tuple[str, bool]] = []      # (номер случая «(N)», прошёл ли) — для сверки с BREAK_FAILS
@@ -219,19 +260,39 @@ def child_env(temp, base=None):
     return env
 
 
-def launch_janitor(temp, *args, script=None, env=None):
-    """Запустить утилиту уборки; temp — временный каталог её процесса (туда она идёт без --temp-dir)."""
+# Часть 3 карточки 806: утилита уборки переносит ненужное в Корзину, а при нехватке места на диске удаляет
+# насовсем. Её запуск в приёмке получает каталог вместо Корзины (MEZO_STAND_TEST_BIN, рядом с её временным
+# каталогом — внутри каталога приёмки) и подставной замер: диск (MEZO_STAND_TEST_DISK_GB) — огромный, или
+# нулевой, когда случаю нужна нехватка (short=True), выделенная память — 1 ГБ. Живые Корзина, диск и контур
+# (MEZO_CONTAINER, пороги вызывающего) утилите приёмки не достаются.
+JANITOR_ENV_DROP = ("MEZO_CONTAINER", "MEZO_STAND_MIN_FREE_GB", "MEZO_STAND_MAX_COMMIT_GB",
+                    "MEZO_STAND_TEST_BIN_MB", "MEZO_STAND_TEST_DISK_GB", "MEZO_STAND_TEST_COMMIT_GB")
+
+
+def launch_janitor(temp, *args, script=None, env=None, short=False):
+    """Запустить утилиту уборки; temp — временный каталог её процесса (туда она идёт без --temp-dir).
+    short — подставной диск с нехваткой места (удаление насовсем); иначе места вдоволь (перенос в Корзину)."""
+    base = dict(os.environ if env is None else env)
+    for name in JANITOR_ENV_DROP:
+        base.pop(name, None)
+    bin_dir = Path(f"{temp}-bin")
+    if not inside_root(bin_dir):
+        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины утилиты — ВНЕ каталога приёмки: {bin_dir} "
+                 f"(каталог приёмки: {ROOT})")
+    base["MEZO_STAND_TEST_BIN"] = str(bin_dir)
+    base["MEZO_STAND_TEST_DISK_GB"] = "0" if short else "1000000"
+    base["MEZO_STAND_TEST_COMMIT_GB"] = "1"
     p = subprocess.run([sys.executable, str(script or JANITOR), *args],
                        capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       env=child_env(temp, env))
+                       env=child_env(temp, base))
     return (p.stdout or "") + (p.stderr or ""), p.returncode
 
 
-def janitor(sandbox, tools, *extra, script=None, env=None):
+def janitor(sandbox, tools, *extra, script=None, env=None, short=False):
     """Обычный запуск: искать в sandbox. Каталог назван дважды — аргументом и средой: потеря одного
     из двух не выводит уборку из каталога приёмки."""
     return launch_janitor(sandbox, "--temp-dir", str(sandbox), "--tools-dir", str(tools), *extra,
-                          script=script, env=env)
+                          script=script, env=env, short=short)
 
 
 def load(path, name):
@@ -271,15 +332,48 @@ def broken_copy(holder, needle, replacement):
 
 def old_dirs(root, *names, age=LONG_AGO):
     """Подставная временная папка: каталоги с копией внутри и датой давностью age секунд
-    (по умолчанию трое суток)."""
+    (по умолчанию трое суток). Копия внутри стареет вместе с каталогом (часть 3 карточки 806): утилита
+    судит признак ① «правка внутри за последний час», и свежая копия держала бы каждый такой каталог."""
     root.mkdir(parents=True, exist_ok=True)
     when = time.time() - age
     for n in names:
         d = root / n
         d.mkdir()
         (d / "copy.db").write_bytes(b"x" * 1024)
+        os.utime(d / "copy.db", (when, when))
         os.utime(d, (when, when))
     return root
+
+
+def age_link_itself(link, seconds_ago):
+    """Состарить САМУ ссылку или соединение каталогов, а не цель (образец — age_link в bite-stand-keep-last.py):
+    признак ① смотрит час каждой записи стенда, и свежее соединение держало бы стенд. Вернёт False, если не вышло."""
+    when = time.time() - seconds_ago
+    if os.name != "nt":
+        try:
+            os.utime(link, (when, when), follow_symlinks=False)
+            return True
+        except (NotImplementedError, OSError):
+            return False
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                              wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k.CreateFileW.restype = ctypes.c_void_p
+    k.SetFileTime.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    k.SetFileTime.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    # 0x100 FILE_WRITE_ATTRIBUTES · 7 — общий доступ на всё · 3 OPEN_EXISTING ·
+    # 0x02000000 FILE_FLAG_BACKUP_SEMANTICS | 0x00200000 FILE_FLAG_OPEN_REPARSE_POINT (саму ссылку)
+    h = k.CreateFileW(str(link), 0x100, 7, None, 3, 0x02000000 | 0x00200000, None)
+    if h is None or h == ctypes.c_void_p(-1).value:
+        return False
+    ticks = int((when + 11644473600) * 10 ** 7)
+    ft = wintypes.FILETIME(ticks & 0xFFFFFFFF, ticks >> 32)
+    ok = k.SetFileTime(h, None, ctypes.byref(ft), ctypes.byref(ft))
+    k.CloseHandle(h)
+    return bool(ok)
 
 
 def link_dir(target, link):
@@ -341,7 +435,7 @@ def main():
     ap = argparse.ArgumentParser(description="приёмка уборки временных каталогов проверок (mezo_stand.py, "
                                              "janitor-stands.py)")
     ap.add_argument("--break", dest="break_name", choices=sorted(BREAKS),
-                    help="нарочная поломка уборки по сроку: гоняются только случаи (31)–(41) на копии "
+                    help="нарочная поломка уборки по сроку: гоняются только случаи (31)–(44) на копии "
                          "mezo_stand.py с этой поломкой; ожидаемые провалы — BREAK_FAILS")
     a = ap.parse_args()
     saved = enter_own_temp()
@@ -368,7 +462,7 @@ def main():
 
 
 def run_break(name):
-    """Случаи (31)–(41) на копии помощника с нарочной поломкой name. → строка исхода для main()."""
+    """Случаи (31)–(44) на копии помощника с нарочной поломкой name. → строка исхода для main()."""
     print("=" * 78)
     print(f"ПРИЁМКА: уборка по сроку на нарочной поломке «{name}» — ждём провала РОВНО "
           f"{' '.join(BREAK_FAILS[name])} (записано в BREAK_FAILS до прогона)")
@@ -469,6 +563,9 @@ def run_cases():
     old.mkdir()
     (old / "copy.db").write_bytes(b"x" * 4096)
     long_ago = time.time() - LONG_AGO
+    # копия внутри стареет вместе с каталогом (часть 3 карточки 806): утилита судит признак ① «правка внутри за
+    # последний час», и свежая копия держала бы старый каталог — (7) проверял бы признак, а не порог возраста
+    os.utime(old / "copy.db", (long_ago, long_ago))
     os.utime(old, (long_ago, long_ago))
     young = sandbox / "jprobe-oldstand-bbbbbb"
     young.mkdir()
@@ -479,11 +576,13 @@ def run_cases():
          old.exists() and young.exists() and "ПОКАЗ, НЕ УДАЛЕНИЕ" in out and "подпадает: 1" in out,
          f"старый каталог на месте: {old.exists()} · молодой на месте: {young.exists()}")
 
-    # (7) --apply удаляет ТОЛЬКО старое
+    # (7) --apply убирает ТОЛЬКО старое.
+    #     Ожидание сменилось в части 3 карточки 806 (правило stand-lives-while-needed: ненужное — обычно в Корзину):
+    #     без нехватки места на диске --apply переносит в Корзину, а не удаляет насовсем. Прежде ждали «УДАЛЕНО: 1»
     out, rc = janitor(sandbox, tools, "--apply")
-    case("(7) утилита уборки С --apply — удалила старое, не тронула молодое",
-         not old.exists() and young.exists() and "УДАЛЕНО: 1" in out,
-         f"старый удалён: {not old.exists()} · молодой уцелел: {young.exists()}")
+    case("(7) утилита уборки С --apply — убрала старое в Корзину (места на диске вдоволь), не тронула молодое",
+         not old.exists() and young.exists() and "В КОРЗИНУ: 1" in out,
+         f"старый убран: {not old.exists()} · молодой уцелел: {young.exists()}")
 
     # (8) ноль под порогом печатается СЛОВОМ
     out, rc = janitor(sandbox, tools)
@@ -695,6 +794,9 @@ def new_cases():
 
         # (18) «освобождено» считает только удалённое целиком (замечание OPSSRE З3).
         #      Неудалённый каталог даёт открытый файл: Windows не удаляет открытое.
+        #      Часть 3 карточки 806: насовсем утилита удаляет только при нехватке места на диске — случай идёт
+        #      с подставным диском без места (short=True), файл 30 МБ стареет вместе с каталогом (признак ①).
+        #      Занятый каталог теперь не трогается вовсе (пробное переименование) и так же назван «НЕ УДАЛОСЬ»
         if os.name != "nt":
             print("⚪ (18) не проверено: на этой системе открытый файл удалению не мешает — "
                   "неудачу удаления здесь не поставить")
@@ -705,10 +807,11 @@ def new_cases():
                 big = sb / "jprobe-busy-aaa" / "held.bin"
                 big.write_bytes(b"x" * (30 * 1024 * 1024))   # 30 МБ — видно в сотых долях ГБ
                 when = time.time() - LONG_AGO
+                os.utime(big, (when, when))
                 os.utime(sb / "jprobe-busy-aaa", (when, when))
                 with open(big, "rb"):
                     out, _ = janitor(sb, tools, "--prefix", "jprobe-busy-", "--prefix", "jprobe-free-",
-                                     "--apply", script=script)
+                                     "--apply", script=script, short=True)
                 busy_left = (sb / "jprobe-busy-aaa").exists()
                 return (busy_left and "НЕ УДАЛОСЬ: 1" in out and "освобождено 0.00 ГБ" in out), out
             ok, out = c18(JANITOR)
@@ -723,6 +826,7 @@ def new_cases():
 
         # Соединение каталогов внутри старого стенда, указывающее НАРУЖУ. Такие соединения
         # в живой временной папке есть — их нарочно делает bite-stand-keep-last.py.
+        # Часть 3 карточки 806: само соединение стареет вместе со стендом (признак ① смотрит час каждой записи).
         def stand_with_link(name, outside_bytes):
             sb = old_dirs(work / name, "jprobe-link-aaa")
             outside = work / f"{name}-outside"
@@ -730,15 +834,17 @@ def new_cases():
             keep = outside / "keep.bin"
             keep.write_bytes(b"x" * outside_bytes)
             link_dir(outside, sb / "jprobe-link-aaa" / "link")
+            age_link_itself(sb / "jprobe-link-aaa" / "link", LONG_AGO)
             when = time.time() - LONG_AGO   # соединение обновило дату стенда — вернуть
             os.utime(sb / "jprobe-link-aaa", (when, when))
             return sb, keep
 
         # (19) удаление стенда не трогает файлы снаружи: ошибка здесь стирает файлы ВНЕ
-        #      временной папки (поломка OPSSRE О2, замечание З5).
+        #      временной папки (поломка OPSSRE О2, замечание З5). Часть 3 карточки 806: удаление насовсем —
+        #      только при нехватке места, поэтому случай идёт с подставным диском без места (short=True)
         def c19(script):
             sb, keep = stand_with_link(f"sb19-{abs(hash(str(script))) % 10**6}", 1024)
-            janitor(sb, tools, "--prefix", "jprobe-link-", "--apply", script=script)
+            janitor(sb, tools, "--prefix", "jprobe-link-", "--apply", script=script, short=True)
             stand_gone = not (sb / "jprobe-link-aaa").exists()
             return stand_gone and keep.exists(), (stand_gone, keep.exists())
         ok, (stand_gone, kept) = c19(JANITOR)
@@ -760,9 +866,10 @@ def new_cases():
             print("⚪ (20) не проверено: здесь os.walk ссылку и так не проходит — "
                   "поломке нечего ломать")
         else:
+            # часть 3 карточки 806: «освободит» — у удаления насовсем, а оно бывает только при нехватке места
             def c20(script):
                 sb, _ = stand_with_link(f"sb20-{abs(hash(str(script))) % 10**6}", 30 * 1024 * 1024)
-                out, _ = janitor(sb, tools, "--prefix", "jprobe-link-", script=script)
+                out, _ = janitor(sb, tools, "--prefix", "jprobe-link-", script=script, short=True)
                 return "освободит 0.00 ГБ" in out, out
             ok, out = c20(JANITOR)
             # отсечение соединений стоит в mezo_stand.py дважды: у размера стенда и у счёта остатка после
@@ -785,7 +892,9 @@ def new_cases():
             sb = old_dirs(work / f"sb21-{abs(hash(str(script))) % 10**6}", "jprobe-future-aaa", age=-3600)
             out_young, _ = janitor(sb, tools, "--prefix", "jprobe-future-", script=script)
             out_all, _ = janitor(sb, tools, "--prefix", "jprobe-future-", "--all", script=script)
-            listed = next((s for s in out_all.splitlines() if s.strip().endswith("jprobe-future-aaa")), "")
+            # часть 3 карточки 806: перечень стал планом «имя · ГБ · возраст · решение» — строка каталога
+            # начинается его именем (прежде им кончалась: «   0.0 ч  jprobe-future-aaa»)
+            listed = next((s for s in out_all.splitlines() if s.strip().startswith("jprobe-future-aaa ·")), "")
             ok = ("Самому молодому 0.0 ч" in out_young
                   and re.search(r"-\d+\.\d ч", out_young + out_all) is None
                   and re.search(r"\b0\.0 ч", listed) is not None)
@@ -842,9 +951,10 @@ def new_cases():
                 big = work / f"sb23-{tag}-outside.bin"
                 big.write_bytes(b"x" * (30 * 1024 * 1024))
                 os.symlink(big, sb / "jprobe-flink-aaa" / "big.lnk")
+                age_link_itself(sb / "jprobe-flink-aaa" / "big.lnk", LONG_AGO)   # признак ① (часть 3, 806)
                 when = time.time() - LONG_AGO
                 os.utime(sb / "jprobe-flink-aaa", (when, when))
-                out, _ = janitor(sb, tools, "--prefix", "jprobe-flink-", script=script)
+                out, _ = janitor(sb, tools, "--prefix", "jprobe-flink-", script=script, short=True)
                 return "освободит 0.00 ГБ" in out, out
             ok, out = c23(JANITOR)
             bad, _ = c23(broken_copy(work, "                total += os.lstat(os.path.join(top, name)).st_size\n",
@@ -855,6 +965,39 @@ def new_cases():
                  ok and not bad,
                  f"на целой: {line} · на поломке "
                  f"{'провалился, как должен' if not bad else 'ПРОШЁЛ — приёмка слепа'}")
+
+        # (45) Р4 (часть 3 карточки 806): стенды контура, который ЕСТЬ, но больше не запускается, по сроку не
+        #      убирает никто — их уборка по сроку идёт только из того контура. Утилита при нехватке места называет
+        #      их строкой на контур со счётом и ГБ, не трогая; свой стенд без признаков при этом удалён насовсем.
+        #      Контур из метки — каталог приёмки с непустым файлом .mezosync/mezosync.db (так его узнаёт помощник)
+        def c45(script):
+            tag = abs(hash(str(script))) % 10**6
+            sb = old_dirs(work / f"sb45-{tag}", "jprobe-other-aaa", "jprobe-other-bbb", "jprobe-mine-ccc")
+            other = work / f"ctr45-{tag}"
+            (other / ".mezosync").mkdir(parents=True)
+            (other / ".mezosync" / "mezosync.db").write_bytes(b"x" * 64)
+            for name in ("jprobe-other-aaa", "jprobe-other-bbb"):
+                d = sb / name
+                (d / MARKER).write_text(
+                    f"script=C:/elsewhere/bite-x.py\nargs=[]\nroot=\nkind=failed\nstand={real(d)}\n"
+                    f"reason=прогон провалился\nat=2026-10-10T00:00:00Z\nat_ts={time.time() - LONG_AGO!r}\n"
+                    f"container={real(other)}\n", encoding="utf-8")
+                age_tree(d, LONG_AGO)
+            out, _ = janitor(sb, tools, "--prefix", "jprobe-other-", "--prefix", "jprobe-mine-", "--apply",
+                             script=script, short=True)
+            line = next((s for s in out.splitlines() if s.startswith("🏠")), "")
+            want = f"🏠 чужого контура {real(other)}: 2 стендов, "
+            ok = (line.startswith(want) and line.endswith("ГБ — не тронуты; убирает их тот контур")
+                  and (sb / "jprobe-other-aaa").exists() and (sb / "jprobe-other-bbb").exists()
+                  and not (sb / "jprobe-mine-ccc").exists())
+            return ok, line
+        ok, line = c45(JANITOR)
+        bad, _ = c45(broken_copy(work, '            print(f"🏠 {words}")\n', "            pass\n"))
+        case("(45) Р4 при нехватке места стенды контура, который есть, названы строкой на контур со счётом и ГБ и не "
+             "тронуты, свой стенд удалён; поломка «строки нет» проваливает случай",
+             ok and not bad,
+             f"на целой: {line.strip() or 'строки нет'} · на поломке "
+             f"{'провалился, как должен' if not bad else 'ПРОШЁЛ — приёмка слепа'}")
 
         # (27) карточка #800: сломанная копия утилиты БЕЗ --temp-dir убирает там, где приёмка дала ей
         #      временный каталог, — и нигде больше. «Каталог вызывающего» здесь подставной (outer):
@@ -1040,7 +1183,7 @@ def touch(path, seconds_ago):
 
 def dead_pid():
     """Номер процесса, который уже завершился: метка стенда с ним — не «идёт прогон» (номер 1 на Linux жив)."""
-    p = subprocess.Popen([sys.executable, "-c", "pass"], env=child_env(ROOT))
+    p = subprocess.Popen([sys.executable, "-c", "pass"], env=child_env(ROOT))   # env: caller — пустой процесс контур не читает; временная папка — каталог приёмки
     p.wait()
     return p.pid
 
@@ -1158,7 +1301,7 @@ class SweepLab:
             base["MEZO_CONTAINER"] = str(container)
         if role is not None:
             base["MEZO_ROLE"] = role
-        p = subprocess.run([sys.executable, name], cwd=host_dir, capture_output=True, text=True,
+        p = subprocess.run([sys.executable, name], cwd=host_dir, capture_output=True, text=True,   # env: caller — среду собирает приёмка: контур задаёт случай
                            encoding="utf-8", errors="replace", env=child_env(self.tmp, base))
         out = (p.stdout or "") + (p.stderr or "")
         return out, p.returncode, [Path(m.strip()) for m in re.findall(r"STAND=(.+)", out)]
@@ -1176,7 +1319,7 @@ class SweepLab:
 
 
 def sweep_cases(helper):
-    """(31)–(41). helper — испытуемый mezo_stand.py (целый или копия с нарочной поломкой)."""
+    """(31)–(44). helper — испытуемый mezo_stand.py (целый или копия с нарочной поломкой)."""
     work = Path(tempfile.mkdtemp(prefix="sweep-844-"))
     pid = dead_pid()
     now = time.time()
@@ -1411,6 +1554,69 @@ def sweep_cases(helper):
              and lab.kept(back) and listed and said(line2, "чужого контура не тронуто:", 1),
              f"контура нет: в Корзине {lab.gone(gone)} · без базы: {lab.gone(bare)} · база пуста: "
              f"{lab.gone(empty)} · {line1} · контур есть: цел {lab.kept(back)}, назван {listed} · {line2}")
+
+        # (42) Р1: метка ОДНОГО стенда не разбирается — нулевой байт в поле контура (на нём проверка контура
+        #      роняет ValueError). Этот стенд цел и назван «узнать не удалось», второй, без признаков, — в Корзине:
+        #      уборка по сроку всей папки не выключается
+        lab = SweepLab(work, "c42", helper, pid)
+        ctr, db = lab.contour()
+        broken = lab.stand("jprobe-judge-null0042", container="C:/ctr\x00broken")
+        plain = lab.stand("jprobe-judge-free0042")
+        out, rc, _ = lab.run(container=ctr)
+        line = sweep_line(out)
+        named = any(ln.startswith(f"   оставлен {broken.name} — узнать не удалось: метка стенда не разбирается")
+                    for ln in out.splitlines())
+        case("(42) Р1 два стенда 72 ч: у одного метка с нулевым байтом в поле контура — цел и назван «узнать не "
+             "удалось»; второй без признаков — в Корзине, уборка всей папки не выключилась",
+             rc == 0 and lab.kept(broken) and named and lab.gone(plain) and said(line, SWEEP_SAID, 1)
+             and said(line, "узнать не удалось, не тронуто:", 1) and "не выполнена" not in out,
+             f"с испорченной меткой цел: {lab.kept(broken)}, назван: {named} · второй в Корзине: "
+             f"{lab.gone(plain)} · {line}"
+             + (" · уборка НЕ ВЫПОЛНЕНА" if "не выполнена" in out else ""))
+
+        # (43) Р2: оставленных семь — шесть нужных (названы в открытой карточке) и один, о контуре которого узнать
+        #      не удалось (в метке путь, на котором проверка контура отвечает ошибкой ОС, а не «нет такого»:
+        #      на Windows — знак «<» в имени, WinError 123; на Linux — звено длиннее 255 байт, ENAMETOOLONG).
+        #      Под строкой уборки пять строк, и он — первым, а не в «и ещё 2».
+        #      Первая редакция брала одно звено «ctr<» + 300 знаков: Windows на нём отвечает «пути нет»
+        #      (WinError 3), стенд судился как свой и уходил в Корзину — первый прогон 19:35 UTC 07.12 это показал
+        lab = SweepLab(work, "c43", helper, pid)
+        ctr, db = lab.contour()
+        six = [lab.stand(f"jprobe-judge-need{i:04d}") for i in range(6)]
+        sql(db, "INSERT INTO backlog (title, body_md, status) VALUES ('шесть стендов', ?, 'open')",
+            ("\n".join(str(d) for d in six),))
+        odd_ctr = os.path.join(os.path.abspath(os.sep), "ctr<odd" if os.name == "nt" else "n" * 300)
+        odd = lab.stand("jprobe-judge-odd00043", container=odd_ctr)
+        out, rc, _ = lab.run(container=ctr)
+        rows = spared_lines(out)
+        line = sweep_line(out)
+        first = rows[0] if rows else ""
+        on_top = first.startswith(f"   оставлен {odd.name} — метка другого контура:") and "узнать не удалось" in first
+        more = "   и ещё 2" in out.splitlines()
+        case("(43) Р2 оставленных семь: шесть нужных и один «узнать не удалось» — он среди пяти показанных строк "
+             "первым, «и ещё 2», все семь целы",
+             rc == 0 and all(lab.kept(d) for d in six + [odd]) and len(rows) == 5 and on_top and more
+             and said(line, "нужных не тронуто:", 6) and said(line, "чужого контура не тронуто:", 1),
+             f"целы: {sum(lab.kept(d) for d in six + [odd])} из 7 · строк: {len(rows)} · первым он: {on_top} · "
+             f"«и ещё 2»: {more} · первая строка: {first[:120].strip() or 'нет'}")
+
+        # (44) Р3: база контура не прочиталась — два своих стенда считаются нужными (одна строка ⚠️), стенд чужого
+        #      контура (контур есть, база непуста) посчитан в хвосте И назван строкой, как при прочитанной базе
+        lab = SweepLab(work, "c44", helper, pid)
+        junk, _ = lab.contour("ctr-junk", body=b"not a database " * 200)
+        other, _ = lab.contour("ctr-other")
+        mine = [lab.stand("jprobe-judge-mine0044"), lab.stand("jprobe-judge-mine0045", marked=False)]
+        theirs = lab.stand("jprobe-judge-othr0044", container=real(other))
+        out, rc, _ = lab.run(container=junk)
+        line = sweep_line(out)
+        why = [ln for ln in out.splitlines() if "база контура не прочиталась" in ln]
+        listed = f"   оставлен {theirs.name} — метка другого контура: {real(other)}" in out.splitlines()
+        case("(44) Р3 база контура не прочиталась: свои два стенда целы (одна строка ⚠️), стенд чужого контура цел, "
+             "посчитан и назван строкой",
+             rc == 0 and all(lab.kept(d) for d in mine) and lab.kept(theirs) and len(why) == 1 and listed
+             and said(line, "нужных не тронуто:", 2) and said(line, "чужого контура не тронуто:", 1),
+             f"свои целы: {all(lab.kept(d) for d in mine)} · чужой цел: {lab.kept(theirs)}, назван: {listed} · "
+             f"строк ⚠️: {len(why)} · {line}")
     finally:
         mezo_stand.remove_tree(work)
 
