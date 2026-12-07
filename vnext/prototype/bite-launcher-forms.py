@@ -74,6 +74,18 @@
      при кодах 0, 1, 2 и 64 — не сбой тела                              РАЗЛИЧАЮЩИЙ
   ⑮-бис ВСТРЕЧНЫЙ к ⑮: копия проверки с прежним признаком (строка с начала) — три вида вывода
      из четырёх снова «не сбой тела»                                    РАЗЛИЧАЮЩИЙ
+  ⑰ карточка #843: проверка стоит в СВОЁМ контуре (её копия — в каталоге скриптов стенда, пути из памяти идут
+     в запуск как названы). Форма с пишущим флагом --write не исполняется: метки подставной программы нет,
+     исход свой — «не проверена» с причиной; ⑰-тер: то же при ключе --only; встречный ⑰-бис: флага нет
+     среди запретных — метка появилась                                   РАЗЛИЧАЮЩИЙ
+  ⑱ карточка #843: долгая по природе на своём контуре целиком не исполняется — форма сверяется по --help,
+     а форма с флагом, которого в ответе --help нет, — находка; встречные ⑱-бис (программы нет в списке
+     долгих — исполнена целиком) и ⑱-тер (флаги с ответом --help не сверяются — находки нет)  РАЗЛИЧАЮЩИЙ
+  ⑲ карточка #843: приёмка, названная в памяти формой, не исполняется — ни целиком, ни по --help;
+     встречный ⑲-бис: правило выключено — метка появилась                РАЗЛИЧАЮЩИЙ
+  ⑳ карточка #843: программа под двумя написаниями пути — одна строка перечня исполненного с двумя
+     запусками; встречный ⑳-бис: ключ счёта «путь как назван» — две строки; он же показывает, что стенд
+     случаев ⑰…⑳ — свой контур: в чужом стенде оба написания свелись бы к одной копии  РАЗЛИЧАЮЩИЙ
 
 СЛУЖБА (Э4). Каталог скриптов каждого стенда получает адрес службы ИСПЫТУЕМОГО места (wall-origin.txt,
 написанный для каталога стенда), иначе тонкие клиенты в стенде отвечали бы только кодом 69. Службы у
@@ -234,6 +246,47 @@ BODY_LINE_START_PATCH = ("    found = BODY_LINE.search(out)\n",
                          "                 if line.startswith(\"тело \") and \": \" in line), None)\n")
 # Случай ⑭: тонкие клиенты и их заведомо годные формы — первый, чей файл в испытуемом месте зовёт службу
 THIN_FORMS = (("role-rights.py", "list"), ("set-rule.py", "--list"))
+# Случаи ⑰…⑳ (карточка #843): проверка стоит в СВОЁМ контуре — её копия лежит в каталоге скриптов стенда, он же
+# ей «домашний», и пути из памяти идут в запуск как названы. Подставные программы пишут метку рядом с собой;
+# печатают они латиницей, чтобы исход формы не зависел от кодировки вывода дочернего процесса.
+# поломка ⑰-бис: флага --write нет среди запретных — форма с ним снова идёт в запуск
+WRITE_FLAG_PATCH = ('    "--write": "пишет порождаемые файлы контура, а не базу — копия базы эту запись не уводит",\n', "")
+WRITE_WORDS = "копия базы эту запись не уводит"
+# Случай ⑱: подставная долгая по природе С РАЗБОРЩИКОМ доводов (у LONG_PROBE его нет). По --help она отвечает
+# справкой и метки не пишет; метка появляется, только когда она исполнена целиком.
+LONG_ARGS_PROBE = ('import argparse, sys, time\n'
+                   'from pathlib import Path\n'
+                   'ap = argparse.ArgumentParser(description="acceptance probe: long by nature, has an argument parser")\n'
+                   'ap.add_argument("--db")\n'
+                   'ap.add_argument("--role")\n'
+                   'ap.parse_args()\n'
+                   'Path(__file__).with_name(f"longrun-{time.time_ns()}.mark").write_text(" ".join(sys.argv[1:]), '
+                   'encoding="utf-8")\n'
+                   'print("long probe: ran in full")\n')
+# поломка ⑱-бис: программы нет в списке долгих по природе — форма снова исполняется целиком
+NOT_LONG_PATCH = ('    "scratch-folders.py": "обходит черновые папки ролей и мерит их размер — минуты на больших папках",\n',
+                  "")
+# поломка ⑱-тер: флаги формы с ответом --help не сверяются — форма с чужим флагом снова «сверена по --help»
+NO_FLAG_CHECK_PATCH = ("                if strange:\n", "                if False:\n")
+# поломка ⑲-бис: приёмка, названная формой, снова исполняется
+RUN_BITES_PATCH = ("        if is_acceptance(Path(exe).name):\n", "        if False:\n")
+BITE_WORDS = "приёмка — не исполнялась"
+# поломка ⑳-бис: ключ счёта исполненного — путь как назван (так было до карточки #843)
+RAW_KEY_PATCH = ("    key = os.path.normcase(os.path.normpath(str(argv[1])))\n"
+                 "    EXECUTED[key] += 1\n"
+                 "    EXECUTED_AS.setdefault(key, os.path.normpath(str(argv[1])))\n",
+                 "    key = str(argv[1])\n"
+                 "    EXECUTED[key] += 1\n"
+                 "    EXECUTED_AS.setdefault(key, key)\n")
+
+
+def mark_probe(prefix):
+    """Подставная программа: при каждом запуске пишет рядом с собой метку <prefix>-<время>.mark."""
+    return ('import sys, time\n'
+            'from pathlib import Path\n'
+            f'Path(__file__).with_name(f"{prefix}-{{time.time_ns()}}.mark").write_text(" ".join(sys.argv[1:]), '
+            'encoding="utf-8")\n'
+            f'print("{prefix}: started")\n')
 
 
 def pid_alive(pid):
@@ -1791,6 +1844,171 @@ def main() -> int:
                 ok &= case(title14b, bool(f14b["ok"]) and not f14b["red"],
                            f"код {code14b} · {name14} {tail14}: {'«✅»' if f14b['ok'] else 'НЕ «✅»'} (ждём «✅») · "
                            f"находок {len(f14b['red'])} (ждём 0)", differ=True)
+
+    # ═══ ⑰…⑳ КАРТОЧКА #843: проверка на СВОЁМ контуре — пишущий флаг, долгие по природе, приёмки, счёт ═══
+    # До этого места каждый случай звал проверку со стендом, ОТЛИЧНЫМ от её «домашнего» каталога: пути контура
+    # из памяти переводились в копию стенда. Здесь копия проверки лежит в каталоге скриптов самого стенда, и он
+    # же ей «домашний» — так проверка стоит в установленном контуре: пути из памяти идут в запуск как названы.
+    # 🩸 07.12.2026 на своём контуре эталона прогон шёл 26 мин 53 с: целиком исполнены 17 приёмок и форма
+    # сборщика навыков с флагом --write (она переписала порождаемые файлы навыков), восемь форм исправных
+    # программ оборваны пределом и записаны находками, а одна программа шла в перечне исполненного двумя строками.
+    stand17, scripts17, db17 = sandbox()
+    for name in ("mezo_stand.py", "mezo_paths.py"):
+        shutil.copy2(TOOL.parent / name, scripts17 / name)
+    own_tool = scripts17 / TOOL.name
+    shutil.copy2(TOOL, own_tool)
+    path17 = posix(scripts17)
+
+    def own_copy(tag, patches):
+        """Копия проверки с поломкой patches — рядом с целой, в каталоге скриптов того же своего контура."""
+        text = TOOL.read_text(encoding="utf-8")
+        for old, new in patches:
+            if text.count(old) != 1:
+                return None, f"поломка не легла: «{old[:60]}» найдено {text.count(old)} раз"
+            text = text.replace(old, new)
+        broken = scripts17 / f"zz-forms-{tag}.py"
+        broken.write_text(text, encoding="utf-8")
+        return broken, ""
+
+    def own_run(prefix, *extra, tool=None):
+        """Прогон проверки, стоящей в своём контуре → вывод, код, число новых меток подставной программы."""
+        before = set(scripts17.glob(prefix + "-*.mark"))
+        out_, code_ = run(scripts17, db17, *extra, tool=tool or own_tool)
+        return out_, code_, len(set(scripts17.glob(prefix + "-*.mark")) - before)
+
+    # ── ⑰ форма с пишущим флагом не исполняется: ни полным прогоном, ни при ключе --only ─────────────────
+    (scripts17 / "zzwriter.py").write_text(mark_probe("writer"), encoding="utf-8")
+    seed_source(db17, fenced(f"python {path17}/zzwriter.py --write"), wipe=True)
+
+    out17, code17, new17 = own_run("writer", "--list-executed")
+    f17 = forms(out17, "zzwriter.py")
+    ran17 = [p for p in executed(out17)[1] if p.name == "zzwriter.py"]
+    own17 = bool(f17["skip"]) and not f17["ok"] and not f17["red"] and WRITE_WORDS in out17
+    ok &= case("⑰ на своём контуре форма с пишущим флагом --write НЕ исполняется (полный прогон, без --only): метки "
+               "подставной программы нет, в перечне исполненного её нет, у формы свой исход «не проверена» "
+               "с причиной — не «отвечает» и не находка",
+               not new17 and own17 and not ran17 and code17 == 0,
+               f"код {code17} (ждём 0) · новых меток {new17} (ждём 0) · форма: «✅» {len(f17['ok'])}, находок "
+               f"{len(f17['red'])}, не проверена {len(f17['skip'])} · причина названа: "
+               f"{'да' if WRITE_WORDS in out17 else 'НЕТ'} · в перечне исполненного {len(ran17)} (ждём 0)",
+               differ=True)
+
+    out17t, code17t, new17t = own_run("writer", "--only", "zzwriter")
+    f17t = forms(out17t, "zzwriter.py")
+    ok &= case("⑰-тер та же форма при ключе --only тоже НЕ исполняется: отбор по имени механизма запрет не снимает",
+               not new17t and bool(f17t["skip"]) and not f17t["ok"] and WRITE_WORDS in out17t and code17t == 0,
+               f"код {code17t} (ждём 0) · новых меток {new17t} (ждём 0) · не проверена {len(f17t['skip'])} · «✅» "
+               f"{len(f17t['ok'])} (ждём 0)", differ=True)
+
+    title17b = ("⑰-бис поломка «флага --write нет среди запретных»: форма исполнена, подставная программа оставила "
+                "метку и стоит в перечне исполненного — значит, ⑰ держит именно перечень запретных флагов")
+    no_write, why_no_write = own_copy("no-write", [WRITE_FLAG_PATCH])
+    if no_write is None:
+        ok &= case(title17b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_no_write}", differ=True)
+    else:
+        out17b, code17b, new17b = own_run("writer", "--list-executed", tool=no_write)
+        ran17b = [p for p in executed(out17b)[1] if p.name == "zzwriter.py"]
+        ok &= case(title17b, new17b == 1 and len(ran17b) == 1,
+                   f"код {code17b} · новых меток {new17b} (ждём 1) · в перечне исполненного {len(ran17b)} (ждём 1)",
+                   differ=True)
+
+    # ── ⑱ долгая по природе: целиком не исполняется, форма сверяется по --help вместе с флагами ───────────
+    # Подставная программа носит имя из списка долгих по природе; настоящая в копии каталога скриптов стенда
+    # ею заменена. Форм две: со знакомым флагом и с флагом, которого у программы нет.
+    (scripts17 / "scratch-folders.py").write_text(LONG_ARGS_PROBE, encoding="utf-8")
+    seed_source(db17, fenced(f"python {path17}/scratch-folders.py --role PROTO",
+                             f"python {path17}/scratch-folders.py --zzflag"), wipe=True)
+
+    def long_forms(tool=None):
+        out_, code_, new_ = own_run("longrun", "--only", "scratch-folders", tool=tool)
+        return out_, code_, new_, forms(out_, "scratch-folders.py")
+
+    out18, code18, new18, f18 = long_forms()
+    by_help18 = [s for s in f18["skip"] if "--role" in s]
+    alien18 = [s for s in f18["red"] if "--zzflag" in s]
+    told18 = "МЕХАНИЗМ НЕ ЗНАЕТ ЭТОЙ ФОРМЫ: в ответе --help нет --zzflag" in out18
+    ok &= case("⑱ долгая по природе на своём контуре целиком НЕ исполняется: метки нет; форма со знакомым флагом — "
+               "«сверена по --help», форма с флагом, которого в ответе --help нет, — находка «не знает этой формы»",
+               not new18 and len(by_help18) == 1 and "форма сверена по --help" in out18 and len(alien18) == 1
+               and told18 and not f18["ok"],
+               f"код {code18} · новых меток {new18} (ждём 0) · сверена по --help {len(by_help18)} (ждём 1) · находок "
+               f"с чужим флагом {len(alien18)} (ждём 1), причина названа: {'да' if told18 else 'НЕТ'} · «✅» "
+               f"{len(f18['ok'])} (ждём 0)", differ=True)
+
+    title18b = ("⑱-бис поломка «программы нет в списке долгих по природе»: форма исполнена целиком — подставная "
+                "программа оставила метку, исхода «сверена по --help» нет; значит, ⑱ держит именно этот список")
+    not_long, why_not_long = own_copy("not-long", [NOT_LONG_PATCH])
+    if not_long is None:
+        ok &= case(title18b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_not_long}", differ=True)
+    else:
+        out18b, code18b, new18b, _ = long_forms(not_long)
+        ok &= case(title18b, new18b == 1 and "форма сверена по --help" not in out18b,
+                   f"код {code18b} · новых меток {new18b} (ждём 1) · исход «сверена по --help»: "
+                   f"{'ЕСТЬ' if 'форма сверена по --help' in out18b else 'нет'} (ждём нет)", differ=True)
+
+    title18t = ("⑱-тер поломка «флаги формы с ответом --help не сверяются»: форма с чужим флагом снова «сверена по "
+                "--help», находки нет — значит, находку в ⑱ держит именно сверка флагов")
+    no_flag_check, why_no_flag_check = own_copy("no-flag-check", [NO_FLAG_CHECK_PATCH])
+    if no_flag_check is None:
+        ok &= case(title18t, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_no_flag_check}", differ=True)
+    else:
+        out18t, code18t, new18t, f18t = long_forms(no_flag_check)
+        ok &= case(title18t, not f18t["red"] and len(f18t["skip"]) == 2 and code18t == 0,
+                   f"код {code18t} (ждём 0) · находок {len(f18t['red'])} (ждём 0) · сверены по --help "
+                   f"{len(f18t['skip'])} (ждём 2) · новых меток {new18t} (ждём 0)", differ=True)
+
+    # ── ⑲ приёмка, названная в памяти формой, не исполняется — ни целиком, ни по --help ───────────────────
+    (scripts17 / "bite-zzprobe.py").write_text(mark_probe("biterun"), encoding="utf-8")
+    seed_source(db17, fenced(f"python {path17}/bite-zzprobe.py"), wipe=True)
+
+    out19, code19, new19 = own_run("biterun", "--only", "bite-zzprobe")
+    f19 = forms(out19, "bite-zzprobe.py")
+    summed19 = "из непроверенных 1: приёмка названа формой" in out19
+    ok &= case("⑲ приёмка, названная в памяти формой, НЕ исполняется — ни целиком, ни по --help: метки нет, у формы "
+               "свой исход «приёмка — не исполнялась», итог называет число таких форм",
+               not new19 and bool(f19["skip"]) and not f19["ok"] and not f19["red"] and BITE_WORDS in out19
+               and summed19 and code19 == 0,
+               f"код {code19} (ждём 0) · новых меток {new19} (ждём 0) · форма: «✅» {len(f19['ok'])}, находок "
+               f"{len(f19['red'])}, не проверена {len(f19['skip'])} · причина названа: "
+               f"{'да' if BITE_WORDS in out19 else 'НЕТ'} · строка итога: {'есть' if summed19 else 'НЕТ'}",
+               differ=True)
+
+    title19b = ("⑲-бис поломка «приёмка исполняется как любая форма»: подставная приёмка оставила метку — значит, "
+                "⑲ держит именно правило о приёмках")
+    run_bites, why_run_bites = own_copy("run-bites", [RUN_BITES_PATCH])
+    if run_bites is None:
+        ok &= case(title19b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_run_bites}", differ=True)
+    else:
+        out19b, code19b, new19b = own_run("biterun", "--only", "bite-zzprobe", tool=run_bites)
+        ok &= case(title19b, new19b == 1, f"код {code19b} · новых меток {new19b} (ждём 1)", differ=True)
+
+    # ── ⑳ одна программа под двумя написаниями пути — одна строка перечня исполненного ───────────────────
+    (scripts17 / "zzdouble.py").write_text('print("zzdouble: started")\n', encoding="utf-8")
+    seed_source(db17, fenced(f"python {path17}/zzdouble.py",
+                             f"python {path17}/../scripts/zzdouble.py --limit 1"), wipe=True)
+
+    def double_rows(tool=None):
+        out_, code_, _ = own_run("none", "--only", "zzdouble", "--list-executed", tool=tool)
+        return code_, [line for line in out_.splitlines()
+                       if line.startswith("исполнено: ") and "zzdouble.py" in line]
+
+    code20, rows20 = double_rows()
+    ok &= case("⑳ программа, названная в памяти двумя написаниями пути, идёт в перечне исполненного ОДНОЙ строкой "
+               "с двумя запусками",
+               len(rows20) == 1 and "запусков 2" in rows20[0],
+               f"код {code20} · строк перечня о программе {len(rows20)} (ждём 1)"
+               + (f" · {rows20[0].split(' · ', 1)[-1]}" if rows20 else ""), differ=True)
+
+    title20b = ("⑳-бис поломка «ключ счёта — путь как назван»: та же программа идёт в перечне двумя строками — значит, "
+                "⑳ держит именно свёртка пути; и значит, в этом стенде проверка исполняет пути из памяти как "
+                "названы, то есть стоит в своём контуре")
+    raw_key, why_raw_key = own_copy("raw-key", [RAW_KEY_PATCH])
+    if raw_key is None:
+        ok &= case(title20b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_raw_key}", differ=True)
+    else:
+        code20b, rows20b = double_rows(raw_key)
+        ok &= case(title20b, len(rows20b) == 2,
+                   f"код {code20b} · строк перечня о программе {len(rows20b)} (ждём 2)", differ=True)
 
     print()
     print(f"{'✅ ПРОВЕРКА ПРИНЯТА' if ok else '🔴 НЕ ПРИНЯТ'} — случаев {CASES}, различающих {DIFFER}"
