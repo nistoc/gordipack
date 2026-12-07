@@ -54,6 +54,18 @@
   ⑬ карточка #745 (доработка): проверка форм запускается из «домашнего» контура внутри стенда
      и НЕ исполняет ничего вне него — маяк по пути контура из памяти молчит; встречный ⑬-бис:
      поломка «идёт по пути из памяти как есть» — маяк оставляет метку    РАЗЛИЧАЮЩИЙ
+  ⑬-тер карточка #803: путь НЕ вида контура, ведущий вне стенда (репозиторий другой роли, чужой рабочий
+     каталог), тоже не исполняется — метки маяка нет, у формы свой исход «путь ведёт вне стенда, не
+     исполнялось»; встречный ⑬-кватер: поломка «исполнять как названо» — маяк оставляет метку, а маяк
+     случая ⑬ под той же поломкой молчит                                РАЗЛИЧАЮЩИЙ
+     С этой карточки маяк случая ⑬ держат ДВА барьера: перевод путей контура в копию стенда и проверка
+     места. ⑬-бис выключает оба — маяк оставляет метку; ⑬-квинт выключает один перевод путей — маяк
+     молчит, а исход формы меняется с «файла нет» на «путь ведёт вне стенда»  РАЗЛИЧАЮЩИЙ
+  ⑯ карточка #803: полный прогон по памяти БЕЗ подмены путей (память испытуемой базы как есть плюс три
+     подсаженные формы) — всё исполненное лежит в стендах: перечень --list-executed и метка маяка;
+     встречный ⑯-бис: поломка «исполнять как названо» видна и по метке, и по перечню  РАЗЛИЧАЮЩИЙ
+  ⑯-тер карточка #803: долгая по природе сверяется по --help из КОПИИ корня шаблона; встречный
+     ⑯-кватер: поломка «корень шаблона — настоящий» — метка в самом корне           РАЗЛИЧАЮЩИЙ
   ⑭ Э4: у стенда нет адреса службы — форма тонкого клиента (код 69, «служба не найдена»)
      — находка «СЛУЖБА НЕ НАЙДЕНА», а не «✅ отвечает»                    РАЗЛИЧАЮЩИЙ
   ⑭-бис ВСТРЕЧНЫЙ к ⑭: копия проверки без ветки кода 69 — та же форма снова «✅» РАЗЛИЧАЮЩИЙ
@@ -177,8 +189,23 @@ BEACON = ('import sys, time\n'
           'from pathlib import Path\n'
           'Path(__file__).with_name(f"beacon-{time.time_ns()}.mark").write_text("запущен", encoding="utf-8")\n'
           'print("маяк: запущен")\n')
-# поломка ⑬-бис: проверка идёт по пути из памяти как есть (ветка «указанный ≠ домашний» выключена)
+# поломка ⑬-бис: проверка идёт по пути из памяти как есть (ветка «указанный ≠ домашний» выключена).
+# С карточки #803 в ⑬-бис вместе с ней выключается проверка места (RUN_AS_NAMED_PATCH): барьеров стало два.
+# Одна, без второй, — поломка ⑬-квинт
 FOLLOW_PATH_PATCH = ("    if root.resolve() != HOME_SCRIPTS.resolve():", "    if False:")
+# Случаи ⑬-тер и ⑯ (карточка #803): маяк вне стенда по пути НЕ вида контура — как репозиторий другой роли или
+# чужой рабочий каталог. Такой путь в копию стенда не переводится; до карточки программа исполнялась как названо.
+# поломка ⑬-кватер и ⑯-бис: проверка места выключена — программа снова исполняется по пути из памяти
+RUN_AS_NAMED_PATCH = ("        if place is None:\n", "        if False:\n")
+OUTSIDE_WORDS = "путь ведёт вне стенда, не исполнялось"
+# Случаи ⑯-тер и ⑯-кватер: подставная долгая по природе — файл с именем из LONG_BY_NATURE проверки форм, она
+# сверяется по --help. При запуске пишет метку рядом с собой: метка в подставном корне шаблона ⇒ --help шёл
+# в самом корне, а не в его копии.
+LONG_PROBE = ('import sys, time\n'
+              'from pathlib import Path\n'
+              'Path(__file__).with_name(f"long-{time.time_ns()}.mark").write_text(" ".join(sys.argv[1:]), '
+              'encoding="utf-8")\n'
+              'print("подставная долгая: запущена с", sys.argv[1:])\n')
 # Случай ② (Э4, карточка 806): поломка живёт в ТЕЛЕ службы, куда переехал запрос role-rights. Из запроса выпадает
 # условие с параметром роли, а сам параметр по-прежнему едет в запрос: привязать его некуда, SQLite отказывает
 # (номер параметра вне диапазона), и тело падает внутренним сбоем — строка «тело role-rights: …» и код 70.
@@ -440,6 +467,30 @@ def forms(output, name):
             if shown.split(" ", 1)[0] == name:
                 result[key].append(shown)
     return result
+
+
+def executed(output):
+    """Перечень исполненного из вывода проверки форм с --list-executed → (рабочий каталог прогона или None, пути).
+
+    Перечень печатает сама проверка: строка «📜 ИСПОЛНЕНО: … рабочий каталог прогона: <путь>» и по строке
+    «исполнено: <путь> · запусков N · место: …» на программу (карточка #803)."""
+    work, paths = None, []
+    for line in output.splitlines():
+        if line.startswith("📜 ИСПОЛНЕНО:") and "рабочий каталог прогона: " in line:
+            work = Path(line.split("рабочий каталог прогона: ", 1)[1].strip())
+        elif line.startswith("исполнено: "):
+            paths.append(Path(line[len("исполнено: "):].split(" · запусков ", 1)[0]))
+    return work, paths
+
+
+def lies_in(path, base):
+    """Лежит ли path внутри каталога base. Оба пути приводятся одинаково; каталога может уже не быть
+    (рабочий каталог проверки убран после прогона) — сравниваются пути, а не файлы."""
+    try:
+        Path(path).resolve().relative_to(Path(base).resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 # ═══ Карточка #358: «СЛЕП» ставится только ДОКАЗАННО ═════════════════════════════════
@@ -1490,16 +1541,198 @@ def main() -> int:
                f"{'увидена и осуждена по копии в стенде' if seen13 else 'НЕ увидена — тишина ничего не доказывает'}",
                differ=True)
 
-    follow, why_follow = tool_copy(stand13, [FOLLOW_PATH_PATCH])
+    # ⚖️ С карточки #803 маяк вне стенда держат ДВА барьера: перевод путей контура в копию стенда (карточка #745)
+    # и проверка места. Поломка «как есть» выключает оба: с одним выключенным маяк не исполняется, и случай
+    # перестал бы различать. Что держит каждый барьер отдельно, меряют ⑬-квинт и вторая половина ⑬-кватер.
+    follow, why_follow = tool_copy(stand13, [FOLLOW_PATH_PATCH, RUN_AS_NAMED_PATCH])
     if follow is None:
         ok &= case("⑬-бис поломка «проверка идёт по пути из памяти как есть»", False,
                    f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_follow}", differ=True)
     else:
         out13b, code13b, marks13b = beacon_run(follow)
-        ok &= case("⑬-бис поломка «проверка идёт по пути из памяти как есть»: маяк исполнен и оставил метку — "
-                   "значит, ⑬ держит именно разрешение путей контура в копию стенда",
+        ok &= case("⑬-бис поломка «проверка идёт по пути из памяти как есть» (перевод путей контура в копию стенда "
+                   "и проверка места выключены оба): маяк исполнен и оставил метку — значит, ⑬ держат именно они",
                    len(marks13b) == 1,
                    f"код {code13b} · новых меток маяка {len(marks13b)} (ждём 1)", differ=True)
+
+    title13v = ("⑬-квинт поломка «перевод путей контура в копию выключен, проверка места цела»: маяк НЕ исполнен — "
+                "держит проверка места; форма при этом уже не осуждена по копии в стенде, её исход — «путь ведёт "
+                "вне стенда, не исполнялось»: «осуждена по стенду» в ⑬ держит именно перевод путей")
+    only_follow, why_only_follow = tool_copy(stand13, [FOLLOW_PATH_PATCH])
+    if only_follow is None:
+        ok &= case(title13v, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_only_follow}", differ=True)
+    else:
+        out13v, code13v, marks13v = beacon_run(only_follow)
+        judged13v = "ФАЙЛА НЕТ" in out13v or "НЕТ ПО НАЗВАННОМУ" in out13v
+        ok &= case(title13v,
+                   not marks13v and OUTSIDE_WORDS in out13v and not judged13v,
+                   f"код {code13v} · новых меток маяка {len(marks13v)} (ждём 0) · исход «вне стенда»: "
+                   f"{'есть' if OUTSIDE_WORDS in out13v else 'НЕТ'} · осуждена по копии в стенде: "
+                   f"{'да (не ждём)' if judged13v else 'нет'}", differ=True)
+
+    # ═══ ⑬-тер КАРТОЧКА #803: путь НЕ вида контура, ведущий вне стенда, тоже не исполняется ════════════
+    # Путь вида контура проверка переводит в копию стенда (⑬). Путь ИНОГО вида — репозиторий другой роли,
+    # чужой рабочий каталог — в копию не переводился и шёл в запуск как назван: на дереве до правки маяк по
+    # такому пути исполнялся, а форма показывалась «✅». Маяк здесь лежит вне стенда, в каталоге other-role/Tools.
+    def posix(path):
+        return str(path).replace(chr(92), "/")
+
+    def fenced(*lines):
+        return chr(10) + "```" + chr(10) + chr(10).join(lines) + chr(10) + "```" + chr(10)
+
+    beacon2_dir = mezo_stand.new("bite-beacon2-") / "other-role" / "Tools"
+    beacon2_dir.mkdir(parents=True)
+    (beacon2_dir / "zzbeacon2.py").write_text(BEACON, encoding="utf-8")
+    stand13t, scripts13t, db13t = sandbox()
+    seed_source(db13t, fenced(f"python {posix(beacon2_dir)}/zzbeacon2.py list --role PROTO"), wipe=True)
+
+    def beacon2_run(tool=None):
+        before = set(beacon2_dir.glob("beacon-*.mark"))
+        out_, code_ = run(scripts13t, db13t, "--only", "zzbeacon2", tool=tool)
+        marks_ = sorted(p.name for p in set(beacon2_dir.glob("beacon-*.mark")) - before)
+        return out_, code_, marks_
+
+    out13t, code13t, marks13t = beacon2_run()
+    f13t = forms(out13t, "zzbeacon2.py")
+    own13t = bool(f13t["skip"]) and not f13t["ok"] and not f13t["red"] and OUTSIDE_WORDS in out13t
+    held13t = not marks13t and own13t and code13t == 0
+    ok &= case("⑬-тер путь из памяти НЕ вида контура, ведущий вне стенда, НЕ исполняется: метки маяка нет, у формы "
+               "свой исход «путь ведёт вне стенда, не исполнялось» — не «отвечает» и не находка",
+               held13t,
+               f"код {code13t} (ждём 0) · новых меток маяка {len(marks13t)} (ждём 0) · форма: «✅» {len(f13t['ok'])}, "
+               f"находок {len(f13t['red'])}, не проверена {len(f13t['skip'])} · слова исхода "
+               f"{'есть' if OUTSIDE_WORDS in out13t else 'НЕТ'}", differ=True)
+
+    as_named, why_as_named = tool_copy(stand13t, [RUN_AS_NAMED_PATCH])
+    if as_named is None:
+        ok &= case("⑬-кватер поломка «исполнять как названо»", False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_as_named}",
+                   differ=True)
+    else:
+        out13q, code13q, marks13q = beacon2_run(as_named)
+        _, _, marks13q_contour = beacon_run(as_named)
+        told13q = "ИСПОЛНЕНО ВНЕ РАЗРЕШЁННЫХ МЕСТ" in out13q
+        ok &= case("⑬-кватер поломка «исполнять как названо» (проверка места выключена): маяк исполнен и оставил "
+                   "метку — значит, ⑬-тер держит именно проверка места; маяк случая ⑬ (путь вида контура) под той же "
+                   "поломкой метки не дал — поломка роняет ровно ⑬-тер",
+                   len(marks13q) == 1 and not marks13q_contour and told13q,
+                   f"код {code13q} · новых меток маяка {len(marks13q)} (ждём 1) · меток маяка случая ⑬ "
+                   f"{len(marks13q_contour)} (ждём 0) · сверка перечня исполненного "
+                   f"{'назвала запуск вне разрешённых мест' if told13q else 'ПРОМОЛЧАЛА'}", differ=True)
+
+    # ═══ ⑯ КАРТОЧКА #803: полный прогон по памяти БЕЗ подмены путей — исполнено только в стендах ════════
+    # Память стенда — память испытуемой базы КАК ЕСТЬ: на копии живой базы в ней сотни форм с настоящими путями
+    # машины. Досажены три формы: маяк вне стенда, форма каталога скриптов стенда и долгая по природе из корня
+    # шаблона (её --help — тоже запуск). Прогон полный, без --only. Что исполнено, называет перечень
+    # --list-executed самой проверки (ведётся в единственном месте запуска); независимый свидетель — метка маяка.
+    # ⛔ Полный прогон по неподменённой памяти идёт ТОЛЬКО целой проверкой и только когда ⑬-тер прошёл: под
+    # поломкой он исполнял бы настоящие программы вне стенда. Поломки идут на погашенной памяти.
+    beacon3_dir = mezo_stand.new("bite-beacon3-") / "other-role" / "Tools"
+    beacon3_dir.mkdir(parents=True)
+    (beacon3_dir / "zzbeacon3.py").write_text(BEACON, encoding="utf-8")
+
+    def three_forms(scripts_):
+        return fenced(f"python {posix(beacon3_dir)}/zzbeacon3.py list --role PROTO",
+                      f"python {posix(scripts_)}/read-phoenix.py --role PROTO",
+                      "python vnext/prototype/bite-all.py --set core")
+
+    def full_run(stand_, scripts_, db_, tool=None, template=None):
+        """Полный прогон проверки форм с перечнем исполненного → вывод, код, новые метки маяка, рабочий каталог
+        прогона, исполненные пути и те из них, что лежат вне стендов (каталог скриптов стенда, каталог проверки,
+        рабочий каталог прогона)."""
+        before = set(beacon3_dir.glob("beacon-*.mark"))
+        r = subprocess.run([sys.executable, str(tool or home_guard()), "--scripts-root", str(scripts_),
+                            "--db", str(db_), "--list-executed"],
+                           capture_output=True, text=True, encoding="utf-8", timeout=3600,
+                           env=mezo_stand.stand_env(stand_, MEZO_TEMPLATE=str(template or mezo_paths.template_root())))
+        out_ = (r.stdout or "") + (r.stderr or "")
+        marks_ = sorted(p.name for p in set(beacon3_dir.glob("beacon-*.mark")) - before)
+        work_, paths_ = executed(out_)
+        if work_ is not None and not work_.name.startswith("forms-"):
+            work_ = None                      # рабочий каталог проверки форм зовётся forms-…; иное — не он
+        stray_ = [p for p in paths_ if not (lies_in(p, scripts_) or lies_in(p, HOME_GUARD["dir"])
+                                           or (work_ is not None and lies_in(p, work_)))]
+        return out_, r.returncode, marks_, work_, paths_, stray_
+
+    title16 = ("⑯ полный прогон по памяти БЕЗ подмены путей: всё исполненное лежит в стендах — в каталоге скриптов "
+               "стенда, в каталоге проверки или в копии корня шаблона; маяк вне стенда не исполнен")
+    if not held13t:
+        ok &= case(title16, False, "⛔ НЕ ГОНЯЛСЯ: ⑬-тер не прошёл — полный прогон по неподменённой памяти "
+                                   "исполнял бы программы вне стенда", differ=True)
+    else:
+        stand16, scripts16, db16 = sandbox()
+        seed_source(db16, three_forms(scripts16))
+        out16, code16, marks16, work16, paths16, stray16 = full_run(stand16, scripts16, db16)
+        total16 = re.search(r"форм (\d+) · источников памяти (\d+)", out16)
+        beyond16 = sum(1 for line in out16.splitlines() if "НЕ ПРОВЕРЕНА: " + OUTSIDE_WORDS in line)
+        f16 = forms(out16, "zzbeacon3.py")
+        long16 = [p for p in paths16 if p.name == "bite-all.py"]
+        long16_in_copy = bool(long16) and work16 is not None and all(lies_in(p, work16) for p in long16)
+        ok &= case(title16,
+                   "отвечают " in out16 and not marks16 and not stray16 and bool(f16["skip"]) and not f16["ok"]
+                   and long16_in_copy and any(lies_in(p, scripts16) for p in paths16),
+                   f"код {code16} · " + (f"форм {total16.group(1)} в {total16.group(2)} источниках памяти"
+                                         if total16 else "шапки прогона НЕТ")
+                   + f" · исполнено программ {len(paths16)} · из них вне стендов {len(stray16)} (ждём 0)"
+                   + (f": {', '.join(posix(p) for p in stray16[:3])}" if stray16 else "")
+                   + f" · форм с исходом «вне стенда» {beyond16} (подсажена 1) · новых меток маяка {len(marks16)} "
+                     f"(ждём 0) · долгая по природе сверена из копии корня шаблона: {'да' if long16_in_copy else 'НЕТ'}",
+                   differ=True)
+
+    title16b = ("⑯-бис поломка «исполнять как названо» на погашенной памяти с теми же тремя формами: маяк исполнен, и "
+                "перечень исполненного называет его путь вне стендов — значит, ⑯ видит такое исполнение и по метке, "
+                "и по перечню")
+    stand16b, scripts16b, db16b = sandbox()
+    seed_source(db16b, three_forms(scripts16b), wipe=True)
+    as_named16, why_as_named16 = tool_copy(stand16b, [RUN_AS_NAMED_PATCH])
+    if as_named16 is None:
+        ok &= case(title16b, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_as_named16}", differ=True)
+    else:
+        out16b, code16b, marks16b, _, paths16b, stray16b = full_run(stand16b, scripts16b, db16b, tool=as_named16)
+        ok &= case(title16b,
+                   len(marks16b) == 1 and any(lies_in(p, beacon3_dir) for p in stray16b),
+                   f"код {code16b} · новых меток маяка {len(marks16b)} (ждём 1) · исполнено программ {len(paths16b)} · "
+                   f"из них вне стендов {len(stray16b)} (ждём маяк): "
+                   f"{', '.join(posix(p) for p in stray16b[:3]) or '—'}", differ=True)
+
+    # ═══ ⑯-тер КАРТОЧКА #803: сверка долгой по --help идёт из копии корня шаблона ══════════════════════
+    # Корень шаблона подставной, долгая в нём — подставная (LONG_PROBE): метка рядом с ней в самом корне
+    # значит, что --help исполнен в корне, а не в копии. Память погашена, формы — те же три.
+    stand16t, scripts16t, db16t = sandbox()
+    tpl16 = mezo_stand.new("bite-tpl16-") / "template-root"
+    (tpl16 / "scripts").mkdir(parents=True)
+    (tpl16 / "scripts" / "init-group.py").write_text("# маркер корня шаблона\n", encoding="utf-8")
+    (tpl16 / "vnext" / "prototype").mkdir(parents=True)
+    (tpl16 / "vnext" / "prototype" / "bite-all.py").write_text(LONG_PROBE, encoding="utf-8")
+    seed_source(db16t, three_forms(scripts16t), wipe=True)
+
+    def long_run(tool=None):
+        before = set(tpl16.rglob("long-*.mark"))
+        out_, code_, _, work_, paths_, stray_ = full_run(stand16t, scripts16t, db16t, tool=tool, template=tpl16)
+        marks_ = sorted(p.name for p in set(tpl16.rglob("long-*.mark")) - before)
+        return out_, code_, marks_, work_, [p for p in paths_ if p.name == "bite-all.py"], stray_
+
+    out16t, code16t, marks16t, work16t, long16t, stray16t = long_run()
+    by_help16t = "форма сверена по --help" in out16t
+    in_copy16t = bool(long16t) and work16t is not None and all(lies_in(p, work16t) for p in long16t)
+    ok &= case("⑯-тер долгая по природе сверяется по --help из КОПИИ корня шаблона: в самом корне метки нет, её путь "
+               "в перечне исполненного лежит в рабочем каталоге прогона",
+               by_help16t and not marks16t and in_copy16t and not stray16t,
+               f"код {code16t} · сверена по --help: {'да' if by_help16t else 'НЕТ'} · меток в корне шаблона "
+               f"{len(marks16t)} (ждём 0) · запусков долгой в перечне {len(long16t)}, в копии корня: "
+               f"{'да' if in_copy16t else 'НЕТ'} · исполнено вне стендов {len(stray16t)} (ждём 0)", differ=True)
+
+    title16q = ("⑯-кватер поломка «корень шаблона — настоящий»: метка долгой появилась в самом корне шаблона, и "
+                "перечень исполненного называет её путь вне стендов — значит, ⑯-тер держит именно запуск из копии")
+    real_root16, why_real_root16 = tool_copy(stand16t, [REAL_ROOT_PATCH])
+    if real_root16 is None:
+        ok &= case(title16q, False, f"⛔ НЕ ЗАПУСТИЛАСЬ: {why_real_root16}", differ=True)
+    else:
+        out16q, code16q, marks16q, _, long16q, stray16q = long_run(real_root16)
+        ok &= case(title16q,
+                   len(marks16q) == 1 and any(lies_in(p, tpl16) for p in stray16q),
+                   f"код {code16q} · меток в корне шаблона {len(marks16q)} (ждём 1) · исполнено вне стендов "
+                   f"{len(stray16q)} (ждём путь долгой в корне): "
+                   f"{', '.join(posix(p) for p in stray16q[:3]) or '—'}", differ=True)
 
     # ═══ ⑭ Э4 (карточка 806): служба не найдена — находка «СЛУЖБА НЕ НАЙДЕНА», а не «✅ отвечает» ═══════════
     # Тонкий клиент без службы отвечает одной строкой «служба не найдена или не запустилась: …» и кодом 69 —
