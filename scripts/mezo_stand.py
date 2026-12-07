@@ -37,7 +37,8 @@ mezo_stand.py — временные рабочие каталоги прове�
 провальный прогон оставлял свои, срока у них не было. Теперь:
   · сохраняя стенд, помощник кладёт В НЕГО метку .mezo_stand_kept: полный путь скрипта ·
     его аргументы · корень MEZO_SCRIPTS_ROOT · вид исхода · путь самого стенда · час UTC ·
-    час с долями секунды · номер процесса. Пишется только на выходе — прогону, который
+    час с долями секунды · номер процесса · контур прогона (container, пусто — контура нет) ·
+    роль (role, из MEZO_ROLE; пусто — переменной нет). Пишется только на выходе — прогону, который
     судит содержимое своего стенда, она не мешает, а идущий прогон метки ещё не имеет;
   · сохраняя стенды, помощник убирает стенды ПРЕЖНЕГО прогона ТОГО ЖЕ вызова — только с
     его меткой. Тот же вызов = тот же полный путь скрипта + те же аргументы + тот же корень
@@ -144,10 +145,31 @@ janitor-stands.py. Инструмент, запущенный С КОПИИ на
 последний час, жив процесс из метки стенда) · ② он назван путём в открытой карточке, её комментарии
 или в записке за последние 7 суток · ③ хозяин объявил срок строкой «держу до <дата UTC>: <зачем>» в
 карточке, записке (для черновых папок — ещё и в памяти роли), и срок не истёк. Здесь только признаки:
-needed_signs() отвечает причинами словами, решение об уборке принимает вызывающий. Поведение уборки
-этого помощника (срок хранения, прежний провал) признаки пока НЕ меняют. Уборка без слова владельца —
+needed_signs() отвечает причинами словами, решение об уборке принимает вызывающий. Уборка без слова владельца —
 только в контуре, чей свод несёт оба правила этого порядка: rules_allow_cleanup() читает таблицу rules
 (True — действуют, False — каких нет, None — прочитать не удалось: это не «правил нет»).
+СРОК ХРАНЕНИЯ СУДИТСЯ ПРИЗНАКАМИ (карточка #844). Прежде уборка по сроку судила только возраст верхнего
+каталога (или поле at_ts метки) и занятость: стенд старше 48 ч, названный в открытой карточке или с
+объявленным сроком «держу до», уходил в Корзину при любом верхнем прогоне любой роли. Теперь:
+  · каждый стенд старше срока (с меткой и без) ПЕРЕД переносом судится признаками needed_signs(); есть хоть
+    один — стенд остаётся. Правка файла в глубине стенда час изменения верхнего каталога не двигает —
+    признак ① смотрит час каждой записи дерева. Остатки прежней уборки «.removing-<номер>» — как прежде;
+  · контур прогона ищется тем же порядком, что у mezo_paths.container_root: переменная MEZO_CONTAINER,
+    затем подъём от расположения помощника до каталога с .mezosync/mezosync.db. База контура читается
+    ТОЛЬКО на чтение и ОДИН раз на уборку (signs_texts), а не на каждый стенд;
+  · контура нет (прогон из клона пакета, CI) — признаки ② и ③ не судятся, судится ①; это сказано в строке
+    уборки. База есть, но не прочиталась — все стенды старше срока остаются («считаю нужным»), причина —
+    одной строкой: «не смог прочитать» не сводится к «данных нет»;
+  · стенд с меткой ДРУГОГО контура (поле container непусто и не равно контуру прогона), который СУЩЕСТВУЕТ
+    (в нём лежит непустой .mezosync/mezosync.db), не трогается: его признаки живут в чужой базе. Контура из
+    метки нет (нет каталога, нет файла базы, файл пуст) — стенд судится как свой, признаками этого прогона:
+    иначе стенд удалённого или перенесённого контура копился бы без срока. Есть ли контур, узнать не
+    удалось — стенд считается чужим и не трогается. Метка прежнего вида без поля — как своя;
+  · строка уборки: прежние части при прежних числах не меняются; дописываются, только когда не ноль,
+    « · нужных не тронуто: N», « · чужого контура не тронуто: M», а без контура — « · признаки ② и ③
+    не судились: контура нет». Под ней — по строке на оставленный стенд (не больше пяти, дальше «и ещё K»).
+  ⚠️ Признаками НЕ судится уборка ПРЕЖНЕГО провала того же вызова (_prune_for_keep): она, как и прежде,
+  удаляет стенд прежнего провала мимо Корзины, когда тот же вызов проваливается снова.
 """
 import ast
 import atexit
@@ -176,7 +198,7 @@ __all__ = ["new", "release", "finish", "keep_reason", "copy_tool", "neighbours_o
            "accepted_with_skips", "remove_tree", "temp_dir",
            "SignsUnreadable", "reference_texts", "hold_texts", "path_spellings", "named_in", "sign_in_use",
            "sign_live_run", "sign_named", "sign_hold", "hold_until", "needed_signs", "rules_allow_cleanup",
-           "CLEANUP_RULE_KEYS"]
+           "CLEANUP_RULE_KEYS", "signs_texts"]
 
 _stands: list[Path] = []
 _prefixes: set[str] = set()           # начала имён, которыми этот прогон заводил стенды
@@ -1538,12 +1560,17 @@ def _write_markers(call: dict, kind: str, why: str) -> list[Path]:
     """Положить метку в каждый сохраняемый стенд. Вернуть стенды, куда положить не удалось."""
     now = time.time()
     stamp = dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # контур прогона и роль (карточка #844): уборка по сроку другого контура такой стенд не трогает —
+    # его признаки ② и ③ живут в чужой базе. Перевод строки в значении сломал бы разбор метки по строкам
+    container = _run_container()
+    role = " ".join(os.environ.get("MEZO_ROLE", "").split())
     failed = []
     for p in _stands:
         if not p.is_dir():
             continue
         fields = dict(call, kind=kind, stand=_real(p), reason=why, at=stamp,
-                      at_ts=repr(now), pid=str(os.getpid()))
+                      at_ts=repr(now), pid=str(os.getpid()),
+                      container=_real(container) if container is not None else "", role=role)
         body = "".join(f"{name}={value}\n" for name, value in fields.items())
         try:
             (p / KEPT_MARKER).write_text(body, encoding="utf-8")
@@ -2125,6 +2152,114 @@ def _announce_sweep(temp: Path, hours: float) -> None:
         pass
 
 
+_CONTAINER_ENV = "MEZO_CONTAINER"
+_CONTAINER_DB = (".mezosync", "mezosync.db")   # признак контура и его база — как у mezo_paths (DB_NAME)
+SWEEP_SHOW_SPARED = 5                         # строк об оставленных стендах под строкой уборки
+
+
+def _run_container() -> Path | None:
+    """Контур текущего прогона; None — контура нет (прогон из клона пакета, CI).
+
+    Порядок тот же, что у mezo_paths.container_root (scripts/mezo_paths.py, container_root): ① переменная
+    MEZO_CONTAINER — названный каталог берётся как есть, даже если базы в нём нет (тогда база «не
+    прочиталась», и уборка считает нужным всё); ② подъём от расположения ЭТОГО помощника до каталога, где
+    лежит непустой файл .mezosync/mezosync.db (пустой файл — не база, как у mezo_paths._is_db_file).
+    Не найден — None, а не отказ: уборка вспомогательна, прогон без контура идёт дальше. mezo_paths не
+    импортируется: этот помощник кладут в стенд одним файлом, без соседей."""
+    env = os.environ.get(_CONTAINER_ENV)
+    if env:
+        return Path(env)
+    start = Path(__file__).resolve().parent
+    for cand in (start, *start.parents):
+        db = cand.joinpath(*_CONTAINER_DB)
+        try:
+            if db.is_file() and db.stat().st_size > 0:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _container_alive(path) -> bool | None:
+    """Есть ли контур path — та же мерка, что у _run_container: в нём лежит непустой файл .mezosync/mezosync.db.
+
+    True — есть. False — нет: нет каталога, нет файла базы, файл пуст (или путь к нему идёт через файл, а не
+    каталог). None — узнать не удалось (любая другая ошибка ОС): «не смог прочитать» не равно «нет»."""
+    db = Path(path).joinpath(*_CONTAINER_DB)
+    try:
+        st = os.stat(db)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return None
+    return stat.S_ISREG(st.st_mode) and st.st_size > 0
+
+
+def _judge_needed(stands):
+    """Стенды старше срока — перед переносом в Корзину: какие ещё НУЖНЫ (правило stand-lives-while-needed).
+
+    → (переносить [пути], нужные [(путь, слова)], чужого контура [(путь, слова)], контур или None,
+       причина «база не прочиталась» или None).
+    Стенд с меткой другого контура, который СУЩЕСТВУЕТ (в нём лежит непустой .mezosync/mezosync.db), не
+    судится признаками вовсе: его карточки и записки — в чужой базе. Контура из метки нет (нет каталога,
+    нет файла базы, файл пуст) — стенд судится как свой, признаками этого прогона: иначе стенд удалённого
+    или перенесённого контура копился бы без срока (возврат PROTO В1). Есть ли контур, узнать не удалось —
+    стенд считается чужим и не трогается. Тексты карточек и записок читаются ОДИН раз на уборку. Не
+    прочитались — нужными считаются все."""
+    container = _run_container()
+    own = _real(container) if container is not None else ""
+    foreign, judged = [], []
+    for p in stands:
+        label = p / KEPT_MARKER
+        fields = (_read_marker(label) or {}) if os.path.lexists(label) else {}
+        theirs = fields.get("container", "")
+        if theirs and _real(theirs) != own:
+            alive = _container_alive(theirs)
+            if alive is None:
+                foreign.append((p, f"метка другого контура: {theirs} (есть ли он, узнать не удалось)"))
+                continue
+            if alive:
+                foreign.append((p, f"метка другого контура: {theirs}"))
+                continue
+        judged.append(p)
+    now = time.time()
+    texts = None
+    unread = None
+    if judged and container is not None:
+        db = container.joinpath(*_CONTAINER_DB)
+        try:
+            texts = signs_texts(db, now=now)
+        except SignsUnreadable as e:
+            unread = "; ".join(e.errors)
+        if unread is not None:
+            # путь базы — один раз: ошибка открытия сама начинается с «база <путь>: »
+            unread = f"{db} — {unread.replace(f'база {db}: ', '')}"
+            return [], [(p, unread) for p in judged], foreign, container, unread
+    move, needed = [], []
+    for p in judged:
+        reasons = needed_signs(p, now=now, texts=texts)
+        if reasons:
+            needed.append((p, " · ".join(reasons)))
+        else:
+            move.append(p)
+    return move, needed, foreign, container, None
+
+
+def _spared_words(needed, foreign, container, unread) -> tuple[str, list[str]]:
+    """Хвост строки уборки об оставленных и строки под ней. Нули не называются."""
+    tail = ((f" · нужных не тронуто: {len(needed)}" if needed else "")
+            + (f" · чужого контура не тронуто: {len(foreign)}" if foreign else "")
+            + (" · признаки ② и ③ не судились: контура нет" if container is None else ""))
+    if unread is not None:
+        return tail, [f"   ⚠️ база контура не прочиталась — стенды старше срока ({len(needed)}) считаю нужными "
+                      f"и не трогаю: {unread}"]
+    spared = needed + foreign
+    lines = [f"   оставлен {p.name} — {words}" for p, words in spared[:SWEEP_SHOW_SPARED]]
+    if len(spared) > SWEEP_SHOW_SPARED:
+        lines.append(f"   и ещё {len(spared) - SWEEP_SHOW_SPARED}")
+    return tail, lines
+
+
 def _sweep_aged() -> None:
     hours = max_age_hours()
     if hours is None:
@@ -2143,6 +2278,9 @@ def _sweep_aged() -> None:
     rests = [p for p, _ in leftovers]
     if not stands and not rests:
         return
+    # Карточка #844: стенд старше срока ещё может быть НУЖЕН — судится признаками до переноса
+    stands, needed, foreign, container, unread = _judge_needed(stands)
+    spared_tail, spared_lines = _spared_words(needed, foreign, container, unread)
     sizes = {p: stand_size(p) for p in stands + rests}
 
     def gb(paths) -> str:
@@ -2152,7 +2290,10 @@ def _sweep_aged() -> None:
     if move is None:
         print(f"🧺 стенды старше {hours:g} ч: {len(stands)} ({gb(stands)})"
               + (f" · остатков прежней уборки: {len(rests)}" if rests else "")
+              + spared_tail
               + f" — только показ: {why_not}")
+        for line in spared_lines:
+            print(line)
         return
     def changed(q) -> float:
         try:
@@ -2195,7 +2336,10 @@ def _sweep_aged() -> None:
           + (f" · остатков прежней уборки: {n_rest}" if rests else "")
           + (f" · занятых не тронуто: {len(busy)}" if busy else "")
           + (f" · Корзина мала, не тронуто: {len(no_room)} ({gb(no_room)})" if no_room else "")
-          + (f" · не перенесено: {len(partial)}" if partial else ""))
+          + (f" · не перенесено: {len(partial)}" if partial else "")
+          + spared_tail)
+    for line in spared_lines:
+        print(line)
 
 
 def _prune_for_keep() -> tuple[str, list[Path]]:
@@ -2284,7 +2428,8 @@ def _at_exit() -> None:
 # нет. Поэтому написаний пути несколько, а у чтения базы ТРИ исхода: прочитано · данных нет · не смог
 # прочитать. Третье никогда не становится вторым: неудача чтения — исключение SignsUnreadable, и
 # needed_signs() отвечает на него «нужен», а не «нигде не назван».
-# Здесь только признаки. Уборку они не делают и уборку этого помощника (срок хранения) пока не меняют.
+# Здесь только признаки. Уборку они не делают сами; уборка этого помощника по сроку хранения судит ими каждый
+# стенд перед переносом в Корзину (_judge_needed, карточка #844), уборка прежнего провала — нет.
 
 SIGN_FRESH_S = 3600                   # ① правка моложе — каталогом пользуются
 SIGN_NOTE_DAYS = 7                    # ② записки за столько суток называют каталог
@@ -2293,12 +2438,21 @@ SIGN_NAME_MIN = 12                    # имя каталога — отдель
 SIGN_CLOSED_STATUSES = ("done", "dropped")   # карточка в этих статусах — не открытая
 _HOLD_WORDS = re.compile(r"держу\s+до", re.IGNORECASE)
 # ③ дата обязательна, час — по желанию; «UTC» принимается и без пробела, а его отсутствие не отменяет
-# срок: в контуре время всегда UTC, и строгость здесь дала бы ложное «не нужен»
-_HOLD_RE = re.compile(r"держу\s+до\s+(\d{4}-\d{2}-\d{2})(?:[ T]+(\d{1,2}):(\d{2}))?(?:\s*UTC)?",
-                      re.IGNORECASE)
-# SQL LIKE регистр кириллицы не сводит: «держу» и «Держу» ловятся общей частью, «ДЕРЖУ» — своей
-_HOLD_LIKE = ("%ержу%", "%ЕРЖУ%")
+# срок: в контуре время всегда UTC, и строгость здесь дала бы ложное «не нужен».
+# Между «до» и датой и вплотную вокруг даты и часа допустимы пробелы и знаки разметки и пунктуации
+# _HOLD_MARK: «держу до: 2026-12-10», «держу до `2026-12-10`», «держу до **2026-12-10 18:00 UTC**» — роли
+# пишут срок и так, и строгость здесь тоже дала бы ложное «не нужен» (находка приёмщика части 1, Д1).
+# Между датой и часом и перед «UTC» — _HOLD_GAP, БЕЗ двоеточия: в форме правила двоеточие после срока
+# начинает причину («держу до ГГГГ-ММ-ДД: 09:00 созвон» — сутки целиком, а не срок 09:00), и час из начала
+# причины уносил бы стенд раньше объявленного (возврат PROTO В2)
+_HOLD_MARK = r"[\s:*`«»\"]"
+_HOLD_GAP = r"[\s*`«»\"]"
+_HOLD_RE = re.compile(r"держу\s+до" + _HOLD_MARK + r"*(\d{4}-\d{2}-\d{2})"
+                      r"(?:(?:T|" + _HOLD_GAP + r")+(\d{1,2}):(\d{2}))?"
+                      r"(?:" + _HOLD_GAP + r"*UTC)?", re.IGNORECASE)
+_HOLD_STRIP = re.compile(r"[*`«»\"]")  # разметка в показанном сроке не нужна: он сам стоит в «…»
 _PID_ALIVE_CODE = 259                 # STILL_ACTIVE у GetExitCodeProcess
+_PID_MAX = 2 ** 31 - 1                # номер процесса больше — не номер (os.kill на нём бросает OverflowError)
 _NORM_CACHE: dict = {}                # исходный текст → сведённый (разделители и регистр); один на процесс
 
 
@@ -2407,8 +2561,10 @@ def hold_texts(db_path, *, with_memory=False) -> list[tuple[str, str]]:
         raise SignsUnreadable([f"база {db_path}: {e}"]) from e
     texts: list = []
     errors: list = []
-    like = " OR ".join(["body_md LIKE ?"] * len(_HOLD_LIKE))
 
+    # Отбор «держу до» — здесь, а не в SQL: LIKE и lower() SQLite регистр кириллицы не сводят, и образцы
+    # LIKE теряли «дЕРжу», «ДерЖу» (Д2). Запросов к базе столько же — по одному на таблицу; строки,
+    # которые прежде отсекал LIKE, проходят через этот отбор (оба обходят таблицу целиком)
     def take(label: str, text) -> None:
         if text and _HOLD_WORDS.search(text):
             texts.append((label, text))
@@ -2421,7 +2577,7 @@ def hold_texts(db_path, *, with_memory=False) -> list[tuple[str, str]]:
         except sqlite3.Error as e:
             errors.append(f"карточки: {e}")
         try:
-            for cid, body in con.execute(f"SELECT backlog_id, body_md FROM backlog_events WHERE {like}", _HOLD_LIKE):
+            for cid, body in con.execute("SELECT backlog_id, body_md FROM backlog_events"):
                 take(f"карточка #{cid}", body)
         except sqlite3.Error as e:
             errors.append(f"комментарии карточек: {e}")
@@ -2429,7 +2585,7 @@ def hold_texts(db_path, *, with_memory=False) -> list[tuple[str, str]]:
             try:
                 if table != "messages" and not _has_table(con, table):
                     continue                  # архива и истории записок у контура может не быть — «данных нет»
-                for mid, body in con.execute(f"SELECT id, body_md FROM {table} WHERE {like}", _HOLD_LIKE):
+                for mid, body in con.execute(f"SELECT id, body_md FROM {table}"):
                     take(f"записка #{mid}", body)
             except sqlite3.Error as e:
                 errors.append(f"записки ({table}): {e}")
@@ -2512,8 +2668,8 @@ def sign_named(path, texts, *, with_name=True) -> str | None:
 
 
 def _hold_deadline(m) -> float | None:
-    """Конец срока строки «держу до …» в секундах UTC; дата без часа — до конца этих суток UTC.
-    Дата или час не существуют (2026-02-30, 25:00) — None: такой строкой срок не объявлен."""
+    """Конец срока строки «держу до …» в секундах UTC; дата без часа и час «24:00» — до конца этих суток UTC.
+    Дата или час не существуют (2026-02-30, 25:00, 24:30) — None: такой строкой срок не объявлен."""
     try:
         day = dt.datetime.strptime(m.group(1), "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
     except ValueError:
@@ -2521,18 +2677,20 @@ def _hold_deadline(m) -> float | None:
     if m.group(2) is None:
         return (day + dt.timedelta(days=1)).timestamp()
     hours, minutes = int(m.group(2)), int(m.group(3))
+    if (hours, minutes) == (24, 0):
+        return (day + dt.timedelta(hours=24)).timestamp()      # «24:00» — конец этих суток (Д1)
     if hours > 23 or minutes > 59:
         return None
     return (day + dt.timedelta(hours=hours, minutes=minutes)).timestamp()
 
 
 def _line_holds(line: str, moment: float) -> list:
-    """Неистёкшие сроки одной строки: [(конец срока, «держу до …» как написано)]."""
+    """Неистёкшие сроки одной строки: [(конец срока, «держу до …» как написано, без знаков разметки)]."""
     found = []
     for m in _HOLD_RE.finditer(line):
         end = _hold_deadline(m)
         if end is not None and moment < end:
-            found.append((end, m.group(0).strip()))
+            found.append((end, _HOLD_STRIP.sub("", m.group(0)).strip()))
     return found
 
 
@@ -2600,7 +2758,9 @@ def _pid_alive(pid: int) -> bool:
 
 def sign_live_run(path) -> str | None:
     """Признак ① (идёт прогон): в метке стенда номер процесса, и процесс жив. Метки нет — None;
-    метка есть, но не читается — «нужен»: чей это прогон, не узнать."""
+    метка есть, но не читается — «нужен»: чей это прогон, не узнать. Строка «pid=» с номером,
+    который не читается как число в ASCII («pid=²», «pid=12ab») или больше предела системы, —
+    тоже «нужен» с названной причиной: «не смог прочитать» ≠ «процесса нет» (Д3 карточки #844)."""
     marker = Path(path) / KEPT_MARKER
     if not os.path.lexists(marker):
         return None
@@ -2610,8 +2770,11 @@ def sign_live_run(path) -> str | None:
         return f"нужен: метка стенда не читается ({e})"
     for line in text.splitlines():
         name, sep, value = line.partition("=")
-        if sep and name.strip() == "pid" and value.strip().isdigit():
-            pid = int(value.strip())
+        if sep and name.strip() == "pid":
+            raw = value.strip()
+            pid = int(raw) if re.fullmatch(r"[0-9]{1,10}", raw) else None
+            if pid is None or pid > _PID_MAX:
+                return f"нужен: номер процесса в метке стенда не читается (pid={raw})"
             if _pid_alive(pid):
                 return f"идёт прогон: жив процесс {pid} из метки стенда"
     return None
@@ -2709,28 +2872,40 @@ def rules_allow_cleanup(db_path, keys=CLEANUP_RULE_KEYS) -> tuple[bool | None, s
     return True, f"в своде действуют: {', '.join(keys)}"
 
 
-def needed_signs(path, *, db_path=None, now=None, with_memory=False, note_unchecked=False) -> list[str]:
+def signs_texts(db_path, *, now=None, with_memory=False) -> tuple[list, list]:
+    """Тексты признаков ② и ③ ОДНИМ чтением базы: (reference_texts, hold_texts). Для суда многих каталогов
+    подряд (уборка по сроку): база читается раз на уборку, а не на каждый каталог. Ответ передаётся в
+    needed_signs(texts=...). Не прочиталось — SignsUnreadable, как у reference_texts и hold_texts."""
+    return reference_texts(db_path, now=now), hold_texts(db_path, with_memory=with_memory)
+
+
+def needed_signs(path, *, db_path=None, now=None, with_memory=False, note_unchecked=False,
+                 texts=None) -> list[str]:
     """Почему каталог НУЖЕН — причины человеческими словами; пустой список — не нужен ни по одному признаку.
 
     ① проверяется всегда; ② и ③ — по базе db_path (with_memory — ③ ищется и в памяти ролей).
-    db_path=None — ② и ③ не проверялись: молча (только ①), а с note_unchecked=True — отдельной причиной
-    «не проверены», и тогда список не пуст: непроверенное считается нужным.
+    texts — уже прочитанные тексты (ответ signs_texts): тогда ② и ③ судятся по ним, база не открывается,
+    db_path и with_memory не читаются.
+    db_path=None и texts=None — ② и ③ не проверялись: молча (только ①), а с note_unchecked=True — отдельной
+    причиной «не проверены», и тогда список не пуст: непроверенное считается нужным.
     База не прочиталась — причина «базу прочитать не удалось — считаю нужным: …»: неудача чтения обязана
     останавливать удаление, а не читаться как «нигде не назван»."""
     reasons: list = []
     used = sign_in_use(path, now=now)
     if used:
         reasons.append(used)
-    if db_path is None:
+    if texts is not None:
+        refs, holds = texts
+    elif db_path is None:
         if note_unchecked:
             reasons.append("признаки ② и ③ не проверены: база не названа — считаю нужным")
         return reasons
-    try:
-        refs = reference_texts(db_path, now=now)
-        holds = hold_texts(db_path, with_memory=with_memory)
-    except SignsUnreadable as e:
-        reasons.append(f"базу прочитать не удалось — считаю нужным: {'; '.join(e.errors)}")
-        return reasons
+    else:
+        try:
+            refs, holds = signs_texts(db_path, now=now, with_memory=with_memory)
+        except SignsUnreadable as e:
+            reasons.append(f"базу прочитать не удалось — считаю нужным: {'; '.join(e.errors)}")
+            return reasons
     for said in (sign_named(path, refs), sign_hold(path, holds, now=now)):
         if said:
             reasons.append(said)
