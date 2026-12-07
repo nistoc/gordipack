@@ -10,6 +10,12 @@ bite-stand-keep-last.py — приёмка: mezo_stand.py хранит при п
 2026-10-12 17:18:27 UTC «2» — в Корзину, автоматически, не чаще раза в час; условия OPSSRE У1–У6,
 записка #5832). Корзину в песочнице заменяет её каталог bin (MEZO_STAND_TEST_BIN): живая Корзина
 и живая временная папка приёмкой не трогаются.
+Прежний провал судится признаками и уходит в Корзину — В1–В8 (часть 3 карточки 806; правило
+stand-lives-while-needed): ② назван в открытой карточке · ③ «держу до» · база не прочиталась · ① правка после
+метки (правки самого прежнего прогона не держат) · Корзина мала или её нет · в Корзину, а не мимо · чужой контур ·
+номер процесса, занятый после метки. Контур случая — маленькая база в песочнице (MEZO_CONTAINER случая);
+MEZO_CONTAINER вызывающего подставным скриптам не наследуется. Прежние случаи ожиданий не меняли; у поломок
+no-prune и zero-line сменилось место (код переписан), у no-prune и prune-own-line дописаны В-случаи.
 
 Проверяет ЗАПУСКОМ: поднимает подставные скрипты, которые заводят стенды помощником и кончаются
 как велено, и смотрит, что осталось на диске. Стенды подставных скриптов ложатся в песочницу
@@ -101,8 +107,12 @@ BREAKS = {
                       "        except OSError:")],
     "keep-env-counted": [("        previous = _previous_kept(_CALL_KEY, set(_KIND_GROUPS), before=None)",
                           "        previous = _previous_kept(_CALL_KEY, set(_KIND_GROUPS) | {_KIND_KEEP_ENV}, before=None)")],
-    "no-prune": [("    removed, busy, partial = _remove_previous(_previous_kept(_CALL_KEY, kinds, before=_RUN_STARTED))",
-                  "    removed, busy, partial = 0, [], []")],
+    # Место сменилось в части 3 карточки 806: прежний провал перед уборкой судится признаками и уходит в Корзину,
+    # поэтому поиск прежних стендов стоит отдельной строкой. Прежнее место — «    removed, busy, partial =
+    # _remove_previous(_previous_kept(_CALL_KEY, kinds, before=_RUN_STARTED))» → «0, [], []». Смысл тот же:
+    # прежних стендов не ищем вовсе
+    "no-prune": [("    previous = _previous_kept(_CALL_KEY, kinds, before=_RUN_STARTED)",
+                  "    previous = []")],
     "kinds-mixed": [("    kinds = {k for k, g in _KIND_GROUPS.items() if g == group}",
                      "    kinds = set(_KIND_GROUPS)")],
     "start-ignored": [('                    if float(marker.get("at_ts", "")) >= before:',
@@ -118,8 +128,27 @@ BREAKS = {
                          "            probe = p")],
     "release-no-prefix": [("        _prefixes.add(p.name[:-_MKDTEMP_SUFFIX])",
                            "        pass")],
-    "zero-line": [("    if removed or busy or partial:",
+    # Место сменилось в части 3 карточки 806: хвост называет ещё нужных, чужого контура, не взятых Корзиной.
+    # Прежнее место — «    if removed or busy or partial:». Смысл тот же: строка уборки и при нуле
+    "zero-line": [("    if removed or busy or refused or no_room or no_bin or held:",
                    "    if True:")],
+    # ── прежний провал судится признаками и уходит в Корзину (часть 3 карточки 806, случаи В1–В8) ──
+    # признаки у прежнего провала не судятся: каждый прежний стенд — к уборке
+    # (суд с Р1 возвращает шестой элемент — «узнать не удалось»; якорь и замена дописаны им до прогона)
+    "prev-signs-off": [("    movable, needed, foreign, container, unread, unknown = judge_stands(\n"
+                        "        previous, run_ended={p: _marker_time(p) for p in previous})",
+                        "    movable, needed, foreign, container, unread, unknown = "
+                        "previous, [], [], _run_container(), None, []")],
+    # прежний провал удаляется насовсем, мимо Корзины, — как до части 3
+    "prev-permanent": [("    removed, busy, refused, no_room, no_bin, why_no_bin, test = _previous_to_bin(movable)",
+                        "    (removed, busy, refused), no_room, no_bin, why_no_bin, test = "
+                        "_remove_previous(movable), [], [], None, False")],
+    # правки самого прежнего прогона (до его метки) считаются признаком «им пользуются»
+    "prev-own-edits": [("        if run_ended is not None and mtime <= run_ended + KEPT_EDIT_SLACK_S:",
+                        "        if False:")],
+    # номер процесса из метки не сверяется с часом старта: номер, занятый другим процессом позже, держит стенд
+    "prev-pid-reused": [("                if started is not None and started > ended:",
+                         "                if False:")],
     # счёт убранных — отдельной строкой до «СОХРАНЕНЫ», как во второй редакции
     "prune-own-line": [('        print(f"\\n📂 Временные рабочие каталоги СОХРАНЕНЫ ({why}) — всего {len(_stands)}{pruned}:")',
                         '        print("🧹" + pruned.lstrip(" ·")) if pruned else None\n'
@@ -167,7 +196,11 @@ BREAK_FAILS = {
     "args-not-resolved": ["⑮", "⑮в"],
     "root-ignored": ["⑭"],
     "cwd-in-key": ["⑮б"],
-    "no-marker-check": ["④", "⑲"],
+    # До части 3 карточки 806 здесь стояло ["④", "⑲"]. ⑲ снят 2026-12-07 ПОСЛЕ прогонов 19:41 и 19:55 UTC (оба раза
+    # поломка дала провал только ④): без сверки метки провал B берёт стенд идущего A за прежний провал, но с части
+    # 3 прежний провал перед уборкой судится признаками — стенд A заведён секунды назад, и его держит признак ①
+    # «им пользуются» (вывод по коду: B свой вывод случаю не отдаёт). Поломку по-прежнему ловит ④
+    "no-marker-check": ["④"],
     "keep-env-pruned": ["⑤", "㉟"],
     "keepenv-run-prunes": ["⑤б"],
     "joined-not-resolved": ["⑮в"],
@@ -176,7 +209,10 @@ BREAK_FAILS = {
     "resolve-at-import": ["㉝"],
     "race-as-busy": ["㉞"],
     "keep-env-counted": ["㉟"],
-    "no-prune": ["①", "②", "⑦", "⑨", "⑬", "⑭", "⑮б", "⑮в", "㉑", "㉒", "㉔"],
+    # В1–В8 дописаны в части 3 карточки 806 ДО их первого прогона: без поиска прежних стендов нет ни суда, ни
+    # переноса — каждый новый случай ждёт строку или Корзину. Прежние одиннадцать не менялись
+    "no-prune": ["①", "②", "⑦", "⑨", "⑬", "⑭", "⑮б", "⑮в", "㉑", "㉒", "㉔",
+                 "В1", "В2", "В3", "В4", "В5", "В6", "В7", "В8"],
     "kinds-mixed": ["⑥", "⑯", "⑰", "⑱"],
     "start-ignored": ["⑳"],
     "marker-at-new": ["⑲"],
@@ -186,7 +222,20 @@ BREAK_FAILS = {
     "no-rename-probe": ["㉑", "㉞", "㊶"],
     "release-no-prefix": ["㉔"],
     "zero-line": ["③", "④", "㉓"],
-    "prune-own-line": ["①"],
+    # В1 дописан в части 3 карточки 806 ДО прогона: он ищет «нужных не тронуто: 1» в самой строке «СОХРАНЕНЫ»
+    "prune-own-line": ["①", "В1"],
+    # ── часть 3 карточки 806, записано ДО первого прогона В1–В8 ──
+    # всё прежнее идёт к уборке: нужный по ② (В1), по ③ (В2), при непрочитанной базе (В3), с правкой после метки
+    # (В4), чужого контура (В7), с живым процессом прогона (В8) — не удержан
+    "prev-signs-off": ["В1", "В2", "В3", "В4", "В7", "В8"],
+    # прежний провал уходит насовсем: каждая вторая половина «в Корзине» (В1 В2 В4 В6 В7 В8) и «Корзины нет —
+    # остаётся» (В5) провалены; прежние случаи судят только «прежнего нет на месте» и проходят
+    "prev-permanent": ["В1", "В2", "В4", "В5", "В6", "В7", "В8"],
+    # правки самого прежнего прогона держат его стенд — прежний провал, повторённый в пределах часа, не убирается
+    # никогда: все прежние случаи уборки (как у no-prune, кроме В3, где стенд и так остаётся) и В-случаи с переносом
+    "prev-own-edits": ["①", "②", "⑦", "⑨", "⑬", "⑭", "⑮б", "⑮в", "㉑", "㉒", "㉔",
+                       "В1", "В2", "В4", "В5", "В6", "В7", "В8"],
+    "prev-pid-reused": ["В8"],
     "refuse-as-fail": ["⑨"],
     "break-ignored": ["⑩", "⑩б"],
     "break-any-code": ["㉕"],
@@ -215,7 +264,8 @@ BREAK_FAILS = {
 CASE_IDS = ["①", "②", "③", "③б", "④", "⑤", "⑤б", "⑤в", "⑥", "⑦", "⑧", "⑨", "⑩", "⑩б", "⑪", "⑫",
             "⑬", "⑭", "⑮", "⑮б", "⑮в", "⑯", "⑰", "⑱", "⑲", "⑲б", "⑳", "㉑", "㉒", "㉓", "㉔", "㉕", "㉖",
             "㉗", "㉘", "㉙", "㉚", "㉛", "㉜", "㉝", "㉞", "㉟",
-            "㊱", "㊲", "㊳", "㊴", "㊵", "㊶", "㊷", "㊸", "㊹", "㊺", "㊻", "㊼", "㊽", "㊾"]
+            "㊱", "㊲", "㊳", "㊴", "㊵", "㊶", "㊷", "㊸", "㊹", "㊺", "㊻", "㊼", "㊽", "㊾",
+            "В1", "В2", "В3", "В4", "В5", "В6", "В7", "В8"]
 
 OUTCOMES = {
     "ok": ["sys.exit(mezo_stand.finish(0))"],
@@ -354,8 +404,10 @@ class Lab:
                    TMP=str(self.tmp), TEMP=str(self.tmp), TMPDIR=str(self.tmp))
         # стенд самой приёмки (MEZO_STAND_HOME) подставным скриптам не наследуется: вложение
         # испытывается отдельно, случаями ㉗–㉙
+        # MEZO_CONTAINER вызывающего — тоже нет (часть 3 карточки 806): уборка прежнего провала судит признаки
+        # ② и ③ по базе контура, и подставной скрипт читал бы живую базу вызывающего; контур случаю дают В-случаи
         for name in ("MEZO_KEEP_STANDS", "MEZO_SCRIPTS_ROOT", "PROBE_WAIT", "MEZO_STAND_HOME",
-                     "MEZO_STAND_HOME_TEMP", "MEZO_STAND_MAX_AGE_H", "MEZO_STAND_TEST_BIN_MB"):
+                     "MEZO_STAND_HOME_TEMP", "MEZO_STAND_MAX_AGE_H", "MEZO_STAND_TEST_BIN_MB", "MEZO_CONTAINER"):
             env.pop(name, None)
         # уборка по сроку переносит не в живую Корзину, а в каталог песочницы; срок — по умолчанию
         # помощника (48 ч), даже если приёмку запустили с MEZO_STAND_MAX_AGE_H=0 ради живой папки
@@ -1149,6 +1201,218 @@ def run_sweep_cases(root: Path, helper: Path) -> None:
          f"«не число»: {'сказано' if 'не число часов' in out2 else 'НЕТ'}")
 
 
+# ═══ В1–В8: прежний провал судится признаками и уходит в Корзину (часть 3 карточки 806) ═══════════════════════
+
+SAID_NEEDED = "нужных не тронуто:"
+SAID_FOREIGN = "чужого контура не тронуто:"
+SAID_ROOM = "Корзина мала, не тронуто:"
+SAID_NO_BIN = "Корзины нет, не тронуто:"
+SAID_KEPT_PREV = "   прежний оставлен: "
+SAID_TO_TEST_BIN = "(в проверочную Корзину)"
+DAY = 86400
+
+
+def contour(lab: Lab, name: str = "ctr", body: bytes | None = None) -> tuple[Path, Path]:
+    """Контур случая <base>/<name> с маленькой базой признаков: те таблицы и колонки, что читают признаки ② и ③
+    (образец — SweepLab.contour в bite-stand-cleanup.py). body — вместо базы файл с этими байтами (не база).
+    → (каталог контура, путь базы)."""
+    import sqlite3
+    root = lab.base / name
+    db = root / ".mezosync" / "mezosync.db"
+    db.parent.mkdir(parents=True)
+    if body is not None:
+        db.write_bytes(body)
+        return root, db
+    con = sqlite3.connect(str(db))
+    try:
+        con.execute("CREATE TABLE backlog (id INTEGER PRIMARY KEY, title TEXT, body_md TEXT, done_when TEXT, "
+                    "blocked_reason TEXT, status TEXT)")
+        con.execute("CREATE TABLE backlog_events (id INTEGER PRIMARY KEY, backlog_id INTEGER, body_md TEXT)")
+        con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT, timestamp TEXT, body_md TEXT)")
+        con.commit()
+    finally:
+        con.close()
+    return root, db
+
+
+def sql(db: Path, query: str, args=()) -> int:
+    """Одна правка базы признаков случая; соединение закрыто сразу — подставной скрипт читает ту же базу."""
+    import sqlite3
+    con = sqlite3.connect(str(db))
+    try:
+        rowid = con.execute(query, args).lastrowid
+        con.commit()
+    finally:
+        con.close()
+    return rowid
+
+
+def saved_line(out: str) -> str:
+    return next((ln for ln in out.splitlines() if "СОХРАНЕНЫ" in ln), "")
+
+
+def set_marker(stand: Path, **fields) -> None:
+    """Переписать поля метки стенда (at_ts, pid…), остальные — как написал помощник. Час правки метки остаётся
+    прежним: правка метки приёмкой — не «правка внутри после метки» (признак ①), её случаи ставят её сами."""
+    m = stand / MARKER
+    before = m.stat()
+    lines = []
+    for line in m.read_text(encoding="utf-8").splitlines():
+        name, sep, _ = line.partition("=")
+        lines.append(f"{name}={fields[name]}" if sep and name in fields else line)
+    m.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.utime(m, (before.st_atime, before.st_mtime))
+
+
+def age_all(path: Path, seconds_ago: float) -> None:
+    """Час правки всего дерева — снизу вверх."""
+    when = time.time() - seconds_ago
+    for top, _dirs, files in os.walk(path, topdown=False):
+        for name in files:
+            os.utime(os.path.join(top, name), (when, when))
+        os.utime(top, (when, when))
+
+
+def run_prev_cases(root: Path, helper: Path) -> None:
+    """В1–В8: перед уборкой прежний провал того же вызова судится признаками (② и ③ — по базе контура, ① — без
+    правок самого прежнего прогона); нужный остаётся и назван, ненужный — в Корзину (каталог bin песочницы),
+    Корзины нет или мала — остаётся, счёт в строке «СОХРАНЕНЫ»."""
+    now = time.time()
+    fut = time.strftime("%Y-%m-%d", time.gmtime(now + 2 * DAY))
+    past = time.strftime("%Y-%m-%d", time.gmtime(now - 3 * DAY))
+
+    # В1 ② назван путём в ОТКРЫТОЙ карточке → цел, «нужных не тронуто: 1» в строке «СОХРАНЕНЫ», назван строкой
+    #    под ней; та же карточка закрыта → следующий провал переносит его в Корзину
+    lab = Lab(root, "v1", helper)
+    ctr, db = contour(lab)
+    env = {"MEZO_CONTAINER": str(ctr)}
+    (s1,), _, _ = lab.run("fail", env_extra=env)
+    card = sql(db, "INSERT INTO backlog (title, body_md, status) VALUES ('разбор провала', ?, 'open')",
+               (f"стенд провала: {s1}",))
+    (s2,), out2, _ = lab.run("fail", env_extra=env)
+    head2 = saved_line(out2)
+    kept = s1.exists() and not in_bin(lab, s1)
+    named = f"{SAID_KEPT_PREV}{s1} — назван путём: карточка #{card}" in out2
+    sql(db, "UPDATE backlog SET status = 'done' WHERE id = ?", (card,))
+    (s3,), out3, _ = lab.run("fail", env_extra=env)
+    moved = not s1.exists() and in_bin(lab, s1)
+    case("В1", "прежний провал назван путём в открытой карточке — цел и назван, счёт в строке «СОХРАНЕНЫ»; "
+               "карточка закрыта — следующий провал переносит его в Корзину",
+         kept and named and said(head2, SAID_NEEDED, 1) and said(head2, SAID_FAIL, 0) and moved and s3.exists(),
+         f"открыта: цел {kept}, назван {named}, «нужных не тронуто: 1» в строке «СОХРАНЕНЫ» "
+         f"{said(head2, SAID_NEEDED, 1)} · закрыта: в Корзине {moved}")
+
+    # В2 ③ «держу до <будущая дата> UTC» с путём (записка 30 суток назад: ② её уже не видит) → цел;
+    #    та же строка с прошедшей датой → в Корзину
+    lab = Lab(root, "v2", helper)
+    ctr, db = contour(lab)
+    env = {"MEZO_CONTAINER": str(ctr)}
+    (s1,), _, _ = lab.run("fail", env_extra=env)
+    note = sql(db, "INSERT INTO messages (writer_role, timestamp, body_md) VALUES ('ACCKEEP', "
+                   "datetime('now', '-30 days'), ?)", (f"держу до {fut} UTC: {s1} — разбор провала",))
+    (s2,), out2, _ = lab.run("fail", env_extra=env)
+    kept = s1.exists() and not in_bin(lab, s1)
+    held = f"{SAID_KEPT_PREV}{s1} — срок объявлен: «держу до {fut} UTC» — записка #{note}" in out2
+    sql(db, "UPDATE messages SET body_md = ? WHERE id = ?", (f"держу до {past} UTC: {s1} — разбор провала", note))
+    (s3,), out3, _ = lab.run("fail", env_extra=env)
+    moved = not s1.exists() and in_bin(lab, s1)
+    case("В2", f"прежний провал под «держу до {fut} UTC» — цел, срок назван; срок прошёл ({past}) — в Корзину",
+         kept and held and said(out2, SAID_NEEDED, 1) and moved,
+         f"срок впереди: цел {kept}, назван {held} · срок прошёл: в Корзине {moved}")
+
+    # В3 база контура не прочиталась (файл — не база) → прежний провал цел, «нужных не тронуто: 1», причина —
+    #    одной строкой под списком
+    lab = Lab(root, "v3", helper)
+    junk, _ = contour(lab, "ctr-junk", body=b"not a database " * 200)
+    env = {"MEZO_CONTAINER": str(junk)}
+    (s1,), _, _ = lab.run("fail", env_extra=env)
+    (s2,), out2, _ = lab.run("fail", env_extra=env)
+    why = [ln for ln in out2.splitlines() if "база контура не прочиталась" in ln]
+    kept = s1.exists() and not in_bin(lab, s1)
+    case("В3", "база контура не прочиталась — прежний провал цел («считаю нужным»), причина одной строкой",
+         kept and len(why) == 1 and said(out2, SAID_NEEDED, 1) and s2.exists(),
+         f"цел: {kept} · строк причины: {len(why)} · «нужных не тронуто: 1»: {said(out2, SAID_NEEDED, 1)}")
+
+    # В4 ① правка внутри ПОСЛЕ метки прежнего прогона (метка 10 минут назад, файл открыли сейчас) → цел и назван
+    #    «им пользуются»; без правки после метки (только правки самого прогона — секунды назад) → в Корзину.
+    #    Решение части 3: правки самого прежнего прогона его стенд не держат
+    lab = Lab(root, "v4", helper)
+    (s1,), _, _ = lab.run("fail")
+    age_all(s1, 15 * 60)
+    set_marker(s1, at_ts=repr(time.time() - 10 * 60))
+    (s1 / "look.txt").write_text("смотрел провал", encoding="utf-8")
+    (s2,), out2, _ = lab.run("fail")
+    kept = s1.exists() and not in_bin(lab, s1) and f"{SAID_KEPT_PREV}{s1} — им пользуются" in out2
+    lab_b = Lab(root, "v4b", helper)
+    (t1,), _, _ = lab_b.run("fail")
+    (t2,), out_b, _ = lab_b.run("fail")
+    moved = not t1.exists() and in_bin(lab_b, t1)
+    case("В4", "правка в прежнем стенде после его метки — цел, «им пользуются»; только правки самого прежнего "
+               "прогона — в Корзину",
+         kept and said(out2, SAID_NEEDED, 1) and moved and said(out_b, SAID_FAIL, 1),
+         f"правка после метки: цел и назван {kept} · только свои правки: в Корзине {moved}")
+
+    # В5 Корзина мала (вместимость 1 байт) → прежний провал цел, «Корзина мала, не тронуто: 1»; Корзины нет
+    #    (вместимость — не число) → оба прежних провала целы, «Корзины нет, не тронуто: 2»
+    lab = Lab(root, "v5", helper)
+    (s1,), _, _ = lab.run("fail")
+    (s2,), out2, _ = lab.run("fail", env_extra={"MEZO_STAND_TEST_BIN_MB": "0.000001"})
+    small = s1.exists() and not in_bin(lab, s1) and said(out2, SAID_ROOM, 1)
+    (s3,), out3, _ = lab.run("fail", env_extra={"MEZO_STAND_TEST_BIN_MB": "много"})
+    none = s1.exists() and s2.exists() and not in_bin(lab, s2) and said(out3, SAID_NO_BIN, 2)
+    case("В5", "Корзина мала — прежний провал цел, «Корзина мала, не тронуто: 1»; Корзины нет — оба прежних "
+               "целы, «Корзины нет, не тронуто: 2»",
+         small and none and s3.exists(),
+         f"мала: цел и назван {small} · нет: целы и названы {none}")
+
+    # В6 контроль: прежний провал без признаков — в Корзину, а не мимо неё; хвост строки «СОХРАНЕНЫ» говорит
+    #    «в проверочную Корзину»
+    lab = Lab(root, "v6", helper)
+    (s1,), _, _ = lab.run("fail")
+    (s2,), out2, _ = lab.run("fail")
+    moved = not s1.exists() and in_bin(lab, s1)
+    case("В6", "прежний провал без признаков — в Корзину (каталог bin песочницы), а не мимо неё",
+         moved and s2.exists() and SAID_TO_TEST_BIN in out2 and said(out2, SAID_FAIL, 1),
+         f"в Корзине: {moved} · «{SAID_TO_TEST_BIN}»: {SAID_TO_TEST_BIN in out2}")
+
+    # В7 прежний провал из ДРУГОГО существующего контура (метка ctr-b, прогон — в ctr-a) → цел, «чужого контура не
+    #    тронуто: 1»; прогон в ctr-b → тот стенд свой и без признаков — в Корзину, а стенд ctr-a там чужой — цел
+    lab = Lab(root, "v7", helper)
+    ctr_a, _ = contour(lab, "ctr-a")
+    ctr_b, _ = contour(lab, "ctr-b")
+    (s1,), _, _ = lab.run("fail", env_extra={"MEZO_CONTAINER": str(ctr_b)})
+    (s2,), out2, _ = lab.run("fail", env_extra={"MEZO_CONTAINER": str(ctr_a)})
+    kept = s1.exists() and not in_bin(lab, s1) and said(out2, SAID_FOREIGN, 1)
+    (s3,), out3, _ = lab.run("fail", env_extra={"MEZO_CONTAINER": str(ctr_b)})
+    moved = not s1.exists() and in_bin(lab, s1) and s2.exists() and said(out3, SAID_FOREIGN, 1)
+    case("В7", "прежний провал другого существующего контура — цел; в своём контуре — в Корзину, а чужой — цел",
+         kept and moved,
+         f"из контура A: стенд B цел и назван {kept} · из контура B: стенд B в Корзине, стенд A цел {moved}")
+
+    # В8 ① номер процесса в метке: жив и начат ДО метки (процесс самой приёмки) → «идёт прогон», цел; жив, но
+    #    начат ПОСЛЕ метки (номер занят другим процессом — Windows раздаёт номера заново) → в Корзину
+    lab = Lab(root, "v8", helper)
+    (s1,), _, _ = lab.run("fail")
+    set_marker(s1, pid=str(os.getpid()))
+    (s2,), out2, _ = lab.run("fail")
+    kept = s1.exists() and f"{SAID_KEPT_PREV}{s1} — идёт прогон: жив процесс {os.getpid()}" in out2
+    lab_b = Lab(root, "v8b", helper)
+    (t1,), _, _ = lab_b.run("fail")
+    time.sleep(0.05)
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=lab_b.env())
+    try:
+        set_marker(t1, pid=str(sleeper.pid))
+        (t2,), out_b, _ = lab_b.run("fail")
+    finally:
+        sleeper.kill()             # свой дочерний процесс-пустышка, номер записан при запуске
+        sleeper.wait(timeout=30)
+    moved = not t1.exists() and in_bin(lab_b, t1)
+    case("В8", "номер процесса в метке: процесс начат до метки — «идёт прогон», цел; начат после метки (номер "
+               "занят заново) — в Корзину",
+         kept and moved,
+         f"начат до метки: цел и назван {kept} · начат после: в Корзине {moved}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка: стенды только последнего провала приёмки")
     ap.add_argument("--helper", default=str(HERE / "mezo_stand.py"), help="помощник под испытанием")
@@ -1164,6 +1428,7 @@ def main() -> int:
     print(f"помощник под испытанием: {helper}\n")
     run_cases(root, helper)
     run_sweep_cases(root, helper)
+    run_prev_cases(root, helper)
 
     failed = [n for n, ok in RESULTS if not ok]
     passed = len(RESULTS) - len(failed)

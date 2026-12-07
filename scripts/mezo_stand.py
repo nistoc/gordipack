@@ -168,8 +168,26 @@ needed_signs() отвечает причинами словами, решени�
   · строка уборки: прежние части при прежних числах не меняются; дописываются, только когда не ноль,
     « · нужных не тронуто: N», « · чужого контура не тронуто: M», а без контура — « · признаки ② и ③
     не судились: контура нет». Под ней — по строке на оставленный стенд (не больше пяти, дальше «и ещё K»).
-  ⚠️ Признаками НЕ судится уборка ПРЕЖНЕГО провала того же вызова (_prune_for_keep): она, как и прежде,
-  удаляет стенд прежнего провала мимо Корзины, когда тот же вызов проваливается снова.
+НЕХВАТКА РЕСУРСОВ, ИНСТРУМЕНТ УБОРКИ С ПРИЗНАКАМИ, ПРЕЖНИЙ ПРОВАЛ — В КОРЗИНУ (карточка 806, часть 3; правило
+stand-lives-while-needed, «КОГДА УБИРАТЬ» и «ЧЬЯ РУКА»):
+  · замер: measure_disk() — свободное место на диске временной папки, measure_memory() — выделенная память
+    (Windows — GlobalMemoryStatusEx, предел выделения минус доступное; Linux — Committed_AS). Пороги — 50 ГБ и
+    86 ГБ, переменные MEZO_STAND_MIN_FREE_GB и MEZO_STAND_MAX_COMMIT_GB (нечисло — умолчание и строка). У замера
+    три исхода: «в норме» · «нехватка» · «не измерено»; третье — не «в норме» и насовсем ничего не удаляет.
+    Приёмка подменяет замер: MEZO_STAND_TEST_DISK_GB — подставной диск этой вместимости (занято — вес временной
+    папки и проверочной Корзины), MEZO_STAND_TEST_COMMIT_GB — выделенная память;
+  · верхний прогон там же и так же редко, где уборка по сроку, при нехватке диска печатает ОДНУ строку с готовой
+    командой janitor-stands.py; удаления в прогоне нет — удаление насовсем делает рука роли, с планом до и строкой
+    после. Уборка по сроку выключена (MEZO_STAND_MAX_AGE_H=0) — строки тоже нет;
+  · суд «нужен ли стенд» — один, judge_stands(): им судят уборка по сроку, janitor-stands.py и уборка прежнего
+    провала того же вызова;
+  · прежний провал того же вызова (_prune_for_keep) перед уборкой судится признаками: ② и ③ по базе контура, ①
+    — без правок самого прежнего прогона. Решение по ①: держат стенд живой процесс из метки, начатый не позже её
+    записи, и правка внутри ПОСЛЕ записи метки (с запасом 2 с) за последний час; правки до метки — работа самого
+    прежнего прогона, и они держали бы каждый провал, повторённый в пределах часа. Нужный остаётся
+    (« · нужных не тронуто: N» в строке «СОХРАНЕНЫ»), база не прочиталась — остаются все. Ненужный уходит в
+    Корзину, а не мимо неё; Корзины нет или стенд не помещается — остаётся, счёт в той же строке. Строка
+    «СОХРАНЕНЫ» остаётся одной.
 """
 import ast
 import atexit
@@ -198,7 +216,9 @@ __all__ = ["new", "release", "finish", "keep_reason", "copy_tool", "neighbours_o
            "accepted_with_skips", "remove_tree", "temp_dir",
            "SignsUnreadable", "reference_texts", "hold_texts", "path_spellings", "named_in", "sign_in_use",
            "sign_live_run", "sign_named", "sign_hold", "hold_until", "needed_signs", "rules_allow_cleanup",
-           "CLEANUP_RULE_KEYS", "signs_texts"]
+           "CLEANUP_RULE_KEYS", "signs_texts", "judge_stands", "Measure", "measure_disk", "measure_memory",
+           "janitor_command", "PRESSURE_OK", "PRESSURE_SHORT", "PRESSURE_UNMEASURED", "SERVICES_NOT_STOPPED",
+           "gb_text"]
 
 _stands: list[Path] = []
 _prefixes: set[str] = set()           # начала имён, которыми этот прогон заводил стенды
@@ -225,6 +245,15 @@ TEST_BIN_ENV = "MEZO_STAND_TEST_BIN"  # приёмка: каталог вмес�
 TEST_BIN_MB_ENV = "MEZO_STAND_TEST_BIN_MB"  # приёмка: вместимость такого каталога в МБ (нет — без предела)
 _REMOVING = ".removing-"              # остаток прерванной уборки: <имя>.removing-<номер процесса>
 _swept = False                        # уборка по сроку в этом прогоне уже решена (была или не нужна)
+# Нехватка ресурсов машины (карточка 806, часть 3; правило stand-lives-while-needed, «КОГДА УБИРАТЬ»)
+MIN_FREE_ENV = "MEZO_STAND_MIN_FREE_GB"        # порог свободного места, ГБ: свободно меньше — нехватка
+MAX_COMMIT_ENV = "MEZO_STAND_MAX_COMMIT_GB"    # порог выделенной памяти, ГБ: выделено больше — нехватка
+DEFAULT_MIN_FREE_GB = 50.0                     # умолчания пакета — с машины контура-донора (текст правила)
+DEFAULT_MAX_COMMIT_GB = 86.0
+TEST_DISK_ENV = "MEZO_STAND_TEST_DISK_GB"      # приёмка: подставной диск вместимостью столько ГБ (_test_free)
+TEST_COMMIT_ENV = "MEZO_STAND_TEST_COMMIT_GB"  # приёмка: выделенная память, ГБ, вместо замера системы
+JANITOR_NAME = "janitor-stands.py"             # инструмент уборки стендов рукой роли
+KEPT_EDIT_SLACK_S = 2.0                        # стенд прежнего провала: запас к часу метки (_prune_for_keep)
 _REMOVE_ATTEMPTS = 4                  # попыток удаления: открытый файл Windows освобождает не мгновенно
 _REMOVE_PAUSE_S = 0.15                # пауза между попытками
 
@@ -2108,6 +2137,261 @@ def _recycle_bin(temp: Path):
     return _windows_bin(temp)
 
 
+def _discard_into(move, moved_paths: list):
+    """Перенос для _remove_previous: переименованные каталоги — в Корзину (move — из _recycle_bin).
+
+    Перенесённые дописываются в moved_paths. Каталогу, которого Корзина не взяла, возвращается прежнее имя:
+    иначе каждая уборка удлиняла бы имя ещё одним «.removing-». Один на уборку по сроку, уборку прежнего
+    провала (_prune_for_keep) и janitor-stands.py — перенос и возврат имени у них не расходятся."""
+    def discard(probes):
+        done, left = move(probes)
+        moved_paths.extend(q for q in probes if q not in left)
+        for q in left:
+            # Корзина отказала — вернуть прежнее имя: иначе каждый час имя росло бы ещё одним «.removing-»
+            former = q.name.rpartition(_REMOVING)[0]
+            if not former:
+                continue
+            try:
+                os.rename(q, q.with_name(former))
+            except OSError:
+                pass
+        return done, left
+    return discard
+
+
+# ── нехватка ресурсов машины: замер места на диске и выделенной памяти (карточка 806, часть 3) ──
+# Правило stand-lives-while-needed, «КОГДА УБИРАТЬ»: нехватка диска — ненужные стенды удаляются НАСОВСЕМ, от
+# самых больших, пока свободного места не станет не меньше порога; удаляет рука роли (janitor-stands.py --apply),
+# а верхний прогон только говорит об этом одной строкой (_warn_disk_short). У замера ТРИ исхода, а не два:
+# «в норме» · «нехватка» · «не измерено». Неизмеренное — не «в норме» и не «нехватка»: удаление насовсем по нему
+# запрещено, и это говорится словами.
+
+PRESSURE_OK = "в норме"
+PRESSURE_SHORT = "нехватка"
+PRESSURE_UNMEASURED = "не измерено"
+# Ветка «нехватка выделенной памяти — гасится служба ненужного стенда» не исполняется: номер процесса службы,
+# поднятой на стенде, нигде не записан (ни в стенде, ни в метке) — гасить было бы нечего, кроме поиска по
+# имени программы, а он запрещён. Чего не хватает — в отчёте части 3 карточки 806
+SERVICES_NOT_STOPPED = "службы стендов не гасятся: номер процесса службы стенда нигде не записан"
+
+
+def gb_text(value: float) -> str:
+    """ГБ числом для человека: от 1 ГБ — две цифры после точки, меньше — четыре (стенды приёмок весят мегабайты,
+    и «0.00» спрятало бы разницу)."""
+    return f"{value:.2f}" if abs(value) >= 1 else f"{value:.4f}"
+
+
+class Measure:
+    """Один замер. kind — "disk" (свободно на диске временной папки, ГБ) или "memory" (выделено памяти, ГБ).
+    value — None, если не измерено (why — почему); limit — порог, ГБ; warning — строка о негодной переменной
+    порога (None — порог годный); test — замер подставлен приёмкой."""
+
+    def __init__(self, kind: str, value, limit: float, why=None, warning=None, test=False):
+        self.kind = kind
+        self.value = value
+        self.limit = limit
+        self.why = why
+        self.warning = warning
+        self.test = test
+
+    @property
+    def state(self) -> str:
+        """«в норме» · «нехватка» · «не измерено». Диск: свободно МЕНЬШЕ порога — нехватка; память: выделено
+        БОЛЬШЕ порога — нехватка."""
+        if self.value is None:
+            return PRESSURE_UNMEASURED
+        if self.kind == "disk":
+            return PRESSURE_SHORT if self.value < self.limit else PRESSURE_OK
+        return PRESSURE_SHORT if self.value > self.limit else PRESSURE_OK
+
+    def words(self) -> str:
+        """Исход словами: что измерено, сколько, какой порог; неизмеренное — с причиной и пометкой «не в норме»."""
+        test = " (подставной замер приёмки)" if self.test else ""
+        if self.value is None:
+            return f"{PRESSURE_UNMEASURED}: {self.why} — это не «в норме»{test}"
+        if self.kind == "disk":
+            return (f"{self.state}: свободно {gb_text(self.value)} ГБ, порог — не меньше {self.limit:g} ГБ "
+                    f"({MIN_FREE_ENV}){test}")
+        return (f"{self.state}: выделено {gb_text(self.value)} ГБ, порог — не больше {self.limit:g} ГБ "
+                f"({MAX_COMMIT_ENV}){test}")
+
+
+def _gb_limit(name: str, default: float) -> tuple[float, str | None]:
+    """Порог из переменной name, ГБ: (порог, None) или (умолчание, строка-предупреждение) — нечисло, бесконечность
+    и отрицательное берут умолчание. Переменной нет или она пуста — умолчание молча."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default, None
+    try:
+        value = float(raw.replace(",", "."))
+    except ValueError:
+        value = None
+    if value is None or not math.isfinite(value) or value < 0:
+        return default, f"⚠️ {name}={raw!r} — не число ГБ; беру порог по умолчанию {default:g} ГБ"
+    return value, None
+
+
+def _inside(path, top) -> bool:
+    """Лежит ли path внутри top (сам top — тоже внутри); разные диски — нет."""
+    a = os.path.normcase(os.path.realpath(path))
+    b = os.path.normcase(os.path.realpath(top))
+    try:
+        return os.path.commonpath([a, b]) == b
+    except ValueError:
+        return False
+
+
+TEST_NEEDS_BIN = "подмена замера без проверочной Корзины не принимается"
+
+
+def _test_refused(name: str) -> str | None:
+    """Подмена замера (переменная name) принимается только вместе с каталогом вместо Корзины (MEZO_STAND_TEST_BIN):
+    приёмка ставит их всегда вместе. Переменная, оставленная в среде роли одна, замер НЕ подменяет — иначе
+    подставная «нехватка» включила бы удаление насовсем на настоящей временной папке (проба приёмщика 07.12.2026:
+    так мимо Корзины ушли два стенда при 210 ГБ свободного места). → причина отказа или None."""
+    if os.environ.get(TEST_BIN_ENV, "").strip():
+        return None
+    return f"{name} задана без {TEST_BIN_ENV} — {TEST_NEEDS_BIN}"
+
+
+def _test_free(temp: Path, raw: str) -> tuple[float | None, str | None]:
+    """Приёмка: подставной диск вместимостью raw ГБ. Занято на нём — вес временной папки и проверочной Корзины
+    (MEZO_STAND_TEST_BIN, если она не внутри временной папки): перенос в Корзину места не освобождает, удаление
+    освобождает — как у настоящего диска, где Корзина лежит на том же томе. Нечисло — «не измерено»: так приёмка
+    ставит третий исход."""
+    try:
+        capacity = float(raw.replace(",", "."))
+    except ValueError:
+        capacity = None
+    if capacity is None or not math.isfinite(capacity):
+        return None, f"{TEST_DISK_ENV}={raw!r} — не число ГБ"
+    used = stand_size(temp)
+    bin_raw = os.environ.get(TEST_BIN_ENV, "").strip()
+    if bin_raw and Path(bin_raw).is_dir() and not _inside(bin_raw, temp):
+        used += stand_size(bin_raw)
+    return max(0.0, capacity - used / 1024 ** 3), None
+
+
+def measure_disk(folder=None) -> Measure:
+    """Свободное место на диске временной папки (folder; по умолчанию — временная папка системы), ГБ.
+
+    Порог — MEZO_STAND_MIN_FREE_GB, по умолчанию 50 ГБ. Подмена для приёмки — MEZO_STAND_TEST_DISK_GB
+    (_test_free), принимается только вместе с MEZO_STAND_TEST_BIN (_test_refused): одна она даёт «не измерено».
+    Место не узнать — «не измерено» с причиной, а не «в норме» и не «нехватка»."""
+    temp = Path(folder) if folder is not None else Path(tempfile.gettempdir())
+    limit, warning = _gb_limit(MIN_FREE_ENV, DEFAULT_MIN_FREE_GB)
+    raw = os.environ.get(TEST_DISK_ENV, "").strip()
+    if raw:
+        refused = _test_refused(TEST_DISK_ENV)
+        value, why = (None, refused) if refused else _test_free(temp, raw)
+        return Measure("disk", value, limit, why=why, warning=warning, test=True)
+    try:
+        free = shutil.disk_usage(temp).free / 1024 ** 3
+    except OSError as e:
+        return Measure("disk", None, limit, why=f"место на диске {temp} не узнано ({type(e).__name__}: {e})",
+                       warning=warning)
+    return Measure("disk", free, limit, warning=warning)
+
+
+def _committed_gb() -> tuple[float | None, str | None]:
+    """Выделенная память системы, ГБ: (значение, None) или (None, почему не измерено).
+
+    Windows — GlobalMemoryStatusEx: предел выделения (ullTotalPageFile) минус доступное к выделению
+    (ullAvailPageFile). Linux — строка Committed_AS из /proc/meminfo (в кБ). Другая система — не измерено."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MemoryStatus(ctypes.Structure):     # MEMORYSTATUSEX
+                _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MemoryStatus)]
+            k.GlobalMemoryStatusEx.restype = wintypes.BOOL
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(MemoryStatus)
+            if not k.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None, f"GlobalMemoryStatusEx отказал (код {ctypes.get_last_error()})"
+            return (status.ullTotalPageFile - status.ullAvailPageFile) / 1024 ** 3, None
+        except (OSError, AttributeError, ValueError) as e:
+            return None, f"выделенная память не узнана ({type(e).__name__}: {e})"
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/meminfo", encoding="ascii") as f:
+                for line in f:
+                    name, _sep, rest = line.partition(":")
+                    if name.strip() != "Committed_AS":
+                        continue
+                    parts = rest.split()
+                    if parts and parts[0].isdigit() and (len(parts) == 1 or parts[1].lower() == "kb"):
+                        return int(parts[0]) / 1024 ** 2, None
+                    return None, f"строка Committed_AS в /proc/meminfo не читается: {line.strip()!r}"
+        except (OSError, UnicodeDecodeError) as e:
+            return None, f"/proc/meminfo не читается ({type(e).__name__}: {e})"
+        return None, "в /proc/meminfo нет строки Committed_AS"
+    return None, f"замер выделенной памяти на этой системе ({sys.platform}) не обучен"
+
+
+def measure_memory() -> Measure:
+    """Выделенная память системы, ГБ. Порог — MEZO_STAND_MAX_COMMIT_GB, по умолчанию 86 ГБ. Подмена для приёмки —
+    MEZO_STAND_TEST_COMMIT_GB (нечисло — «не измерено»)."""
+    limit, warning = _gb_limit(MAX_COMMIT_ENV, DEFAULT_MAX_COMMIT_GB)
+    raw = os.environ.get(TEST_COMMIT_ENV, "").strip()
+    if raw:
+        refused = _test_refused(TEST_COMMIT_ENV)
+        if refused:
+            return Measure("memory", None, limit, why=refused, warning=warning, test=True)
+        try:
+            value = float(raw.replace(",", "."))
+        except ValueError:
+            value = None
+        if value is None or not math.isfinite(value):
+            return Measure("memory", None, limit, why=f"{TEST_COMMIT_ENV}={raw!r} — не число ГБ",
+                           warning=warning, test=True)
+        return Measure("memory", value, limit, warning=warning, test=True)
+    value, why = _committed_gb()
+    return Measure("memory", value, limit, why=why, warning=warning)
+
+
+def janitor_command(temp=None) -> str:
+    """Готовая команда показа плана janitor-stands.py для временной папки temp. Инструмент ищется рядом с этим
+    помощником: в его каталоге (vnext-tools, vnext/prototype), в vnext/prototype пакета (помощник в scripts) и в
+    vnext-tools контура (помощник в .mezosync/scripts). Не найден — имя без пути, и это сказано."""
+    own = Path(__file__).resolve().parent
+    tool = next((d / JANITOR_NAME for d in (own, own.parent / "vnext" / "prototype", own.parent / "vnext-tools",
+                                             own.parent.parent / "vnext-tools") if (d / JANITOR_NAME).is_file()), None)
+    folder = Path(temp) if temp is not None else Path(tempfile.gettempdir())
+    where = f'"{tool}"' if tool is not None else f"{JANITOR_NAME} (рядом с помощником не найден)"
+    return f'python {where} --temp-dir "{folder}"'
+
+
+def _warn_disk_short(temp: Path) -> None:
+    """Верхний прогон, там же и так же редко, где уборка по сроку: нехватка диска — ОДНА громкая строка с готовой
+    командой. Удаления здесь нет: удаление насовсем — рукой роли через janitor-stands.py, с планом до и строкой
+    после (задание части 3, раздел А). «В норме» и «не измерено» — молча: здесь ничего не удаляется, а неизмеренное
+    нехваткой не считается. Сбой замера прогон и уборку по сроку не роняет."""
+    try:
+        disk = measure_disk(temp)
+    except Exception as e:  # noqa: BLE001 — замер вспомогателен, прогон важнее
+        print(f"⚠️ замер места на диске не выполнен: {type(e).__name__}: {e}")
+        return
+    if disk.warning:
+        print(disk.warning)
+    if disk.state != PRESSURE_SHORT:
+        return
+    command = janitor_command(temp)
+    free = f"{gb_text(disk.value)} ГБ" if disk.value is not None else PRESSURE_UNMEASURED
+    print(f"⛔ МЕСТА НА ДИСКЕ МАЛО: свободно {free} при пороге {disk.limit:g} ГБ ({MIN_FREE_ENV})"
+          + (" (подставной замер приёмки)" if disk.test else "")
+          + f" — ненужные стенды удаляет насовсем рука роли, от самых больших: план — {command}, "
+            f"удаление — та же команда с --apply")
+
+
 def _sweep_aged_once() -> None:
     """Перенести в Корзину стенды старше срока. Только верхний прогон, только первый new(), не чаще раза в час.
 
@@ -2195,33 +2479,50 @@ def _container_alive(path) -> bool | None:
     return stat.S_ISREG(st.st_mode) and st.st_size > 0
 
 
-def _judge_needed(stands):
-    """Стенды старше срока — перед переносом в Корзину: какие ещё НУЖНЫ (правило stand-lives-while-needed).
+def judge_stands(stands, *, run_ended=None):
+    """Стенды перед уборкой: какие ещё НУЖНЫ (правило stand-lives-while-needed). Один на уборку по сроку,
+    janitor-stands.py и уборку прежнего провала (_prune_for_keep) — суд у них не расходится (часть 3 карточки 806).
 
-    → (переносить [пути], нужные [(путь, слова)], чужого контура [(путь, слова)], контур или None,
-       причина «база не прочиталась» или None).
+    run_ended — {путь: час конца прогона, оставившего стенд}; передаёт только уборка прежнего провала: признак ①
+    тогда не считает правки самого того прогона и номер процесса, занятый после его конца (needed_signs, run_ended).
+    → (убирать [пути], нужные [(путь, слова)], чужого контура [(путь, слова)], контур или None,
+       причина «база не прочиталась» или None, узнать не удалось [(путь, слова)]).
     Стенд с меткой другого контура, который СУЩЕСТВУЕТ (в нём лежит непустой .mezosync/mezosync.db), не
     судится признаками вовсе: его карточки и записки — в чужой базе. Контура из метки нет (нет каталога,
     нет файла базы, файл пуст) — стенд судится как свой, признаками этого прогона: иначе стенд удалённого
     или перенесённого контура копился бы без срока (возврат PROTO В1). Есть ли контур, узнать не удалось —
     стенд считается чужим и не трогается. Тексты карточек и записок читаются ОДИН раз на уборку. Не
-    прочитались — нужными считаются все."""
+    прочитались — нужными считаются все.
+    Метка ОДНОГО стенда не разбирается (нулевой байт в поле контура — ValueError у _real и _container_alive) —
+    «узнать не удалось» для ЭТОГО стенда: он остаётся, причина названа, остальные судятся как обычно (замечание
+    Р1 приёмщика части 2: прежде ошибка выключала уборку всей временной папки)."""
     container = _run_container()
     own = _real(container) if container is not None else ""
-    foreign, judged = [], []
-    for p in stands:
+    foreign, judged, unknown = [], [], []
+
+    def sort_one(p):
+        """Куда стенд p: ("foreign", слова) — чужой контур; ("judged", None) — судить признаками."""
         label = p / KEPT_MARKER
         fields = (_read_marker(label) or {}) if os.path.lexists(label) else {}
         theirs = fields.get("container", "")
         if theirs and _real(theirs) != own:
             alive = _container_alive(theirs)
             if alive is None:
-                foreign.append((p, f"метка другого контура: {theirs} (есть ли он, узнать не удалось)"))
-                continue
+                return "foreign", f"метка другого контура: {theirs} (есть ли он, узнать не удалось)"
             if alive:
-                foreign.append((p, f"метка другого контура: {theirs}"))
-                continue
-        judged.append(p)
+                return "foreign", f"метка другого контура: {theirs}"
+        return "judged", None
+
+    for p in stands:
+        try:
+            where, words = sort_one(p)
+        except (ValueError, OSError) as e:      # Р1: метка ОДНОГО стенда не разбирается — только он остаётся
+            unknown.append((p, f"узнать не удалось: метка стенда не разбирается ({type(e).__name__}: {e})"))
+            continue
+        if where == "foreign":
+            foreign.append((p, words))
+        else:
+            judged.append(p)
     now = time.time()
     texts = None
     unread = None
@@ -2234,27 +2535,45 @@ def _judge_needed(stands):
         if unread is not None:
             # путь базы — один раз: ошибка открытия сама начинается с «база <путь>: »
             unread = f"{db} — {unread.replace(f'база {db}: ', '')}"
-            return [], [(p, unread) for p in judged], foreign, container, unread
+            return [], [(p, unread) for p in judged], foreign, container, unread, unknown
     move, needed = [], []
     for p in judged:
-        reasons = needed_signs(p, now=now, texts=texts)
+        reasons = needed_signs(p, now=now, texts=texts, run_ended=(run_ended or {}).get(p))
         if reasons:
             needed.append((p, " · ".join(reasons)))
         else:
             move.append(p)
-    return move, needed, foreign, container, None
+    return move, needed, foreign, container, None, unknown
 
 
-def _spared_words(needed, foreign, container, unread) -> tuple[str, list[str]]:
-    """Хвост строки уборки об оставленных и строки под ней. Нули не называются."""
-    tail = ((f" · нужных не тронуто: {len(needed)}" if needed else "")
+# Причины, при которых суд не дал ответа: такому стенду нужен глаз человека — он показывается первым (Р2)
+_UNSURE = re.compile(r"узнать не удалось|не читается|не досчитал|прочитать не удалось")
+
+
+def _unsure(words: str) -> bool:
+    return bool(_UNSURE.search(words))
+
+
+def _spared_words(needed, foreign, container, unread, unknown=()) -> tuple[str, list[str]]:
+    """Хвост строки уборки об оставленных и строки под ней. Нули не называются.
+    Порядок строк (замечание Р2 приёмщика части 2): сначала «узнать не удалось» — им нужен глаз человека,
+    потом нужные, потом чужого контура; так они не уходят в «и ещё K». При непрочитанной базе нужные — одной
+    строкой ⚠️, а стенды чужого контура и «узнать не удалось» всё равно названы поимённо (Р3)."""
+    tail = ((f" · узнать не удалось, не тронуто: {len(unknown)}" if unknown else "")
+            + (f" · нужных не тронуто: {len(needed)}" if needed else "")
             + (f" · чужого контура не тронуто: {len(foreign)}" if foreign else "")
             + (" · признаки ② и ③ не судились: контура нет" if container is None else ""))
+    lines = []
     if unread is not None:
-        return tail, [f"   ⚠️ база контура не прочиталась — стенды старше срока ({len(needed)}) считаю нужными "
-                      f"и не трогаю: {unread}"]
-    spared = needed + foreign
-    lines = [f"   оставлен {p.name} — {words}" for p, words in spared[:SWEEP_SHOW_SPARED]]
+        lines.append(f"   ⚠️ база контура не прочиталась — стенды старше срока ({len(needed)}) считаю нужными "
+                     f"и не трогаю: {unread}")
+        spared = list(foreign) + list(unknown)
+    else:
+        spared = list(needed) + list(foreign) + list(unknown)
+    # порядок «сначала без ответа» держит ТОЛЬКО эта сортировка (устойчивая): «узнать не удалось» бывает
+    # и в словах нужного («не читается»), и в словах чужого контура («есть ли он, узнать не удалось»)
+    spared.sort(key=lambda item: 0 if _unsure(item[1]) else 1)
+    lines += [f"   оставлен {p.name} — {words}" for p, words in spared[:SWEEP_SHOW_SPARED]]
     if len(spared) > SWEEP_SHOW_SPARED:
         lines.append(f"   и ещё {len(spared) - SWEEP_SHOW_SPARED}")
     return tail, lines
@@ -2267,6 +2586,7 @@ def _sweep_aged() -> None:
     temp = Path(tempfile.gettempdir())
     if not _sweep_due(temp):
         return
+    _warn_disk_short(temp)            # нехватка диска — одна строка с командой; удаления здесь нет (часть 3, А)
     limit_s = hours * 3600
     _announce_sweep(temp, hours)
     marked, unmarked, leftovers = _aged_candidates(temp, limit_s)
@@ -2279,8 +2599,8 @@ def _sweep_aged() -> None:
     if not stands and not rests:
         return
     # Карточка #844: стенд старше срока ещё может быть НУЖЕН — судится признаками до переноса
-    stands, needed, foreign, container, unread = _judge_needed(stands)
-    spared_tail, spared_lines = _spared_words(needed, foreign, container, unread)
+    stands, needed, foreign, container, unread, unknown = judge_stands(stands)
+    spared_tail, spared_lines = _spared_words(needed, foreign, container, unread, unknown)
     sizes = {p: stand_size(p) for p in stands + rests}
 
     def gb(paths) -> str:
@@ -2311,20 +2631,7 @@ def _sweep_aged() -> None:
         else:
             no_room.append(p)
     moved_paths = []
-
-    def discard(probes):
-        done, left = move(probes)
-        moved_paths.extend(q for q in probes if q not in left)
-        for q in left:
-            # Корзина отказала — вернуть прежнее имя: иначе каждый час имя росло бы ещё одним «.removing-»
-            former = q.name.rpartition(_REMOVING)[0]
-            if not former:
-                continue
-            try:
-                os.rename(q, q.with_name(former))
-            except OSError:
-                pass
-        return done, left
+    discard = _discard_into(move, moved_paths)
     n_st, busy, partial = _remove_previous([p for p in fits if p in stands], discard)
     n_rest, busy_r, partial_r = _remove_previous([p for p in fits if p in rests], discard)
     busy += busy_r
@@ -2342,30 +2649,86 @@ def _sweep_aged() -> None:
         print(line)
 
 
-def _prune_for_keep() -> tuple[str, list[Path]]:
-    """Сохраняя стенды: убрать прежний прогон того же вызова с тем же исходом.
+def _marker_time(p: Path) -> float | None:
+    """Час записи метки стенда (поле at_ts) — конец прогона, который стенд оставил; None — не читается."""
+    fields = _read_marker(p / KEPT_MARKER) or {}
+    try:
+        value = float(fields.get("at_ts", ""))
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
 
-    Вернуть (хвост строки «СОХРАНЕНЫ» со счётом убранных — или пустую строку, когда называть
-    нечего; прежние стенды, которые убрать не вышло). Счёт стоит В САМОЙ строке «СОХРАНЕНЫ»:
-    отдельная строка вытесняла итог приёмки из короткого хвоста вывода, который показывает
+
+def _previous_to_bin(paths):
+    """Стенды прежнего провала, которых признаки не держат, — в Корзину, а не мимо неё (часть 3 карточки 806, В).
+
+    → (перенесено, занятые [пути], Корзина не взяла [пути], Корзина мала [пути], Корзины нет [пути],
+       почему Корзины нет или None, проверочная ли Корзина). Пробное переименование — то же, что у уборки по сроку
+    (_remove_previous): занятый стенд не трогается вовсе. Помещается ли стенд вместе с уже лежащим в Корзине —
+    тоже как у уборки по сроку: иначе Windows вытеснила бы её старое содержимое или удалила бы стенд навсегда."""
+    test = bool(os.environ.get(TEST_BIN_ENV, "").strip())
+    if not paths:
+        return 0, [], [], [], [], None, test
+    room, move, why_not = _recycle_bin(paths[0].parent)
+    if move is None:
+        return 0, [], [], [], list(paths), why_not, test
+    sizes = {p: stand_size(p) for p in paths}
+    fits, no_room = [], []
+    for p in paths:
+        if room >= sizes[p]:
+            fits.append(p)
+            room -= sizes[p]
+        else:
+            no_room.append(p)
+    removed, busy, refused = _remove_previous(fits, _discard_into(move, []))
+    return removed, busy, refused, no_room, [], None, test
+
+
+def _prune_for_keep() -> tuple[str, list[Path], list[str]]:
+    """Сохраняя стенды: убрать прежний прогон того же вызова с тем же исходом — если он больше не нужен.
+
+    Вернуть (хвост строки «СОХРАНЕНЫ» со счётом — или пустую строку, когда называть нечего; прежние стенды,
+    которые убрать не вышло; строки под списком сохранённых — об оставленных нужными). Счёт стоит В САМОЙ строке
+    «СОХРАНЕНЫ»: отдельная строка вытесняла итог приёмки из короткого хвоста вывода, который показывает
     bite-all (находка PROTO во второй приёмке, мелочь — в третьей).
+    Часть 3 карточки 806 (раздел В): прежний стенд перед уборкой судится признаками тем же judge_stands, что у
+    уборки по сроку и janitor-stands.py, — ② и ③ по базе контура, ① без правок самого прежнего прогона (решение
+    в шапке файла). Нужный остаётся: « · нужных не тронуто: N»; база не прочиталась — остаются все. Ненужный —
+    в Корзину, а не мимо неё; Корзины нет или не поместился — остаётся, счёт в хвосте.
     """
     kind = _outcome_kind()
     if _CALL_KEY is None or kind == _KIND_KEEP_ENV:
-        return "", []
+        return "", [], []
     # Провал убирает только прежний провал; отказ мерить и падение — только прежние
     # отказы и падения: отказ доказывает меньше провала и стирать его не вправе (П2).
     group = _KIND_GROUPS[kind]
     kinds = {k for k, g in _KIND_GROUPS.items() if g == group}
-    removed, busy, partial = _remove_previous(_previous_kept(_CALL_KEY, kinds, before=_RUN_STARTED))
-    if removed or busy or partial:
+    previous = _previous_kept(_CALL_KEY, kinds, before=_RUN_STARTED)
+    movable, needed, foreign, container, unread, unknown = judge_stands(
+        previous, run_ended={p: _marker_time(p) for p in previous})
+    removed, busy, refused, no_room, no_bin, why_no_bin, test = _previous_to_bin(movable)
+    held = unknown + needed + foreign
+    if removed or busy or refused or no_room or no_bin or held:
         label = "провала" if group == "failed" else "отказа или падения"
         tail = (f" · стендов прежнего {label} этого вызова убрано: {removed}"
+                + ((" (в проверочную Корзину)" if test else " (в Корзину)") if removed else "")
                 + (f" · занято, не тронуто: {len(busy)}" if busy else "")
-                + (f" · удалено не до конца (остаток уберёт janitor-stands.py): {len(partial)}"
-                   if partial else ""))
-        return tail, busy + partial
-    return "", []
+                + (f" · Корзина не взяла, не тронуто: {len(refused)}" if refused else "")
+                + (f" · Корзина мала, не тронуто: {len(no_room)}" if no_room else "")
+                + (f" · Корзины нет, не тронуто: {len(no_bin)} ({why_no_bin})" if no_bin else "")
+                + (f" · узнать не удалось, не тронуто: {len(unknown)}" if unknown else "")
+                + (f" · нужных не тронуто: {len(needed)}" if needed else "")
+                + (f" · чужого контура не тронуто: {len(foreign)}" if foreign else "")
+                + (" · признаки ② и ③ не судились: контура нет" if previous and container is None else ""))
+        if unread is not None:
+            # нужные — одной строкой; «узнать не удалось» и чужого контура — поимённо, как у уборки по сроку (Р3)
+            notes = [f"   ⚠️ база контура не прочиталась — прежние стенды этого вызова ({len(needed)}) считаю "
+                     f"нужными и не трогаю: {unread}"]
+            notes += [f"   прежний оставлен: {p} — {words}" for p, words in unknown + foreign]
+        else:
+            notes = [f"   прежний оставлен: {p} — {words}" for p, words in held]
+        return tail, busy + refused + no_room + no_bin, notes
+    return "", [], []
 
 
 def _mark_kept(why: str) -> None:
@@ -2386,12 +2749,14 @@ def _at_exit() -> None:
         return
     why = keep_reason()
     if why is not None:
-        pruned, untouched = _prune_for_keep()
+        pruned, untouched, notes = _prune_for_keep()
         print(f"\n📂 Временные рабочие каталоги СОХРАНЕНЫ ({why}) — всего {len(_stands)}{pruned}:")
         for p in _stands:
             print(f"   {p}")
         for p in untouched:
             print(f"   прежний, не убран: {p}")
+        for line in notes:
+            print(line)
         # Вложенный прогон: его стенды внутри стенда вызывающего, и прошедший вызывающий унесёт их
         # вместе со своим — «Осмотрите» было бы обещанием, которое не сбудется (мелочь PROTO)
         if _home is not None:
@@ -2428,8 +2793,8 @@ def _at_exit() -> None:
 # нет. Поэтому написаний пути несколько, а у чтения базы ТРИ исхода: прочитано · данных нет · не смог
 # прочитать. Третье никогда не становится вторым: неудача чтения — исключение SignsUnreadable, и
 # needed_signs() отвечает на него «нужен», а не «нигде не назван».
-# Здесь только признаки. Уборку они не делают сами; уборка этого помощника по сроку хранения судит ими каждый
-# стенд перед переносом в Корзину (_judge_needed, карточка #844), уборка прежнего провала — нет.
+# Здесь только признаки. Уборку они не делают сами; судит ими judge_stands — один на уборку по сроку хранения
+# (карточка #844), janitor-stands.py и уборку прежнего провала того же вызова (часть 3 карточки 806).
 
 SIGN_FRESH_S = 3600                   # ① правка моложе — каталогом пользуются
 SIGN_NOTE_DAYS = 7                    # ② записки за столько суток называют каталог
@@ -2756,11 +3121,49 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def sign_live_run(path) -> str | None:
+def _process_started(pid: int) -> float | None:
+    """Час старта процесса pid (секунды эпохи); None — узнать не удалось (нет прав, процесса нет, другая система).
+
+    Windows — GetProcessTimes (час создания); Linux — поле 22 из /proc/<pid>/stat (такты от загрузки) плюс btime
+    из /proc/stat."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+        k.GetProcessTimes.restype = wintypes.BOOL
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = k.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not k.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                return None
+            ticks = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            return ticks / 10 ** 7 - 11644473600          # FILETIME (с 1601 г., по 100 нс) → эпоха
+        finally:
+            k.CloseHandle(handle)
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+            fields = f.read().rpartition(")")[2].split()
+        with open("/proc/stat", encoding="ascii", errors="replace") as f:
+            boot = next(int(line.split()[1]) for line in f if line.startswith("btime "))
+        return boot + int(fields[19]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def sign_live_run(path, *, ended=None) -> str | None:
     """Признак ① (идёт прогон): в метке стенда номер процесса, и процесс жив. Метки нет — None;
     метка есть, но не читается — «нужен»: чей это прогон, не узнать. Строка «pid=» с номером,
     который не читается как число в ASCII («pid=²», «pid=12ab») или больше предела системы, —
-    тоже «нужен» с названной причиной: «не смог прочитать» ≠ «процесса нет» (Д3 карточки #844)."""
+    тоже «нужен» с названной причиной: «не смог прочитать» ≠ «процесса нет» (Д3 карточки #844).
+    ended — час конца прогона, записавшего метку (уборка прежнего провала, часть 3 карточки 806): живой процесс
+    с этим номером, начатый ПОЗЖЕ, — другой процесс, получивший освободившийся номер (Windows раздаёт номера
+    заново быстро), и признаком не считается. Час старта не узнать — процесс считается тем же: «нужен»."""
     marker = Path(path) / KEPT_MARKER
     if not os.path.lexists(marker):
         return None
@@ -2776,18 +3179,24 @@ def sign_live_run(path) -> str | None:
             if pid is None or pid > _PID_MAX:
                 return f"нужен: номер процесса в метке стенда не читается (pid={raw})"
             if _pid_alive(pid):
+                started = _process_started(pid) if ended is not None else None
+                if started is not None and started > ended:
+                    return None           # номер занят другим процессом после конца прогона из метки
                 return f"идёт прогон: жив процесс {pid} из метки стенда"
     return None
 
 
-def sign_in_use(path, *, now=None, window_s=SIGN_FRESH_S, limit=SIGN_WALK_LIMIT) -> str | None:
+def sign_in_use(path, *, now=None, window_s=SIGN_FRESH_S, limit=SIGN_WALK_LIMIT, run_ended=None) -> str | None:
     """Признак ①: самая свежая правка внутри (файл или каталог, час — os.lstat каждого: запись каталога у
     файла, открытого на дописывание, отстаёт) моложе window_s, либо в метке стенда номер живого процесса.
 
     Обход не ходит за ссылки и соединения каталогов и останавливается на limit записях — упёрся: «нужен:
-    не досчитал». Не читается часть дерева — «нужен»: свежесть непрочитанного не узнать. Каталога нет — None."""
+    не досчитал». Не читается часть дерева — «нужен»: свежесть непрочитанного не узнать. Каталога нет — None.
+    run_ended — час конца прогона, оставившего стенд (уборка прежнего провала, часть 3 карточки 806): правка не
+    позже него (с запасом KEPT_EDIT_SLACK_S на запись самой метки) — правка того прогона и признаком не считается;
+    правка позже — значит, стенд открывали после, и он нужен. Номер процесса судится с тем же часом (sign_live_run)."""
     moment = time.time() if now is None else float(now)
-    live = sign_live_run(path)
+    live = sign_live_run(path, ended=run_ended)
     if live:
         return live
     top = str(path)
@@ -2799,6 +3208,8 @@ def sign_in_use(path, *, now=None, window_s=SIGN_FRESH_S, limit=SIGN_WALK_LIMIT)
         return f"нужен: не читается {top} ({e.strerror or e})"
 
     def fresh(mtime: float, where: str) -> str | None:
+        if run_ended is not None and mtime <= run_ended + KEPT_EDIT_SLACK_S:
+            return None               # правка самого прогона, оставившего стенд, — до его метки
         age = moment - mtime
         if age < window_s:
             return f"им пользуются: правка {max(age, 0) / 60:.0f} мин назад ({where})"
@@ -2880,7 +3291,7 @@ def signs_texts(db_path, *, now=None, with_memory=False) -> tuple[list, list]:
 
 
 def needed_signs(path, *, db_path=None, now=None, with_memory=False, note_unchecked=False,
-                 texts=None) -> list[str]:
+                 texts=None, run_ended=None) -> list[str]:
     """Почему каталог НУЖЕН — причины человеческими словами; пустой список — не нужен ни по одному признаку.
 
     ① проверяется всегда; ② и ③ — по базе db_path (with_memory — ③ ищется и в памяти ролей).
@@ -2889,9 +3300,10 @@ def needed_signs(path, *, db_path=None, now=None, with_memory=False, note_unchec
     db_path=None и texts=None — ② и ③ не проверялись: молча (только ①), а с note_unchecked=True — отдельной
     причиной «не проверены», и тогда список не пуст: непроверенное считается нужным.
     База не прочиталась — причина «базу прочитать не удалось — считаю нужным: …»: неудача чтения обязана
-    останавливать удаление, а не читаться как «нигде не назван»."""
+    останавливать удаление, а не читаться как «нигде не назван».
+    run_ended — час конца прогона, оставившего стенд: передаёт уборка прежнего провала (sign_in_use, run_ended)."""
     reasons: list = []
-    used = sign_in_use(path, now=now)
+    used = sign_in_use(path, now=now, run_ended=run_ended)
     if used:
         reasons.append(used)
     if texts is not None:
