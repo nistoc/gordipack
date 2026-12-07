@@ -2241,6 +2241,19 @@ def _inside(path, top) -> bool:
         return False
 
 
+TEST_NEEDS_BIN = "подмена замера без проверочной Корзины не принимается"
+
+
+def _test_refused(name: str) -> str | None:
+    """Подмена замера (переменная name) принимается только вместе с каталогом вместо Корзины (MEZO_STAND_TEST_BIN):
+    приёмка ставит их всегда вместе. Переменная, оставленная в среде роли одна, замер НЕ подменяет — иначе
+    подставная «нехватка» включила бы удаление насовсем на настоящей временной папке (проба приёмщика 07.12.2026:
+    так мимо Корзины ушли два стенда при 210 ГБ свободного места). → причина отказа или None."""
+    if os.environ.get(TEST_BIN_ENV, "").strip():
+        return None
+    return f"{name} задана без {TEST_BIN_ENV} — {TEST_NEEDS_BIN}"
+
+
 def _test_free(temp: Path, raw: str) -> tuple[float | None, str | None]:
     """Приёмка: подставной диск вместимостью raw ГБ. Занято на нём — вес временной папки и проверочной Корзины
     (MEZO_STAND_TEST_BIN, если она не внутри временной папки): перенос в Корзину места не освобождает, удаление
@@ -2263,12 +2276,14 @@ def measure_disk(folder=None) -> Measure:
     """Свободное место на диске временной папки (folder; по умолчанию — временная папка системы), ГБ.
 
     Порог — MEZO_STAND_MIN_FREE_GB, по умолчанию 50 ГБ. Подмена для приёмки — MEZO_STAND_TEST_DISK_GB
-    (_test_free). Место не узнать — «не измерено» с причиной, а не «в норме» и не «нехватка»."""
+    (_test_free), принимается только вместе с MEZO_STAND_TEST_BIN (_test_refused): одна она даёт «не измерено».
+    Место не узнать — «не измерено» с причиной, а не «в норме» и не «нехватка»."""
     temp = Path(folder) if folder is not None else Path(tempfile.gettempdir())
     limit, warning = _gb_limit(MIN_FREE_ENV, DEFAULT_MIN_FREE_GB)
     raw = os.environ.get(TEST_DISK_ENV, "").strip()
     if raw:
-        value, why = _test_free(temp, raw)
+        refused = _test_refused(TEST_DISK_ENV)
+        value, why = (None, refused) if refused else _test_free(temp, raw)
         return Measure("disk", value, limit, why=why, warning=warning, test=True)
     try:
         free = shutil.disk_usage(temp).free / 1024 ** 3
@@ -2328,6 +2343,9 @@ def measure_memory() -> Measure:
     limit, warning = _gb_limit(MAX_COMMIT_ENV, DEFAULT_MAX_COMMIT_GB)
     raw = os.environ.get(TEST_COMMIT_ENV, "").strip()
     if raw:
+        refused = _test_refused(TEST_COMMIT_ENV)
+        if refused:
+            return Measure("memory", None, limit, why=refused, warning=warning, test=True)
         try:
             value = float(raw.replace(",", "."))
         except ValueError:

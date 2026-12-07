@@ -393,7 +393,8 @@ def main() -> int:
     if disk.state == mezo_stand.PRESSURE_SHORT:
         print(f"\n🗑 УДАЛЕНО НАСОВСЕМ: {len(deleted) if deleted else 'НОЛЬ'} каталогов · "
               f"освобождено {freed / 1024 ** 3:.2f} ГБ"
-              + (f" · НЕ УДАЛОСЬ: {len(failed)}" if failed else ""))
+              + (f" · НЕ УДАЛОСЬ: {len(failed)}" if failed else "")
+              + (" (подставной замер приёмки)" if disk.test else ""))
     else:
         print("\n🗑 насовсем не удалено ничего: "
               + ("места на диске достаточно" if disk.state == mezo_stand.PRESSURE_OK else
@@ -410,7 +411,8 @@ def main() -> int:
         print(f"📝 для записки: удалено НАСОВСЕМ {len(deleted)} стендов, освобождено "
               f"{mezo_stand.gb_text(freed / GB)} ГБ; свободно теперь {free_after} ГБ при пороге {disk.limit:g} ГБ "
               f"({after.state}); в Корзину — {n_bin}; нужных по признакам не тронуто — {len(held)}"
-              + (f"; не удалось — {len(failed)}" if failed else ""))
+              + (f"; не удалось — {len(failed)}" if failed else "")
+              + (" (подставной замер приёмки)" if disk.test else ""))
     return 1 if failed or busy_b or refused_b else 0
 
 

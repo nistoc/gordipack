@@ -35,6 +35,8 @@ bite-stand-pressure.py — приёмка нехватки ресурсов ма
   (11) диск «не измерено» + --apply: насовсем — ничего, ненужный стенд — в Корзину
   (12) верхний прогон: при нехватке — ОДНА строка с готовой командой утилиты; при MEZO_STAND_MAX_AGE_H=0, «в норме»
        и «не измерено» — ни одной
+  (13) подмена замера без каталога вместо Корзины (MEZO_STAND_TEST_BIN не задана) не принимается: диск и память —
+       «не измерено», и --apply при подставной «нехватке» не удаляет насовсем даже стенд двух часов от роду
 
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>): замены в копиях janitor-stands.py и mezo_stand.py (каждое место — ровно раз на
 оба файла). Ожидаемые провалы записаны ДО прогона в BREAK_FAILS; прогон с --break гоняет все случаи на сломанной
@@ -98,6 +100,25 @@ BREAKS = {
     "no-shortage-permanent": [("        if current.state != mezo_stand.PRESSURE_SHORT:", "        if False:")],
     # порядок не от больших — от самых маленьких
     "order-not-largest": [("(-sizes[d], d.name)", "(sizes[d], d.name)")],
+    # стенды другого существующего контура не держатся: идут в общий порядок удаления
+    "foreign-not-held": [("    held = dict(unknown + needed + foreign)", "    held = dict(unknown + needed)")],
+    # база контура не прочиталась — судимые стенды считаются ненужными, а не нужными
+    "unread-base-movable": [
+        ("            return [], [(p, unread) for p in judged], foreign, container, unread, unknown",
+         "            return list(judged), [], foreign, container, unread, unknown")],
+    # подмена замера принимается и без каталога вместо Корзины — как до замечания приёмщика
+    "test-without-bin": [('    return f"{name} задана без {TEST_BIN_ENV} — {TEST_NEEDS_BIN}"', "    return None")],
+    # пометки подставного замера нет в строке об удалённом насовсем (место — две строки: одна такая же пометка
+    # стоит строкой ниже, в строке для записки, и различает их только строка перед ней)
+    "done-mark-off": [
+        ('(f" · НЕ УДАЛОСЬ: {len(failed)}" if failed else "")\n'
+         '              + (" (подставной замер приёмки)" if disk.test else ""))',
+         '(f" · НЕ УДАЛОСЬ: {len(failed)}" if failed else ""))')],
+    # пометки подставного замера нет в строке для записки
+    "note-mark-off": [
+        ('(f"; не удалось — {len(failed)}" if failed else "")\n'
+         '              + (" (подставной замер приёмки)" if disk.test else ""))',
+         '(f"; не удалось — {len(failed)}" if failed else ""))')],
 }
 # 📋 ОЖИДАЕМЫЕ ПРОВАЛЫ КАЖДОЙ ПОЛОМКИ — записаны ДО первого прогона. Расхождение с прогоном не исправляется
 # молча: запись остаётся, рядом пишется, что дал прогон и почему.
@@ -106,12 +127,19 @@ BREAK_FAILS = {
     "threshold-no-stop": ["(6)"],
     # (1) — «не измерено» диска даёт строку «места мало» вместо «это не нехватка»; (2) — неизмеренная память
     # печатает строку о службах; (11) — удаление насовсем по неизмеренному; (12) — строка верхнего прогона
-    "unmeasured-as-short": ["(1)", "(2)", "(11)", "(12)"],
+    # (13) — отказ в подмене читается как нехватка: стенд двух часов от роду удалён насовсем
+    "unmeasured-as-short": ["(1)", "(2)", "(11)", "(12)", "(13)"],
     # (6) — после порога удаление идёт дальше (C и D)
     "no-shortage-permanent": ["(5)", "(6)", "(10)", "(11)"],
     "order-not-largest": ["(4)", "(5)", "(6)"],
+    "foreign-not-held": ["(8)"],
+    "unread-base-movable": ["(9)"],
+    "test-without-bin": ["(13)"],
+    # обе — только (6): он один читает пометку в строках об удалённом насовсем и для записки
+    "done-mark-off": ["(6)"],
+    "note-mark-off": ["(6)"],
 }
-CASE_IDS = [f"({n})" for n in range(1, 13)]
+CASE_IDS = [f"({n})" for n in range(1, 14)]
 
 CASES = 0
 OK = True
@@ -294,6 +322,8 @@ class Lab:
         if commit is not None:
             base[TEST_COMMIT] = commit
         base.update(extra or {})
+        for name in [k for k, v in base.items() if v is None]:
+            del base[name]                             # None в extra — переменную снять: случай (13)
         return child_env(self.tmp, base)
 
     def janitor(self, *args, disk="1000000", commit="1", extra=None):
@@ -445,7 +475,8 @@ def run_cases(tool):
     note = line_of(out, "📝 для записки:")
     ok = (rc == 0 and lb.deleted(a) and lb.deleted(b) and lb.binned(c) and d.exists() and planned
           and 0 <= plan_at < done_at and note.startswith("📝 для записки: удалено НАСОВСЕМ 2 стендов")
-          and "(в норме)" in note)
+          and "(в норме)" in note and note.rstrip().endswith("(подставной замер приёмки)")
+          and "(подставной замер приёмки)" in line_of(out, "🗑 УДАЛЕНО НАСОВСЕМ"))
     case("(6) нехватка: A 3 МБ и B 2 МБ удалены насовсем (замер после каждого, остановка на пороге 7.5 МБ из 10), "
          "C 1 МБ — в Корзину, D 0.5 МБ цел (моложе 24 ч); план до удаления, строка «для записки» после",
          ok, f"A насовсем: {lb.deleted(a)} · B насовсем: {lb.deleted(b)} · C в Корзине: {lb.binned(c)} · D цел: "
@@ -552,6 +583,26 @@ def run_cases(tool):
          ok, f"строк при нехватке: {len(loud)}, команда верна: {command_ok} · "
              + " · ".join(f"{k}: {len(v[0])}" for k, v in counts.items())
              + (f" · {said.strip()[:160]}" if said else ""))
+
+    # (13) подмена замера без каталога вместо Корзины не принимается: «не измерено», насовсем — ничего.
+    #      Стенд — двух часов от роду: при «не измерено» он моложе порога возраста и не кандидат, так что настоящая
+    #      Корзина не тронута; принятая подмена дала бы «нехватку», а при ней возраст не учитывается
+    lb = lab("nobin")
+    young = lb.stand("young-1mb", 1, 2)
+    no_bin = {"MEZO_STAND_TEST_BIN": None, "MEZO_STAND_MIN_FREE_GB": repr(7.5 / 1024)}
+    shown, _ = lb.janitor(disk=repr(1 / 1024), commit="100", extra=no_bin)
+    out, rc = lb.janitor("--apply", disk=repr(1 / 1024), commit="100", extra=no_bin)
+    refusal = "подмена замера без проверочной Корзины не принимается"
+    disk_head, mem_head = line_of(shown, "  место на диске"), line_of(shown, "  выделенная память")
+    ok = (rc == 0 and young.exists()
+          and f"не измерено: {TEST_DISK} задана без MEZO_STAND_TEST_BIN — {refusal}" in disk_head
+          and f"не измерено: {TEST_COMMIT} задана без MEZO_STAND_TEST_BIN — {refusal}" in mem_head
+          and "⛔ места на диске мало" not in shown and "УДАЛЕНО НАСОВСЕМ" not in out
+          and not any(SERVICES in ln for ln in shown.splitlines()))
+    case("(13) подмена замера без каталога вместо Корзины не принимается: диск и память — «не измерено», --apply "
+         "при подставной «нехватке» не удаляет насовсем стенд двух часов от роду",
+         ok, f"стенд цел: {young.exists()} · {disk_head.strip() or 'строки о диске нет'} · "
+             f"{mem_head.strip() or 'строки о памяти нет'}")
 
 
 def run_break(name):
