@@ -86,5 +86,6 @@ vnext/prototype/measure-memory-search.py
 vnext/prototype/measure-tool-brevity.py
 vnext/prototype/measure-rhythm.py
 vnext/prototype/bite-rules-from-pack.py
+vnext/prototype/measure-improve-baseline.py
 [вне ядра]
 # здесь пока пусто: все рабочие скрипты scripts/ входят в ядро

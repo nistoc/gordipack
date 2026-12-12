@@ -20,6 +20,7 @@ vnext/prototype/bite-ev.py · стенд
 vnext/prototype/bite-finder-hang.py · стенд
 vnext/prototype/bite-fresh-circuit.py · стенд
 vnext/prototype/bite-guard-all-retired-wiring.py · стенд
+vnext/prototype/bite-improve-baseline.py · стенд
 vnext/prototype/bite-local-paths.py · стенд
 vnext/prototype/bite-machine-layer.py · стенд
 vnext/prototype/bite-md-phase.py · стенд
