@@ -60,6 +60,10 @@
 #   план 16 ..... этап 0: добавлена bite-improve-baseline.py (своя: базу строит сама из схемы пакета, записи
 #                разговоров подкладывает сама). «Было» 0 34 0 — 17 случаев, 16 нарочных поломок и строка итога
 #                (с оборотом «не ловит» в группе 1 добавлены поломки phrase-ignored и phrase-anywhere — обе на ①).
+#                этап 1: добавлена bite-improve-events.py (своя: базу строит сама из схемы и шагов пакета, программы
+#                зовёт из копий scripts). «Было» 0 30 0 — 17 строк случаев (у ⑦ по строке на пять программ),
+#                12 нарочных поломок и строка итога — посчитано по устройству приёмки, прогоном со службой НЕ снято:
+#                у приёмщика 12.12 службы не было (код 2, «ПРИНЯТА, не проверено 12»). Число сверяется по журналу шага CI ветки.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -93,6 +97,7 @@ bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 16 0
 bite-improve-baseline.py                 Г1     own  0 34 0
+bite-improve-events.py                   Г1     own  0 30 0
 bite-index-coverage.py                   Г1     done  0 8 1
 bite-interview-gates.py                  Г1     own  0 17 0
 bite-lease-read-subcommands.py           Г1     done  0 8 0

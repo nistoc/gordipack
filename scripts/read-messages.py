@@ -119,7 +119,25 @@ def batches_table_gap(conn):
     return None
 
 
-def do_ack(conn, role, token):
+def note_ack_refused(conn, db, words):
+    """Событие «подтверждение прочтения отклонено» (класс tool:read-messages:ack-refused) — МОЛЧА, через
+    scripts/mezo_improve.py: ни печати, ни исключения, код выхода прежний. Событие пишется, только когда программа
+    работает с живой базой контура; работая с копией, не пишет никуда. В событие идёт ветка отказа словами —
+    значение ключа подтверждения НЕ идёт.
+    Сначала снимается замок записи BEGIN IMMEDIATE из do_ack: записано до отказа ничего не было, а держи мы замок —
+    служба ждала бы его и событие не легло бы."""
+    try:
+        conn.rollback()
+    except sqlite3.Error:
+        pass
+    try:
+        import mezo_improve
+        mezo_improve.record_refusal(__file__, db, "ack-refused", words, 1)
+    except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
+        pass
+
+
+def do_ack(conn, role, token, db=None):
     # Карточка #466: подтверждение и возврат отметки новым чатом — под одним замком базы.
     # Без него ключ прежнего чата, прочитанный ДО возврата, мог сдвинуть отметку ПОСЛЕ него.
     conn.execute("BEGIN IMMEDIATE")
@@ -131,6 +149,8 @@ def do_ack(conn, role, token):
             refusal = None
     if refusal:
         print(refusal, file=sys.stderr)
+        note_ack_refused(conn, db, f"подтверждение прочтения отклонено: ключ погашен — отметку прочитанного "
+                                   f"вернул новый чат роли {role}")
         sys.exit(1)
     row = conn.execute(
         "SELECT last_id, shown_max, acked_at FROM read_batches WHERE token = ? AND role = ?",
@@ -142,12 +162,16 @@ def do_ack(conn, role, token):
               f"(уже потрачен, чужой или опечатка). Отметка прочитанного НЕ сдвинута.\n"
               f"   Перечитай батч: python {Path(__file__).resolve().as_posix()} --role {role}",
               file=sys.stderr)
+        note_ack_refused(conn, db, f"подтверждение прочтения отклонено: ключ для роли {role} не найден "
+                                   f"(уже потрачен, чужой или опечатка)")
         sys.exit(1)
     if row[2] is not None:
         # Токен уже подтверждён. Раньше строка стиралась и такой вызов был неотличим от
         # «чужой токен»; теперь различаем и говорим прямо.
         print(f"⛔ ACK ОТКЛОНЁН: токен «{token}» уже подтверждён {row[2]} UTC. Отметка прочитанного НЕ сдвинута.",
               file=sys.stderr)
+        note_ack_refused(conn, db, f"подтверждение прочтения отклонено: ключ роли {role} уже подтверждён "
+                                   f"{row[2]} UTC")
         sys.exit(1)
     # Отметку прочитанного двигаем по ПОКАЗАННОМУ, а не по верху выданного батча: это второй заслон
     # против дефекта @PROTO #3120. Первый (обновление last_id при перевыдаче) уже стоит;
@@ -369,7 +393,7 @@ def main():
     # `is not None`, НЕ truthiness: --ack "" при truthiness МОЛЧА деградирует в обычное
     # чтение — поймано на первом же тесте 16.07 (пустая переменная в bash-подстановке).
     if args.ack is not None:
-        do_ack(conn, role, args.ack)
+        do_ack(conn, role, args.ack, db=args.db)
         conn.close()
         return
 

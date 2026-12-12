@@ -576,6 +576,30 @@ def foreign_edit_report(conn, role, section, actor, cur_body, body, dry=False):
     return out, f" [чужие строки уходят: {len(lost)}, правил {who}]"
 
 
+def version_mismatch_text(conn, role, section, expected):
+    """Текст события о несошедшейся сверке --expect-version: раздел и два номера версий (названная и новейшая).
+    Тело раздела в текст НЕ идёт. Сбой чтения — текст без новейшего номера: событие не вправе заслонить отказ."""
+    try:
+        versions = section_versions(conn, role, section)
+        newest = f"id={versions[-1][0]}" if versions else "версий нет"
+    except Exception:  # noqa: BLE001
+        newest = "не прочиталась"
+    return (f"сверка --expect-version не сошлась: раздел {role}/{section}, названа версия id={expected}, "
+            f"новейшая {newest}")
+
+
+def note_version_mismatch(db, text):
+    """Событие «версия раздела не совпала с --expect-version» (класс tool:save-phoenix:version-mismatch) — МОЛЧА,
+    через scripts/mezo_improve.py: ни печати, ни исключения, код выхода прежний (1). Холостой прогон не пишет.
+    Событие пишется, только когда программа работает с живой базой контура; работая с копией, не пишет никуда.
+    В событие идут раздел и два номера версий — тело раздела НЕ идёт."""
+    try:
+        import mezo_improve
+        mezo_improve.record_refusal(__file__, db, "version-mismatch", text, 1)
+    except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
+        pass
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # 🎯 КАРТОЧКА #705 — ВТОРОЕ НАПРАВЛЕНИЕ: РУКА, ВПЕРВЫЕ ПРАВЯЩАЯ ЧУЖОЙ РАЗДЕЛ.
 # Карточка #701 ловит роль, сохраняющую старый текст поверх правки руки. Обратное — рука
@@ -1091,7 +1115,10 @@ def main():
                      "базе нет. Тело НЕ записано.\n   Прогони migrations/20260823-phoenix-history.py")
         refusal = expected_version_refusal(conn, role, args.section, args.expect_version, prev_body)
         if refusal:
+            mismatch = version_mismatch_text(conn, role, args.section, args.expect_version)
             conn.close()
+            if not args.dry_run:
+                note_version_mismatch(args.db, mismatch)
             sys.exit("\n".join(refusal))
 
     # 🎯 КАРТОЧКА #763: час файла — ДО любой записи, и в холостом прогоне тоже (критерий ③:
