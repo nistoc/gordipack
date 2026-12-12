@@ -33,8 +33,9 @@ from pathlib import Path
 
 import pytest
 
-from conftest import (IMPROVE_TABLES, ONE_EVENT_AT_MOST, REPO_ROOT, Circuit, refusal_event_classes,
-                      row_counts, schema_shape, schema_sql_dump)
+from conftest import (IMPROVE_TABLES, IMPROVE_TABLES_AGREE, ONE_EVENT_AT_MOST, REPO_ROOT, Circuit,
+                      improve_tables_disagreement, refusal_event_classes, row_counts, schema_shape,
+                      schema_sql_dump)
 
 # ── Общие помощники ──────────────────────────────────────────────────────────────
 
@@ -327,7 +328,7 @@ def test_backlog_list_only_mine_hides_shared(circuit):
 def test_backlog_list_hides_closed_unless_status_all(circuit):
     cid = _new_card(circuit, "CORE", "donecard")
     _new_card(circuit, "CORE", "livecard")
-    assert _bl(circuit, "status", cid, "done", "--actor", "CORE").returncode == 0
+    assert _bl(circuit, "status", cid, "done", "--actor", "CORE", "--events", "none").returncode == 0
     default = _bl(circuit, "list", "--role", "CORE")
     assert "livecard" in default.stdout and "donecard" not in default.stdout, default.explain()
     everything = _bl(circuit, "list", "--role", "CORE", "--status", "all")
@@ -434,7 +435,9 @@ def test_backlog_claim_release_needs_a_result_note(circuit):
 def test_backlog_status_walks_card_through_states_and_logs_each_step(circuit):
     cid = _new_card(circuit)
     for new in ("in_progress", "in_review", "done"):
-        res = _bl(circuit, "status", cid, new, "--actor", "CORE")
+        # закрытие требует ответа «события были / не было» (план 16, этап 2); прочие переходы — нет
+        answer = ("--events", "none") if new == "done" else ()
+        res = _bl(circuit, "status", cid, new, "--actor", "CORE", *answer)
         assert res.returncode == 0, res.explain()
         assert _card(circuit, cid)[3] == new
     steps = [(e[2], e[3]) for e in _events(circuit, cid) if e[0] == "status_change"]
@@ -450,7 +453,9 @@ def test_backlog_status_requires_note_for_these_states(circuit, new_status):
     if new_status != "awaiting_word":   # у отказа «жду слова» команды-образца с флагом нет
         assert "--note" in bare.out, bare.explain()
     assert _card(circuit, cid)[3] == "open", "отказ не меняет состояние"
-    ok = _bl(circuit, "status", cid, new_status, "--actor", "CORE", "--note", "причина-словами")
+    # отказ без заметки стоит раньше отказа без ответа о событиях: голый вызов выше ловит именно его
+    answer = ("--events", "none") if new_status == "failed" else ()
+    ok = _bl(circuit, "status", cid, new_status, "--actor", "CORE", "--note", "причина-словами", *answer)
     assert ok.returncode == 0, ok.explain()
     assert _card(circuit, cid)[3] == new_status
 
@@ -513,7 +518,7 @@ def test_backlog_done_needs_criterion_and_criterion_command_provides_it(circuit)
     ok = _bl(circuit, "criterion", cid, "--actor", "CORE", "--text", "прогнать и увидеть")
     assert ok.returncode == 0, ok.explain()
     assert _card(circuit, cid)[6] == "прогнать и увидеть"
-    assert _bl(circuit, "status", cid, "done", "--actor", "CORE").returncode == 0
+    assert _bl(circuit, "status", cid, "done", "--actor", "CORE", "--events", "none").returncode == 0
     assert _card(circuit, cid)[3] == "done"
 
 
@@ -647,6 +652,7 @@ def test_dbq_write_hidden_behind_a_read_head_is_stopped_by_second_lock(circuit, 
     assert res.returncode != 0, res.explain()
     assert _db_state(circuit, skip=IMPROVE_TABLES) == before
     assert refusal_event_classes(circuit) in ([], ["tool:db-q:sql-error"]), ONE_EVENT_AT_MOST
+    assert improve_tables_disagreement(circuit) == [], IMPROVE_TABLES_AGREE
     assert circuit.scalar("PRAGMA user_version") == version_before
 
 
@@ -1159,3 +1165,4 @@ def test_update_tools_unreachable_local_source_is_refused_without_changes(circui
     assert _scripts_hashes(circuit) == scripts_before
     assert _db_state(circuit, skip=IMPROVE_TABLES) == db_before
     assert refusal_event_classes(circuit) in ([], ["tool:update-tools:fetch-failed"]), ONE_EVENT_AT_MOST
+    assert improve_tables_disagreement(circuit) == [], IMPROVE_TABLES_AGREE

@@ -15,6 +15,8 @@ live_and_overdue, pool_open_ids.
         --body-file note.md --priority high --tags "prov,F"
     python <КОНТУР>/.mezosync/scripts/backlog.py show   3
     python <КОНТУР>/.mezosync/scripts/backlog.py status 3 in_progress --actor CORE --note "взял в работу"
+    python <КОНТУР>/.mezosync/scripts/backlog.py status 3 done --actor CORE --events none --note "сделано"
+    python <КОНТУР>/.mezosync/scripts/backlog.py accept 3 --actor STUD --note "проверила, принято"
     python <КОНТУР>/.mezosync/scripts/backlog.py comment 3 --actor CORE --body-file update.md
     python <КОНТУР>/.mezosync/scripts/backlog.py list --role CORE --status all   # включая закрытые
 
@@ -254,6 +256,8 @@ def build_write_request(a):
         "new_status": getattr(a, "new_status", None), "foreign": getattr(a, "foreign", None),
         "note": getattr(a, "note", None), "note_file": absolute(getattr(a, "note_file", None)),
         "interviewed": flag("interviewed"), "reviewer": getattr(a, "reviewer", None),
+        # Ответ «были ли события по ходу работы» (план 16, этап 2): yes | none | null — ключа не было
+        "events": getattr(a, "events", None),
         "minutes": getattr(a, "minutes", None), "release": flag("release"),
         "off_pool": getattr(a, "off_pool", None),
         # Проверка ссылок — подпроцесс Python: где она лежит и чем её звать, знает только скрипт.
@@ -307,7 +311,8 @@ def main():
                 "\n"
                 "два имени роли в флагах:\n"
                 "  --role   ЧЬЯ карточка (владелец); есть у add и list\n"
-                "  --actor  КТО делает вызов; обязателен у criterion, status, claim, comment, edit;\n"
+                "  --actor  КТО делает вызов; обязателен у criterion, status, claim, comment, edit,\n"
+                "           accept;\n"
                 "           у add и list необязателен\n"
                 "  у show и queue роли не нужны вовсе\n"
                 "\n"
@@ -410,7 +415,9 @@ def main():
         help="сменить состояние карточки (в работе, на приёмке, готово и т.д.)",
         description="Сменить состояние карточки. Для done нужен записанный критерий; для dropped,\n"
                     "failed, frozen и awaiting_word — пояснение --note. Чужую карточку — с --foreign.\n"
-                    "Пример: backlog.py status <номер> in_review --actor <РОЛЬ> --reviewer <РОЛЬ-приёмщик>")
+                    "Закрытие done и failed требует ответа --events: были ли события по ходу работы.\n"
+                    "Пример: backlog.py status <номер> in_review --actor <РОЛЬ> --reviewer <РОЛЬ-приёмщик>\n"
+                    "Пример: backlog.py status <номер> done --actor <РОЛЬ> --events none --note \"что сделано\"")
     dryrun.add_argument(pt)
     pt.add_argument("id", type=int, help="номер карточки (его показывает list)")
     pt.add_argument("new_status",
@@ -433,6 +440,13 @@ def main():
                          "(\"любая, не писавшая правку\") — законны обе формы. Без него "
                          "сдача на приёмку проходит, но говорит вслух, что приёмщик не назначен "
                          "(такая работа ждёт приёмки втрое дольше)")
+    # План 16, этап 2 (решение владельца 12.12.2026): закрытие без ответа — отказ сразу. Значение сверяет служба:
+    # yes без записанного события — отказ; none при событии с номером этой карточки — тоже отказ
+    pt.add_argument("--events", default=None, choices=["yes", "none"],
+                    help="ответ на вопрос «были ли события (сбои, отказы, недоразумения) по ходу работы "
+                         "над карточкой»: yes — были, и каждое записано командой improve.py add (лучше с "
+                         "--card <номер>); none — не было. Обязателен при done и failed; при прочих "
+                         "состояниях не нужен и не записывается")
 
     # 🪤 «В РАБОТЕ» СТАВИЛИ ТРИ РАЗА ЗА МЕСЯЦ (замер 19.08: 3 перевода против 142 закрытий,
     # последний 07.08). Состояние существовало и было мертво: ставящий не получал НИЧЕГО,
@@ -476,6 +490,23 @@ def main():
     pc.add_argument("--full", action="store_true",
                     help="печатать общие подсказки полностью, даже если уже показывались")
 
+    # План 16, этап 2 (решение владельца 12.12.2026): «принято» не автора — событием на карточке. Хозяин
+    # карточки свою работу не принимает (отказ службы); закрытие done без чужого «принято» на время пилота
+    # проходит с предупреждением.
+    pp = sub.add_parser(
+        "accept", formatter_class=raw,
+        help="записать «принято» от другой роли (приёмка чужой работы)",
+        description="Записать на карточке событие «принято» — приёмку работы ДРУГОЙ ролью.\n"
+                    "Хозяин карточки свою работу принять не может: приёмка считается только от\n"
+                    "другой роли. Роль, бравшая карточку в работу, принять может, но приёмка\n"
+                    "считается чужой, только если работу делала не она.\n"
+                    "Пример: backlog.py accept <номер> --actor <РОЛЬ-приёмщик> --note \"что проверила\"")
+    dryrun.add_argument(pp)
+    pp.add_argument("id", type=int, help="номер карточки (его показывает list)")
+    pp.add_argument("--actor", required=True, help="кто принимает (роль руки); не хозяин карточки")
+    pp.add_argument("--note", default="", help="что проверено при приёмке (может быть пустым)")
+    pp.add_argument("--note-file", dest="note_file", help="то же, что --note, но из файла")
+
     pe = sub.add_parser(
         "edit", formatter_class=raw,
         help="править заголовок и/или набор заведённой карточки; прежнее значение сохраняется в истории",
@@ -511,11 +542,11 @@ def main():
     # С ПОДСКАЗКОЙ вместо голого «unrecognized arguments». Алиас отклонён
     # КОНФЛИКТОМ СМЫСЛА (--role в add уже занято ВЛАДЕЛЬЦЕМ карточки, а не
     # исполнителем), переименование — ценой переучивания живых вызовов контура.
-    _ACTOR_COMMANDS = {"claim", "status", "comment", "criterion", "edit"}
+    _ACTOR_COMMANDS = {"claim", "status", "comment", "criterion", "edit", "accept"}
     _subcommand = next((x for x in sys.argv[1:]
                         if not x.startswith("-") and x in
                         {"add", "list", "show", "status", "claim", "comment",
-                         "criterion", "edit", "queue"}), None)
+                         "criterion", "edit", "queue", "accept"}), None)
     if _subcommand in _ACTOR_COMMANDS and "--role" in sys.argv:
         print(f"⛔ у подкоманды «{_subcommand}» исполнитель зовётся --actor, не --role.",
               file=sys.stderr)

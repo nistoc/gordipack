@@ -39,6 +39,11 @@
      час, округлённый на минуту вверх, поздним не считается
   ⑦д блок длиннее обычного (прежний текст раздела без заголовка) — находка «блок длиной»; блок ровно
      в предел и обычные блоки — без неё
+  ⑧а–⑧б — план 16, этап 2: необязательная строка «события: были / не было»:
+  ⑧а строка есть («- события: были …», «- события: не было», «события ...... не было», «### События» и
+     под ним «не было») — предупреждения нет; блок старше выпуска без строки — тоже нет
+  ⑧б строки нет — предупреждение «⚠️ … нет строки «события: …»»; вердикт тот же: находок нет, «✅»
+     при сохранении на месте; общий прогон — код 0, «✅ роль» и строка «⚠️», с --soft — то же
 
 ЧЕМ СУДИМ. Функции — из guard-shift-end.py рядом с приёмкой (или --guard). Сохранения —
 настоящим save-phoenix.py (испытуемая копия mezo_target) на СОГЛАСОВАННОЙ КОПИИ живой базы
@@ -63,6 +68,7 @@
   python bite-shift-end.py --break levelhint  подсказки о частях того же уровня нет → ⑦в
   python bite-shift-end.py --break future     блок с часом позже сохранения выбирается новейшим → ⑦г
   python bite-shift-end.py --break longblock  длина блока не судится → ⑦д
+  python bite-shift-end.py --break events     предупреждение о строке «события» не печатается → ⑧б
 """
 from __future__ import annotations
 
@@ -106,6 +112,8 @@ BREAKS = {
     "future": ("    timely = [x for x in found if not later_than(norm(x.group(2)), limit)]\n",
                "    timely = []\n", {"⑦г"}),
     "longblock": ("    if lines > LONG_BLOCK_LINES:\n", "    if False:\n", {"⑦д"}),
+    # план 16, этап 2
+    "events": ("    if when < EVENTS_LINE_SINCE or EVENTS_LINE.search(block):\n", "    if True:\n", {"⑧б"}),
 }
 
 FULL = """# Состояние роли
@@ -224,6 +232,19 @@ ROUNDED_UP = ("## КОНЕЦ СМЕНЫ 2026-10-11 16:40 UTC\n- последни
               "- жду: вердикт CORE\n- ошибалась: в часе\n")
 SHORT_BLOCK = ("## КОНЕЦ СМЕНЫ 2026-10-11 10:00 UTC\n- последним: записка #5726\n- не доделано: приёмка\n"
                "- ошибалась: в часе\n")
+
+# ── план 16, этап 2: необязательная строка «события: были / не было» ─────────────────────────
+# Блок после выпуска строки (час не раньше 2026-12-12), все четыре части на месте.
+EVENTS_BASE = ("## КОНЕЦ СМЕНЫ 2026-12-12 10:00 UTC\n- последним: записка #6100\n- не доделано: приёмка\n"
+               "- жду: вердикт приёмщика\n- ошибалась: в часе\n")
+EVENTS_PRESENT = {
+    "«- события: были …»": EVENTS_BASE + "- события: были — записаны improve.py add\n",
+    "«- события: не было»": EVENTS_BASE + "- события: не было\n",
+    "«события ...... не было»": EVENTS_BASE + "события ...... не было\n",
+    "«### События» и строкой ниже": EVENTS_BASE + "### События\nне было\n",
+}
+EVENTS_PLAN = "# План роли · сверен с state 2026-12-12 10:00 UTC\n- пункт\n"
+EVENTS_NOW = "2026-12-12 10:01:00"
 
 
 def swallowed(lines_total):
@@ -713,6 +734,71 @@ def cases_710(st, results, guard_path):
             f"«блок длиной»; ровно {limit} строк и обычные блоки — без неё", problems, "\n".join(f))
 
 
+def cases_events(st, results, guard_path):
+    """⑧а–⑧б — план 16, этап 2: необязательная строка «события: были / не было» в блоке."""
+    g = load_guard(guard_path)
+    needle = "нет строки «события"
+
+    def run(role, *extra):
+        p = subprocess.run([sys.executable, str(guard_path), "--db", str(st.db), "--role", role, *extra],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", env=st.env)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+    def seat(role, state_body):
+        con = sqlite3.connect(st.db)
+        for section, body, saved in (("state", state_body, "2026-12-12 10:00:30"),
+                                     ("plan", EVENTS_PLAN, "2026-12-12 10:01:00")):
+            con.execute("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?,?,?,?) "
+                        "ON CONFLICT(role, section) DO UPDATE SET body=excluded.body, saved_at=excluded.saved_at",
+                        (role, section, body, saved))
+        con.commit()
+        con.close()
+
+    print("── ⑧а строка «события: были / не было» есть")
+    problems, shown = [], []
+    for name, body in EVENTS_PRESENT.items():
+        lines = g.save_lines(body, EVENTS_PLAN, "plan", now=EVENTS_NOW)
+        shown += lines
+        if any(needle in l for l in lines):
+            problems.append(f"{name}: строка есть, а предупреждение напечатано")
+        if not any(l.startswith("✅") for l in lines):
+            problems.append(f"{name}: нет «✅»: {lines}")
+    old = g.save_lines(FULL, PLAN_FRESH, "plan", now="2026-10-11 10:01:00")
+    if any(needle in l for l in old):
+        problems.append("блок 2026-10-11, записанный до выпуска строки, спрошен о ней")
+    seat("BITE1216B", EVENTS_PRESENT["«- события: не было»"])
+    code, out = run("BITE1216B")
+    if code != 0 or "✅ BITE1216B" not in out or needle in out:
+        problems.append(f"общий прогон со строкой: код {code}, ждали 0, «✅ BITE1216B» и без предупреждения")
+    verdict(results, "⑧а", "«- события: были …», «- события: не было», «события ...... не было», «### События» "
+            "со строкой ниже — без предупреждения; блок до выпуска строки не спрашивается", problems,
+            "\n".join(shown + old) + "\n" + out)
+
+    print("── ⑧б строки «события: …» нет")
+    problems = []
+    when, f, p = g.block_findings(EVENTS_BASE, EVENTS_PLAN)
+    if when != "2026-12-12 10:00:00" or f or p:
+        problems.append(f"блок без строки дал находки (вердикт обязан не меняться): час {when!r}, {f}, plan {p!r}")
+    lines = g.save_lines(EVENTS_BASE, EVENTS_PLAN, "plan", now=EVENTS_NOW)
+    if not any(l.startswith("✅") for l in lines):
+        problems.append(f"при сохранении пропал «✅»: {lines}")
+    if not any(l.startswith("⚠️") and needle in l for l in lines):
+        problems.append(f"при сохранении нет строки «⚠️ … {needle}…»: {lines}")
+    seat("BITE1216A", EVENTS_BASE)
+    code, out = run("BITE1216A")
+    if code != 0 or "✅ BITE1216A" not in out:
+        problems.append(f"общий прогон: код {code}, ждали 0 и «✅ BITE1216A»")
+    if not any(l.startswith("⚠️ BITE1216A") and needle in l for l in out.splitlines()):
+        problems.append("общий прогон: нет строки «⚠️ BITE1216A: … нет строки «события»»")
+    if "находок 0" not in out:
+        problems.append("общий прогон: в итоге не «находок 0» — предупреждение посчитано находкой")
+    code2, out2 = run("BITE1216A", "--soft")
+    if code2 != 0 or not any(l.startswith("⚠️ BITE1216A") and needle in l for l in out2.splitlines()):
+        problems.append(f"--soft: код {code2}, ждали 0 и строку «⚠️ BITE1216A: … нет строки «события»»")
+    verdict(results, "⑧б", "блок без строки — «⚠️ … нет строки «события: …»»; находок нет, «✅» на месте; общий "
+            "прогон — код 0, «✅ роль», «находок 0» и «⚠️»", problems, "\n".join(lines) + "\n" + out + out2)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Приёмка карточки #702: блок «КОНЕЦ СМЕНЫ» в памяти роли")
     ap.add_argument("--guard", help="путь к guard-shift-end.py (по умолчанию — рядом с приёмкой)")
@@ -727,7 +813,8 @@ def main():
                          "newest — судится последний в тексте блок; twoblocks — лишний блок не называется; "
                          "lowerfull — строчный заголовок с полным часом не ищется; toplevel — блок уровня "
                          "«#» не называется; levelhint — подсказки о частях того же уровня нет; future — "
-                         "блок с часом позже сохранения выбирается новейшим; longblock — длина не судится")
+                         "блок с часом позже сохранения выбирается новейшим; longblock — длина не судится; "
+                         "events — предупреждение о строке «события» не печатается")
     a = ap.parse_args()
 
     guard = Path(a.guard) if a.guard else Path(__file__).resolve().parent / "guard-shift-end.py"
@@ -788,6 +875,7 @@ def main():
         cases_save(st, results, workdir)
         cases_guard(st, results, guard_run)
         cases_710(st, results, guard_run)
+        cases_events(st, results, guard_run)
     finally:
         mezo_stand.remove_tree(workdir)
 
