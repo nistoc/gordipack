@@ -33,20 +33,22 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO_ROOT, Circuit, row_counts, schema_shape, schema_sql_dump
+from conftest import (IMPROVE_TABLES, ONE_EVENT_AT_MOST, REPO_ROOT, Circuit, refusal_event_classes,
+                      row_counts, schema_shape, schema_sql_dump)
 
 # ── Общие помощники ──────────────────────────────────────────────────────────────
 
 
-def _db_state(circuit):
-    """Весь снимок базы: структура + все строки всех таблиц — для проверки «не изменилась»."""
+def _db_state(circuit, skip=()):
+    """Весь снимок базы: структура + все строки всех таблиц — для проверки «не изменилась».
+    skip — таблицы, строки которых в сверку не идут: их судит отдельная строка теста."""
     conn = circuit.connect()
     try:
         names = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
             "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
         rows = {n: sorted(repr(r) for r in conn.execute(f'SELECT * FROM "{n}"'))
-                for n in names}
+                for n in names if n not in skip}
         return {"schema": schema_sql_dump(conn), "rows": rows}
     finally:
         conn.close()
@@ -638,11 +640,13 @@ def test_dbq_refuses_write_statements_and_database_is_unchanged(circuit, sql):
 ])
 def test_dbq_write_hidden_behind_a_read_head_is_stopped_by_second_lock(circuit, sql):
     # Первый затвор смотрит на первое слово; второй — база открыта только на чтение.
-    before = _db_state(circuit)
+    # Ошибка SQL пишет событие контура (когда служба пакета доступна) — таблицы событий судятся отдельно.
+    before = _db_state(circuit, skip=IMPROVE_TABLES)
     version_before = circuit.scalar("PRAGMA user_version")
     res = _q(circuit, sql)
     assert res.returncode != 0, res.explain()
-    assert _db_state(circuit) == before
+    assert _db_state(circuit, skip=IMPROVE_TABLES) == before
+    assert refusal_event_classes(circuit) in ([], ["tool:db-q:sql-error"]), ONE_EVENT_AT_MOST
     assert circuit.scalar("PRAGMA user_version") == version_before
 
 
@@ -1148,8 +1152,10 @@ def test_update_tools_release_of_unknown_file_is_refused(circuit, tmp_path):
 
 def test_update_tools_unreachable_local_source_is_refused_without_changes(circuit, tmp_path):
     ghost = tmp_path / "no-such-pack"      # нет такой папки: инструмент пробует git clone и отказывает
-    scripts_before, db_before = _scripts_hashes(circuit), _db_state(circuit)
+    scripts_before, db_before = _scripts_hashes(circuit), _db_state(circuit, skip=IMPROVE_TABLES)
     res = _update(circuit, tmp_path, "--apply", source=ghost)
     assert res.returncode == 1, res.explain()
     assert str(ghost) in res.out, "отказ называет источник\n" + res.explain()
-    assert _scripts_hashes(circuit) == scripts_before and _db_state(circuit) == db_before
+    assert _scripts_hashes(circuit) == scripts_before
+    assert _db_state(circuit, skip=IMPROVE_TABLES) == db_before
+    assert refusal_event_classes(circuit) in ([], ["tool:update-tools:fetch-failed"]), ONE_EVENT_AT_MOST
