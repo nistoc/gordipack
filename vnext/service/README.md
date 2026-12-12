@@ -71,7 +71,8 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 
 Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
 `set-registry.py`, `role-rights.py` и `improve.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status,
-comment, criterion, edit; у `track.py` тело `track`, у `set-registry.py` — `set-registry`, у `role-rights.py` — `role-rights`: grant, spend,
+comment, criterion, edit, accept (status при закрытии done и failed требует ответа `--events yes|none` о событиях по
+ходу работы; accept пишет «принято» не автора событием карточки — план 16, этап 2); у `track.py` тело `track`, у `set-registry.py` — `set-registry`, у `role-rights.py` — `role-rights`: grant, spend,
 revoke, amend, list и пометка координатора coordinator; у `improve.py` — `improve`: add, list, show — события контура и их классы
 со счётчиком в таблицах `improve_classes`, `improve_events`, `improve_class_log`; то же тело add молча зовёт помощник
 `mezo_improve.py`, когда одна из пяти программ — `db-q.py`, `read-messages.py`, `lease.py`, `update-tools.py`, `save-phoenix.py` —

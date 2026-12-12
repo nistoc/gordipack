@@ -22,7 +22,7 @@
 | `scripts/migrations/` | шаги схемы `YYYYMMDD-тема.py`; порядок — `STEPS` в `scripts/schema_step_order.py` |
 | `schema/` | DDL `mezosync_v1…v6.sql`; сборка контура берёт самый свежий файл |
 | `rules/` | `universal.sql` (посев правил), `domain-specific/*.sql`, `annex/*.md`, `pack-rules.db` (собранная база правил пакета, лежит в git) |
-| `vnext/prototype/` | приёмки `bite-*.py` (245 шт.), проверки `guard-*` / `check-*` / `measure-*`, запускатель `bite-all.py`, список ядра `core-bites.txt` |
+| `vnext/prototype/` | приёмки `bite-*.py` (246 шт.), проверки `guard-*` / `check-*` / `measure-*`, запускатель `bite-all.py`, список ядра `core-bites.txt` |
 | `vnext/tools/` | инструменты самого пака: `guard-donor-literals.py` + `core-files.txt`, `build-pack-rules-db.py`, `gen-schema.py` |
 | `vnext/*.md` | проектные заметки следующей версии |
 | `templates/` | 7 архетипов ролей |
@@ -37,7 +37,7 @@
 Проверено в Linux VM 2026-10-27 на Python 3.12, 3.13 и 3.14 и Node 22. Инструментам пака зависимости не нужны
 (только stdlib); тестам `tests/` нужен pytest (`tests/requirements.txt`). CI (`.github/workflows/ci.yml`) гоняет
 те же команды на Linux, а тесты `tests/`, `turn-status` и приёмки `bite-stand-cleanup.py` и `bite-db-ancestor.py` —
-ещё и на Windows. Приёмки `bite-tool-brevity.py`, `bite-improve-baseline.py` и `bite-improve-events.py` идут в CI только на Linux; там же, только на Linux, идёт
+ещё и на Windows. Приёмки `bite-tool-brevity.py`, `bite-improve-baseline.py`, `bite-improve-events.py` и `bite-card-close-answer.py` идут в CI только на Linux; там же, только на Linux, идёт
 `bite-owner-word-case.py` — при постороннем файле базы, подложенном во временную папку шага.
 
 ```bash
@@ -88,10 +88,11 @@ python pack/vnext/prototype/bite-tool-brevity.py            # приёмка к�
 python pack/vnext/prototype/measure-improve-baseline.py --db <копия базы> [--transcripts <каталог>] [--out <файл.json>]   # замер исходного состояния до механизма улучшений (план 16, этап 0): только чтение
 python pack/vnext/prototype/bite-improve-baseline.py        # приёмка этого замера на подложенной базе (в CI, только Linux)
 python pack/vnext/prototype/bite-improve-events.py          # приёмка событий контура и их классов (план 16, этап 1; в CI, только Linux); без собранной службы — код 2, «ПРИНЯТА, не проверено 12»
+python pack/vnext/prototype/bite-card-close-answer.py       # приёмка ответа о событиях при закрытии карточки и «принято» не автора (план 16, этап 2; в CI, только Linux); без собранной службы — код 2, «ПРИНЯТА — пройдено 2, не проверено 29»
 python pack/vnext/tools/guard-wall-writers.py               # перечень прямых писателей rules и owner_words (в CI)
 python pack/vnext/prototype/bite-wall-writers.py            # приёмка этой проверки (в CI)
 python pack/vnext/prototype/bite-db-q.py                    # одна приёмка
-python pack/vnext/prototype/bite-all.py --set core          # 83 приёмки против «было» из core-bites.txt; ≈5 мин до этапа Э3 + ≈17 мин bite-guard-verify-line.py + ≈1,5 мин 14 приёмок выпуска 23.11 + ≈10 с bite-recycle-bin-checks.py
+python pack/vnext/prototype/bite-all.py --set core          # 84 приёмки против «было» из core-bites.txt; ≈5 мин до этапа Э3 + ≈17 мин bite-guard-verify-line.py + ≈1,5 мин 14 приёмок выпуска 23.11 + ≈10 с bite-recycle-bin-checks.py
 ```
 
 Node:

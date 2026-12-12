@@ -13,8 +13,10 @@
 
 КОГДА ПИШЕТ. Событие пишется, только когда программа работает с живой базой контура; работая с копией, не пишет
 никуда. Точное правило (сравнение путей — Path.resolve() с обеих сторон, как в lease.check):
-  · задана переменная MEZO_FORBID_LIVE и база живая (или db=None) — не пишет никогда, даже с MEZO_IMPROVE_TEST;
-  · база живая, MEZO_FORBID_LIVE нет — пишет;
+  · MEZO_FORBID_LIVE=1 и база живая (или db=None) — не пишет никогда, даже с MEZO_IMPROVE_TEST;
+  · база живая, MEZO_FORBID_LIVE не равна «1» (нет её, пуста или иное значение) — пишет;
+  Значение читается так же, как в mezo_paths.live_db: запрет — ровно «1», не любое непустое значение
+  (план 16, этап 2: прежде здесь глушило любое непустое, а там — только «1», и одна переменная значила разное).
   · база не живая — не пишет никуда; исключение — MEZO_IMPROVE_TEST (тогда пишет в названную базу: так приёмка
     испытывает запись на своей копии);
   · живую базу назвать не удалось (mezo_paths.live_db() отказал) — база считается НЕ живой.
@@ -43,7 +45,8 @@ from pathlib import Path
 BODY_NAME = "improve"
 LIMIT_S = 10                 # предел ожидания службы: роль не должна висеть на несостоявшейся записи события
 TEXT_LIMIT = 300             # сколько знаков текста отказа идёт в событие
-FORBID_LIVE_ENV = "MEZO_FORBID_LIVE"
+FORBID_LIVE_ENV = "MEZO_FORBID_LIVE"   # запрет живой базы — ровно значение FORBID_LIVE_ON, как в mezo_paths
+FORBID_LIVE_ON = "1"
 TEST_ENV = "MEZO_IMPROVE_TEST"
 ROLE_ENV = "MEZO_ROLE"
 DRY_RUN_FLAG = "--dry-run"
@@ -70,7 +73,7 @@ def _live_db() -> Path | None:
 
 def _target_db(db) -> Path | None:
     """База, в которую писать, или None — не писать (правило — в шапке файла)."""
-    forbid = bool(os.environ.get(FORBID_LIVE_ENV))
+    forbid = os.environ.get(FORBID_LIVE_ENV) == FORBID_LIVE_ON
     live = _live_db()
     if db is None:
         if forbid or live is None:

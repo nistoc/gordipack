@@ -57,7 +57,7 @@ internal static partial class BacklogWriteBody
                 else
                     io.PrintErr("   Чужую карточку двигать можно, но её владельца надо НАЗВАТЬ:");
                 io.PrintErr($"   backlog.py status {number} {newStatus} --actor {actorArg} "
-                            + $"--foreign {PyText.Show(owner)}");
+                            + $"--foreign {PyText.Show(owner)}{EventsHint(newStatus, a.Events)}");
                 io.PrintErr("   ⚠️ Если ты ждал СВОЮ карточку — номер получен рассуждением, а не ответом "
                             + $"инструмента. Посмотри: backlog.py show {number}");
                 throw new CardsExit(1);
@@ -84,7 +84,7 @@ internal static partial class BacklogWriteBody
             io.PrintErr($"⛔ backlog #{number} «{PyText.Show(title)}» — НЕ ВЫШЛО, но не сказано ЧТО ПРОБОВАЛИ.");
             io.PrintErr("   Следующий возьмётся за то же и потратит то же время. Назови попытку и на чём встала.");
             io.PrintErr($"   backlog.py status {number} failed --actor {actorArg} "
-                        + "--note \"пробовал так-то; встало на том-то\"");
+                        + "--note \"пробовал так-то; встало на том-то\"" + EventsHint(newStatus, a.Events));
             throw new CardsExit(1);
         }
 
@@ -127,6 +127,15 @@ internal static partial class BacklogWriteBody
             throw new CardsExit(1);
         }
 
+        // Ответ «были ли события по ходу работы» (план 16, этап 2; решение владельца 12.12.2026): закрытие done и failed
+        // без него — отказ сразу, без периода предупреждений. Сверка стоит после прежних отказов и до первой записи:
+        // отказ ничего не меняет в базе. dropped и frozen ответа НЕ требуют — это решение, а не пропуск: работа по
+        // карточке не доведена (отменена или отложена до условия), о событиях её хода спрашивает закрытие done или failed.
+        // При них и при прочих состояниях ключ --events молча принимается и не записывается
+        EventsAnswer? answer = null;
+        if (newStatus is "done" or "failed")
+            answer = CheckEventsAnswer(cards, io, a, id, number, actorArg, newStatus);
+
         // причина стоянки хранится одинаково для «жду чужую работу», «жду слово» и «заморожена»
         var blockedReason = newStatus is "blocked" or "awaiting_word" or "frozen" ? note : null;
         var reviewerName = PyText.Strip(a.Reviewer ?? "");
@@ -140,6 +149,9 @@ internal static partial class BacklogWriteBody
         cards.Execute("UPDATE backlog SET status = ?, blocked_reason = ?, updated_at = datetime('now') WHERE id = ?",
             newStatus, blockedReason, id);
         Event(cards, id, actorArg, "status_change", note, old, newStatus);
+        // Ответ о событиях — событием карточки сразу за сменой состояния, той же транзакцией
+        if (answer is not null)
+            Event(cards, id, actorArg, "events_answer", EventsBody(answer));
         // Приёмщик — отдельным событием истории; тот же приёмщик повторно — без события
         if (reviewerName.Length > 0 && !string.Equals(reviewerName, previousReviewer, StringComparison.Ordinal))
             Event(cards, id, actorArg, "reviewer_set",
@@ -150,6 +162,35 @@ internal static partial class BacklogWriteBody
         var ownerSuffix = string.Equals(actor, ownerUpper, StringComparison.Ordinal) ? "" : $" [карточка {PyText.Show(owner)}]";
         io.Print($"✅ backlog #{number}{ownerSuffix} «{PyText.Show(title)}»: {PyText.Show(old)} → {newStatus}"
                  + (note.Length > 0 ? $" ({note})" : ""));
+        if (answer is not null)
+        {
+            io.Print(answer.Word == "none" ? "   события по карточке: не было"
+                     : answer.NoTables ? "   события по карточке: были"
+                     : $"   события по карточке: были, {PyText.Show((long)answer.Counted.Count)} (события {EventNumbers(answer.Counted)})");
+            if (answer.NoTables && answer.Word == "yes")
+                io.Print("   ⚠️ сверить нечем: таблиц событий в контуре нет — ответ записан без сверки");
+        }
+
+        // «Принято» не автора (план 16, этап 2; решение владельца 12.12.2026): на время пилота закрытие без него проходит
+        // с предупреждением. В счёт идут события accepted роли, не равной хозяину карточки (без учёта регистра, как сверка
+        // владельца выше); «принято» самого хозяина — например, хозяин сменился после приёмки — не в счёт
+        if (newStatus == "done")
+        {
+            var accepted = cards.Execute(
+                "SELECT actor_role FROM backlog_events WHERE backlog_id = ? AND event_type = 'accepted' ORDER BY id", id);
+            var acceptedByOthers = accepted.Select(r => r[0] as string ?? "")
+                .Where(role => !string.Equals(PyText.Upper(role), ownerUpper, StringComparison.Ordinal)).ToList();
+            if (acceptedByOthers.Count > 0)
+                io.Print($"   🫱 принято: {acceptedByOthers[^1]}");
+            else
+            {
+                io.Print("⚠️ «принято» от другой роли на карточке нет"
+                         + (accepted.Count > 0 ? " (есть только от хозяина — оно не в счёт)" : "")
+                         + ": карточка закрыта без чужой приёмки.");
+                io.Print("   На время пилота это предупреждение, не отказ. Приёмщик записывает приёмку так:");
+                io.Print($"   backlog.py accept {number} --actor <ПРИЁМЩИК> --note \"что проверено\"");
+            }
+        }
 
         // Кто принимает — спрашивает инструмент в момент сдачи; подсказка, а не запрет
         if (newStatus == "in_review" && reviewerName.Length == 0)
@@ -274,5 +315,134 @@ internal static partial class BacklogWriteBody
             if (i > start) return text[start..i];
             from = at + 1;
         }
+    }
+
+    // ───────────── ответ о событиях при закрытии (план 16, этап 2) ─────────────
+
+    /// <summary>
+    /// Проверенный ответ --events: слово (yes | none), засчитанные события по возрастанию номера и признак «таблиц событий
+    /// в базе нет» (шаг схемы этапа 1 не применён — сверить нечем).
+    /// </summary>
+    private sealed record EventsAnswer(string Word, List<long> Counted, bool NoTables);
+
+    /// <summary>Сколько номеров событий пишется в тело ответа и печатается; остальные — одним словом «+K».</summary>
+    private const int EventsBodyLimit = 20;
+
+    /// <summary>
+    /// Заполнитель ответа в печатаемой готовой команде, когда ключа в вызове не было. В кавычках: знак «&lt;» без них
+    /// оболочка читает как перенаправление ввода; скопированный как есть, заполнитель упрётся в перечень значений
+    /// разбора аргументов клиента, а не в запись.
+    /// </summary>
+    private const string EventsPlaceholder = "\"<none или yes>\"";
+
+    /// <summary>Ключ ответа о событиях в печатаемой готовой команде: у done и failed — названный в вызове, иначе заполнитель.</summary>
+    private static string EventsHint(string newStatus, string? events) =>
+        newStatus is "done" or "failed" ? $" --events {events ?? EventsPlaceholder}" : "";
+
+    /// <summary>
+    /// Сверить ответ --events при закрытии done или failed. Отказ — код 1, база не тронута (сверка стоит до первой записи).
+    /// yes засчитывает (а) события с номером этой карточки и (б) события без номера карточки, записанные закрывающей ролью
+    /// (без учёта регистра) не раньше точки отсчёта — её первого взятия карточки (claim), а если роль карточку не брала, —
+    /// заведения карточки: события отказов инструментов этапа 1 номера карточки не несут. Событие с номером ДРУГОЙ
+    /// карточки сюда не идёт: оно названо событием той карточки. Ноль засчитанных — отказ.
+    /// none при событиях с номером этой карточки — отказ; события роли без номера на none не влияют: они могут быть
+    /// о другой её работе.
+    /// </summary>
+    private static EventsAnswer CheckEventsAnswer(CardsConn cards, BodyOutput io, Args a, object? id, string number,
+        string actorArg, string newStatus)
+    {
+        if (a.Events is null)
+        {
+            io.PrintErr($"⛔ backlog #{number} не переведена в {newStatus}: нет ответа, были ли по ходу работы над ней "
+                        + "события (сбои, отказы, недоразумения).");
+            io.PrintErr("   добавь к своей команде --events none или --events yes");
+            throw new CardsExit(1);
+        }
+
+        // Шаг схемы этапа 1 не применён — таблиц событий нет: ответ принимается как есть, о том, что сверить нечем,
+        // говорит строка подтверждения
+        if (cards.One("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'improve_events'") is null)
+            return new EventsAnswer(a.Events, [], NoTables: true);
+
+        var bound = cards.Execute("SELECT id FROM improve_events WHERE backlog_id = ? ORDER BY id", id)
+            .Select(r => (long)r[0]!).ToList();
+        if (a.Events == "none")
+        {
+            if (bound.Count > 0)
+            {
+                io.PrintErr($"⛔ backlog #{number} не переведена в {newStatus}: ответ «событий не было», а к карточке "
+                            + $"привязаны события {EventNumbers(bound)}.");
+                io.PrintErr("   замени --events none на --events yes");
+                throw new CardsExit(1);
+            }
+            return new EventsAnswer("none", [], NoTables: false);
+        }
+
+        // Точка отсчёта для событий роли без номера карточки: её первое взятие карточки, иначе заведение карточки.
+        // Времена у backlog_events.at, backlog.created_at и improve_events.at пишутся одним видом datetime('now');
+        // сравнение всё равно идёт через datetime() с обеих сторон — значение, записанное иначе, не ломает порядок
+        var actorUpper = PyText.Upper(actorArg);
+        string? since = null;
+        var sinceWhat = "первого взятия карточки (claim)";
+        foreach (var row in cards.Execute(
+                     "SELECT actor_role, at FROM backlog_events WHERE backlog_id = ? AND event_type = 'claim' "
+                     + "ORDER BY datetime(at), id", id))
+        {
+            if (row[0] is string claimer && row[1] is string claimedAt
+                && string.Equals(PyText.Upper(claimer), actorUpper, StringComparison.Ordinal))
+            {
+                since = claimedAt;
+                break;
+            }
+        }
+        if (since is null)
+        {
+            since = cards.One("SELECT created_at FROM backlog WHERE id = ?", id)?[0] as string;
+            sinceWhat = "заведения карточки";
+        }
+        var own = new List<long>();
+        if (since is not null)
+        {
+            foreach (var row in cards.Execute(
+                         "SELECT id, actor_role FROM improve_events WHERE backlog_id IS NULL "
+                         + "AND datetime(at) >= datetime(?) ORDER BY id", since))
+            {
+                if (row[1] is string author && string.Equals(PyText.Upper(author), actorUpper, StringComparison.Ordinal))
+                    own.Add((long)row[0]!);
+            }
+        }
+        var counted = bound.Union(own).Order().ToList();
+        if (counted.Count == 0)
+        {
+            var sinceText = since is null ? "" : $" {since} UTC";
+            io.PrintErr($"⛔ backlog #{number} не переведена в {newStatus}: ответ «события были», а записанных событий "
+                        + $"нет — ни с номером карточки, ни твоих ({actorArg}) с {sinceWhat}{sinceText}.");
+            io.PrintErr("   Запиши каждое событие и повтори закрытие:");
+            io.PrintErr($"   improve.py add --actor {actorArg} --kind failure --class \"<ключ>\" "
+                        + $"--text \"что случилось\" --card {number}");
+            io.PrintErr("   вид (--kind): failure · tool-gap · new-task · near-miss; событий не было — --events none");
+            throw new CardsExit(1);
+        }
+        return new EventsAnswer("yes", counted, NoTables: false);
+    }
+
+    /// <summary>
+    /// Тело события events_answer — его разбирает программа: первое слово yes или none; после yes — номера засчитанных
+    /// событий через пробел (не больше EventsBodyLimit, остальные — одним словом «+K»). Таблиц событий нет — просто yes.
+    /// </summary>
+    private static string EventsBody(EventsAnswer answer)
+    {
+        if (answer.Counted.Count == 0) return answer.Word;
+        var rest = answer.Counted.Count - EventsBodyLimit;
+        return answer.Word + " " + string.Join(' ', answer.Counted.Take(EventsBodyLimit).Select(n => PyText.Show(n)))
+               + (rest > 0 ? $" +{PyText.Show((long)rest)}" : "");
+    }
+
+    /// <summary>Номера событий человеку: «#5, #7» (не больше EventsBodyLimit, остальные — «и ещё K»).</summary>
+    private static string EventNumbers(List<long> numbers)
+    {
+        var rest = numbers.Count - EventsBodyLimit;
+        return string.Join(", ", numbers.Take(EventsBodyLimit).Select(n => "#" + PyText.Show(n)))
+               + (rest > 0 ? $" и ещё {PyText.Show((long)rest)}" : "");
     }
 }
