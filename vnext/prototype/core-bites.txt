@@ -58,7 +58,8 @@
 #                Граница: формы писем настоящих соседей эта приёмка не судит — судит посаженные подставному
 #                соседу; свою папку моста guard-all.py по-прежнему читает с диска контура, в числа она не входит.
 #   план 16 ..... этап 0: добавлена bite-improve-baseline.py (своя: базу строит сама из схемы пакета, записи
-#                разговоров подкладывает сама). «Было» 0 32 0 — 17 случаев, 14 нарочных поломок и строка итога.
+#                разговоров подкладывает сама). «Было» 0 34 0 — 17 случаев, 16 нарочных поломок и строка итога
+#                (с оборотом «не ловит» в группе 1 добавлены поломки phrase-ignored и phrase-anywhere — обе на ①).
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -91,7 +92,7 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 16 0
-bite-improve-baseline.py                 Г1     own  0 32 0
+bite-improve-baseline.py                 Г1     own  0 34 0
 bite-index-coverage.py                   Г1     done  0 8 1
 bite-interview-gates.py                  Г1     own  0 17 0
 bite-lease-read-subcommands.py           Г1     done  0 8 0
