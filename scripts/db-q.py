@@ -30,6 +30,13 @@ import mezo_paths
 
 READONLY_HEADS = ("SELECT", "WITH", "PRAGMA", "EXPLAIN", "VALUES")
 
+# Два вида ошибки SQLite цитируют сам запрос (вплоть до незакрытой строки со значением): в событие идёт
+# многоточие вместо цитаты. Прочие тексты («no such column: имя», «no such table: имя» …) — как есть.
+EVENT_QUOTE_FORMS = (
+    (re.compile(r'near ".*": syntax error', re.S), 'near "…": syntax error'),
+    (re.compile(r'unrecognized token: ".*"', re.S), 'unrecognized token: "…"'),
+)
+
 
 def tables_of(sql: str) -> list[str]:
     # Имена после FROM/JOIN — для подсказки, не для валидации: промах здесь не страшен.
@@ -54,6 +61,24 @@ def hint(con: sqlite3.Connection, sql: str, err: str) -> None:
             "SELECT name FROM sqlite_master WHERE type IN ('table','view') "
             "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
         print(f"   таблицы базы: {', '.join(names)}", file=sys.stderr)
+
+
+def event_text(err: str) -> str:
+    """Текст ошибки SQLite для события: цитата запроса заменена многоточием (печать человеку не меняется)."""
+    for pattern, replacement in EVENT_QUOTE_FORMS:
+        err = pattern.sub(lambda _m, r=replacement: r, err)
+    return err
+
+
+def note_sql_error(db, err: str) -> None:
+    """Событие «ошибка SQL» (класс tool:db-q:sql-error) — МОЛЧА, через scripts/mezo_improve.py: ни печати, ни
+    исключения, код выхода прежний. Событие пишется, только когда программа работает с живой базой контура;
+    работая с копией, не пишет никуда. Сам запрос в событие НЕ идёт — только текст ошибки."""
+    try:
+        import mezo_improve
+        mezo_improve.record_refusal(__file__, db, "sql-error", event_text(err), 1)
+    except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
+        pass
 
 
 def main() -> int:
@@ -83,6 +108,8 @@ def main() -> int:
         rows = cur.fetchmany(a.limit + 1)
     except sqlite3.Error as e:
         hint(con, a.sql, str(e))
+        con.close()           # соединение больше не нужно; служба, пишущая событие, не ждёт его
+        note_sql_error(db, str(e))
         return 1
     if cols:
         print("\t".join(cols))

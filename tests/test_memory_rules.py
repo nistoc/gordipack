@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO_ROOT
+from conftest import IMPROVE_TABLES, ONE_EVENT_AT_MOST, REPO_ROOT, refusal_event_classes
 
 PACK = REPO_ROOT                       # пакет, против которого сверяются правила контура
 SENTINEL = "SENTINEL: этот файл не должен переписываться отказом или сухим прогоном\n"
@@ -78,15 +78,16 @@ def versions(circuit, role, section):
                          "WHERE role=? AND section=? ORDER BY id", (role, section))
 
 
-def dump_db(circuit):
-    """Всё содержимое всех обычных таблиц — для проверки «база не изменилась»."""
+def dump_db(circuit, skip=()):
+    """Всё содержимое всех обычных таблиц — для проверки «база не изменилась».
+    skip — таблицы, которые в сверку не идут: их судит отдельная строка теста."""
     conn = circuit.connect()
     try:
         names = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
             "AND COALESCE(sql, '') NOT LIKE 'CREATE VIRTUAL%' ORDER BY name")]
         return {n: sorted(map(repr, conn.execute(f'SELECT * FROM "{n}"').fetchall()))
-                for n in names}
+                for n in names if n not in skip}
     finally:
         conn.close()
 
@@ -437,6 +438,9 @@ def test_history_keeps_last_ten_plus_the_longest_and_archives_the_rest(circuit):
 
 # ── --expect-version ──────────────────────────────────────────────────────────────────
 
+# Отказ по номеру версии пишет событие контура этого класса (когда служба пакета доступна).
+VERSION_MISMATCH = "tool:save-phoenix:version-mismatch"
+
 
 def test_expect_version_with_stale_number_is_refused(circuit):
     assert save(circuit, "CORE", "state", body_of("А", 20)).returncode == 0
@@ -445,12 +449,13 @@ def test_expect_version_with_stale_number_is_refused(circuit):
     assert save(circuit, "CORE", "state", second).returncode == 0
     v2 = versions(circuit, "CORE", "state")[-1][0]
     assert v2 > v1
-    before = dump_db(circuit)
+    before = dump_db(circuit, skip=IMPROVE_TABLES)
 
     res = save(circuit, "CORE", "state", body_of("Б", 20), "--expect-version", str(v1))
     assert res.returncode == 1, res.explain()
     assert f"id={v2}" in res.out, "отказ называет новейшую версию: " + res.explain()
-    assert dump_db(circuit) == before, "при отказе тело не пишется"
+    assert dump_db(circuit, skip=IMPROVE_TABLES) == before, "при отказе тело не пишется"
+    assert refusal_event_classes(circuit) in ([], [VERSION_MISMATCH]), ONE_EVENT_AT_MOST
     assert mem(circuit, "CORE", "state")[0] == second
 
 
@@ -468,11 +473,12 @@ def test_expect_version_with_current_number_writes(circuit):
 def test_expect_version_must_belong_to_this_section(circuit, number):
     """Проверяются и роль, и раздел: чужой номер (id=1 — засеянная identity) — отказ."""
     assert save(circuit, "CORE", "state", body_of("А", 20)).returncode == 0
-    before = dump_db(circuit)
+    before = dump_db(circuit, skip=IMPROVE_TABLES)
     res = save(circuit, "CORE", "state", body_of("А", 20) + "ещё строка\n",
                "--expect-version", number)
     assert res.returncode == 1, res.explain()
-    assert dump_db(circuit) == before
+    assert dump_db(circuit, skip=IMPROVE_TABLES) == before
+    assert refusal_event_classes(circuit) in ([], [VERSION_MISMATCH]), ONE_EVENT_AT_MOST
 
 
 def test_expect_version_catches_a_text_edited_outside_the_tool(circuit):
@@ -481,11 +487,12 @@ def test_expect_version_catches_a_text_edited_outside_the_tool(circuit):
     latest = versions(circuit, "CORE", "state")[-1][0]
     sql(circuit, "UPDATE phoenix SET body = body || ? WHERE role='CORE' AND section='state'",
         ("строка, добавленная прямым SQL мимо инструмента\n",))
-    before = dump_db(circuit)
+    before = dump_db(circuit, skip=IMPROVE_TABLES)
     res = save(circuit, "CORE", "state", body_of("А", 20) + "моя правка\n",
                "--expect-version", str(latest))
     assert res.returncode == 1, res.explain()
-    assert dump_db(circuit) == before
+    assert dump_db(circuit, skip=IMPROVE_TABLES) == before
+    assert refusal_event_classes(circuit) in ([], [VERSION_MISMATCH]), ONE_EVENT_AT_MOST
 
 
 @pytest.mark.parametrize("mode", ["--confirm", "--history"])

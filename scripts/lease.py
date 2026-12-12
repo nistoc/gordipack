@@ -146,6 +146,20 @@ def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -
         con.close()
 
 
+def _note_foreign_refusal(db, script_file, tool: str, lease_id, role) -> None:
+    """Событие «пишущему инструменту отказано чужим объявлением» (класс tool:lease:foreign-announcement) — МОЛЧА,
+    через scripts/mezo_improve.py: ни печати, ни исключения, код выхода прежний (3). Программа события — зовущий
+    инструмент (отказ идёт в его процессе), класс — свой, общий на все инструменты. Событие пишется, только когда
+    программа работает с живой базой контура; работая с копией, не пишет никуда."""
+    try:
+        import mezo_improve
+        mezo_improve.record_refusal(script_file, db, "foreign-announcement",
+                                    f"инструмент {tool} закрыт объявлением #{lease_id} роли {role}", 3,
+                                    program="lease")
+    except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
+        pass
+
+
 def check(db, script_file, quiet: bool = False, readonly: bool | None = None) -> None:
     """Проверка перед работой. Зовётся из ЕДИНОЙ точки (mezo_paths.resolve_db).
 
@@ -243,6 +257,7 @@ def check(db, script_file, quiet: bool = False, readonly: bool | None = None) ->
                  "смешала бы две работы.\n"
                  "   Дождись снятия (объявление гаснет само) или договорись с правящей ролью "
                  "запиской.\n" + wait_line, file=sys.stderr)
+    _note_foreign_refusal(db, script_file, tool, _id, role)
     sys.exit(3)
 
 

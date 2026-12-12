@@ -40,6 +40,7 @@ scripts/guard-stub-expectations.py
 scripts/guard-utc.py
 scripts/guard-wall.py
 scripts/guard-write-without-read.py
+scripts/improve.py
 scripts/init-group.py
 scripts/lease.py
 scripts/local_time.py
@@ -47,6 +48,7 @@ scripts/machine_layer.py
 scripts/md-phase.py
 scripts/messages-fold.py
 scripts/mezo_hints.py
+scripts/mezo_improve.py
 scripts/mezo_paths.py
 scripts/mezo_refs.py
 scripts/mezo_sessions.py

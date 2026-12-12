@@ -23,6 +23,7 @@ internal static class Bodies
         ["track"] = TrackBody.Run,
         ["set-registry"] = SetRegistryBody.Run,
         ["role-rights"] = RoleRightsBody.Run,
+        ["improve"] = ImproveBody.Run,
         ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,
         ["text-op"] = TextOpBody,

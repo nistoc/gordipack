@@ -602,6 +602,27 @@ def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool,
     return tmp, (rev_out.stdout or "").strip()[:12], True, exact_commit(tmp, "HEAD")
 
 
+FETCH_REFUSAL_HEAD = "⛔ НЕ ЗАБРАЛОСЬ"
+
+
+def fetch_noting_refusal(db, source: str, rev: str | None = None):
+    """fetch(), а при его отказе «⛔ НЕ ЗАБРАЛОСЬ…» — событие об этом (класс tool:update-tools:fetch-failed) первой
+    строкой отказа, МОЛЧА, через scripts/mezo_improve.py; затем тот же отказ дальше — текст и код прежние.
+    Пишется и в запуске-плане (без --apply): план обещает не трогать УСТАНОВКУ, а не базу координации, и отказ
+    получения пакета случается именно в плане. Событие пишется, только когда программа работает с живой базой
+    контура; работая с копией, не пишет никуда."""
+    try:
+        return fetch(source, rev=rev)
+    except SystemExit as e:
+        if isinstance(e.code, str) and e.code.startswith(FETCH_REFUSAL_HEAD):
+            try:
+                import mezo_improve
+                mezo_improve.record_refusal(__file__, db, "fetch-failed", e.code.split(NEWLINE, 1)[0], 1)
+            except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
+                pass
+        raise
+
+
 def print_pack_rules_summary(db_path: pathlib.Path, tools_dir: pathlib.Path,
                              src_dir: pathlib.Path) -> None:
     """Строка о правилах пакета в конце прогона (карточка #608, шаг 3) — печатается и в
@@ -982,7 +1003,7 @@ def main() -> int:
         # ⚖️ --record-only ЯВНО ОЗНАЧАЕТ «записать источник» — это его единственный смысл,
         # поэтому охрана ②б (писать источник только по --record-source/первой записи) сюда
         # не распространяется: слово уже дано самим выбором этого режима.
-        src_dir, rev, temporary, exact = fetch(source, rev=a.rev)
+        src_dir, rev, temporary, exact = fetch_noting_refusal(db, source, rev=a.rev)
         try:
             # ⚖️ ОТПЕЧАТКИ ПИШУТСЯ И ЗДЕСЬ — иначе контур, собранный до появления этой записи,
             # так и остался бы без «до чего он был правлен», и первое же обновление не смогло бы
@@ -1043,7 +1064,7 @@ def main() -> int:
         second_note = (f"ключ {PROTOTYPE_DIR_KEY} указывает внутрь каталога местного ({local}) — "
                        f"туда обновление не пишет, второй каталог не обслуживается")
         second_dir = None
-    src_dir, rev, temporary, exact = fetch(source, rev=a.rev)
+    src_dir, rev, temporary, exact = fetch_noting_refusal(db, source, rev=a.rev)
     try:
         src_tools = src_dir / "scripts"
         if not src_tools.is_dir():

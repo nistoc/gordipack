@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""guard-wall-writers — проверка по тексту: кто в пакете пишет в таблицы rules и owner_words, назван поимённо.
+"""guard-wall-writers — проверка по тексту: кто в пакете пишет в таблицы rules, owner_words и improve_*, назван поимённо.
 
     python vnext/tools/guard-wall-writers.py                       # рабочее дерево пакета
     python vnext/tools/guard-wall-writers.py --root <каталог>      # другой корень пакета (приёмка гоняет копию)
@@ -9,10 +9,13 @@
 писать в них вправе служба и поимённо названные писатели. Новый файл с SQL-записью в эти таблицы, не названный в перечне,
 получил бы отказ «no such function» только при первом настоящем запуске в контуре с включённым отказом — далеко от причины.
 Эта проверка ловит его по тексту, до запуска.
+Три таблицы событий контура (improve_classes, improve_events, improve_class_log, шаг 20261212-improve-events.py) пишет
+только тело improve службы пакета; отказа записи мимо службы на них нет, поэтому прямая SQL-запись в них из файла .py
+ловится только здесь — по тому же перечню.
 
 ЧТО СУДИТСЯ (дерево пакета: rules, schema, scripts, templates, tests, vnext; без wall-build, bin, obj, local, __pycache__, .git):
-  (1) файл .py со строкой-SQL записи в rules или owner_words (INSERT [OR …] INTO · REPLACE INTO · UPDATE · DELETE FROM, имя
-      таблицы буквами) обязан стоять в перечне vnext/tools/wall-writers.txt — строка «путь · вид»; виды: «стенд» (приёмка сеет в
+  (1) файл .py со строкой-SQL записи в rules, owner_words или таблицу событий improve_* (INSERT [OR …] INTO · REPLACE INTO ·
+      UPDATE · DELETE FROM, имя таблицы буквами) обязан стоять в перечне vnext/tools/wall-writers.txt — строка «путь · вид»; виды: «стенд» (приёмка сеет в
       подставную базу), «писатель перечня» (зовёт mezo_wall.register_writer), «память» (пишет в базу в памяти),
       «перенос» (пишет в ЧУЖУЮ базу по просьбе её владельца). Файл вне перечня — находка. Строка перечня без такого файла или
       без такой записи в нём — тоже находка: перечень не должен отставать. Смотрятся строковые константы кода; комментарии и
@@ -51,9 +54,11 @@ KINDS = ("стенд", "писатель перечня", "память", "пе�
 NO_TEXT_KINDS = (VAR_KIND, SEED_KIND)         # у этих видов SQL-записи в тексте файла нет: проверка требует только, чтобы файл был
 FN_NAME = "gordi_wall_writes_only"
 REGISTER_CALL = "register_writer("
-# SQL-запись в одну из двух таблиц; имя таблицы буквами, не часть более длинного имени (rules_fts, pack_rules)
+# SQL-запись в одну из пяти таблиц (rules, owner_words и три таблицы событий); имя таблицы буквами, не часть более
+# длинного имени (rules_fts, pack_rules)
 WRITE_RE = re.compile(
-    r"""(?:\bINSERT\s+(?:OR\s+\w+\s+)?INTO|\bREPLACE\s+INTO|\bUPDATE|\bDELETE\s+FROM)\s+["`\[]?(?:main\.)?(?:rules|owner_words)\b(?!_)""",
+    r"""(?:\bINSERT\s+(?:OR\s+\w+\s+)?INTO|\bREPLACE\s+INTO|\bUPDATE|\bDELETE\s+FROM)\s+["`\[]?(?:main\.)?"""
+    r"""(?:rules|owner_words|improve_classes|improve_events|improve_class_log)\b(?!_)""",
     re.IGNORECASE)
 # места, где допустимы имя функции отказа и вызов register_writer( (шаблоны путей от корня пакета, / как разделитель)
 FN_ALLOWED = (
@@ -115,7 +120,7 @@ def read_list(path):
 
 
 def writes_in(path):
-    """Есть ли в файле .py строка-SQL записи в rules или owner_words. Не разобрался — ValueError."""
+    """Есть ли в файле .py строка-SQL записи в rules, owner_words или таблицу событий. Не разобрался — ValueError."""
     try:
         for text, _line in code_strings(path.read_text(encoding="utf-8")):
             if WRITE_RE.search(text):
@@ -162,7 +167,7 @@ def judge(root, list_path):
     for relpath in sorted(writing):
         real_kinds = kinds_of.get(relpath, set()) - set(NO_TEXT_KINDS)
         if not real_kinds:
-            findings.append(f"файл с SQL-записью в rules или owner_words вне перечня: {relpath} — впиши его в {LIST_NAME} с видом "
+            findings.append(f"файл с SQL-записью в rules, owner_words или таблицу событий improve_* вне перечня: {relpath} — впиши его в {LIST_NAME} с видом "
                             f"(стенд · писатель перечня · память · перенос) или перенеси запись в службу")
     for relpath, kind, n in items:
         path = root / relpath
@@ -173,7 +178,7 @@ def judge(root, list_path):
         if not path.is_file():
             findings.append(f"{LIST_NAME}:{n}: строка перечня без файла: {relpath} ({kind})")
         elif relpath not in writing and not (kinds_of.get(relpath, set()) & set(NO_TEXT_KINDS)):
-            findings.append(f"{LIST_NAME}:{n}: в файле {relpath} нет SQL-записи в rules или owner_words, а перечень называет его "
+            findings.append(f"{LIST_NAME}:{n}: в файле {relpath} нет SQL-записи в rules, owner_words или таблицу событий, а перечень называет его "
                             f"({kind}) — перечень отстал")
     # (3) имя функции и вызов register_writer(
     for p in tree_files(root, {".py", ".cs"}):
@@ -203,7 +208,7 @@ def judge(root, list_path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Проверка по тексту: писатели в rules и owner_words названы в перечне wall-writers.txt",
+    ap = argparse.ArgumentParser(description="Проверка по тексту: писатели в rules, owner_words и таблицы событий названы в перечне wall-writers.txt",
                                  epilog="Код выхода: 0 — находок нет; 1 — есть находки; 2 — проверить не удалось.")
     ap.add_argument("--root", default=str(HERE.parent.parent), help="корень пакета (по умолчанию — каталог выше vnext/tools)")
     ap.add_argument("--list", dest="list_path", default=None, help=f"перечень (по умолчанию — {LIST_NAME} рядом с этой проверкой)")
@@ -226,8 +231,10 @@ def main(argv=None):
     except (OSError, ImportError, AttributeError) as e:
         say(f"⛔ НЕ ЗАПУСТИЛАСЬ: {e.__class__.__name__}: {e}")
         return 2
-    summary = (f"✅ писатели в rules и owner_words названы: файлов с записью {n_files}, строк перечня {n_items}, находок нет" if not findings
-               else f"🔴 писатели в rules и owner_words: находок {len(findings)} (файлов с записью {n_files}, строк перечня {n_items})")
+    summary = (f"✅ писатели в rules, owner_words и таблицы событий названы: файлов с записью {n_files}, строк перечня {n_items}, "
+               f"находок нет" if not findings
+               else f"🔴 писатели в rules, owner_words и таблицы событий: находок {len(findings)} (файлов с записью {n_files}, "
+                    f"строк перечня {n_items})")
     say(summary)
     for f in findings:
         say(f"   · {f}")

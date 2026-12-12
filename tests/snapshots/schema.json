@@ -9,7 +9,8 @@
   "20261031-read-mark-at-save",
   "20261114-owner-words",
   "20261115-phoenix-records-layer",
-  "20261118-read-batches-columns"
+  "20261118-read-batches-columns",
+  "20261212-improve-events"
  ],
  "tables": {
   "audit_log": {
@@ -105,6 +106,36 @@
    "hint_key": "TEXT",
    "role": "TEXT",
    "shown_at": "TEXT"
+  },
+  "improve_class_log": {
+   "actor_role": "TEXT",
+   "at": "TEXT",
+   "class_key": "TEXT",
+   "from_state": "TEXT",
+   "id": "INTEGER",
+   "note": "TEXT",
+   "to_state": "TEXT"
+  },
+  "improve_classes": {
+   "class_key": "TEXT",
+   "created_by": "TEXT",
+   "events_count": "INTEGER",
+   "first_at": "TEXT",
+   "last_at": "TEXT",
+   "state": "TEXT"
+  },
+  "improve_events": {
+   "actor_role": "TEXT",
+   "at": "TEXT",
+   "backlog_id": "INTEGER",
+   "body_md": "TEXT",
+   "class_key": "TEXT",
+   "exit_code": "INTEGER",
+   "id": "INTEGER",
+   "kind": "TEXT",
+   "message_id": "INTEGER",
+   "source": "TEXT",
+   "tool": "TEXT"
   },
   "invariants": {
    "code": "TEXT",

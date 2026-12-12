@@ -220,6 +220,19 @@ class Circuit:
         return rows[0][0] if rows else None
 
 
+# Таблицы событий контура (план 16, этап 1). Отказ инструмента пишет в них событие о себе,
+# когда служба пакета доступна, поэтому сверка «отказ не тронул базу» идёт без них, а число
+# и класс событий судятся отдельной строкой. Ровно одно событие на настоящей службе и ни
+# одного без неё судит приёмка vnext/prototype/bite-improve-events.py.
+IMPROVE_TABLES = ("improve_classes", "improve_events", "improve_class_log")
+ONE_EVENT_AT_MOST = "событие об отказе — не больше одного и только своего класса"
+
+
+def refusal_event_classes(circuit):
+    """Классы событий контура, записанных в базу: по одному на событие, по возрастанию номера."""
+    return [r[0] for r in circuit.query("SELECT class_key FROM improve_events ORDER BY id")]
+
+
 @pytest.fixture(scope="session")
 def circuit_template(tmp_path_factory):
     """Один контур, собранный init-group.py на всю сессию. Тестам — только через `circuit`."""
