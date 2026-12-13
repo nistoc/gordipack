@@ -8,21 +8,24 @@ namespace GordiWall;
 /// <summary>
 /// Тело «improve»: события контура (сбой, нехватка инструмента, новый тип задачи, близкий промах) и их классы со
 /// счётчиком. Подкоманды: add — записать событие; list — классы одной строкой каждый; show — один класс, его меры и
-/// события; assess — первая оценка класса: «меру не вводим» или мера (план 16, этап 3; ImproveBody.Assess.cs).
+/// события; assess — первая оценка класса: «меру не вводим» или мера (план 16, этап 3; ImproveBody.Assess.cs);
+/// settle — сверка мер: исход verified или failed (план 16, этап 4; ImproveBody.Settle.cs). Сбой класса после его меры
+/// add сам отмечает исходом failed (этап 4), если шаг схемы исхода применён.
 /// Таблицы improve_classes, improve_events и improve_class_log заводит шаг схемы scripts/migrations/20261212-improve-events.py,
-/// таблицу мер improve_measures — шаг 20261213-improve-measures.py.
+/// таблицу мер improve_measures — шаг 20261213-improve-measures.py, столбцы исхода меры — шаг 20261213-improve-outcome.py.
 /// Разбор командной строки и путь базы считает тонкий клиент scripts/improve.py; молчаливый помощник
 /// scripts/mezo_improve.py зовёт add сам, когда программа контура отказывает в названном месте.
-/// Пишут add и assess — каждая одной транзакцией. add: класс (если его нет) и строка журнала класса, событие, счётчик
-/// класса. assess: состояние класса и строки его журнала, у меры ещё карточка, строка способа проверки и строка меры.
-/// list и show базу не меняют вовсе: отметок показа нет.
+/// Пишут add, assess и settle --apply — каждая одной транзакцией. add: класс (если его нет) и строка журнала класса,
+/// событие, счётчик класса, а при сбое после меры — исход меры, состояние класса и строка его журнала. assess:
+/// состояние класса и строки его журнала, у меры ещё карточка, строка способа проверки и строка меры. settle --apply:
+/// исходы мер, состояния классов и строки журнала. list, show и settle без --apply базу не меняют вовсе.
 /// Коды: 0 — успех; 1 — отказ словами (ничего не записано); 64 — негодный запрос (нет обязательного ключа, вид или
 /// источник не из перечня); 70 — внутренний сбой (база не читается) — одной строкой «тело improve: причина» из общего
 /// обработчика тел.
 /// </summary>
 internal static partial class ImproveBody
 {
-    private static readonly string[] Commands = ["add", "list", "show", "assess"];
+    private static readonly string[] Commands = ["add", "list", "show", "assess", "settle"];
     private static readonly string[] Kinds = ["failure", "tool-gap", "new-task", "near-miss"];
     private static readonly string[] Sources = ["role", "tool", "owner", "contour"];
     private static readonly string[] States = ["new", "assessed", "measured", "verified", "failed"];
@@ -91,7 +94,7 @@ internal static partial class ImproveBody
     private sealed record Args(
         string Cmd, string Db, bool DryRun, string? Actor, string? Kind, string? Source, string? ClassKey, string? Text,
         string? TextFile, string? Tool, long? ExitCode, long? Card, long? Note, bool Full, string? State, long Limit,
-        AssessArgs? Assess = null);
+        AssessArgs? Assess = null, bool Apply = false);
 
     private static Args Parse(JsonElement r)
     {
@@ -125,6 +128,14 @@ internal static partial class ImproveBody
             }
             case "assess":
                 return ParseAssess(r, cmd, db);
+            case "settle":
+            {
+                var actor = Req(r, "actor");
+                if (PyText.Strip(actor).Length == 0)
+                    throw new BodyRequestException("ключ «actor»: пусто — назови, кто сверяет меры");
+                return new Args(cmd, db, false, actor, null, null, Opt(r, "class_key"), null, null, null, null, null, null,
+                    false, null, 0, null, Flag(r, "apply"));
+            }
             default:
             {
                 var key = Req(r, "class_key");
@@ -188,6 +199,7 @@ internal static partial class ImproveBody
                 "add" => Add(io, a),
                 "list" => List(io, a),
                 "assess" => Assess(io, a),
+                "settle" => Settle(io, a),
                 _ => ShowClass(io, a),
             };
         }
@@ -269,10 +281,14 @@ internal static partial class ImproveBody
         var eventId = conn.LastRowId;
         conn.Execute("UPDATE improve_classes SET events_count = events_count + 1, last_at = ? WHERE class_key = ?", now, key);
         var count = conn.One("SELECT events_count FROM improve_classes WHERE class_key = ?", key)![0];
+        // Сбой класса после его меры — мера не удержала (этап 4, ImproveBody.Settle.cs); шаг схемы исхода не применён —
+        // переход не судится, событие пишется как прежде
+        var fell = FailOnEvent(conn, key, eventId, a.Kind!, now, actor);
         conn.Commit();
         io.Print($"✅ событие #{Number(eventId)} [{actor}] класс «{key}» (вид: {KindWords(a.Kind)}, "
                  + $"источник: {SourceWords(a.Source)}) · событий в классе: {Show(count)}");
         if (isNew) io.Print("   🆕 класс заведён, состояние: новый");
+        if (fell is not null) io.Print($"   {fell}");
         return 0;
     }
 
@@ -356,18 +372,30 @@ internal static partial class ImproveBody
             events = conn.Db.Query("SELECT id, substr(at, 1, 16), actor_role, kind, source, tool, exit_code, backlog_id, "
                                    + "message_id, body_md FROM improve_events WHERE class_key = ? ORDER BY id DESC LIMIT ?",
                 key, a.Limit);
-            // Меры класса (план 16, этап 3) — от новых к старым; шаг схемы этапа 3 не применён — строк мер нет
+            // Меры класса (план 16, этап 3) — от новых к старым; шаг схемы этапа 3 не применён — строк мер нет.
+            // Исход меры и «срок вышел» (этап 4) — только при применённом шаге схемы исхода
+            var outcomeColumns = HasOutcome(conn)
+                ? "m.outcome, m.outcome_note, m.outcome_at, datetime(m.check_due) <= datetime('now')"
+                : "NULL, NULL, NULL, 0";
             if (HasTable(conn, "improve_measures"))
-                measures = conn.Db.Query("SELECT m.backlog_id, b.status, m.check_due, m.layer, m.kind, m.owner "
-                                         + "FROM improve_measures m LEFT JOIN backlog b ON b.id = m.backlog_id "
+                measures = conn.Db.Query("SELECT m.backlog_id, b.status, m.check_due, m.layer, m.kind, m.owner, "
+                                         + outcomeColumns + " FROM improve_measures m LEFT JOIN backlog b ON b.id = m.backlog_id "
                                          + "WHERE m.class_key = ? ORDER BY m.id DESC", key);
         }
 
         io.Print($"📋 КЛАСС «{key}» · состояние: {StateWords(head[0])} · событий {Show(head[1])}");
         io.Print($"   первое {Show(head[2])} UTC · последнее {Show(head[3])} UTC · завёл {Show(head[4])}");
         foreach (var measure in measures)
-            io.Print($"   мера: карточка {Show(measure[0])} ({Show(measure[1])}) · срок проверки {Show(measure[2])} UTC · "
-                     + $"слой {Show(measure[3])} · вид {Show(measure[4])} · чья {Show(measure[5])}");
+        {
+            var line = $"   мера: карточка {Show(measure[0])} ({Show(measure[1])}) · срок проверки {Show(measure[2])} UTC · "
+                       + $"слой {Show(measure[3])} · вид {Show(measure[4])} · чья {Show(measure[5])}";
+            // Исход и чем он решён; исхода нет, а срок вышел — мера ждёт сверки
+            if (measure[6] is not null)
+                line += $" · исход: {Show(measure[6])} ({Show(measure[7])}), {Show(measure[8])} UTC";
+            else if (measure[9] is 1L)
+                line += " · срок вышел — ждёт сверки: improve.py settle";
+            io.Print(line);
+        }
         // Счётчик класса и число строк событий обязаны совпадать; расхождение называется, а не сглаживается
         if ((head[1] as long?) != rows)
             io.Print($"   ⚠️ счётчик класса ({Show(head[1])}) не равен числу его событий в базе ({Number(rows)})");

@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """СОБЫТИЯ КОНТУРА И ИХ КЛАССЫ: записать событие · показать классы · показать один класс (план 16, этап 1) ·
-первая оценка класса — «меру не вводим» или мера (план 16, этап 3).
+первая оценка класса — «меру не вводим» или мера (план 16, этап 3) · сверка мер — исход verified или failed
+(план 16, этап 4).
 
 Событие — то, на чём контур учится: сбой, нехватка инструмента, новый тип задачи, близкий промах. Каждое событие
 лежит в своём КЛАССЕ (ключ вида «tool:db-q:sql-error» или «card:no-criterion»), у класса — счётчик событий и
@@ -12,9 +13,16 @@
   --skip --reason «…» ... меру не вводим: только у нового класса, причина обязательна;
   --measure ............. мера: карточка с меткой improve (критерий приёмки — способ проверки), способ проверки,
                           срок, строка меры; слой (--layer), вид (--kind) и чья мера (--whose) — из перечней.
-                          Вид text: срок (сейчас + 7 суток) и способ проверки ставит служба, --check и --due не
-                          принимаются. Виды check и tool: --check и --due обязательны, срок — позже текущего часа.
+                          Вид text: срок (сейчас + 7 суток) и способ проверки («окно 7 суток без нового сбоя»)
+                          ставит служба, --check и --due не принимаются; у слоя containment вид text не
+                          принимается. Виды check и tool: --check и --due обязательны, срок — позже текущего часа.
+                          --track <набор> — набор карточки-меры, как у backlog.py add --track.
 Карточку с меткой, начинающейся на «improv», backlog.py add не заводит: её заводит только assess --measure.
+
+ИСХОД МЕРЫ (этап 4): сбой (failure или tool-gap) класса после его меры — мера не удержала: add сам ставит исход
+failed, класс → «не удержала»; следующая мера — снова assess --measure (вторая мера вида text после не удержавшей
+текстовой не принимается). Сверка settle проверяет меры: text — окно прошло без сбоя; check и tool — карточка done
+и «принято» не её владельца. Без --apply settle только показывает, что поставила бы; с --apply — пишет.
 
 ТЕЛО В СЛУЖБЕ. Разбор аргументов, справка и путь базы — здесь; проверки, запись и печать делает тело `improve`
 службы (vnext/service/GordiWall/ImproveBody.cs). Скрипт шлёт ему запрос и отдаёт ответ как есть; службу находит
@@ -34,6 +42,9 @@ mezo_wall.py. Служба не найдена — одна строка в stde
     improve.py assess <ключ> --actor <РОЛЬ> --skip --reason "почему меру не вводим"
     improve.py assess <ключ> --actor <РОЛЬ> --measure --title "заголовок" --layer cause --kind check --whose pack \\
         --body-file разбор.md --check "чем проверить, что мера держит" --due 2026-12-31
+📌 Сверить меры:
+    improve.py settle --actor <РОЛЬ>              показать, что сверка поставила бы, ничего не записав
+    improve.py settle <ключ> --actor <РОЛЬ> --apply   записать исходы (только этот класс)
 
 Коды выхода: 0 — сделано · 1 — отказ словами (ничего НЕ записано) · 2 — негодные аргументы · 64 — негодный запрос
 к телу · 69 — службы нет · 70 — внутренний сбой тела.
@@ -68,7 +79,9 @@ REQUEST_KEYS = ("dry_run", "actor", "kind", "source", "class_key", "text", "text
                 "card", "note", "full", "state", "limit",
                 # assess (этап 3)
                 "skip", "measure", "reason", "title", "layer", "measure_kind", "whose", "body", "body_file", "role",
-                "priority", "check", "due", "refs_checker", "python", "env_role")
+                "priority", "check", "due", "refs_checker", "python", "env_role",
+                # assess --track и settle (этап 4)
+                "track", "apply")
 
 KIND_HELP = ("вид: failure — сбой · tool-gap — не хватило инструмента · new-task — новый тип задачи · "
              "near-miss — близкий промах")
@@ -138,6 +151,16 @@ def main() -> int:
     ass.add_argument("--due", metavar="СРОК",
                      help='срок проверки, UTC: ГГГГ-ММ-ДД (конец этих суток) или "ГГГГ-ММ-ДД ЧЧ:ММ[:СС]" '
                           "(виды check и tool)")
+    ass.add_argument("--track", metavar="НАБОР",
+                     help="набор задач (пул) карточки-меры — как у backlog.py add --track: если в контуре один "
+                          "активный набор, карточка вне него заводится замороженной")
+
+    stl = sub.add_parser("settle", help="сверка мер: исход verified или failed (без --apply — только показ)")
+    stl.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    stl.add_argument("class_key", nargs="?", metavar="КЛЮЧ", help="только этот класс (по умолчанию — все)")
+    stl.add_argument("--actor", required=True, help="кто сверяет: имя роли")
+    stl.add_argument("--apply", action="store_true",
+                     help="записать исходы (без ключа — показать, что сверка поставила бы, база не меняется)")
 
     a = ap.parse_args()
     if a.cmd == "assess" and a.measure:
@@ -145,7 +168,7 @@ def main() -> int:
         missing = [flag for name, flag in MEASURE_NEEDS if getattr(a, name) is None]
         if missing:
             ass.error(f"--measure требует ещё: {' '.join(missing)}")
-    a.db = str(resolve_db(a.db, __file__, readonly=(a.cmd in READ_CMDS)))
+    a.db = str(resolve_db(a.db, __file__, readonly=(a.cmd in READ_CMDS or (a.cmd == "settle" and not a.apply))))
 
     # Запрос — по подкоманде, ПРЯМЫМ обращением к её аргументам: флаг, переименованный в разборщике, роняет
     # скрипт здесь же, а не уходит в тело молчаливым null
@@ -161,9 +184,11 @@ def main() -> int:
         request.update(actor=a.actor, class_key=a.class_key, skip=a.skip, measure=a.measure, reason=a.reason,
                        title=a.title, layer=a.layer, measure_kind=a.measure_kind, whose=a.whose, body=a.body,
                        body_file=str(Path(a.body_file).resolve()) if a.body_file else None, role=a.role,
-                       priority=a.priority, check=a.check, due=a.due,
+                       priority=a.priority, check=a.check, due=a.due, track=a.track,
                        refs_checker=str(refs_check.CHECKER) if refs_check is not None else None,
                        python=sys.executable, env_role=os.environ.get("MEZO_ROLE"))
+    elif a.cmd == "settle":
+        request.update(actor=a.actor, class_key=a.class_key, apply=a.apply)
     else:
         request.update(class_key=a.class_key, limit=a.limit)
     try:

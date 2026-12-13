@@ -11,12 +11,17 @@ namespace GordiWall;
 ///     приёмки = способ проверки), строка способа в backlog_tests (в том виде, как её пишет set-registry test), строка
 ///     improve_measures, класс → measured. Журнал класса: из new — две строки (new → assessed и assessed → measured)
 ///     с одним часом, из прочих состояний — одна; тело строки «measure: card N».
-/// Открытая мера — карточка-мера в состоянии не done, не failed и не dropped (frozen — открытая): при ней отказ обоим
-/// исходам. Значения слоя, вида и чьей меры служба проверяет сама и отказывает словами с перечнем допустимых;
+/// Открытая мера — карточка-мера в состоянии не done, не failed и не dropped (frozen — открытая) И пустой исход меры
+/// (этап 4; без шага схемы исхода — только по карточке): при ней отказ обоим исходам. Мера с решённым исходом не
+/// открыта, даже если карточку роль ещё не закрыла: иначе класс, чья мера не удержала, застрял бы без новой меры.
+/// Значения слоя, вида и чьей меры служба проверяет сама и отказывает словами с перечнем допустимых;
 /// CHECK таблицы improve_measures — вторая защита. Срок меры вида text ставит служба (сейчас + 7 суток) и сама пишет
-/// способ проверки; у видов check и tool способ (--check) и срок (--due) обязательны, срок — позже текущего часа.
+/// способ проверки — окно без нового сбоя (failure или tool-gap), его и судит сверка; у видов check и tool способ
+/// (--check) и срок (--due) обязательны, срок — позже текущего часа. Мера сдерживания (containment) вида text не
+/// принимается: окном её сверка не проверяет. Вторая мера вида text у класса, чья текстовая мера уже не удержала, —
+/// отказ: дальше только check и tool (этап 4). --track — набор карточки-меры, тем же кодом, что у backlog.py add --track.
 /// Проверки и запись — одной транзакцией под замком записи с самого начала: любой отказ — откат закрытием соединения,
-/// база не меняется. Переходы verified и failed — не этот этап.
+/// база не меняется. Исходы verified и failed ставят add и settle (ImproveBody.Settle.cs).
 /// </summary>
 internal static partial class ImproveBody
 {
@@ -47,7 +52,7 @@ internal static partial class ImproveBody
     private sealed record AssessArgs(
         bool Skip, string? Reason, string? Title, string? Layer, string? MeasureKind, string? Whose, string? Body,
         string? BodyFile, string? Role, string Priority, string? Check, string? Due, string? RefsChecker, string Python,
-        string? EnvRole);
+        string? EnvRole, string? Track);
 
     // ───────────── слова для человека ─────────────
 
@@ -100,7 +105,7 @@ internal static partial class ImproveBody
         RequireChoice("priority", priority, Priorities);
         var assess = new AssessArgs(skip, Opt(r, "reason"), title, Opt(r, "layer"), Opt(r, "measure_kind"), Opt(r, "whose"),
             Opt(r, "body"), Opt(r, "body_file"), Opt(r, "role"), priority, Opt(r, "check"), Opt(r, "due"),
-            Opt(r, "refs_checker"), Req(r, "python"), Opt(r, "env_role"));
+            Opt(r, "refs_checker"), Req(r, "python"), Opt(r, "env_role"), Opt(r, "track"));
         return new Args(cmd, db, false, actor, null, null, key, null, null, null, null, null, null, false, null, 0, assess);
     }
 
@@ -144,13 +149,29 @@ internal static partial class ImproveBody
         conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note) "
                      + "VALUES (?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note);
 
-    /// <summary>Открытая мера класса — номер её карточки и состояние карточки — или null (последняя по записи).</summary>
+    /// <summary>
+    /// Открытая мера класса — номер её карточки и состояние карточки — или null (последняя по записи). Открыта — карточка
+    /// не закрыта и исход меры пуст; шаг схемы исхода (этап 4) не применён — только по карточке, как в этапе 3.
+    /// </summary>
     private static (long Card, string Status)? OpenMeasure(CardsConn conn, string key)
     {
         var closed = string.Join(", ", ClosedCardStatuses.Select(s => $"'{s}'"));
+        var undecided = HasOutcome(conn) ? " AND m.outcome IS NULL" : "";
         var row = conn.One("SELECT m.backlog_id, b.status FROM improve_measures m JOIN backlog b ON b.id = m.backlog_id "
-                           + $"WHERE m.class_key = ? AND b.status NOT IN ({closed}) ORDER BY m.id DESC LIMIT 1", key);
+                           + $"WHERE m.class_key = ? AND b.status NOT IN ({closed}){undecided} ORDER BY m.id DESC LIMIT 1", key);
         return row is null ? null : ((long)row[0]!, Show(row[1]));
+    }
+
+    /// <summary>
+    /// Текстовая мера класса, которая не удержала (этап 4): номер её карточки (последней такой) или null. Шаг схемы
+    /// исхода не применён — исходов нет, и null.
+    /// </summary>
+    private static long? FailedTextMeasure(CardsConn conn, string key)
+    {
+        if (!HasOutcome(conn)) return null;
+        const string textOnly = " AND kind = 'text'";
+        return conn.One("SELECT backlog_id FROM improve_measures WHERE class_key = ? AND outcome = 'failed'" + textOnly
+                        + " ORDER BY id DESC LIMIT 1", key)?[0] as long?;
     }
 
     // ───────────── --skip ─────────────
@@ -221,19 +242,30 @@ internal static partial class ImproveBody
             io.PrintErr("   тело — разбор класса по трём вопросам: почему случилось · почему не поймали · почему система позволила");
             throw new CardsExit(1);
         }
+        // Мера сдерживания закрывает дыру на время: окно «без нового сбоя» её не проверяет (сверка окном её не судит),
+        // поэтому вид text у неё не принимается — только вид, который проверяет программа или приёмка (этап 4)
+        if (m.MeasureKind == "text" && m.Layer == "containment")
+            throw CardsCommon.Die(io, "⛔ мера НЕ записана — мера сдерживания словами не проверяется — вид check или tool: "
+                                      + "--kind check или --kind tool, с --check и --due");
 
         string due, method;
         if (m.MeasureKind == "text")
         {
+            // Текстовая мера по классу уже не удержала (этап 4) — вторая текстовая не принимается: только check и tool
+            if (FailedTextMeasure(conn, key) is long failedCard)
+                throw CardsCommon.Die(io, $"⛔ мера НЕ записана — текстовая мера по классу «{key}» уже не удержала "
+                                          + $"(карточка {Number(failedCard)}): теперь принимаются только --kind check и --kind tool");
             // У вида text срок и способ проверки ставит служба: ключи, которые их назвали бы, — отказ, а не молчаливый пропуск
             if (m.Check is not null)
                 throw CardsCommon.Die(io, "⛔ мера НЕ записана — у вида text ключ --check не принимается: способ проверки "
-                                          + $"служба пишет сама — «окно {TextWindowDays} суток без нового события класса»");
+                                          + $"служба пишет сама — «окно {TextWindowDays} суток без нового сбоя (failure или "
+                                          + "tool-gap) класса»");
             if (m.Due is not null)
                 throw CardsCommon.Die(io, "⛔ мера НЕ записана — у вида text ключ --due не принимается: срок ставит служба — "
                                           + $"сейчас + {TextWindowDays} суток");
             due = Show(conn.One("SELECT datetime(?, ?)", now, $"+{TextWindowDays} days")![0]);
-            method = $"окно {TextWindowDays} суток без нового события класса {key}";
+            // Способ говорит то, что судит сверка (settle): окно без нового сбоя, близкие промахи меру не роняют
+            method = $"окно {TextWindowDays} суток без нового сбоя (failure или tool-gap) класса {key}";
         }
         else
         {
@@ -259,7 +291,7 @@ internal static partial class ImproveBody
         // Карточка-мера: чья — названная --role, иначе оценивающая роль; рука — оценивающая роль
         var role = PyText.Strip(m.Role ?? "").Length > 0 ? m.Role! : a.Actor!;
         var card = BacklogWriteBody.AddMeasureCard(conn, io, new BacklogWriteBody.MeasureCard(
-            a.Db, role, a.Actor!, m.Title!, body, m.Priority, method, m.RefsChecker, m.Python, m.EnvRole));
+            a.Db, role, a.Actor!, m.Title!, body, m.Priority, method, m.RefsChecker, m.Python, m.EnvRole, m.Track));
         var cardNumber = Number(card.Id);
         conn.Execute("INSERT INTO backlog_tests (backlog_id, title, method, spec_md, command, expected, created_by) "
                      + "VALUES (?,?,?,?,?,?,?)",
@@ -284,7 +316,7 @@ internal static partial class ImproveBody
         io.Print($"✅ мера записана · класс «{key}»: {StateWords(state)} → {StateWords("measured")} · карточка-мера "
                  + $"{cardNumber} [{PyText.Upper(role)}] «{m.Title}» ({m.Priority}, {card.Status})");
         io.Print($"   слой: {m.Layer} ({LayerWords(m.Layer)}) · вид: {m.MeasureKind} ({MeasureKindWords(m.MeasureKind)}) · "
-                 + $"чья: {m.Whose} ({OwnerWords(m.Whose)})");
+                 + $"чья: {m.Whose} ({OwnerWords(m.Whose)})" + (m.Track is null ? "" : $" · набор: {m.Track}"));
         io.Print($"   срок проверки: {due} UTC");
         io.Print($"   способ проверки: {method}");
         io.Print($"   ⚖️ принять меру может не хозяин карточки: backlog.py accept {cardNumber} --actor <ПРИЁМЩИК> "

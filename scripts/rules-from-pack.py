@@ -132,6 +132,15 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
 заготовка) или у вас свой, с готовой командой; --summary к своей строке добавляет вторую —
 только когда такие ключи есть (иначе вывод прежний). --adopt по ключу «same» меняет срок и
 основание — текст и версия правила остаются те же.
+
+ОСНОВАНИЕ ПРАВИЛА (план 16, этап 4). --adopt не заменяет своё основание контура, а дописывает к
+нему отдельной строкой строку о пакете («взято из пакета GORDI, коммит …, версия от …») и печатает,
+что основание контура сохранено, — и в показе без --apply, и при --apply. Пустым считается то же,
+что у срока: поле пусто (NULL или одни пробелы) либо стоит заготовка сборки («посеяно из шаблона
+при сборке контура», а также основание, которое ставит посев набора пакета правилу без своего).
+Пустое — строка о пакете ложится вместо него, как прежде. Строки о пакете, которые писал сам
+--adopt, своим основанием контура не считаются: новый --adopt заменяет их строкой о новом commit,
+и в основании они не копятся.
 """
 from __future__ import annotations
 
@@ -399,6 +408,23 @@ PACK_PARSE_DDL = """CREATE TABLE rules (id INTEGER PRIMARY KEY AUTOINCREMENT,
  revoked_by TEXT, revoked_reason TEXT, superseded_by INTEGER, skill_delivery TEXT)"""
 _pack_expiry_cache: dict = {}
 
+# ── ОСНОВАНИЕ ПРАВИЛА ПРИ --adopt (план 16, этап 4) ────────────────────────────────
+# ПОВОД: --adopt писал в поле основания строку о пакете и commit ВМЕСТО прежнего основания —
+# своё основание контура (замер, случай, довод, по которому правило у него живёт) пропадало из
+# правила; оставалась только копия в журнале правок.
+# ⚖ ЧТО СЧИТАЕТСЯ ПУСТЫМ — тем же решением, что у срока (expiry_is_seed): поле пусто (NULL или
+# одни пробелы) либо стоит заготовка сборки — её ставила сборка, а не решение контура. Заготовку
+# узнаём, как у срока, двумя путями: известной строкой и основанием пробной строки посева набора
+# пакета (блок «происхождение при посеве» заполняет его так же, как заполнил бы правилу нового
+# контура). Пустое — строка о пакете ложится вместо него, как прежде; непустое — остаётся, строка о
+# пакете дописывается к нему отдельной строкой.
+# Строки о пакете, которые писал сам --adopt, своим основанием контура тоже не считаются (их узнаём
+# по началу PACK_BASIS_HEAD): иначе каждый новый --adopt копил бы в основании по строке.
+SEED_BASIS_KNOWN = "посеяно из шаблона при сборке контура"
+PACK_BASIS_HEAD = "взято из пакета GORDI, коммит "
+BASIS_LINE_JOIN = "\n"
+_pack_seed_basis_cache: dict = {}
+
 
 def pack_sql_path(source: Path, rule_set: str) -> Path:
     """Файл посева набора пакета: universal — rules/universal.sql, домен — rules/domain-specific/."""
@@ -417,6 +443,9 @@ def load_pack_expiry(source: Path, rule_set: str):
     cache_key = (str(source), rule_set)
     if cache_key in _pack_expiry_cache:
         return _pack_expiry_cache[cache_key]
+    # Заготовку основания (план 16, этап 4) пробная строка приносит тем же исполнением посева;
+    # посев не прочитан — заготовки по пакету нет, остаётся известная строка SEED_BASIS_KNOWN.
+    _pack_seed_basis_cache[cache_key] = None
     path = pack_sql_path(source, rule_set)
     if not path.is_file():
         result = ({}, None, f"в пакете нет файла посева {path.name}")
@@ -428,15 +457,16 @@ def load_pack_expiry(source: Path, rule_set: str):
                         (SEED_PROBE_KEY,))
             mem.executescript(path.read_text(encoding="utf-8"))
             rows = mem.execute(
-                "SELECT rule_key, body, expiry_kind, expiry_cond FROM rules").fetchall()
+                "SELECT rule_key, body, expiry_kind, expiry_cond, basis FROM rules").fetchall()
         except sqlite3.Error as e:
             result = ({}, None, f"посев {path.name} не исполнился в памяти: {e}")
         else:
             declared, seed = {}, None
-            for key, body, kind, cond in rows:
+            for key, body, kind, cond, basis in rows:
                 kind, cond = _field(kind), _field(cond)
                 if key == SEED_PROBE_KEY:
                     seed = (kind, cond) if kind else None
+                    _pack_seed_basis_cache[cache_key] = _field(basis)
                 elif kind:
                     declared[key] = (kind, cond, text_sha(body))
             result = (declared, seed, None)
@@ -525,6 +555,59 @@ def render_expiry_args(expiry_args) -> str:
         out += f" {flag} {value}"
         i += 2
     return out
+
+
+def pack_basis_line(row) -> str:
+    """Строка о пакете в основании правила при --adopt — одна формулировка на показ и запись."""
+    return f"{PACK_BASIS_HEAD}{row['pack_commit']}, версия от {row['pack_updated_at']}"
+
+
+def own_basis(basis):
+    """Основание контура без строк о пакете, которые писал сам --adopt (они своим основанием
+    контура не считаются: при новом --adopt заменяются строкой о новом commit и не копятся).
+    → текст либо None, если ничего не осталось."""
+    lines = (basis or "").replace("\r\n", "\n").split("\n")
+    return _field("\n".join(s for s in lines if not s.strip().startswith(PACK_BASIS_HEAD)))
+
+
+def pack_seed_basis(source, rule_set: str):
+    """Основание, которое посев набора пакета ставит правилу без своего (заготовка сборки);
+    None — пакета под рукой нет, посев не прочитан или заготовки в нём нет."""
+    if source is None:
+        return None
+    load_pack_expiry(Path(source), rule_set)
+    return _pack_seed_basis_cache.get((str(Path(source)), rule_set))
+
+
+def contour_basis(conn, key):
+    """Основание действующего правила контура; None — правила нет или поле пусто."""
+    row = conn.execute("SELECT basis FROM rules WHERE rule_key=? AND status='active'",
+                       (key,)).fetchone()
+    return None if row is None else _field(row[0])
+
+
+def basis_is_seed(basis, seed_basis) -> bool:
+    """Основание контура пусто или это заготовка сборки — не решение самого контура
+    (то же решение, что expiry_is_seed у срока)."""
+    if not basis:
+        return True
+    return basis == SEED_BASIS_KNOWN or (seed_basis is not None and basis == seed_basis)
+
+
+def plan_adopt_basis(conn, key, row, source):
+    """Основание при --adopt: → (основание для set-rule.py, строка для роли либо None).
+    Своё основание контура остаётся, строка о пакете дописывается к нему отдельной строкой;
+    пустое или заготовка сборки — строка о пакете вместо него, как прежде."""
+    line = pack_basis_line(row)
+    mine = contour_basis(conn, key)
+    own = own_basis(mine)
+    if basis_is_seed(own, pack_seed_basis(source, row["rule_set"])):
+        return line, None
+    replaced = (" (прежняя строка о пакете заменена новой)"
+                if own != _field(mine.replace("\r\n", "\n")) else "")
+    return (own + BASIS_LINE_JOIN + line,
+            f"📌 основание контура сохранено: «{own.replace(chr(10), ' · ')}» — строка о пакете "
+            f"дописана к нему{replaced}")
 
 
 def expiry_differences(conn, rows: list, source):
@@ -1104,15 +1187,19 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
     # одно и то же решение (см. plan_adopt_expiry).
     expiry_plan = {key: plan_adopt_expiry(conn, key, row, source, take_pack=expiry_from_pack)
                    for key, row in plan}
+    # План 16, этап 4: основание тоже решается ОДИН раз, до записи — своё основание контура
+    # остаётся, строка о пакете дописывается к нему (см. plan_adopt_basis).
+    basis_plan = {key: plan_adopt_basis(conn, key, row, source) for key, row in plan}
 
     for key, row in plan:
-        basis = (f"взято из пакета GORDI, коммит {row['pack_commit']}, "
-                 f"версия от {row['pack_updated_at']}")
+        basis, basis_line = basis_plan[key]
         tag = "ВЗЯЛ БЫ" if apply_gate(apply) else "БЕРУ"
-        print(f"{tag}: {key} ← набор «{row['rule_set']}» · основание: {basis}")
+        print(f"{tag}: {key} ← набор «{row['rule_set']}» · основание: {pack_basis_line(row)}")
         expiry_args, expiry_line = expiry_plan[key]
         if expiry_line:
             print("   " + expiry_line)
+        if basis_line:
+            print("   " + basis_line)
         if apply_gate(apply):
             print("   " + render_set_rule_preview(db_path, key, basis, word, actor,
                                                    needs_expiry=needs_expiry_kind(conn, key),
@@ -1139,8 +1226,7 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
     ])) or "любая запись правила требует --word")
 
     for key, row in plan:
-        basis = (f"взято из пакета GORDI, коммит {row['pack_commit']}, "
-                 f"версия от {row['pack_updated_at']}")
+        basis = basis_plan[key][0]
         fd, body_file = tempfile.mkstemp(suffix=".txt")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:

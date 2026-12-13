@@ -11,7 +11,8 @@
   "20261115-phoenix-records-layer",
   "20261118-read-batches-columns",
   "20261212-improve-events",
-  "20261213-improve-measures"
+  "20261213-improve-measures",
+  "20261213-improve-outcome"
  ],
  "tables": {
   "audit_log": {
@@ -147,6 +148,9 @@
    "id": "INTEGER",
    "kind": "TEXT",
    "layer": "TEXT",
+   "outcome": "TEXT",
+   "outcome_at": "TEXT",
+   "outcome_note": "TEXT",
    "owner": "TEXT"
   },
   "invariants": {

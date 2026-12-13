@@ -45,7 +45,8 @@ improve_measures приёмка названа видом «стенд» в пе
   ⑪  клиент: чужое --layer, --kind, --whose, --skip вместе с --measure, --measure без --title — код 2, служба не
      звалась; свои значения — запрос дошёл (подставная служба), с теми же слоем, видом и чьей          [без службы]
   ⑫  вид text: с --due — отказ, с --check — отказ, база та же; без них — срок = час записи + 7 суток, критерий
-     карточки «окно 7 суток без нового события класса <ключ>» записан службой
+     карточки «окно 7 суток без нового сбоя (failure или tool-gap) класса <ключ>» записан службой (так способ
+     говорит то, что судит сверка этапа 4)
   ⑬  вид check: без --check, с --check «   », без --due, со сроком минуту назад, со сроком «завтра» и с несуществующей
      датой (31 февраля через пять лет) — отказ, база та же (два последних — словами «не по форме»); срок через сутки —
      принят как дан; вид tool со сроком-датой — хранится концом суток, 23:59:59; существующая дата (28 февраля того же
@@ -848,7 +849,7 @@ def assess_request(db: Path, key: str, **values) -> dict:
     request = {"cmd": "assess", "db": str(db), "actor": ACTOR, "class_key": key, "skip": False, "measure": True,
                "reason": None, "title": "мера пробы", "layer": "cause", "measure_kind": "check", "whose": "pack",
                "body": BODY, "body_file": None, "role": None, "priority": "normal", "check": CHECK,
-               "due": utc(days=1), "refs_checker": None, "python": sys.executable, "env_role": None}
+               "due": utc(days=1), "refs_checker": None, "python": sys.executable, "env_role": None, "track": None}
     request.update(values)
     return request
 
@@ -927,7 +928,7 @@ def case_12(run: Run) -> tuple:
         return False, f"--due: {d1} · --check: {d2} · без них: код {r.code}, мер {len(rows)}" + tail(r)
     card, _layer, kind, _owner, due, created = rows[0]
     week = read_rows(db, "SELECT datetime(?, '+7 days')", created)[0][0]
-    method = f"окно 7 суток без нового события класса {key}"
+    method = f"окно 7 суток без нового сбоя (failure или tool-gap) класса {key}"
     done_when = read_rows(db, "SELECT done_when FROM backlog WHERE id = ?", card)[0][0]
     ok3 = kind == "text" and due == week and done_when == method
     return ok1 and ok2 and ok3, (f"--due: {d1} · --check: {d2} · без них: срок {due} при записи {created} "
