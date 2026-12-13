@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """СОБЫТИЯ КОНТУРА И ИХ КЛАССЫ: записать событие · показать классы · показать один класс (план 16, этап 1) ·
 первая оценка класса — «меру не вводим» или мера (план 16, этап 3) · сверка мер — исход verified или failed
-(план 16, этап 4).
+(план 16, этап 4) · проверка для общего прогона и строка стартовой сводки (план 16, этап 5).
 
 Событие — то, на чём контур учится: сбой, нехватка инструмента, новый тип задачи, близкий промах. Каждое событие
 лежит в своём КЛАССЕ (ключ вида «tool:db-q:sql-error» или «card:no-criterion»), у класса — счётчик событий и
@@ -23,6 +23,16 @@
 failed, класс → «не удержала»; следующая мера — снова assess --measure (вторая мера вида text после не удержавшей
 текстовой не принимается). Сверка settle проверяет меры: text — окно прошло без сбоя; check и tool — карточка done
 и «принято» не её владельца. Без --apply settle только показывает, что поставила бы; с --apply — пишет.
+Карточка меры закрыта failed — мера не удержала; снята (dropped) — мера не проверяется (этап 5).
+
+КОНТРОЛЬ И ЧИСЛА (этап 5):
+  guard ... проверка «улучшения» общего прогона guard-all.py: класс без первой оценки, чьё первое событие старше
+            трёх суток, и мера без способа проверки — находки (строки 🔴, код 1); последняя строка — «ИТОГО
+            улучшения: …». Службы нет — строка «⛔ улучшения не проверялись: служба недоступна (код 69)», код 69.
+  brief ... строка стартовой сводки role-brief.py: классов без оценки и мер без исхода с вышедшим сроком; при нулях
+            не печатает ничего.
+  assess … --tokens N — цена разбора в tokens (целое от 1): пишется в строку журнала класса, которой оценка его
+            переводит; не знаешь цену — не называй ключ (ноль — не цена).
 
 ТЕЛО В СЛУЖБЕ. Разбор аргументов, справка и путь базы — здесь; проверки, запись и печать делает тело `improve`
 службы (vnext/service/GordiWall/ImproveBody.cs). Скрипт шлёт ему запрос и отдаёт ответ как есть; службу находит
@@ -45,6 +55,9 @@ mezo_wall.py. Служба не найдена — одна строка в stde
 📌 Сверить меры:
     improve.py settle --actor <РОЛЬ>              показать, что сверка поставила бы, ничего не записав
     improve.py settle <ключ> --actor <РОЛЬ> --apply   записать исходы (только этот класс)
+📌 Проверить и счесть (только чтение):
+    improve.py guard                         проверка для общего прогона: находки и строка ИТОГО
+    improve.py brief                         строка стартовой сводки (или ничего)
 
 Коды выхода: 0 — сделано · 1 — отказ словами (ничего НЕ записано) · 2 — негодные аргументы · 64 — негодный запрос
 к телу · 69 — службы нет · 70 — внутренний сбой тела.
@@ -72,7 +85,9 @@ LAYERS = ("containment", "cause", "detection", "systemic")
 MEASURE_KINDS = ("text", "check", "tool")
 OWNERS = ("pack", "contour", "plugin", "role")
 PRIORITIES = ("low", "normal", "high", "critical")
-READ_CMDS = {"list", "show"}
+READ_CMDS = {"list", "show", "guard", "brief"}
+NO_SERVICE_CODE = 69                        # код клиента: служба не найдена или не запустилась (как у mezo_wall)
+GUARD_NO_SERVICE = f"⛔ улучшения не проверялись: служба недоступна (код {NO_SERVICE_CODE})"
 
 # Все аргументы всех подкоманд — ключи запроса к телу. Чего у подкоманды нет, уходит как null.
 REQUEST_KEYS = ("dry_run", "actor", "kind", "source", "class_key", "text", "text_file", "tool", "exit_code",
@@ -81,7 +96,9 @@ REQUEST_KEYS = ("dry_run", "actor", "kind", "source", "class_key", "text", "text
                 "skip", "measure", "reason", "title", "layer", "measure_kind", "whose", "body", "body_file", "role",
                 "priority", "check", "due", "refs_checker", "python", "env_role",
                 # assess --track и settle (этап 4)
-                "track", "apply")
+                "track", "apply",
+                # assess --tokens (этап 5)
+                "tokens")
 
 KIND_HELP = ("вид: failure — сбой · tool-gap — не хватило инструмента · new-task — новый тип задачи · "
              "near-miss — близкий промах")
@@ -154,6 +171,9 @@ def main() -> int:
     ass.add_argument("--track", metavar="НАБОР",
                      help="набор задач (пул) карточки-меры — как у backlog.py add --track: если в контуре один "
                           "активный набор, карточка вне него заводится замороженной")
+    ass.add_argument("--tokens", type=int, metavar="N",
+                     help="цена разбора класса в tokens, целое от 1 (у --skip и у --measure); не знаешь цену — "
+                          "не называй ключ: ноль — не цена")
 
     stl = sub.add_parser("settle", help="сверка мер: исход verified или failed (без --apply — только показ)")
     stl.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
@@ -161,6 +181,13 @@ def main() -> int:
     stl.add_argument("--actor", required=True, help="кто сверяет: имя роли")
     stl.add_argument("--apply", action="store_true",
                      help="записать исходы (без ключа — показать, что сверка поставила бы, база не меняется)")
+
+    grd = sub.add_parser("guard", help="проверка «улучшения» для общего прогона: находки и строка ИТОГО (только чтение)")
+    grd.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
+    brf = sub.add_parser("brief", help="строка стартовой сводки: классы без оценки и меры с вышедшим сроком "
+                                       "(при нулях — ничего; только чтение)")
+    brf.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     a = ap.parse_args()
     if a.cmd == "assess" and a.measure:
@@ -184,11 +211,13 @@ def main() -> int:
         request.update(actor=a.actor, class_key=a.class_key, skip=a.skip, measure=a.measure, reason=a.reason,
                        title=a.title, layer=a.layer, measure_kind=a.measure_kind, whose=a.whose, body=a.body,
                        body_file=str(Path(a.body_file).resolve()) if a.body_file else None, role=a.role,
-                       priority=a.priority, check=a.check, due=a.due, track=a.track,
+                       priority=a.priority, check=a.check, due=a.due, track=a.track, tokens=a.tokens,
                        refs_checker=str(refs_check.CHECKER) if refs_check is not None else None,
                        python=sys.executable, env_role=os.environ.get("MEZO_ROLE"))
     elif a.cmd == "settle":
         request.update(actor=a.actor, class_key=a.class_key, apply=a.apply)
+    elif a.cmd in ("guard", "brief"):
+        pass                                # кроме базы, ключей нет
     else:
         request.update(class_key=a.class_key, limit=a.limit)
     try:
@@ -196,8 +225,14 @@ def main() -> int:
     except ImportError as e:
         sys.stderr.write(f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
                          f"его кладёт обновление контура: update-tools.py --apply\n")
-        return 69
-    return mezo_wall.run_body(__file__, "improve", request)
+        code = NO_SERVICE_CODE
+    else:
+        code = mezo_wall.run_body(__file__, "improve", request)
+    # Проверка общего прогона: служба недоступна — третий исход, не находка. Строка — в stdout: общий прогон на коде
+    # не 0 берёт первую строку со знаком ⛔, и строка провала скажет «не проверялись», а не покажет находку
+    if a.cmd == "guard" and code == NO_SERVICE_CODE:
+        print(GUARD_NO_SERVICE)
+    return code
 
 
 if __name__ == "__main__":

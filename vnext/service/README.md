@@ -74,7 +74,7 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 comment, criterion, edit, accept (status при закрытии done и failed требует ответа `--events yes|none` о событиях по
 ходу работы; accept пишет «принято» не автора событием карточки — план 16, этап 2; add с меткой, начинающейся на «improv»,
 отказывает: карточку-меру заводит только improve assess — план 16, этап 3); у `track.py` тело `track`, у `set-registry.py` — `set-registry`, у `role-rights.py` — `role-rights`: grant, spend,
-revoke, amend, list и пометка координатора coordinator; у `improve.py` — `improve`: add, list, show, assess, settle — события контура и их классы
+revoke, amend, list и пометка координатора coordinator; у `improve.py` — `improve`: add, list, show, assess, settle, guard, brief — события контура и их классы
 со счётчиком в таблицах `improve_classes`, `improve_events`, `improve_class_log`; assess — первая оценка класса: «меру не вводим»
 с причиной или мера — карточка с меткой improve, строка способа проверки в `backlog_tests` и строка `improve_measures` одной
 транзакцией (план 16, этап 3); исход меры — столбцы `outcome`, `outcome_at`, `outcome_note` таблицы `improve_measures`
@@ -82,7 +82,10 @@ revoke, amend, list и пометка координатора coordinator; у `
 («event: N»), класс → failed; settle — сверка мер: последняя мера класса с пустым исходом при классе measured — сбой
 после неё → failed, вид text по вышедшему сроку окна → verified («window», близкие промахи названы), виды check и tool —
 карточка done и «принято» не её владельца → verified («accepted: N»); без `--apply` settle только показывает, что
-поставила бы, с `--apply` пишет одной транзакцией; статусы карточек служба не трогает; то же тело add молча зовёт помощник
+поставила бы, с `--apply` пишет одной транзакцией; guard и brief (план 16, этап 5) только читают: guard — проверка
+«улучшения» общего прогона guard-all.py (класс без первой оценки старше трёх суток и мера без способа проверки — находки,
+код 1), brief — строка стартовой сводки role-brief.py (классы без оценки и меры без исхода с вышедшим сроком; при нулях
+строки нет); статусы карточек служба не трогает; то же тело add молча зовёт помощник
 `mezo_improve.py`, когда одна из пяти программ — `db-q.py`, `read-messages.py`, `lease.py`, `update-tools.py`, `save-phoenix.py` —
 отказывает в названном месте; событие пишется, только когда программа работает с живой базой контура, работая с копией,
 не пишет никуда) **пишет** в базу контура, и это не обход:

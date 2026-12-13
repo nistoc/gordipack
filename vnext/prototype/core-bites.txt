@@ -83,6 +83,32 @@
 #                пройдено 5, не проверено 37»). Число сверяется по журналу шага CI ветки.
 #                bite-rules-from-pack.py: «было» 0 113 0 → 0 116 0 — случаи №53а и №53б (основание контура при --adopt)
 #                и поломка «основание заменяется»; посчитано по устройству приёмки, целым прогоном не снято.
+#                этап 5: добавлена bite-improve-guard.py (своя: базу строит сама из схемы и шагов пакета, классы, события,
+#                меры и их сроки подкладывает прямой записью в свою базу, программы зовёт из копий scripts; общий прогон
+#                guard-all.py — на свежем контуре, который собирает init-group.py пакета; поломки службы — одной сборкой
+#                копии, каждая включается своей переменной среды). «Было» 0 35 0 — 13 строк случаев, 21 нарочная поломка
+#                (17 службы, 4 копии scripts) и строка итога; строка «контроль» знака не несёт. Посчитано по устройству
+#                приёмки, прогоном со службой НЕ снято: у исполнителя 13.12 службы не было (код 2, «ПРИНЯТА — пройдено 3,
+#                не проверено 31»). Случай ⑩ сличает числа с программой порогов measure-improve-pilot.py — она
+#                добавлена тем же этапом, её приёмка названа ниже. Число сверяется по журналу шага CI ветки.
+#                Тем же этапом «было» трёх приёмок, тоже по устройству, прогоном со службой не снято:
+#                bite-card-close-answer.py 0 32 0 → 0 36 0 — 20 строк случаев и 15 поломок (случаи ⑲ «+K» и ⑳ отбор
+#                засчитанных событий, поломки limit-ignored и other-card-counted);
+#                bite-improve-measure.py 0 47 0 → 0 56 0 — 22 случая и 33 поломки (цена разбора: случаи ⑲–㉒ и пять
+#                поломок, 30 службы, 2 шага схемы, 1 клиента);
+#                bite-improve-close.py 0 43 0 → 0 55 0 — 19 случаев и 35 поломок (32 службы, 2 шага схемы, 1 клиента):
+#                случаи ⑰–⑲ — первая строка сверки, карточка меры failed и dropped — и десять новых поломок; поломка
+#                window-ignores-card снята — её места в коде нет: закрытую не как done карточку судят правила карточки
+#                failed и dropped (поломки card-failed-ignored и dropped-waits).
+#                Тем же этапом добавлена bite-improve-pilot.py (своя: базу строит сама из схемы пакета и четырёх
+#                шагов механизма, строки подкладывает прямой записью в свою базу; служба ей не нужна — программу
+#                порогов measure-improve-pilot.py зовёт в том же процессе, в случае ㉒ ещё и отдельным процессом).
+#                «Было» 0 79 0 — 26 строк случаев, 52 нарочные поломки и строка итога. Посчитано по устройству
+#                приёмки и совпало с её целым прогоном у исполнителя 13.12 (код 0, «ПРИНЯТА — случаев 26 из 26,
+#                поломок 52 из 52»).
+#                bite-rules-from-pack.py: «было» 0 116 0 → 0 122 0 — случаи №54а–№54в (основание контура при
+#                --merge) и три поломки («основание заменено», «заготовка посева — основание», «строки сведения
+#                копятся»); посчитано по устройству приёмки, целым прогоном не снято: она зовёт службу.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -92,7 +118,7 @@ bite-backfill-addressee.py               Г1     own  0 11 0
 bite-bridge-own-letters.py               Г1     done  0 32 0
 bite-brief-views.py                      Г2     done  0 19 0
 bite-call-form-counterexample.py         Г1     done  0 7 0
-bite-card-close-answer.py                Г1     own  0 32 0
+bite-card-close-answer.py                Г1     own  0 36 0
 bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
@@ -117,9 +143,11 @@ bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 16 0
 bite-improve-baseline.py                 Г1     own  0 34 0
-bite-improve-close.py                    Г1     own  0 43 0
+bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 30 0
-bite-improve-measure.py                  Г1     own  0 47 0
+bite-improve-guard.py                    Г1     own  0 35 0
+bite-improve-measure.py                  Г1     own  0 56 0
+bite-improve-pilot.py                    Г1     own  0 79 0
 bite-index-coverage.py                   Г1     done  0 8 1
 bite-interview-gates.py                  Г1     own  0 17 0
 bite-lease-read-subcommands.py           Г1     done  0 8 0
@@ -152,7 +180,7 @@ bite-review-queue.py                     Г1     own  0 7 0
 bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
-bite-rules-from-pack.py                  Г1     done  0 116 0
+bite-rules-from-pack.py                  Г1     done  0 122 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0

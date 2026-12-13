@@ -108,6 +108,24 @@ active, и сверка дальше показывала «снято в пак
        строки «сохранено» нет                                                 ВСТРЕЧНЫЙ к №53а
 Поломка «основание заменяется» (строка о пакете снова ложится вместо любого основания) проваливает
 ровно №53а, №53б под ней цел. Случаев стало 98 (было 95), различающих 98.
+
+ПЛАН 16, ЭТАП 5 (13.12.2026): --merge решает основание тем же кодом, что --adopt (plan_adopt_basis) —
+прежде строка «сведено с пакетом GORDI, коммит …» ложилась ВМЕСТО основания контура. Фикстура —
+двенадцать ключей с разным основанием контура и тот же пакет с файлом посева, что у №53. Каждый
+случай судится дважды — показом без --apply и записью с --apply (настоящий set-rule.py):
+  №54а основание контура было — осталось: строка о сведении дописана к нему отдельной строкой
+       (прежняя строка --adopt заменена новой), «основание контура сохранено» напечатано РАЗЛИЧАЮЩИЙ
+  №54б основания не было (NULL, пустая строка, заготовка сборки известной строкой и по посеву
+       пакета, одна прежняя строка --adopt) — только строка о сведении, «сохранено» нет
+                                                                              ВСТРЕЧНЫЙ к №54а
+  №54в повторное сведение строку не множит: прежние строки о пакете ОБОИХ видов (--adopt и
+       --merge; другого коммита и того же; со своим основанием и без) сняты — в основании ровно
+       одна строка о пакете, новая. Судится только число и вид строк о пакете: сохранность
+       своего основания судит №54а
+Поломки: «основание заменено» (строка о сведении снова ложится вместо любого основания) — ровно
+№54а; «заготовка посева — основание» (--merge решает основание без пакета под рукой) — ровно №54б;
+«строки сведения копятся» (строка --merge не узнаётся строкой о пакете) — ровно №54в. Случаев
+стало 104 (было 98), различающих 104.
 """
 from __future__ import annotations
 
@@ -575,6 +593,32 @@ def patch_basis_replaced(src: str):
     строка о пакете и должна лечь вместо него."""
     old = '    if basis_is_seed(own, pack_seed_basis(source, row["rule_set"])):\n'
     new = '    if True:  # ПОЛОМКА (№53): основание контура заменяется строкой о пакете\n'
+    return src.replace(old, new), src.count(old)
+
+
+MERGE_BASIS_CALL = "    basis, basis_line = plan_adopt_basis(conn, key, row, source, line)\n"
+
+
+def patch_merge_basis_replaced(src: str):
+    """(№54) план 16, этап 5: --merge снова кладёт строку о сведении ВМЕСТО основания контура
+    («основание заменено»). Проваливает ровно №54а: в №54б основания нет, и строка о сведении и
+    должна лечь вместо него; №54в судит только строки о пакете — их и под поломкой одна."""
+    new = "    basis, basis_line = line, None  # ПОЛОМКА (№54): основание заменено\n"
+    return src.replace(MERGE_BASIS_CALL, new), src.count(MERGE_BASIS_CALL)
+
+
+def patch_merge_seed_kept(src: str):
+    """(№54) --merge решает основание без пакета под рукой: заготовка основания по посеву пакета
+    принимается за своё основание контура и остаётся. Проваливает ровно №54б."""
+    new = "    basis, basis_line = plan_adopt_basis(conn, key, row, None, line)  # ПОЛОМКА (№54)\n"
+    return src.replace(MERGE_BASIS_CALL, new), src.count(MERGE_BASIS_CALL)
+
+
+def patch_merge_lines_pile(src: str):
+    """(№54) строка --merge не узнаётся строкой о пакете: при повторном сведении прежняя строка
+    остаётся «основанием контура», и строки о сведении копятся. Проваливает ровно №54в."""
+    old = "PACK_BASIS_HEADS = (PACK_BASIS_HEAD, MERGE_BASIS_HEAD)\n"
+    new = "PACK_BASIS_HEADS = (PACK_BASIS_HEAD,)  # ПОЛОМКА (№54): строки сведения копятся\n"
     return src.replace(old, new), src.count(old)
 
 
@@ -1056,6 +1100,129 @@ def adopt_basis_observe(tested, sub_root: Path) -> dict:
     return sides
 
 
+# ── ФИКСТУРА: ОСНОВАНИЕ КОНТУРА ПРИ --merge (план 16, этап 5, случаи №54) ──────────────
+MERGE_PREFIX = "zzz-bite-rfp-merge-"
+MERGE_OLD_LINE = "сведено с пакетом GORDI, коммит cold054"
+# начала строк о пакете обоих видов — литералами приёмки, а не именами испытуемого
+PACK_LINE_HEADS = ("взято из пакета GORDI, коммит ", "сведено с пакетом GORDI, коммит ")
+MERGE_OWN_SIDE = ("own", "own-adopted")
+MERGE_EMPTY_SIDE = ("null", "blank", "seed-known", "seed-pack", "old-only")
+MERGE_REPEAT_SIDE = ("own-merged", "own-repeat", "merged-only", "repeat-bare", "both-old")
+
+
+def build_merge_basis_fixture(root: Path, text_sha):
+    """Двенадцать ключей с разным основанием контура — по стороне случая №54: own — своё;
+    own-adopted — своё и прежняя строка --adopt; null · blank · seed-known · seed-pack · old-only —
+    пусто по решению инструмента; own-merged — своё и строка --merge другого коммита; own-repeat —
+    своё и строка --merge ТОГО ЖЕ коммита (как после первого сведения); merged-only и repeat-bare —
+    одна строка --merge другого и того же коммита; both-old — строки обоих видов. Пакет — с файлом
+    посева, как у №53. → (circuit_db, pack_dir, {короткое имя: ключ}, {ключ: строка о сведении,
+    которую ждём в основании})."""
+    shorts = MERGE_OWN_SIDE + MERGE_EMPTY_SIDE + MERGE_REPEAT_SIDE
+    keys = {short: MERGE_PREFIX + short for short in shorts}
+    circuit_rules, pack_rows, base_map, lines = [], [], {}, {}
+    for i, short in enumerate(shorts):
+        key = keys[short]
+        commit = f"c054{i:03d}"
+        # строка о сведении — литералом приёмки, а не функцией испытуемого: ожидание не берётся
+        # из того кода, который судится
+        line = f"сведено с пакетом GORDI, коммит {commit}"
+        basis = {"own": BASIS_OWN, "own-adopted": BASIS_OWN + "\n" + BASIS_OLD_PACK_LINE,
+                 "null": None, "blank": "", "seed-known": BASIS_SEED_KNOWN, "seed-pack": BASIS_SEED_PACK,
+                 "old-only": BASIS_OLD_PACK_LINE, "own-merged": BASIS_OWN + "\n" + MERGE_OLD_LINE,
+                 "own-repeat": BASIS_OWN + "\n" + line, "merged-only": MERGE_OLD_LINE, "repeat-bare": line,
+                 "both-old": BASIS_OLD_PACK_LINE + "\n" + MERGE_OLD_LINE}[short]
+        mine, theirs = f"текст контура {short}\n", f"текст пакета {short}\n"
+        circuit_rules.append({"rule_key": key, "body": mine, "basis": basis})
+        pack_rows.append({"rule_set": RULE_SET, "rule_key": key, "body": theirs,
+                          "text_sha": text_sha(theirs), "pack_commit": commit,
+                          "pack_updated_at": f"2026-12-13 00:00:{i:02d} UTC"})
+        base_map[f"{RULE_SET}/{key}"] = text_sha(mine)
+        lines[key] = line
+    circuit_db = root / "circuit.db"
+    pack_dir = root / "pack"
+    make_circuit_db(circuit_db, rules=circuit_rules,
+                    meta={"pack_rules_base": json.dumps(base_map), "pack_rules_skipped": "{}",
+                          "pack_rule_sets": json.dumps([RULE_SET])},
+                    roles=[("COORD", "alive", "координатор контура; в живом реестре")])
+    make_pack_db(pack_dir / "rules" / "pack-rules.db", rows=pack_rows)
+    (pack_dir / "rules" / "universal.sql").write_text(
+        f"UPDATE rules SET basis = COALESCE(basis, '{BASIS_SEED_PACK}') "
+        "WHERE basis IS NULL OR TRIM(basis) = '';\n", encoding="utf-8")
+    return circuit_db, pack_dir, keys, lines
+
+
+def preview_basis(text: str):
+    """Основание из готовой команды set-rule.py в выводе --merge без --apply; None — команды нет."""
+    m = re.search(r'--basis "(.*?)" --authorized-by', text, re.S)
+    return m.group(1) if m else None
+
+
+def merge_basis_observe(tested, sub_root: Path) -> dict:
+    """Случаи №54: --merge каждого ключа фикстуры — показом без --apply и записью с --apply
+    (настоящий set-rule.py), каждый круг на своей копии фикстуры. Вывод перехвачен и в вывод
+    приёмки не идёт. → {"own": (верно, подробность), "empty": (…), "repeat": (…)}."""
+    def run(sub: str, apply: bool):
+        db, pack, keys, lines = build_merge_basis_fixture(sub_root / sub, tested.text_sha)
+        merged = sub_root / sub / "merged.txt"
+        merged.write_text("сведённый текст приёмки, случай №54\n", encoding="utf-8")
+        outs, refusals = {}, {}
+        for short, key in keys.items():
+            conn = sqlite3.connect(f"file:{db.as_posix()}?mode={'rw' if apply else 'ro'}", uri=True)
+            pconn = tested.open_pack_db(pack)
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    tested.merge_key(conn, db, pconn, tested.load_meta_map(conn, "pack_rules_base"), key,
+                                     None, str(merged), "владелец, приёмка bite-rules-from-pack, случай №54",
+                                     apply, "bite", source=pack)
+            except SystemExit as e:
+                refusals[short] = str(e.code)
+            finally:
+                conn.close()
+                pconn.close()
+            outs[key] = buf.getvalue()
+        check = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        written = dict(check.execute("SELECT rule_key, basis FROM rules").fetchall())
+        check.close()
+        return keys, lines, outs, written, refusals
+
+    keys, lines, dry, _unused, dry_refusals = run("dry", False)
+    _keys, _lines, wet, written, wet_refusals = run("apply", True)
+    sides = {}
+    for side, shorts in (("own", MERGE_OWN_SIDE), ("empty", MERGE_EMPTY_SIDE), ("repeat", MERGE_REPEAT_SIDE)):
+        wrong = []
+        for short in shorts:
+            key = keys[short]
+            got = {"показ": preview_basis(dry.get(key, "")), "запись": written.get(key)}
+            if side == "repeat":
+                for where, basis in got.items():
+                    found = [s for s in (basis or "").split("\n") if s.strip().startswith(PACK_LINE_HEADS)]
+                    if found != [lines[key]]:
+                        wrong.append(f"{short}: {where} — строки о пакете {found!r}, ждали одну {lines[key]!r}")
+                continue
+            want = (BASIS_OWN + "\n" + lines[key]) if side == "own" else lines[key]
+            for where, basis in got.items():
+                if basis != want:
+                    wrong.append(f"{short}: {where} — основание {basis!r}, ждали {want!r}")
+            saved_dry = f"{BASIS_SAVED}: «{BASIS_OWN}»" in dry.get(key, "")
+            saved_wet = f"{BASIS_SAVED}: «{BASIS_OWN}»" in wet.get(key, "")
+            if side == "own" and not (saved_dry and saved_wet):
+                wrong.append(f"{short}: «{BASIS_SAVED}» в показе {saved_dry}, при записи {saved_wet}")
+            if side == "empty" and (BASIS_SAVED in dry.get(key, "") or BASIS_SAVED in wet.get(key, "")):
+                wrong.append(f"{short}: напечатано «{BASIS_SAVED}», хотя основания нет")
+            if short == "own-adopted" and not ("заменена новой" in dry.get(key, "")
+                                                and "заменена новой" in wet.get(key, "")):
+                wrong.append(f"{short}: не названо, что прежняя строка о пакете заменена новой")
+        refused = {f"{s} ({where})": r for where, got_refusals in (("показ", dry_refusals), ("запись", wet_refusals))
+                   for s, r in got_refusals.items() if s in shorts}
+        if refused:
+            wrong.append("отказ: " + "; ".join(f"{k}: {v}" for k, v in refused.items()))
+        sides[side] = (not wrong, f"ключей {len(shorts)} ({', '.join(shorts)}); "
+                       + ("расхождений нет" if not wrong else "расхождения: " + " · ".join(wrong)))
+    return sides
+
+
 def snapshot(circuit_db: Path):
     conn = sqlite3.connect(f"file:{circuit_db.as_posix()}?mode=ro", uri=True)
     rules = conn.execute("SELECT rule_key, body, locked_by, version, status FROM rules "
@@ -1396,6 +1563,29 @@ def main() -> int:
                f"под поломкой №53а {'цел' if basis53b['own'][0] else 'провален'} (ждём провален), "
                f"№53б {'цел' if basis53b['empty'][0] else 'провален'} (ждём цел); №53а: "
                f"{basis53b['own'][1]}")
+
+    # ── №54 план 16, этап 5: --merge бережёт основание контура тем же кодом, что --adopt ──
+    merge54 = merge_basis_observe(mod, root / "merge-54")
+    ok &= case("№54а --merge: основание контура было — осталось, строка о сведении дописана к нему "
+               "отдельной строкой (прежняя строка --adopt заменена новой), «основание контура "
+               "сохранено» напечатано и без --apply, и при --apply", *merge54["own"])
+    ok &= case("№54б --merge: основания не было (NULL, пустая строка, заготовка сборки известной "
+               "строкой и по посеву пакета, одна прежняя строка --adopt) — только строка о сведении, "
+               "строки «сохранено» нет", *merge54["empty"])
+    ok &= case("№54в повторное --merge строку не множит: прежние строки о пакете обоих видов сняты, "
+               "в основании ровно одна строка о пакете — новая (и при своём основании, и без него, и "
+               "при строке того же коммита)", *merge54["repeat"])
+    for title, patch, name, target in (
+            ("основание заменено", patch_merge_basis_replaced, "rfp_bite_merge_basis_replaced", "own"),
+            ("заготовка посева — основание", patch_merge_seed_kept, "rfp_bite_merge_seed_kept", "empty"),
+            ("строки сведения копятся", patch_merge_lines_pile, "rfp_bite_merge_lines_pile", "repeat")):
+        under = merge_basis_observe(load_rfp(patch=patch, name=name), root / f"merge-54-{name}")
+        marks = {"own": "№54а", "empty": "№54б", "repeat": "№54в"}
+        failed54 = sorted(marks[s] for s, (good, _d) in under.items() if not good)
+        ok &= case(f"№54 ПОЛОМКА «{title}» проваливает ровно {marks[target]}, два других случая под ней целы",
+                   failed54 == [marks[target]],
+                   f"под поломкой провалены: {', '.join(failed54) or 'никто'} (ждём ровно {marks[target]}); "
+                   f"{marks[target]}: {under[target][1]}")
 
     # ── ⑭ правило, залоченное владельцем, без --word отказывает ────────────────────
     circuit_db4, pack_dir4, _, _ = build_state_fixture(root / "owner-lock", mod.text_sha)

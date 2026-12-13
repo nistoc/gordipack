@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""bite-card-close-answer.py — приёмка ответа о событиях при закрытии карточки и «принято» не автора (план 16, этап 2).
+"""bite-card-close-answer.py — приёмка ответа о событиях при закрытии карточки и «принято» не автора (план 16, этап 2;
+предел номеров в теле ответа и отсев событий вместе — этап 5).
 
     python vnext/prototype/bite-card-close-answer.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-card-close-answer.py --break <имя>    # случаи и одна нарочная поломка
@@ -20,7 +21,7 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
                 файл «body»: дописывает полученный запрос в журнал случая и выходит кодом 0. Так видно, звал ли клиент
                 службу вовсе (случай ⑬), — без сборки службы.
 
-Случаи (строка итога на каждый, всего 18). Хозяин карточек — ALPHA, другие роли — BETA и GAMMA:
+Случаи (строка итога на каждый, всего 20). Хозяин карточек — ALPHA, другие роли — BETA и GAMMA:
   ①  status done без --events — отказ, код 1, база не изменилась (отпечаток содержимого до и после), строка
      «добавь к своей команде --events none или --events yes»
   ②  status failed без --events — то же
@@ -48,6 +49,12 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
   ⑰  status frozen без --events — проходит (решение этапа: frozen, как dropped, ответа не требует)
   ⑱  accept от роли, бравшей карточку, — тело «claimed: yes» и подсказка «ты брала эту карточку в работу»; accept от
      не бравшей — «claimed: no», подсказки нет
+  ⑲  предел номеров в теле ответа (этап 5): 20 событий с номером карточки — тело «yes <20 номеров>» без «+»; 21 событие
+     — «yes <первые 20> +1» (обе стороны границы, каждая на своей базе)
+  ⑳  отсев вместе (этап 5): карточка взята ALPHA; рядом с одним годным событием (ALPHA, после взятия, без номера
+     карточки) — три, которые не засчитываются: ALPHA до взятия, GAMMA после взятия, ALPHA после взятия с номером
+     ДРУГОЙ карточки; yes проходит, тело — ровно «yes <номер годного>». До этапа 5 «до взятия» и «чужая роль» судились
+     порознь (⑮, ⑯), «номер другой карточки» — ни одним случаем, все три рядом — тоже ни одним
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названный случай:
   no-key-default-none .... у done без ключа ответ «не было» по умолчанию                    → ①
@@ -58,18 +65,22 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
   no-accept-warning ...... без «принято» вовсе предупреждение не печатается                  → ⑨
   owner-may-accept ....... accept хозяином разрешён                                          → ⑩
   none-ignores-bound ..... none при привязанных событиях не отказывает                       → ⑦
-  since-ignored .......... точка отсчёта (claim или заведение карточки) не учитывается       → ⑮
-  foreign-role-counted ... засчитано событие чужой роли                                      → ⑯
+  since-ignored .......... точка отсчёта (claim или заведение карточки) не учитывается       → ⑮ ⑳
+  foreign-role-counted ... засчитано событие чужой роли                                      → ⑯ ⑳
   frozen-asks-answer ..... frozen требует ответа                                             → ⑰
   claimed-not-told ....... тело accepted не различает бравшую роль                           → ⑱
+  limit-ignored .......... предел номеров в теле ответа не действует                         → ⑲
+  other-card-counted ..... засчитано событие роли с номером другой карточки                  → ⑳
   events-any-value ....... backlog.py: значение --events не сверяется перечнем               → ⑬
 ⚖️ ОТСТУПЛЕНИЯ ОТ ДОСЛОВНОГО ЗАДАНИЯ — ради правила «поломка проваливает РОВНО свой случай»:
   · «отказ без ключа снят» снят только у done: у failed его держит поломка failed-not-covered (случай ②);
   · «yes не сверяется» — только пока событий в контуре нет вовсе: снятый целиком отказ провалил бы и ⑮, и ⑯;
   · «предупреждение о «принято» не печатается» — только когда «принято» нет вовсе: снятое целиком, оно провалило бы и ⑪.
+  · ⑳ (этап 5) судит три отсева ВМЕСТЕ — поэтому since-ignored и foreign-role-counted проваливают его вместе со своими
+    ⑮ и ⑯ (их наборы — по два случая, названы выше); ровно ⑳ проваливает своя поломка other-card-counted.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ. Копию исходников с поломками собирает mezo_stand.build_broken_service, копии клиента её
-подставляет mezo_stand.point_client_to — как у bite-improve-events.py. Но двенадцать поломок вложены в одну копию, и
+подставляет mezo_stand.point_client_to — как у bite-improve-events.py. Но четырнадцать поломок вложены в одну копию, и
 каждая включается своим значением переменной среды BITE_CARD_CLOSE_BREAK (клиент передаёт среду службе): сборка одна,
 а не двенадцать — задание CI на Linux укладывается в свой предел времени. Без переменной копия обязана вести себя как
 чистая служба — это сверяет контрольный прогон всех случаев на ней («контроль», строкой без знака исхода); не сошлось —
@@ -136,6 +147,7 @@ NO_KEY_LINE = "добавь к своей команде --events none или --
 REPLACE_LINE = "замени --events none на --events yes"
 NO_ACCEPT_WARNING = "«принято» от другой роли на карточке нет"
 CLAIMER_HINT = "ты брала эту карточку в работу"
+BODY_LIMIT = 20                        # сколько номеров событий пишет в тело ответа служба (EventsBodyLimit), этап 5
 
 FAKE_BODY = '''# -*- coding: utf-8 -*-
 """Подставное тело службы приёмки bite-card-close-answer.py: `python body <имя тела> --request <файл>`.
@@ -205,17 +217,31 @@ SERVICE_BREAKS = {
         "            if (bound.Count > 0 && !BiteBroken(\"none-ignores-bound\"))\n", {"⑦"}),
     "since-ignored": (
         STATUS, "\"AND datetime(at) >= datetime(?) ",
-        "(BiteBroken(\"since-ignored\") ? \"AND ? IS NOT NULL \" : \"AND datetime(at) >= datetime(?) \") + \"", {"⑮"}),
+        "(BiteBroken(\"since-ignored\") ? \"AND ? IS NOT NULL \" : \"AND datetime(at) >= datetime(?) \") + \"",
+        {"⑮", "⑳"}),
     "foreign-role-counted": (
         STATUS,
         "if (row[1] is string author && string.Equals(PyText.Upper(author), actorUpper, StringComparison.Ordinal))",
         "if (row[1] is string author && (BiteBroken(\"foreign-role-counted\")\n"
-        "                    || string.Equals(PyText.Upper(author), actorUpper, StringComparison.Ordinal)))", {"⑯"}),
+        "                    || string.Equals(PyText.Upper(author), actorUpper, StringComparison.Ordinal)))",
+        {"⑯", "⑳"}),
     # frozen-asks-answer живёт в замене failed-not-covered (одно место кода); своего образца у неё нет
     "frozen-asks-answer": (None, None, None, {"⑰"}),
     "claimed-not-told": (
         ACCEPT, "        var body = (claimed ? \"claimed: yes\" : \"claimed: no\")",
         "        var body = (claimed && !BiteBroken(\"claimed-not-told\") ? \"claimed: yes\" : \"claimed: no\")", {"⑱"}),
+    # план 16, этап 5: предел номеров в теле ответа и событие с номером ДРУГОЙ карточки
+    "limit-ignored": (
+        STATUS,
+        "        var rest = answer.Counted.Count - EventsBodyLimit;\n"
+        "        return answer.Word + \" \" + string.Join(' ', answer.Counted.Take(EventsBodyLimit)",
+        "        var limit = BiteBroken(\"limit-ignored\") ? answer.Counted.Count : EventsBodyLimit;\n"
+        "        var rest = answer.Counted.Count - limit;\n"
+        "        return answer.Word + \" \" + string.Join(' ', answer.Counted.Take(limit)", {"⑲"}),
+    "other-card-counted": (
+        STATUS, "\"SELECT id, actor_role FROM improve_events WHERE backlog_id IS NULL \"",
+        "\"SELECT id, actor_role FROM improve_events WHERE (backlog_id IS NULL OR \"\n"
+        "                         + (BiteBroken(\"other-card-counted\") ? \"1\" : \"0\") + \") \"", {"⑳"}),
 }
 # Поломка клиента: правится копия backlog.py, служба — настоящая
 CLIENT_BREAKS = {
@@ -244,6 +270,8 @@ CASE_NAMES = {
     "⑯": "роль не брала карточку: её событие после заведения — yes проходит; событие чужой роли — yes отказ",
     "⑰": "frozen без --events — проходит, ответа не спрашивает",
     "⑱": "accept бравшей роли — «claimed: yes» и подсказка; не бравшей — «claimed: no», подсказки нет",
+    "⑲": "предел тела ответа: 20 засчитанных — тело без «+»; 21 — «yes <первые 20> +1»",
+    "⑳": "три отсеянных события (до claim · чужой роли · с номером другой карточки) рядом с одним годным — в теле только он",
 }
 
 
@@ -710,6 +738,39 @@ def case_18(run: Run) -> tuple:
                 + ("" if ok else tail(r1) + tail(r2)))
 
 
+def case_19(run: Run) -> tuple:
+    notes, ok = [], True
+    for n in (BODY_LIMIT, BODY_LIMIT + 1):
+        where, db = run.base(f"yes-{n}-events")
+        card = new_card(db)
+        events = [seat_event(db, OWNER, AFTER_CLAIM, card) for _ in range(n)]
+        rest = n - BODY_LIMIT
+        body = "yes " + " ".join(map(str, events[:BODY_LIMIT])) + (f" +{rest}" if rest > 0 else "")
+        r = status(run, where, db, card, "done", "--events", "yes", "--note", "сделано")
+        answers = card_events(db, card, "events_answer")
+        good = r.code == 0 and answers == [body]
+        ok &= good
+        got = answers[0].split() if answers else []
+        notes.append(f"событий {n}: код {r.code}, номеров в теле {sum(1 for w in got[1:] if w.isdigit())}, хвост "
+                     f"«{got[-1] if len(got) > 1 else '—'}», ждали {'«+' + str(rest) + '»' if rest > 0 else 'без «+»'}"
+                     + ("" if good else tail(r)))
+    return ok, " · ".join(notes)
+
+
+def case_20(run: Run) -> tuple:
+    where, db = run.base("yes-filtered")
+    card = new_card(db)
+    other_card = new_card(db, "другая карточка пробы")
+    seat_claim(db, card, OWNER, CLAIMED)
+    before_claim = seat_event(db, OWNER, BEFORE_CLAIM)              # до взятия — не в счёт
+    foreign = seat_event(db, THIRD, AFTER_CLAIM)                    # чужой роли — не в счёт
+    elsewhere = seat_event(db, OWNER, AFTER_CLAIM, other_card)      # с номером ДРУГОЙ карточки — не в счёт
+    valid = seat_event(db, OWNER, AFTER_CLAIM)                      # своё, после взятия, без номера — в счёт
+    ok, detail = passed_yes(run, where, db, card, f"yes {valid}")
+    return ok, (f"до взятия #{before_claim} · роли {THIRD} #{foreign} · карточки {other_card} #{elsewhere} · годное "
+                f"#{valid} · {detail}")
+
+
 @dataclass
 class Part:
     case: str
@@ -722,7 +783,7 @@ PARTS = [
     Part("⑤", True, case_5), Part("⑥", True, case_6), Part("⑦", True, case_7), Part("⑧", True, case_8),
     Part("⑨", True, case_9), Part("⑩", True, case_10), Part("⑪", True, case_11), Part("⑫", True, case_12),
     Part("⑬", False, case_13), Part("⑭", True, case_14), Part("⑮", True, case_15), Part("⑯", True, case_16),
-    Part("⑰", True, case_17), Part("⑱", True, case_18),
+    Part("⑰", True, case_17), Part("⑱", True, case_18), Part("⑲", True, case_19), Part("⑳", True, case_20),
 ]
 
 
