@@ -7,19 +7,22 @@ namespace GordiWall;
 
 /// <summary>
 /// Тело «improve»: события контура (сбой, нехватка инструмента, новый тип задачи, близкий промах) и их классы со
-/// счётчиком. Подкоманды: add — записать событие; list — классы одной строкой каждый; show — один класс и его события.
-/// Таблицы improve_classes, improve_events и improve_class_log заводит шаг схемы scripts/migrations/20261212-improve-events.py.
+/// счётчиком. Подкоманды: add — записать событие; list — классы одной строкой каждый; show — один класс, его меры и
+/// события; assess — первая оценка класса: «меру не вводим» или мера (план 16, этап 3; ImproveBody.Assess.cs).
+/// Таблицы improve_classes, improve_events и improve_class_log заводит шаг схемы scripts/migrations/20261212-improve-events.py,
+/// таблицу мер improve_measures — шаг 20261213-improve-measures.py.
 /// Разбор командной строки и путь базы считает тонкий клиент scripts/improve.py; молчаливый помощник
 /// scripts/mezo_improve.py зовёт add сам, когда программа контура отказывает в названном месте.
-/// Пишет только add — одной транзакцией: класс (если его нет) и строка журнала класса, событие, счётчик класса.
+/// Пишут add и assess — каждая одной транзакцией. add: класс (если его нет) и строка журнала класса, событие, счётчик
+/// класса. assess: состояние класса и строки его журнала, у меры ещё карточка, строка способа проверки и строка меры.
 /// list и show базу не меняют вовсе: отметок показа нет.
-/// Коды: 0 — успех; 1 — отказ словами (событие НЕ записано, счётчик не тронут); 64 — негодный запрос (нет
-/// обязательного ключа, вид или источник не из перечня); 70 — внутренний сбой (нет таблиц, база не читается) —
-/// одной строкой «тело improve: причина» из общего обработчика тел.
+/// Коды: 0 — успех; 1 — отказ словами (ничего не записано); 64 — негодный запрос (нет обязательного ключа, вид или
+/// источник не из перечня); 70 — внутренний сбой (база не читается) — одной строкой «тело improve: причина» из общего
+/// обработчика тел.
 /// </summary>
-internal static class ImproveBody
+internal static partial class ImproveBody
 {
-    private static readonly string[] Commands = ["add", "list", "show"];
+    private static readonly string[] Commands = ["add", "list", "show", "assess"];
     private static readonly string[] Kinds = ["failure", "tool-gap", "new-task", "near-miss"];
     private static readonly string[] Sources = ["role", "tool", "owner", "contour"];
     private static readonly string[] States = ["new", "assessed", "measured", "verified", "failed"];
@@ -87,7 +90,8 @@ internal static class ImproveBody
 
     private sealed record Args(
         string Cmd, string Db, bool DryRun, string? Actor, string? Kind, string? Source, string? ClassKey, string? Text,
-        string? TextFile, string? Tool, long? ExitCode, long? Card, long? Note, bool Full, string? State, long Limit);
+        string? TextFile, string? Tool, long? ExitCode, long? Card, long? Note, bool Full, string? State, long Limit,
+        AssessArgs? Assess = null);
 
     private static Args Parse(JsonElement r)
     {
@@ -119,6 +123,8 @@ internal static class ImproveBody
                 return new Args(cmd, db, false, null, null, null, null, null, null, null, null, null, null,
                     Flag(r, "full"), state, 0);
             }
+            case "assess":
+                return ParseAssess(r, cmd, db);
             default:
             {
                 var key = Req(r, "class_key");
@@ -181,6 +187,7 @@ internal static class ImproveBody
             {
                 "add" => Add(io, a),
                 "list" => List(io, a),
+                "assess" => Assess(io, a),
                 _ => ShowClass(io, a),
             };
         }
@@ -339,6 +346,7 @@ internal static class ImproveBody
         SqliteRow head;
         long rows;
         List<SqliteRow> events;
+        List<SqliteRow> measures = [];
         using (var conn = CardsCommon.Conn(io, a.Db, dry: false, writes: false))
         {
             head = conn.One("SELECT state, events_count, substr(first_at, 1, 16), substr(last_at, 1, 16), created_by "
@@ -348,10 +356,18 @@ internal static class ImproveBody
             events = conn.Db.Query("SELECT id, substr(at, 1, 16), actor_role, kind, source, tool, exit_code, backlog_id, "
                                    + "message_id, body_md FROM improve_events WHERE class_key = ? ORDER BY id DESC LIMIT ?",
                 key, a.Limit);
+            // Меры класса (план 16, этап 3) — от новых к старым; шаг схемы этапа 3 не применён — строк мер нет
+            if (HasTable(conn, "improve_measures"))
+                measures = conn.Db.Query("SELECT m.backlog_id, b.status, m.check_due, m.layer, m.kind, m.owner "
+                                         + "FROM improve_measures m LEFT JOIN backlog b ON b.id = m.backlog_id "
+                                         + "WHERE m.class_key = ? ORDER BY m.id DESC", key);
         }
 
         io.Print($"📋 КЛАСС «{key}» · состояние: {StateWords(head[0])} · событий {Show(head[1])}");
         io.Print($"   первое {Show(head[2])} UTC · последнее {Show(head[3])} UTC · завёл {Show(head[4])}");
+        foreach (var measure in measures)
+            io.Print($"   мера: карточка {Show(measure[0])} ({Show(measure[1])}) · срок проверки {Show(measure[2])} UTC · "
+                     + $"слой {Show(measure[3])} · вид {Show(measure[4])} · чья {Show(measure[5])}");
         // Счётчик класса и число строк событий обязаны совпадать; расхождение называется, а не сглаживается
         if ((head[1] as long?) != rows)
             io.Print($"   ⚠️ счётчик класса ({Show(head[1])}) не равен числу его событий в базе ({Number(rows)})");

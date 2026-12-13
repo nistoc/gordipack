@@ -10,7 +10,8 @@
   "20261114-owner-words",
   "20261115-phoenix-records-layer",
   "20261118-read-batches-columns",
-  "20261212-improve-events"
+  "20261212-improve-events",
+  "20261213-improve-measures"
  ],
  "tables": {
   "audit_log": {
@@ -136,6 +137,17 @@
    "message_id": "INTEGER",
    "source": "TEXT",
    "tool": "TEXT"
+  },
+  "improve_measures": {
+   "backlog_id": "INTEGER",
+   "check_due": "TEXT",
+   "class_key": "TEXT",
+   "created_at": "TEXT",
+   "created_by": "TEXT",
+   "id": "INTEGER",
+   "kind": "TEXT",
+   "layer": "TEXT",
+   "owner": "TEXT"
   },
   "invariants": {
    "code": "TEXT",

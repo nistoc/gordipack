@@ -9,12 +9,12 @@
 писать в них вправе служба и поимённо названные писатели. Новый файл с SQL-записью в эти таблицы, не названный в перечне,
 получил бы отказ «no such function» только при первом настоящем запуске в контуре с включённым отказом — далеко от причины.
 Эта проверка ловит его по тексту, до запуска.
-Три таблицы событий контура (improve_classes, improve_events, improve_class_log, шаг 20261212-improve-events.py) пишет
-только тело improve службы пакета; отказа записи мимо службы на них нет, поэтому прямая SQL-запись в них из файла .py
-ловится только здесь — по тому же перечню.
+Три таблицы событий контура (improve_classes, improve_events, improve_class_log, шаг 20261212-improve-events.py) и
+таблицу мер improve_measures (шаг 20261213-improve-measures.py) пишет только тело improve службы пакета; отказа записи мимо
+службы на них нет, поэтому прямая SQL-запись в них из файла .py ловится только здесь — по тому же перечню.
 
 ЧТО СУДИТСЯ (дерево пакета: rules, schema, scripts, templates, tests, vnext; без wall-build, bin, obj, local, __pycache__, .git):
-  (1) файл .py со строкой-SQL записи в rules, owner_words или таблицу событий improve_* (INSERT [OR …] INTO · REPLACE INTO ·
+  (1) файл .py со строкой-SQL записи в rules, owner_words, таблицу событий improve_* или improve_measures (INSERT [OR …] INTO · REPLACE INTO ·
       UPDATE · DELETE FROM, имя таблицы буквами) обязан стоять в перечне vnext/tools/wall-writers.txt — строка «путь · вид»; виды: «стенд» (приёмка сеет в
       подставную базу), «писатель перечня» (зовёт mezo_wall.register_writer), «память» (пишет в базу в памяти),
       «перенос» (пишет в ЧУЖУЮ базу по просьбе её владельца). Файл вне перечня — находка. Строка перечня без такого файла или
@@ -54,11 +54,11 @@ KINDS = ("стенд", "писатель перечня", "память", "пе�
 NO_TEXT_KINDS = (VAR_KIND, SEED_KIND)         # у этих видов SQL-записи в тексте файла нет: проверка требует только, чтобы файл был
 FN_NAME = "gordi_wall_writes_only"
 REGISTER_CALL = "register_writer("
-# SQL-запись в одну из пяти таблиц (rules, owner_words и три таблицы событий); имя таблицы буквами, не часть более
-# длинного имени (rules_fts, pack_rules)
+# SQL-запись в одну из шести таблиц (rules, owner_words, три таблицы событий и таблица мер); имя таблицы буквами, не часть
+# более длинного имени (rules_fts, pack_rules)
 WRITE_RE = re.compile(
     r"""(?:\bINSERT\s+(?:OR\s+\w+\s+)?INTO|\bREPLACE\s+INTO|\bUPDATE|\bDELETE\s+FROM)\s+["`\[]?(?:main\.)?"""
-    r"""(?:rules|owner_words|improve_classes|improve_events|improve_class_log)\b(?!_)""",
+    r"""(?:rules|owner_words|improve_classes|improve_events|improve_class_log|improve_measures)\b(?!_)""",
     re.IGNORECASE)
 # места, где допустимы имя функции отказа и вызов register_writer( (шаблоны путей от корня пакета, / как разделитель)
 FN_ALLOWED = (
