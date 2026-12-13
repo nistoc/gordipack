@@ -17,6 +17,13 @@ namespace GordiWall;
 /// меры ещё не закрыта. Мера с решённым исходом не открыта, даже при открытой карточке (OpenMeasure).
 /// Позднее событие роняет и проверенную меру; прежний исход не стирается, а остаётся в примечании:
 /// «event: N (было verified: прежнее примечание, прежний час)».
+/// Этап 5 («Контроль и числа»): событие роняет меру и при карточке, закрытой не как done, — примечание тогда
+/// «event: N (карточка dropped)» или «event: N (карточка failed)», и в add, и в сверке. Правило о событии — первое; за ним
+/// карточка failed (мера любого вида, кто бы карточку ни закрыл) — исход failed, «card: failed», тем же путём записи;
+/// карточка dropped — исход не ставится: «мера не проверяется», такие меры считаются отдельно и в «ждут» не входят.
+/// Первая строка сверки — число мер без исхода с вышедшим сроком (PastDueUndecided, ImproveBody.Watch.cs — та же функция
+/// у строки сводки brief); строка итога делит ждущие на «срок вышел» и «срок не вышел». Близкие промахи окна text
+/// называются только от часа меры до её срока проверки включительно.
 /// </summary>
 internal static partial class ImproveBody
 {
@@ -41,11 +48,19 @@ internal static partial class ImproveBody
     private static bool IsAfter(CardsConn conn, string later, string earlier) =>
         conn.One("SELECT datetime(?) > datetime(?)", later, earlier)![0] is 1L;
 
+    /// <summary>Час <paramref name="at"/> не позже часа <paramref name="bound"/> (равный — входит); оба — через datetime().</summary>
+    private static bool NotLater(CardsConn conn, string at, string bound) =>
+        conn.One("SELECT datetime(?) <= datetime(?)", at, bound)![0] is 1L;
+
     private static bool CardClosed(object? status) => status is string s && Array.IndexOf(ClosedCardStatuses, s) >= 0;
 
     /// <summary>Хвост строки для роли: карточка меры ещё не закрыта — закрыть её роли (служба статус не трогает).</summary>
     private static string CloseCardWords(long card, object? status) =>
         CardClosed(status) ? "" : $"; карточка {Number(card)} не закрыта ({Show(status)}) — закрой её";
+
+    /// <summary>Хвост примечания «event: N» при карточке меры, закрытой не как done (этап 5): « (карточка dropped)».</summary>
+    private static string ClosedNotDoneNote(object? status) =>
+        status is "dropped" or "failed" ? $" (карточка {Show(status)})" : "";
 
     // ───────────── add: мера не удержала ─────────────
 
@@ -54,7 +69,8 @@ internal static partial class ImproveBody
     /// Условия: шаг схемы этапа 4 применён; вид события failure или tool-gap; класс в состоянии measured или verified;
     /// у последней (по id) меры класса исход пуст или verified; слой меры не containment; час события СТРОГО позже часа
     /// записи меры. Тогда: исход failed, его час — час события, примечание «event: N» (у проверенной — с прежним исходом
-    /// в скобках); класс → failed; строка журнала класса «event: N». Возврат — строка для роли или null.
+    /// в скобках; у карточки, закрытой не как done, — с хвостом « (карточка dropped)» или « (карточка failed)»);
+    /// класс → failed; строка журнала класса с тем же «event: N …». Возврат — строка для роли или null.
     /// </summary>
     private static string? FailOnEvent(CardsConn conn, string key, long eventId, string kind, string at, string actor)
     {
@@ -70,7 +86,7 @@ internal static partial class ImproveBody
         if (m[2] is "containment") return null;
         if (!IsAfter(conn, at, Show(m[4]))) return null;
 
-        var eventNote = $"event: {Number(eventId)}";
+        var eventNote = $"event: {Number(eventId)}" + ClosedNotDoneNote(m[8]);
         var note = m[5] is null ? eventNote : $"{eventNote} (было verified: {Show(m[6])}, {Show(m[7])})";
         conn.Execute("UPDATE improve_measures SET outcome = 'failed', outcome_at = ?, outcome_note = ? WHERE id = ?",
             at, note, m[0]);
@@ -95,11 +111,14 @@ internal static partial class ImproveBody
         return null;
     }
 
-    /// <summary>Примечание исхода окна: «window», а при близких промахах класса после меры — «window; near-miss: N, M».</summary>
-    private static string WindowNote(CardsConn conn, string key, string measureAt)
+    /// <summary>
+    /// Примечание исхода окна: «window», а при близких промахах класса в окне меры — «window; near-miss: N, M». Окно — от
+    /// часа меры (строго позже) до её срока проверки включительно (этап 5): промах после срока — уже не про это окно.
+    /// </summary>
+    private static string WindowNote(CardsConn conn, string key, string measureAt, string due)
     {
         var misses = conn.Db.Query("SELECT id, at FROM improve_events WHERE class_key = ? AND kind = 'near-miss' ORDER BY id", key)
-            .Where(e => IsAfter(conn, Show(e[1]), measureAt))
+            .Where(e => IsAfter(conn, Show(e[1]), measureAt) && NotLater(conn, Show(e[1]), due))
             .Select(e => Show(e[0]))
             .ToList();
         return misses.Count == 0 ? "window" : $"window; near-miss: {string.Join(", ", misses)}";
@@ -145,11 +164,16 @@ internal static partial class ImproveBody
         // Показ — без транзакции и без записи; запись — одной транзакцией под замком записи с самого начала
         var write = a.Apply;
         if (write) conn.Db.Exec("BEGIN IMMEDIATE");
-        var now = Show(conn.One("SELECT datetime('now')")![0]);
+        var now = NowText(conn);
         var actor = ActorName(a.Actor!);
         var key = a.ClassKey is null ? null : PyText.Strip(a.ClassKey);
         if (key is not null && conn.One("SELECT 1 FROM improve_classes WHERE class_key = ?", key) is null)
             throw CardsCommon.Die(io, $"⛔ сверка НЕ сделана — класса «{key}» нет; классы и их состояния: improve.py list");
+
+        // Первая строка — то же число, что у строки сводки brief (одна функция, ImproveBody.Watch.cs); сверка одного
+        // класса — число по этому классу
+        io.Print($"мер без исхода с вышедшим сроком: {Number(PastDueUndecided(conn, now, key))}"
+                 + (key is null ? "" : $" (класс «{key}»)"));
 
         var filters = new List<string> { LastMeasureFilter, UndecidedFilter };
         if (key is not null) filters.Add("m.class_key = ?");
@@ -166,7 +190,7 @@ internal static partial class ImproveBody
             io.Print($"   у класса «{key}» нет меры, ждущей сверки: сверяется последняя мера класса с пустым исходом "
                      + "при состоянии «мера внесена» (improve.py show " + key + ")");
 
-        long verified = 0, failed = 0, waiting = 0;
+        long verified = 0, failed = 0, waiting = 0, waitingDue = 0, waitingLater = 0, notChecked = 0;
         foreach (var c in candidates)
         {
             var measureId = (long)c[0]!;
@@ -178,31 +202,38 @@ internal static partial class ImproveBody
             var measureAt = Show(c[6]);
             var status = c[7];
             string? outcome = null, note = null, outcomeAt = null, reason = null;
+            var cardDropped = false;
 
-            // 1. Сбой после меры роняет её (кроме меры сдерживания): сверка добирает то, что не поймал add
+            // 1. Сбой после меры роняет её (кроме меры сдерживания): сверка добирает то, что не поймал add; карточка
+            //    закрыта не как done — примечание это называет
             if (layer != "containment" && FirstFailureAfter(conn, cls, measureAt) is { } fell)
-                (outcome, note, outcomeAt) = ("failed", $"event: {Number(fell.Id)}", fell.At);
+                (outcome, note, outcomeAt) = ("failed", $"event: {Number(fell.Id)}" + ClosedNotDoneNote(status), fell.At);
+            // 2. Карточка меры закрыта failed — мера не удержала: любой вид меры, кто бы карточку ни закрыл
+            else if (status is "failed")
+                (outcome, note, outcomeAt) = ("failed", "card: failed", now);
+            // 3. Карточка снята — мера не проверяется: исход не ставится, считается отдельно, в «ждут» не входит
+            else if (status is "dropped")
+            {
+                cardDropped = true;
+                reason = "карточка снята (dropped) — мера не проверяется";
+            }
             else if (kind == "text")
             {
-                // 2. Окно меры text: срок вышел без сбоя — мера удержала; мера сдерживания окном не проверяется;
-                //    карточка закрыта как failed или dropped — меру не ввели, пустое окно её не доказывает
+                // 4. Окно меры text: срок вышел без сбоя — мера удержала; мера сдерживания окном не проверяется
                 if (layer == "containment")
                     reason = "мера сдерживания окном не проверяется — нужна мера вида check или tool";
-                else if (CardClosed(status) && status is not "done")
-                    reason = $"карточка закрыта не как done ({Show(status)}) — мера не введена, окном не проверяется";
                 else if (conn.One("SELECT datetime(?) <= datetime(?)", due, now)![0] is not 1L)
                     reason = $"срок не вышел — окно до {due} UTC";
                 else
-                    (outcome, note, outcomeAt) = ("verified", WindowNote(conn, cls, measureAt), now);
+                    (outcome, note, outcomeAt) = ("verified", WindowNote(conn, cls, measureAt, due), now);
             }
             else
             {
-                // 3. Виды check и tool: карточка закрыта done и на ней «принято» роли, не владеющей карточкой
+                // 5. Виды check и tool: карточка закрыта done и на ней «принято» роли, не владеющей карточкой
+                //    (закрытые failed и dropped разобраны выше)
                 var accepted = AcceptedByOther(conn, card, c[8]);
                 if (status is not "done")
-                    reason = CardClosed(status)
-                        ? $"карточка закрыта не как done ({Show(status)}) — мера не проверена"
-                        : $"карточка не закрыта ({Show(status)})";
+                    reason = $"карточка не закрыта ({Show(status)})";
                 else if (accepted is null)
                     reason = "нет «принято» не владельца карточки: backlog.py accept " + Number(card)
                              + " --actor <ПРИЁМЩИК> --note \"что проверено\"";
@@ -212,7 +243,16 @@ internal static partial class ImproveBody
 
             if (outcome is null)
             {
+                if (cardDropped)
+                {
+                    notChecked++;
+                    io.Print($"   ⏸ «{cls}» · карточка {Number(card)}: {reason}");
+                    continue;
+                }
+                // Ждущие делятся по сроку тем же сравнением, что у окна: срок не позже «сейчас» — вышел
                 waiting++;
+                if (NotLater(conn, due, now)) waitingDue++;
+                else waitingLater++;
                 io.Print($"   ⏳ «{cls}» · карточка {Number(card)}: мера не проверена — {reason}");
                 continue;
             }
@@ -234,7 +274,9 @@ internal static partial class ImproveBody
                      + $"{StateWords(outcome)}{next}{CloseCardWords(card, status)}");
         }
         if (write) conn.Commit();
-        io.Print($"итог: проверено {Number(verified)} · не удержали {Number(failed)} · ждут {Number(waiting)}"
+        io.Print($"итог: проверено {Number(verified)} · не удержали {Number(failed)} · ждут {Number(waiting)} "
+                 + $"(срок вышел {Number(waitingDue)} · срок не вышел {Number(waitingLater)}) · не проверяются "
+                 + $"{Number(notChecked)} (карточка dropped)"
                  + (write ? "" : " — показ, база не тронута; записать — тот же вызов с --apply"));
         return 0;
     }

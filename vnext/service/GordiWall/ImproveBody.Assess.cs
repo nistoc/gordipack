@@ -22,6 +22,11 @@ namespace GordiWall;
 /// отказ: дальше только check и tool (этап 4). --track — набор карточки-меры, тем же кодом, что у backlog.py add --track.
 /// Проверки и запись — одной транзакцией под замком записи с самого начала: любой отказ — откат закрытием соединения,
 /// база не меняется. Исходы verified и failed ставят add и settle (ImproveBody.Settle.cs).
+/// Цена разбора (план 16, этап 5) — ключ --tokens N у обоих исходов: число от 1 пишется в столбец cost_tokens РОВНО одной
+/// строки журнала класса — той, которой оценка переводит класс в measured (мера) или в assessed (меру не вводим); у
+/// нового класса с мерой — только во вторую из двух строк. Ноль и меньше — отказ (цены нет — это отсутствие ключа, а не
+/// ноль); ключ дан, а шаг схемы 20261213-improve-cost не применён — отказ с именем шага; ключа нет — оценка идёт как
+/// прежде, а при применённом шаге печатает строку о том, что цена не записана.
 /// </summary>
 internal static partial class ImproveBody
 {
@@ -38,6 +43,7 @@ internal static partial class ImproveBody
 
     private const string EventsStep = "20261212-improve-events";
     private const string MeasuresStep = "20261213-improve-measures";
+    private const string CostStep = "20261213-improve-cost";
 
     /// <summary>Таблицы, без которых оценку писать некуда, и шаги схемы, которые их заводят.</summary>
     private static readonly (string Table, string Step)[] AssessTables =
@@ -52,7 +58,7 @@ internal static partial class ImproveBody
     private sealed record AssessArgs(
         bool Skip, string? Reason, string? Title, string? Layer, string? MeasureKind, string? Whose, string? Body,
         string? BodyFile, string? Role, string Priority, string? Check, string? Due, string? RefsChecker, string Python,
-        string? EnvRole, string? Track);
+        string? EnvRole, string? Track, long? Tokens);
 
     // ───────────── слова для человека ─────────────
 
@@ -103,9 +109,11 @@ internal static partial class ImproveBody
             throw new BodyRequestException("в запросе нужен ключ «title» (строка) для --measure");
         var priority = Opt(r, "priority") ?? "normal";
         RequireChoice("priority", priority, Priorities);
+        // Цена разбора (этап 5): запрос прежнего клиента ключа tokens не несёт вовсе — это то же, что null
+        var tokens = r.TryGetProperty("tokens", out _) ? OptInteger(r, "tokens") : null;
         var assess = new AssessArgs(skip, Opt(r, "reason"), title, Opt(r, "layer"), Opt(r, "measure_kind"), Opt(r, "whose"),
             Opt(r, "body"), Opt(r, "body_file"), Opt(r, "role"), priority, Opt(r, "check"), Opt(r, "due"),
-            Opt(r, "refs_checker"), Req(r, "python"), Opt(r, "env_role"), Opt(r, "track"));
+            Opt(r, "refs_checker"), Req(r, "python"), Opt(r, "env_role"), Opt(r, "track"), tokens);
         return new Args(cmd, db, false, actor, null, null, key, null, null, null, null, null, null, false, null, 0, assess);
     }
 
@@ -113,6 +121,11 @@ internal static partial class ImproveBody
 
     private static bool HasTable(CardsConn conn, string name) =>
         conn.One("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name) is not null;
+
+    /// <summary>Шаг схемы цены разбора (этап 5) применён: у журнала класса есть столбец cost_tokens.</summary>
+    private static bool HasCost(CardsConn conn) =>
+        HasTable(conn, "improve_class_log")
+        && conn.One("SELECT COUNT(*) FROM pragma_table_info('improve_class_log') WHERE name = 'cost_tokens'")![0] is 1L;
 
     private static int Assess(BodyOutput io, Args a)
     {
@@ -131,6 +144,19 @@ internal static partial class ImproveBody
             throw new CardsExit(1);
         }
 
+        // Цена разбора (этап 5): ноль и меньше — не цена; ключ без шага схемы цены — отказ с именем шага. База не тронута
+        if (m.Tokens is long given && given <= 0)
+            throw CardsCommon.Die(io, $"⛔ {what} НЕ записана — --tokens {Number(given)}: цены нет — это отсутствие ключа, "
+                                      + "а не ноль; цена — целое от 1, не знаешь её — не называй ключ");
+        if (m.Tokens is not null && !HasCost(conn))
+        {
+            io.PrintErr($"⛔ {what} НЕ записана — ключ --tokens назван, а шаг схемы {CostStep} не применён: цене разбора "
+                        + "нет столбца в журнале класса.");
+            io.PrintErr("   применить шаг: python <КОНТУР>/.mezosync/scripts/migrations/<шаг>.py (порядок — документ выпуска); "
+                        + "база не тронута");
+            throw new CardsExit(1);
+        }
+
         // Проверки и запись — одной транзакцией под замком записи с самого начала: две одновременные оценки одного класса
         // иначе обе увидели бы его «новым». Отказ ниже — откат закрытием соединения
         conn.Db.Exec("BEGIN IMMEDIATE");
@@ -144,10 +170,30 @@ internal static partial class ImproveBody
         return m.Skip ? AssessSkip(conn, io, m, key, state, actor, now) : AssessMeasure(conn, io, a, m, key, state, actor, now);
     }
 
-    /// <summary>Строка журнала класса: из какого состояния в какое, кто, когда и тело, которое разбирает программа.</summary>
-    private static void WriteClassLog(CardsConn conn, string key, string at, string actor, string? from, string to, string note) =>
-        conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note) "
-                     + "VALUES (?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note);
+    /// <summary>
+    /// Строка журнала класса: из какого состояния в какое, кто, когда и тело, которое разбирает программа. cost — цена
+    /// разбора в tokens (этап 5): только у строки, которой оценка переводит класс; без цены столбец cost_tokens не
+    /// называется вовсе — так строка пишется и в базу без шага схемы цены.
+    /// </summary>
+    private static void WriteClassLog(CardsConn conn, string key, string at, string actor, string? from, string to, string note,
+        long? cost = null)
+    {
+        if (cost is long tokens)
+            conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note, cost_tokens) "
+                         + "VALUES (?, ?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note, tokens);
+        else
+            conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note) "
+                         + "VALUES (?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note);
+    }
+
+    /// <summary>Строки вывода оценки о цене разбора: названа — число; не названа при применённом шаге — напоминание.</summary>
+    private static void PrintCost(BodyOutput io, long? tokens, bool costStep)
+    {
+        if (tokens is long given)
+            io.Print($"   цена разбора: {Number(given)} tokens");
+        else if (costStep)
+            io.Print("ℹ️ цена разбора не записана: знаешь её числом — называй при оценке ключом --tokens N");
+    }
 
     /// <summary>
     /// Открытая мера класса — номер её карточки и состояние карточки — или null (последняя по записи). Открыта — карточка
@@ -189,11 +235,14 @@ internal static partial class ImproveBody
             throw CardsCommon.Die(io, $"⛔ оценка НЕ записана — класс «{key}» уже оценён: состояние «{StateWords(state)}» "
                                       + $"({Show(state)}); первая оценка бывает одна, строка журнала не добавлена");
         conn.Execute(SetStateSql, "assessed", key);
-        // Тело разбирает программа: первым словом «skip:», дальше причина
-        WriteClassLog(conn, key, now, actor, state, "assessed", $"skip: {reason}");
+        // Тело разбирает программа: первым словом «skip:», дальше причина. Цена разбора — в этой же строке: ею оценка
+        // переводит класс в assessed
+        WriteClassLog(conn, key, now, actor, state, "assessed", $"skip: {reason}", m.Tokens);
+        var costStep = HasCost(conn);
         conn.Commit();
         io.Print($"✅ класс «{key}» оценён: меру не вводим · {StateWords(state)} → {StateWords("assessed")}");
         io.Print($"   причина: {reason}");
+        PrintCost(io, m.Tokens, costStep);
         return 0;
     }
 
@@ -310,7 +359,9 @@ internal static partial class ImproveBody
             WriteClassLog(conn, key, now, actor, "new", "assessed", note);
             from = "assessed";
         }
-        WriteClassLog(conn, key, now, actor, from, "measured", note);
+        // Цена разбора — только в строке, которой оценка переводит класс в measured (у нового класса — во второй)
+        WriteClassLog(conn, key, now, actor, from, "measured", note, m.Tokens);
+        var costStep = HasCost(conn);
         conn.Commit();
 
         io.Print($"✅ мера записана · класс «{key}»: {StateWords(state)} → {StateWords("measured")} · карточка-мера "
@@ -321,6 +372,7 @@ internal static partial class ImproveBody
         io.Print($"   способ проверки: {method}");
         io.Print($"   ⚖️ принять меру может не хозяин карточки: backlog.py accept {cardNumber} --actor <ПРИЁМЩИК> "
                  + "--note \"что проверено\"");
+        PrintCost(io, m.Tokens, costStep);
         return 0;
     }
 }

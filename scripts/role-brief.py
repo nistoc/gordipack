@@ -11,13 +11,17 @@ role-brief.py — СОБИРАЕМЫЙ НАКАЗ РОЛИ + ПАЁК ПУЛА (
   · реестр ролей (зона, жизненный цикл)      · права (role_rights, живые)
   · формы вызова — от каталога самого наказа    · пул: карточки + скиллы + объявления
   · умения роли (role_skill, протухшие по expired_at НЕ входят)
+  · улучшения — строка службы (improve.py brief): классы событий без оценки, меры с вышедшим сроком;
+    при нулях раздела нет вовсе, службы нет — строка «служба недоступна (код 69)»
 
 ГРАНИЦА ВСЛУХ: пометки «обязательный шаг» у правил свода НЕТ полем — свод в паёк
 не режется, печатается счёт активных правил и команда запроса. Резать свод на глаз
 значило бы решать за читателя, что ему не понадобится.
 """
 import argparse
+import os
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -317,6 +321,33 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         if len(rows) > 6:
             out.append(f"   … и ещё {len(rows) - 6}")
     section("ты сдал", you_handed_in, out)
+
+    def improvements(out):
+        # ═══ План 16, этап 5: строка механизма улучшений — классы событий без первой оценки и меры без исхода с
+        # вышедшим сроком. Счёт живёт в службе (improve.py brief, только чтение), сводка печатает его строку как есть.
+        # При нулях служба не печатает ничего — и раздел молчит целиком, без заголовка: строка, которая есть всегда,
+        # стала бы шумом, и число строк сводки при нулях не меняется. Служба недоступна (код 69) — раздел ГОВОРИТ это
+        # одной строкой: молчание здесь читалось бы как «ждать нечего». Иной код — сбой источника, его называет section.
+        # База — та же, что у самой сводки (её --db): иначе служба считала бы чужую базу.
+        if db_path is None:
+            raise RuntimeError("путь базы сводки не передан — счесть улучшения не по чему")
+        # Клиент — рядом со сводкой; копия сводки, положенная одна (приёмки берут её соседей через PYTHONPATH), ищет
+        # его рядом со своим соседом mezo_hints. Нет ни там, ни там — сбой источника, а не «пусто»
+        client = next((folder / "improve.py" for folder in (HERE, Path(mezo_hints.__file__).resolve().parent)
+                       if (folder / "improve.py").is_file()), None)
+        if client is None:
+            raise FileNotFoundError(f"improve.py нет рядом со сводкой ({S})")
+        r = subprocess.run([sys.executable, str(client), "--db", str(db_path), "brief"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        if r.returncode == 69:
+            out.append("🔧 УЛУЧШЕНИЯ: служба недоступна (код 69)")
+            return
+        if r.returncode != 0:
+            raise RuntimeError(f"improve.py brief вернул код {r.returncode}: "
+                               f"{(r.stderr or r.stdout).strip()[-200:] or 'без вывода'}")
+        out.extend(line for line in r.stdout.splitlines() if line.strip())
+    section("улучшения", improvements, out)
 
     def role_skills(out):
         rows = conn.execute(

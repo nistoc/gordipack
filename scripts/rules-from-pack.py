@@ -420,8 +420,13 @@ _pack_expiry_cache: dict = {}
 # пакете дописывается к нему отдельной строкой.
 # Строки о пакете, которые писал сам --adopt, своим основанием контура тоже не считаются (их узнаём
 # по началу PACK_BASIS_HEAD): иначе каждый новый --adopt копил бы в основании по строке.
+# Этап 5: --merge решает основание тем же кодом (plan_adopt_basis) — прежде он писал строку о
+# сведении ВМЕСТО основания контура, как --adopt до этапа 4. Его строка начинается с
+# MERGE_BASIS_HEAD; прежние строки ОБОИХ видов (PACK_BASIS_HEADS) снимаются, а не копятся.
 SEED_BASIS_KNOWN = "посеяно из шаблона при сборке контура"
 PACK_BASIS_HEAD = "взято из пакета GORDI, коммит "
+MERGE_BASIS_HEAD = "сведено с пакетом GORDI, коммит "
+PACK_BASIS_HEADS = (PACK_BASIS_HEAD, MERGE_BASIS_HEAD)
 BASIS_LINE_JOIN = "\n"
 _pack_seed_basis_cache: dict = {}
 
@@ -562,12 +567,18 @@ def pack_basis_line(row) -> str:
     return f"{PACK_BASIS_HEAD}{row['pack_commit']}, версия от {row['pack_updated_at']}"
 
 
+def merge_basis_line(row) -> str:
+    """Строка о пакете в основании правила при --merge — одна формулировка на показ и запись
+    (та же, что --merge писал и до этапа 5)."""
+    return f"{MERGE_BASIS_HEAD}{row['pack_commit']}"
+
+
 def own_basis(basis):
-    """Основание контура без строк о пакете, которые писал сам --adopt (они своим основанием
-    контура не считаются: при новом --adopt заменяются строкой о новом commit и не копятся).
-    → текст либо None, если ничего не осталось."""
+    """Основание контура без строк о пакете, которые писали сами --adopt и --merge (они своим
+    основанием контура не считаются: при новом --adopt или --merge заменяются строкой о новом
+    commit и не копятся). → текст либо None, если ничего не осталось."""
     lines = (basis or "").replace("\r\n", "\n").split("\n")
-    return _field("\n".join(s for s in lines if not s.strip().startswith(PACK_BASIS_HEAD)))
+    return _field("\n".join(s for s in lines if not s.strip().startswith(PACK_BASIS_HEADS)))
 
 
 def pack_seed_basis(source, rule_set: str):
@@ -594,11 +605,12 @@ def basis_is_seed(basis, seed_basis) -> bool:
     return basis == SEED_BASIS_KNOWN or (seed_basis is not None and basis == seed_basis)
 
 
-def plan_adopt_basis(conn, key, row, source):
-    """Основание при --adopt: → (основание для set-rule.py, строка для роли либо None).
+def plan_adopt_basis(conn, key, row, source, line=None):
+    """Основание при --adopt и --merge: → (основание для set-rule.py, строка для роли либо None).
     Своё основание контура остаётся, строка о пакете дописывается к нему отдельной строкой;
-    пустое или заготовка сборки — строка о пакете вместо него, как прежде."""
-    line = pack_basis_line(row)
+    пустое или заготовка сборки — строка о пакете вместо него, как прежде.
+    line — строка о пакете этой записи: без неё — строка --adopt, --merge передаёт свою."""
+    line = pack_basis_line(row) if line is None else line
     mine = contour_basis(conn, key)
     own = own_basis(mine)
     if basis_is_seed(own, pack_seed_basis(source, row["rule_set"])):
@@ -1264,10 +1276,16 @@ def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path,
     if not merged_text.strip():
         sys.exit("⛔ файл со сведённым текстом пуст — сводить нечем")
 
-    basis = f"сведено с пакетом GORDI, коммит {row['pack_commit']}"
+    # План 16, этап 5: основание решается тем же кодом, что у --adopt (plan_adopt_basis), ОДИН раз
+    # до записи — показ и запись видят одно решение. Своё основание контура остаётся, строка о
+    # сведении дописывается к нему; прежние строки о пакете обоих видов снимаются, а не копятся.
+    line = merge_basis_line(row)
+    basis, basis_line = plan_adopt_basis(conn, key, row, source, line)
     owner_locked = row["locked_by"] == "owner" or circuit_locked_by(conn, key) == "owner"
     tag = "СВЁЛ БЫ" if apply_gate(apply) else "СВОЖУ"
-    print(f"{tag}: {key} ← набор «{row['rule_set']}» · основание: {basis}")
+    print(f"{tag}: {key} ← набор «{row['rule_set']}» · основание: {line}")
+    if basis_line:
+        print("   " + basis_line)
     if apply_gate(apply):
         # ЗАМЕЧАНИЕ COORD (карточка #608, повторная приёмка): холостой --merge печатал
         # подпись «<сведённый текст из --file>», а не САМ путь — роль не видела, какой

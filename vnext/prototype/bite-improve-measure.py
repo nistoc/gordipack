@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""bite-improve-measure.py — приёмка первой оценки класса событий: «меру не вводим» или мера (план 16, этап 3).
+"""bite-improve-measure.py — приёмка первой оценки класса событий: «меру не вводим» или мера (план 16, этап 3; цена
+разбора --tokens — этап 5).
 
     python vnext/prototype/bite-improve-measure.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-improve-measure.py --break <имя>    # случаи и одна нарочная поломка
@@ -9,8 +10,11 @@
 scripts/improve.py (подкоманда assess) с телом improve службы (vnext/service/GordiWall/ImproveBody.Assess.cs, строка
 меры в show — ImproveBody.cs) и отказ backlog.py add по метке, начинающейся на «improv» (BacklogWriteBody.Add.cs).
 База — своя, во временном каталоге mezo_stand: файл схемы пакета (самый свежий schema/mezosync_v*.sql) и шаги STEPS из
-scripts/schema_step_order.py. Три базы: «без таблиц событий» (до шага этапа 1, 20261212-improve-events), «без таблицы
-мер» (до шага этапа 3) и полная. Классы событий заводятся программой improve.py add (служба), карточки и строки мер для
+scripts/schema_step_order.py. Четыре базы: «без таблиц событий» (до шага этапа 1, 20261212-improve-events), «без таблицы
+мер» (до шага этапа 3), «без цены» (до шага этапа 5, 20261213-improve-cost: столбец cost_tokens журнала класса) и
+полная. Цена разбора (этап 5): ключ --tokens у assess, строка «цена разбора» в выводе assess и в show (ImproveBody.cs);
+шаг цены испытывается здесь только как условие отказа — сам шаг применяется при постройке баз (ответил не кодом 0 —
+«НЕ ЗАПУСТИЛАСЬ»). Классы событий заводятся программой improve.py add (служба), карточки и строки мер для
 случая ⑦ и состояние карточки-меры в ⑭ — прямой записью в backlog и improve_measures (за прямую запись в
 improve_measures приёмка названа видом «стенд» в перечне vnext/tools/wall-writers.txt проверки guard-wall-writers.py);
 в improve_classes, improve_events и improve_class_log приёмка прямо не пишет. Испытуемое зовётся программами из КОПИЙ
@@ -23,7 +27,7 @@ improve_measures приёмка названа видом «стенд» в пе
                 файл «body»: дописывает полученный запрос в журнал случая и выходит кодом 0. Так видно, звал ли клиент
                 службу вовсе (случай ⑪), — без сборки службы.
 
-Случаи (строка итога на каждый, всего 18). Оценивает роль ALPHA:
+Случаи (строка итога на каждый, всего 22). Оценивает роль ALPHA:
   ①  шаг схемы: применяется (таблица, указатель, строка журнала схемы); посаженная строка меры переживает повтор,
      повтор отвечает «уже сведено», код 0, файл базы байт в байт тот же; --dry-run базу не трогает      [без службы]
   ②  CHECK таблицы: прямая вставка каждого своего слоя, вида и чьей меры принята; чужой слой, чужой вид, чужая чья,
@@ -60,6 +64,15 @@ improve_measures приёмка названа видом «стенд» в пе
      тело «x» — принято
   ⑱  чья карточка-мера: без --role роль карточки и рука (created_by) — оценивающая ALPHA; с --role BETA — роль
      карточки BETA (и в выводе [BETA]), рука ALPHA
+  ⑲  цена у меры (этап 5): --measure --tokens 1000 по новому классу — сумма cost_tokens по журналу класса ровно 1000,
+     цена только у строки, переводящей класс в measured (строка new → assessed — без цены); в выводе «цена разбора:
+     1000 tokens»; show печатает «цена разбора: 1000 tokens · оценка …»
+  ⑳  граница цены: --tokens 0 — отказ кодом 1 словами «цены нет — это отсутствие ключа, а не ноль», база та же;
+     --tokens 1 — принято, цена 1 у строки measured
+  ㉑  цена у «меру не вводим»: --skip --tokens 300 — строка журнала «skip: проба» (→ assessed) несёт 300, других строк
+     с ценой нет; в выводе «цена разбора: 300 tokens»
+  ㉒  база без шага цены: --tokens 5 — отказ кодом 1 с именем шага 20261213-improve-cost, база та же; та же мера без
+     ключа — принята
 
 Нарочные поломки — каждая обязана провалить ровно названный случай:
   служба (одна сборка копии исходников, переключатель — переменная среды BITE_IMPROVE_MEASURE_BREAK):
@@ -89,13 +102,21 @@ improve_measures приёмка названа видом «стенд» в пе
   body-not-checked ...... тело меры службой не проверяется (отказывает общий код карточки другими
                           словами)                                                                → ⑰
   role-ignored .......... --role не учитывается: карточка — оценивающей роли                     → ⑱
+  cost-both-rows ........ цена пишется и в строку new → assessed (сумма вдвое)                    → ⑲
+  show-no-cost .......... show не печатает цену разбора                                           → ⑲
+  tokens-zero-accepted .. --tokens 0 не отказывается словами (отказывает CHECK базы, код 70)       → ⑳
+  skip-cost-lost ........ у «меру не вводим» цена не пишется                                      → ㉑
+  cost-step-unchecked ... шаг цены не проверяется (отказ базы «нет столбца» вместо слов)          → ㉒
   копия scripts (служба — настоящая; шаг — без службы):
   step-no-already ....... шаг схемы: проверка «уже сведено» убрана                                → ①
   step-no-layer-check ... шаг схемы: CHECK слоя убран                                             → ②
   layer-any-value ....... improve.py: --layer не сверяется перечнем                               → ⑪
 ⚖️ ОТСТУПЛЕНИЯ — ради правила «поломка проваливает РОВНО свой случай»: ⑨ судит строки журнала, а не состояние класса
 (состояние судит ⑧: иначе state-not-updated провалила бы и ⑨); ⑫ судит способ проверки по критерию карточки, а не по
-строке backlog_tests (её судит ⑧: иначе no-tests-row провалила бы и ⑫); ⑭ не судит строки журнала.
+строке backlog_tests (её судит ⑧: иначе no-tests-row провалила бы и ⑫); ⑭ не судит строки журнала; ⑲ не судит число
+строк журнала и состояние «из какого» (иначе new-one-row провалила бы и ⑲) — только сумму цены и в какое состояние
+переводит строка, несущая её; ⑳ не судит, какие ещё строки несут цену (иначе cost-both-rows провалила бы и ⑳), —
+только то, что цену 1 несёт строка measured.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-card-close-answer.py: все вложены в одну копию исходников
 (mezo_stand.build_broken_service), каждая действует, только когда BITE_IMPROVE_MEASURE_BREAK равна её имени; помощник
@@ -110,8 +131,8 @@ improve_measures приёмка названа видом «стенд» в пе
 ТРЕТИЙ ИСХОД. Случаю, которому нужна настоящая служба, при её отсутствии — «⚪ … пропущен: не проверено: НЕ ИЗМЕРЕНО …»;
 поломкам службы — так же. Всё прочее прошло — итог «✅ ПРИНЯТА — пройдено N, не проверено M; код 2», пропуск объявлен
 mezo_stand.accepted_with_skips. Там, где служба собрана (CI), пропусков нет: код 0 — все случаи и все поломки; 1 — нет;
-2 — не смогла мерить или часть не проверена. Знаков «✅» в выводе при полном прохождении: 18 случаев + 28 поломок
-(25 службы, 2 шага схемы, 1 клиента) + строка итога = 47; «🔴» — ни одного.
+2 — не смогла мерить или часть не проверена. Знаков «✅» в выводе при полном прохождении: 22 случая + 33 поломки
+(30 службы, 2 шага схемы, 1 клиента) + строка итога = 56; «🔴» — ни одного.
 
 СРЕДА ПРОГРАММ — своя, по образцу tests/conftest.clean_env: без MEZO_* вызывающего (кроме MEZO_KEEP_STANDS), без
 признаков сессии и без BITE_IMPROVE_MEASURE_BREAK вызывающего; домашняя и временная папки — внутри каталога случая,
@@ -153,6 +174,7 @@ EVENTS_STEP = "20261212-improve-events"     # база «без таблиц с�
 STEP = "20261213-improve-measures"          # испытуемый шаг: база «без таблицы мер» — без него
 STEP_FILE = f"migrations/{STEP}.py"
 STEP_OBJECTS = ("improve_measures", "improve_measures_class")
+COST_STEP = "20261213-improve-cost"         # шаг цены разбора (этап 5): база «без цены» — без него
 SWITCH_ENV = "BITE_IMPROVE_MEASURE_BREAK"   # какая поломка копии службы включена
 DROP_ENV = {"CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "PYTHONSTARTUP", "CLAUDE_CODE_HOST_SESSION_ID",
             "CLAUDE_CODE_EXECPATH", SWITCH_ENV}
@@ -301,6 +323,24 @@ SERVICE_BREAKS = {
         ASSESS, "        var role = PyText.Strip(m.Role ?? \"\").Length > 0 ? m.Role! : a.Actor!;\n",
         "        var role = PyText.Strip(m.Role ?? \"\").Length > 0 && !BiteBroken(\"role-ignored\") ? m.Role! : a.Actor!;\n",
         {"⑱"}),
+    # этап 5: цена разбора (--tokens)
+    "cost-both-rows": (
+        ASSESS, "            WriteClassLog(conn, key, now, actor, \"new\", \"assessed\", note);\n",
+        "            WriteClassLog(conn, key, now, actor, \"new\", \"assessed\", note,\n"
+        "                BiteBroken(\"cost-both-rows\") ? m.Tokens : null);\n", {"⑲"}),
+    "show-no-cost": (
+        IMPROVE_CS, "        foreach (var cost in costs)\n",
+        "        foreach (var cost in costs.Where(_ => !BiteBroken(\"show-no-cost\")))\n", {"⑲"}),
+    "tokens-zero-accepted": (
+        ASSESS, "        if (m.Tokens is long given && given <= 0)\n",
+        "        if (m.Tokens is long given && given <= 0 && !BiteBroken(\"tokens-zero-accepted\"))\n", {"⑳"}),
+    "skip-cost-lost": (
+        ASSESS, "        WriteClassLog(conn, key, now, actor, state, \"assessed\", $\"skip: {reason}\", m.Tokens);\n",
+        "        WriteClassLog(conn, key, now, actor, state, \"assessed\", $\"skip: {reason}\",\n"
+        "            BiteBroken(\"skip-cost-lost\") ? null : m.Tokens);\n", {"㉑"}),
+    "cost-step-unchecked": (
+        ASSESS, "        if (m.Tokens is not null && !HasCost(conn))\n",
+        "        if (m.Tokens is not null && !HasCost(conn) && !BiteBroken(\"cost-step-unchecked\"))\n", {"㉒"}),
 }
 # Сопутствующие правки копии службы: без своего переключателя, поведение копии без переменной не меняют.
 # due-not-required: с выключенным отказом «нет срока» компилятор (Nullable, предупреждения — ошибки) видит, что срок
@@ -344,6 +384,10 @@ CASE_NAMES = {
     "⑯": "show: без меры строки нет; с мерой — номер карточки и срок",
     "⑰": "тело меры из пробелов — отказ службы «тело карточки пусто», база та же; тело «x» — принято",
     "⑱": "без --role карточка-мера оценивающей роли; с --role BETA — роль BETA, рука ALPHA",
+    "⑲": "--tokens 1000 у меры: в журнале ровно 1000, только у строки assessed → measured; show печатает цену",
+    "⑳": "--tokens 0 — отказ «цены нет — это отсутствие ключа, а не ноль», база та же; --tokens 1 — принято",
+    "㉑": "--skip --tokens 300 — цена у строки «меру не вводим» (new → assessed)",
+    "㉒": "база без шага цены: --tokens — отказ с именем шага, база та же; без ключа — мера принята",
 }
 
 
@@ -482,7 +526,7 @@ def load_steps() -> list:
 
 
 class Stand:
-    """Общее для всех прогонов: три базы и подставное тело."""
+    """Общее для всех прогонов: четыре базы и подставное тело."""
 
     def __init__(self, root: Path, real_exe: Path | None, real_why: str):
         self.root = root
@@ -491,21 +535,25 @@ class Stand:
         self.body = root / "body"
         self.body.write_text(FAKE_BODY, encoding="utf-8")
         base = root / "base"
-        self.dbs = {"pre1": base / "no-event-tables.db", "pre3": base / "no-measures.db", "full": base / "full.db"}
+        self.dbs = {"pre1": base / "no-event-tables.db", "pre3": base / "no-measures.db",
+                    "pre-cost": base / "no-cost.db", "full": base / "full.db"}
 
     def build_bases(self) -> None:
-        """Файл схемы, затем шаги STEPS по порядку; копии снимаются перед шагом этапа 1 и перед шагом этапа 3."""
+        """Файл схемы, затем шаги STEPS по порядку; копии снимаются перед шагом этапа 1, перед шагом этапа 3 и перед
+        шагом цены этапа 5 (база «без цены» дальше не ведётся: шагов после него на ней нет)."""
         schemas = sorted(SCHEMA_DIR.glob("mezosync_v*.sql"),
                          key=lambda p: int("".join(ch for ch in p.stem.split("_v")[-1] if ch.isdigit()) or 0))
         if not schemas:
             raise Refused(f"в {SCHEMA_DIR} нет ни одного mezosync_v*.sql — базу строить не из чего")
         steps = load_steps()
-        for need in (EVENTS_STEP, STEP):
+        for need in (EVENTS_STEP, STEP, COST_STEP):
             if need not in steps:
                 raise Refused(f"шага {need} нет в STEPS scripts/schema_step_order.py — порядок шагов отстал от шага")
-        at1, at3 = steps.index(EVENTS_STEP), steps.index(STEP)
+        at1, at3, at5 = steps.index(EVENTS_STEP), steps.index(STEP), steps.index(COST_STEP)
         if at3 < at1:
             raise Refused(f"шаг {STEP} стоит в STEPS раньше {EVENTS_STEP}")
+        if at5 < at3:
+            raise Refused(f"шаг {COST_STEP} стоит в STEPS раньше {STEP}")
         self.dbs["pre1"].parent.mkdir()
         con = sqlite3.connect(str(self.dbs["pre1"]))
         con.executescript(schemas[-1].read_text(encoding="utf-8"))
@@ -520,14 +568,18 @@ class Stand:
             if n == at3:
                 shutil.copyfile(target, self.dbs["full"])
                 target = self.dbs["full"]
+            if n == at5:
+                shutil.copyfile(target, self.dbs["pre-cost"])     # снимок; полная база идёт дальше
             r = run_py(SCRIPTS / "migrations" / f"{step}.py", ["--db", target], env=env, cwd=self.root)
             if r.code != 0:
                 last = ((r.err or r.out).strip().splitlines() or ["—"])[-1]
                 raise Refused(f"шаг {step} пакета на своей базе ответил кодом {r.code}: {plain(last)[:200]}")
-        shapes = [(name, has_table(db, "improve_classes"), has_table(db, "improve_measures"))
+        shapes = [(name, has_table(db, "improve_classes"), has_table(db, "improve_measures"),
+                   "cost_tokens" in {r[1] for r in read_rows(db, "PRAGMA table_info(improve_class_log)")})
                   for name, db in self.dbs.items()]
-        if shapes != [("pre1", False, False), ("pre3", True, False), ("full", True, True)]:
-            raise Refused(f"базы не разошлись по таблицам этапов: {shapes}")
+        if shapes != [("pre1", False, False, False), ("pre3", True, False, False), ("pre-cost", True, True, False),
+                      ("full", True, True, True)]:
+            raise Refused(f"базы не разошлись по таблицам и столбцам этапов: {shapes}")
 
 
 def copy_scripts(dest: Path, broken: dict) -> Path:
@@ -1066,6 +1118,74 @@ def card_owner(db: Path, key: str) -> tuple:
     return tuple(rows[0]) if rows else ("<нет меры>", "<нет меры>")
 
 
+def costs_of(db: Path, key: str) -> list:
+    """Строки журнала класса по порядку записи: (в какое состояние, тело, цена разбора)."""
+    return read_rows(db, "SELECT to_state, note, cost_tokens FROM improve_class_log WHERE class_key = ? ORDER BY id", key)
+
+
+def priced(rows: list) -> list:
+    """Строки журнала, несущие цену: [(в какое состояние, цена)]."""
+    return [(to, cost) for to, _note, cost in rows if cost is not None]
+
+
+def case_19(run: Run) -> tuple:
+    where, db = run.base("cost-measure")
+    key = "probe:cost"
+    new_class(run, where, db, key)
+    r = run.improve(where, db, *measure_args(key), "--tokens", "1000")
+    carriers = priced(costs_of(db, key))
+    total = sum(cost for _to, cost in carriers)
+    said_cost = "цена разбора: 1000 tokens" in r.out
+    # Цена — только у строки, которой оценка переводит класс (assessed → measured); строка new → assessed — без неё
+    ok1 = r.code == 0 and total == 1000 and [to for to, _c in carriers] == ["measured"] and said_cost
+    rs = run.improve(where, db, "show", key)
+    shown = rs.code == 0 and "цена разбора: 1000 tokens · оценка " in rs.out
+    return ok1 and shown, (f"--tokens 1000: код {r.code}, сумма цены по журналу {total}, строки с ценой "
+                           f"{[to for to, _c in carriers]}, строка вывода {said(said_cost)} · show: цена {said(shown)}"
+                           + ("" if ok1 else tail(r)) + ("" if shown else tail(rs)))
+
+
+def case_20(run: Run) -> tuple:
+    where, db = run.base("cost-zero")
+    key = "probe:cost-zero"
+    new_class(run, where, db, key)
+    before = fingerprint(db)
+    ok1, d1 = refused(run.improve(where, db, *measure_args(key), "--tokens", "0"), db, before,
+                      "цены нет — это отсутствие ключа, а не ноль")
+    r = run.improve(where, db, *measure_args(key), "--tokens", "1")
+    carriers = priced(costs_of(db, key))
+    # Судится только граница: цена 1 принята и записана строке measured. Какие ещё строки несут цену — предмет ⑲
+    ok2 = r.code == 0 and ("measured", 1) in carriers
+    return ok1 and ok2, (f"--tokens 0: {d1} · --tokens 1: код {r.code}, строки с ценой {carriers}"
+                         + ("" if ok2 else tail(r)))
+
+
+def case_21(run: Run) -> tuple:
+    where, db = run.base("cost-skip")
+    key = "probe:cost-skip"
+    new_class(run, where, db, key)
+    r = run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", "проба", "--tokens", "300")
+    rows = costs_of(db, key)
+    assessed = [(note, cost) for to, note, cost in rows if to == "assessed"]
+    carriers = priced(rows)
+    said_cost = "цена разбора: 300 tokens" in r.out
+    ok = r.code == 0 and assessed == [("skip: проба", 300)] and carriers == [("assessed", 300)] and said_cost
+    return ok, (f"--skip --tokens 300: код {r.code}, строка «меру не вводим» {assessed}, строки с ценой {carriers}, "
+                f"строка вывода {said(said_cost)}" + ("" if ok else tail(r)))
+
+
+def case_22(run: Run) -> tuple:
+    where, db = run.base("cost-no-step", "pre-cost")
+    key = "probe:cost-no-step"
+    new_class(run, where, db, key)
+    before = fingerprint(db)
+    ok1, d1 = refused(run.improve(where, db, *measure_args(key), "--tokens", "5"), db, before, COST_STEP)
+    r = measure(run, where, db, key)
+    ok2 = r.code == 0 and len(measures_of(db, key)) == 1
+    return ok1 and ok2, (f"--tokens без шага {COST_STEP}: {d1} · без ключа: код {r.code}, мер {len(measures_of(db, key))}"
+                         + ("" if ok2 else tail(r)))
+
+
 def case_18(run: Run) -> tuple:
     where, db = run.base("measure-role")
     own_key, other_key = "probe:role-own", "probe:role-other"
@@ -1094,7 +1214,8 @@ PARTS = [
     Part("⑤", True, case_5), Part("⑥", True, case_6), Part("⑦", True, case_7), Part("⑧", True, case_8),
     Part("⑨", True, case_9), Part("⑩", True, case_10), Part("⑪", False, case_11), Part("⑫", True, case_12),
     Part("⑬", True, case_13), Part("⑭", True, case_14), Part("⑮", True, case_15), Part("⑯", True, case_16),
-    Part("⑰", True, case_17), Part("⑱", True, case_18),
+    Part("⑰", True, case_17), Part("⑱", True, case_18), Part("⑲", True, case_19), Part("⑳", True, case_20),
+    Part("㉑", True, case_21), Part("㉒", True, case_22),
 ]
 
 
@@ -1159,7 +1280,7 @@ def find_real_service() -> tuple:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка первой оценки класса событий: «меру не вводим» или мера "
-                                             "(план 16, этап 3)")
+                                             "(план 16, этап 3; цена разбора — этап 5)")
     ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES,
                     help="только одна нарочная поломка (без ключа — все случаи и все поломки)")
     a = ap.parse_args()

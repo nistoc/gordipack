@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""bite-improve-close.py — приёмка исхода меры класса событий: «не удержала» и сверка мер (план 16, этап 4).
+"""bite-improve-close.py — приёмка исхода меры класса событий: «не удержала» и сверка мер (план 16, этапы 4 и 5).
 
     python vnext/prototype/bite-improve-close.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-improve-close.py --break <имя>    # случаи и одна нарочная поломка
@@ -9,8 +9,11 @@
 improve_measures), тонкий клиент scripts/improve.py (подкоманда settle, ключ --track у assess) с телом improve службы:
 «не удержала» в add и сверка settle (vnext/service/GordiWall/ImproveBody.Settle.cs), исход в show (ImproveBody.cs),
 открытая мера, вторая текстовая мера, мера сдерживания вида text и --track у assess (ImproveBody.Assess.cs,
-BacklogWriteBody.Add.cs). База — своя, во временном каталоге mezo_stand: файл схемы пакета (самый свежий
-schema/mezosync_v*.sql) и шаги STEPS из scripts/schema_step_order.py. Две базы: «без исхода» (до шага этапа 4) и полная.
+BacklogWriteBody.Add.cs); этап 5 — первая строка сверки (число мер без исхода с вышедшим сроком, ImproveBody.Watch.cs),
+карточка меры failed и dropped в сверке, хвост «(карточка …)» у примечания события, строка итога с разбивкой ждущих,
+граница окна близких промахов и строка show у меры со снятой карточкой. База — своя, во временном каталоге mezo_stand:
+файл схемы пакета (самый свежий schema/mezosync_v*.sql) и шаги STEPS из scripts/schema_step_order.py. Две базы: «без
+исхода» (до шага этапа 4) и полная.
 Классы и меры заводит служба (improve.py add и assess). ДАТЫ приёмка подкладывает прямой записью в свою базу: час записи
 меры и срок проверки (improve_measures), а ещё строки карточек и мер, которых служба не заводит (backlog: состояние
 карточки; improve_measures: мера прежнего выпуска; backlog_events: «принято» хозяина; tracks: набор) — поэтому приёмка
@@ -23,7 +26,7 @@ improve_events и improve_class_log приёмка прямо не пишет. �
 нет — случаи на ней «НЕ ИЗМЕРЕНО» (третий исход). Подставная — файл «body» в каталоге случая дописывает запрос в журнал
 и выходит кодом 0: так видно, что шлёт клиент (случай ⑯), без сборки службы.
 
-Случаи (строка итога на каждый, всего 16). Оценивает и сверяет роль ALPHA:
+Случаи (строка итога на каждый, всего 19). Оценивает и сверяет роль ALPHA:
   ①  шаг схемы: применяется (три столбца, строка журнала схемы); повтор — «уже сведено», файл байт в байт тот же;
      часть столбцов на месте — отказ «часть столбцов», база та же; --dry-run базу не трогает          [без службы]
   ②  час события и сверка добирает: два сбоя, которых add не судил (мера была «позже»); час меры = час последнего
@@ -37,12 +40,14 @@ improve_events и improve_class_log приёмка прямо не пишет. �
      20261213-improve-outcome не применён», код 1, база та же
   ⑦  окно text: срок вышел, событий нет — verified «window», класс → verified, строка журнала; срок не вышел — нет,
      строка «срок не вышел»; мера сдерживания вида text (подложена: прежний выпуск) — нет, строка «мера сдерживания
-     окном не проверяется»; два близких промаха после меры — verified «window; near-miss: N, M», та же строка в выводе;
-     карточка меры закрыта done — verified «window»; закрыта dropped — нет, строка «карточка закрыта не как done»
+     окном не проверяется»; два близких промаха после меры, второй — ровно в час срока (граница включительно) —
+     verified «window; near-miss: N, M», та же строка в выводе; близкий промах на секунду позже срока — verified
+     «window», промах не назван; карточка меры закрыта done — verified «window»
   ⑧  check и tool: карточка done и «принято» не владельца — verified «accepted: N»; done без «принято» — нет; «принято»
      есть, карточка открыта — нет; done и «принято» только от хозяина — нет
   ⑨  показ, запись и повтор: без --apply — «поставила бы», база та же; с --apply — записано, итог «проверено 1 · не
-     удержали 0 · ждут 1»; второй --apply базу не меняет; мера, не последняя у класса, не тронута
+     удержали 0 · ждут 2 (срок вышел 1 · срок не вышел 1) · не проверяются 0 (карточка dropped)»; второй --apply
+     базу не меняет; мера, не последняя у класса, не тронута
   ⑩  вторая text: после не удержавшей text — отказ «уже не удержала» с номером карточки, база та же; check после неё
      проходит; text после не удержавшей tool — проходит (карточки прежних мер закрыты)
   ⑪  --track: один активный набор — без ключа карточка-мера frozen; с ключом open и набор записан; неизвестный набор —
@@ -57,11 +62,23 @@ improve_events и improve_class_log приёмка прямо не пишет. �
      класс → failed, строка журнала verified → failed
   ⑯  клиент: settle шлёт apply false и true, class_key; assess --track шлёт track; settle без --actor — код 2, служба
      не звалась                                                                                        [без службы]
+  ⑰  первая строка сверки (этап 5): «мер без исхода с вышедшим сроком: 1» — в показе и при --apply; мера со сроком
+     минуту назад в счёт, со сроком через сутки — нет, со снятой карточкой (dropped) — нет, не последняя у класса (срок
+     вышел, а у последней — через сутки) — нет; сверка одного класса —
+     число по нему и «(класс «…»)»: 1 у класса с вышедшим сроком, 0 у класса со сроком впереди
+  ⑱  карточка меры failed (этап 5): мера вида check и мера вида text (срок не вышел) без событий — failed «card:
+     failed», класс → failed, строка журнала «card: failed · card N»; мера с открытой карточкой — без исхода;
+     карточка failed и сбой после меры — первым правило события: примечание «event: N …», а не «card: failed»
+  ⑲  карточка меры dropped (этап 5): check и text со сроком минуту назад — исход не ставится, строка «карточка снята
+     (dropped) — мера не проверяется», класс остаётся «мера внесена»; итог «ждут 0 (срок вышел 0 · срок не вышел 0) ·
+     не проверяются 2 (карточка dropped)»; сбой после меры со снятой карточкой — сверка: failed «event: N (карточка
+     dropped)»; add при снятой и при закрытой failed карточке — «event: N (карточка dropped)» и «event: N (карточка
+     failed)» (своя база, сверка её не трогает); show — «не проверяется: карточка снята (dropped)», а не «ждёт сверки»
 
 Нарочные поломки — каждая обязана провалить ровно названный случай:
   служба (одна сборка копии исходников, переключатель — переменная среды BITE_IMPROVE_CLOSE_BREAK):
   event-not-after ........... «позже меры» сравнивается как «не раньше» (>= вместо >)               → ②
-  settle-no-events .......... сверка не ищет сбоев после меры                                      → ②
+  settle-no-events .......... сверка не ищет сбоев после меры                                      → ② ⑱ ⑲
   any-kind-fails ............ add роняет меру событием любого вида                                 → ③
   containment-fails ......... add роняет и меру сдерживания                                        → ④
   any-state-fails ........... add роняет меру при любом состоянии класса                           → ⑤
@@ -69,13 +86,14 @@ improve_events и improve_class_log приёмка прямо не пишет. �
   window-ignores-due ........ окно text не смотрит срок                                            → ⑦
   window-containment ........ окно text проверяет и меру сдерживания                               → ⑦
   near-miss-unnamed ......... близкие промахи окна не называются                                   → ⑦
-  window-ignores-card ....... окно text не смотрит, что карточка меры закрыта не как done          → ⑦
+  window-unbounded .......... близкий промах после срока меры называется в окне                     → ⑦
   settle-ignores-status ..... check и tool: состояние карточки не смотрится                        → ⑧
   settle-ignores-accept ..... check и tool: «принято» не смотрится                                 → ⑧
   owner-accept-counts ....... check и tool: «принято» хозяина карточки идёт в счёт                 → ⑧
   settle-not-last ........... сверка берёт и не последнюю меру класса                              → ⑨
   settle-redecides .......... сверка берёт меры с решённым исходом                                 → ⑨
   show-writes ............... показ сверки пишет в базу                                            → ⑨
+  waiting-split-wrong ....... итог: все ждущие идут в «срок не вышел»                              → ⑨
   second-text-allowed ....... вторая text после не удержавшей text принимается                     → ⑩
   failed-tool-blocks-text ... text не принимается после не удержавшей меры любого вида             → ⑩
   track-dropped ............. --track до карточки-меры не доходит                                  → ⑪
@@ -83,6 +101,14 @@ improve_events и improve_class_log приёмка прямо не пишет. �
   decided-still-open ........ мера с решённым исходом и открытой карточкой считается открытой      → ⑬
   text-containment-allowed .. text со слоем containment принимается                                → ⑭
   verified-note-lost ........ при verified → failed прежний исход стирается из примечания           → ⑮
+  m-class-ignored ........... первая строка сверки одного класса считает все классы                 → ⑰
+  m-ignores-dropped ......... мера со снятой карточкой идёт в число мер с вышедшим сроком          → ⑰
+  m-counts-not-last ......... в число мер с вышедшим сроком идёт и мера, не последняя у класса     → ⑰
+  card-failed-ignored ....... карточка failed не роняет меру                                       → ⑱
+  card-before-event ......... при карточке failed правило карточки идёт раньше правила события     → ⑱
+  dropped-waits ............. мера со снятой карточкой судится как прочие (ждёт или проверена)     → ⑲
+  event-note-no-card ........ у примечания «event: N» нет хвоста «(карточка …)»                    → ⑲
+  show-dropped-waits ........ show у меры со снятой карточкой пишет «ждёт сверки»                  → ⑲
   копия scripts (шаг — без службы; клиент — с подставной службой):
   step-no-already ........... шаг схемы: проверка «уже сведено» убрана                             → ①
   step-no-partial-check ..... шаг схемы: отказ при части столбцов убран                            → ①
@@ -95,6 +121,15 @@ improve_events и improve_class_log приёмка прямо не пишет. �
     так же — случай сверяет одинаковость с add, а не отказ.
   · ⑧: «принято» только от хозяина подложено прямой записью (сам backlog.py accept хозяину отказывает).
   · ③–⑮ проверяют каждый свою сторону по номерам карточек и строкам базы, а не по итогу сверки: итог числами судит ⑨.
+  · settle-no-events проваливает не один случай, а три (② ⑱ ⑲): «правило события первое» (⑱) и хвост «(карточка
+    dropped)» у примечания сверки (⑲) без правила события не проверить. Своя поломка, проваливающая ровно его, у ⑱ —
+    card-failed-ignored, у ⑲ — dropped-waits.
+  · ⑦ (этап 5): граница окна близких промахов судится двумя мерами — промах ровно в час срока (входит) и промах на
+    секунду позже срока (срок подложен на секунду раньше промаха): час события подменять нельзя, сдвигается срок.
+  · ⑱: «другая сторона» карточки failed — открытая карточка, а не done без «принято»: иначе поломка
+    settle-ignores-accept (⑧) провалила бы и ⑱.
+  · ⑲: add при карточке dropped и failed — на своей базе: сверка с поломкой settle-redecides иначе взяла бы и эти меры
+    с решённым исходом, и итог ⑲ разошёлся бы.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-improve-measure.py: все вложены в одну копию исходников
 (mezo_stand.build_broken_service), каждая действует, только когда BITE_IMPROVE_CLOSE_BREAK равна её имени; помощник
@@ -109,8 +144,8 @@ improve_events и improve_class_log приёмка прямо не пишет. �
 ТРЕТИЙ ИСХОД. Случаю, которому нужна настоящая служба, при её отсутствии — «⚪ … пропущен: не проверено: НЕ ИЗМЕРЕНО …»;
 поломкам службы — так же. Всё прочее прошло — итог «✅ ПРИНЯТА — пройдено N, не проверено M; код 2», пропуск объявлен
 mezo_stand.accepted_with_skips. Там, где служба собрана (CI), пропусков нет: код 0 — все случаи и все поломки; 1 — нет;
-2 — не смогла мерить или часть не проверена. Знаков «✅» в выводе при полном прохождении: 16 случаев + 26 поломок
-(23 службы, 2 шага схемы, 1 клиента) + строка итога = 43; «🔴» — ни одного.
+2 — не смогла мерить или часть не проверена. Знаков «✅» в выводе при полном прохождении: 19 случаев + 35 поломок
+(32 службы, 2 шага схемы, 1 клиента) + строка итога = 55; «🔴» — ни одного.
 
 СРЕДА ПРОГРАММ — своя, по образцу tests/conftest.clean_env: без MEZO_* вызывающего (кроме MEZO_KEEP_STANDS), без
 признаков сессии и без BITE_IMPROVE_CLOSE_BREAK вызывающего; домашняя и временная папки — внутри каталога случая,
@@ -186,6 +221,7 @@ sys.exit(0)
 SETTLE = "ImproveBody.Settle.cs"
 ASSESS = "ImproveBody.Assess.cs"
 IMPROVE_CS = "ImproveBody.cs"
+WATCH = "ImproveBody.Watch.cs"
 ADD = "BacklogWriteBody.Add.cs"
 
 
@@ -216,7 +252,12 @@ SERVICE_BREAKS = {
     "settle-no-events": (
         SETTLE, "            if (layer != \"containment\" && FirstFailureAfter(conn, cls, measureAt) is { } fell)\n",
         "            if (layer != \"containment\" && !BiteBroken(\"settle-no-events\")\n"
-        "                && FirstFailureAfter(conn, cls, measureAt) is { } fell)\n", {"②"}),
+        "                && FirstFailureAfter(conn, cls, measureAt) is { } fell)\n", {"②", "⑱", "⑲"}),
+    # вкладывается в уже правленый текст settle-no-events (образец ищется после неё)
+    "card-before-event": (
+        SETTLE, "            if (layer != \"containment\" && !BiteBroken(\"settle-no-events\")\n",
+        "            if (layer != \"containment\" && !BiteBroken(\"settle-no-events\")\n"
+        "                && !(BiteBroken(\"card-before-event\") && status is \"failed\")\n", {"⑱"}),
     "any-kind-fails": (
         SETTLE, "        if (Array.IndexOf(FailureKinds, kind) < 0) return null;\n",
         "        if (Array.IndexOf(FailureKinds, kind) < 0 && !BiteBroken(\"any-kind-fails\")) return null;\n", {"③"}),
@@ -237,8 +278,10 @@ SERVICE_BREAKS = {
     "near-miss-unnamed": (
         SETTLE, "        return misses.Count == 0 ? \"window\" : ",
         "        return misses.Count == 0 || BiteBroken(\"near-miss-unnamed\") ? \"window\" : ", {"⑦"}),
-    "window-ignores-card": guarded(
-        SETTLE, "                else if (CardClosed(status) && status is not \"done\")\n", "window-ignores-card", {"⑦"}),
+    "window-unbounded": (
+        SETTLE, "            .Where(e => IsAfter(conn, Show(e[1]), measureAt) && NotLater(conn, Show(e[1]), due))\n",
+        "            .Where(e => IsAfter(conn, Show(e[1]), measureAt)\n"
+        "                        && (BiteBroken(\"window-unbounded\") || NotLater(conn, Show(e[1]), due)))\n", {"⑦"}),
     "settle-ignores-status": guarded(SETTLE, "                if (status is not \"done\")\n", "settle-ignores-status",
                                      {"⑧"}),
     "settle-ignores-accept": (
@@ -263,6 +306,9 @@ SERVICE_BREAKS = {
     "show-writes": (
         SETTLE, "        var write = a.Apply;\n",
         "        var write = a.Apply || BiteBroken(\"show-writes\");\n", {"⑨"}),
+    "waiting-split-wrong": (
+        SETTLE, "                if (NotLater(conn, due, now)) waitingDue++;\n",
+        "                if (NotLater(conn, due, now) && !BiteBroken(\"waiting-split-wrong\")) waitingDue++;\n", {"⑨"}),
     "verified-note-lost": (
         SETTLE, "        var note = m[5] is null ? eventNote : ",
         "        var note = m[5] is null || BiteBroken(\"verified-note-lost\") ? eventNote : ", {"⑮"}),
@@ -281,6 +327,30 @@ SERVICE_BREAKS = {
         ADD, "Tags: MeasureTag, Parent: null, Track: m.Track,\n",
         "Tags: MeasureTag, Parent: null, Track: BiteBroken(\"track-dropped\") ? null : m.Track,\n", {"⑪"}),
     "show-no-outcome": guarded(IMPROVE_CS, "            if (measure[6] is not null)\n", "show-no-outcome", {"⑫"}),
+    # этап 5: первая строка сверки — счёт мер без исхода с вышедшим сроком (ImproveBody.Watch.cs)
+    "m-class-ignored": (
+        WATCH, "        var row = key is null ? conn.One(sql, now) : conn.One(sql + \" AND m.class_key = ?\", now, key);\n",
+        "        var row = key is null || BiteBroken(\"m-class-ignored\") ? conn.One(sql, now)\n"
+        "            : conn.One(sql + \" AND m.class_key = ?\", now, key);\n", {"⑰"}),
+    "m-ignores-dropped": (
+        WATCH, "                  + \" AND datetime(m.check_due) <= datetime(?) AND b.status IS NOT 'dropped'\";\n",
+        "                  + \" AND datetime(m.check_due) <= datetime(?)\"\n"
+        "                  + (BiteBroken(\"m-ignores-dropped\") ? \"\" : \" AND b.status IS NOT 'dropped'\");\n", {"⑰"}),
+    "m-counts-not-last": (
+        WATCH, "                  + \"LEFT JOIN backlog b ON b.id = m.backlog_id WHERE \" + LastMeasureFilter + \" AND \" "
+               "+ UndecidedFilter\n",
+        "                  + \"LEFT JOIN backlog b ON b.id = m.backlog_id WHERE \"\n"
+        "                  + (BiteBroken(\"m-counts-not-last\") ? \"1\" : LastMeasureFilter) + \" AND \" + UndecidedFilter\n",
+        {"⑰"}),
+    # этап 5: карточка меры failed и dropped в сверке, хвост примечания события, show
+    "card-failed-ignored": guarded(SETTLE, "            else if (status is \"failed\")\n", "card-failed-ignored", {"⑱"}),
+    "dropped-waits": guarded(SETTLE, "            else if (status is \"dropped\")\n", "dropped-waits", {"⑲"}),
+    "event-note-no-card": (
+        SETTLE, "        status is \"dropped\" or \"failed\" ? $\" (карточка {Show(status)})\" : \"\";\n",
+        "        (status is \"dropped\" or \"failed\") && !BiteBroken(\"event-note-no-card\") ? $\" (карточка {Show(status)})\" "
+        ": \"\";\n", {"⑲"}),
+    "show-dropped-waits": guarded(IMPROVE_CS, "            else if (measure[1] is \"dropped\")\n", "show-dropped-waits",
+                                  {"⑲"}),
 }
 # Поломки копии scripts: имя → (файл от scripts, образец, замена, случаи)
 SCRIPT_BREAKS = {
@@ -304,9 +374,10 @@ CASE_NAMES = {
     "④": "слой меры: containment — без перехода; cause — failed",
     "⑤": "состояние класса: new и assessed — без перехода; measured — failed",
     "⑥": "без шага схемы: add пишет событие, код 0; settle — отказ словами о шаге, база та же",
-    "⑦": "окно text: срок вышел — verified «window»; не вышел, сдерживание, карточка dropped — нет; промахи названы",
+    "⑦": "окно text: срок вышел — verified «window»; не вышел и сдерживание — нет; промахи названы до срока включительно",
     "⑧": "check и tool: done и «принято» не владельца — verified; без «принято», открытая, «принято» хозяина — нет",
-    "⑨": "сверка: показ базу не меняет; --apply пишет, итог числами; повтор базу не меняет; не последняя мера не тронута",
+    "⑨": "сверка: показ базу не меняет; --apply пишет, итог числами с разбивкой ждущих; повтор базу не меняет; не "
+         "последняя мера не тронута",
     "⑩": "вторая text после не удержавшей text — отказ; check после неё и text после не удержавшей tool — проходят",
     "⑪": "--track: без ключа frozen; с ключом open и набор записан; неизвестный набор — как у backlog.py add",
     "⑫": "show печатает исход и «ждёт сверки»; show и list базу не меняют",
@@ -314,6 +385,9 @@ CASE_NAMES = {
     "⑭": "text со слоем containment — отказ словами, база та же; check и tool со слоем containment — проходят",
     "⑮": "verified → failed: примечание хранит прежний исход, класс → failed, строка журнала",
     "⑯": "клиент: settle шлёт apply и класс; assess шлёт track; settle без --actor — код 2, служба не звалась",
+    "⑰": "первая строка сверки: мер без исхода с вышедшим сроком — снятая и не последняя не в счёт; по одному классу",
+    "⑱": "карточка failed: мера check и text — failed «card: failed»; открытая — нет; при сбое первым правило события",
+    "⑲": "карточка dropped: исход не ставится, «не проверяются» отдельно от ждущих; хвост у «event: N»; show без «ждёт»",
 }
 
 
@@ -804,33 +878,40 @@ def case_7(run: Run) -> tuple:
                         created_at=utc(minutes=-5))
     done = measured(run, where, db, "probe:win-done", kind="text", due_past=True)
     set_card_status(db, done, "done")                         # текст введён, карточка закрыта done — окно судит
-    drop = measured(run, where, db, "probe:win-dropped", kind="text", due_past=True)
-    set_card_status(db, drop, "dropped")                      # карточка закрыта не как done: мера не введена
+    # Карточка dropped у меры text — с этапа 5 своё правило сверки, его судит ⑲
     n = measured(run, where, db, "probe:win-miss", kind="text", due_past=True)
     set_measure(db, n, created_at=utc(hours=1))               # промахи — «раньше меры»: add их не судит
     for _ in range(2):
         event(run, where, db, "probe:win-miss", "near-miss")
-    misses = [i for i, _at in failures(db, "probe:win-miss", kinds=("near-miss",))]
+    misses = failures(db, "probe:win-miss", kinds=("near-miss",))
+    # Граница окна (этап 5): срок меры — ровно час второго промаха (входит); третий промах — секундой позже срока (не
+    # входит). Час события подменять нельзя — сдвигается срок
+    due = max((at for _i, at in misses), default="")
+    set_measure(db, n, check_due=due)
+    time.sleep(1.1)
+    event(run, where, db, "probe:win-miss", "near-miss")
+    late = failures(db, "probe:win-miss", kinds=("near-miss",))
+    beyond = len(late) == 3 and late[-1][1] > due
     set_measure(db, n, created_at=utc(minutes=-10))           # мера раньше промахов: сверка их видит
     r = settle(run, where, db, apply=True)
     notes, ok = [], r.code == 0
-    miss_note = "window; near-miss: " + ", ".join(map(str, misses))
+    miss_note = "window; near-miss: " + ", ".join(str(i) for i, _at in misses)
     for label, card, key, want, words in (
             ("срок вышел", w, "probe:win", ("verified", "window"), "verified (window)"),
             ("срок не вышел", f, "probe:win-future", (None, None), "мера не проверена — срок не вышел"),
             ("сдерживание", hold, "probe:win-hold", (None, None), "мера сдерживания окном не проверяется"),
             ("карточка done", done, "probe:win-done", ("verified", "window"), "verified (window)"),
-            ("карточка dropped", drop, "probe:win-dropped", (None, None), "карточка закрыта не как done"),
-            ("промахи", n, "probe:win-miss", ("verified", miss_note), f"verified ({miss_note})")):
+            ("промахи до срока включительно", n, "probe:win-miss", ("verified", miss_note), f"verified ({miss_note})")):
         got = outcome(db, card)[:2]
         line = line_of(r.out, card)
-        good = got == want and words in line and len(misses) == 2
+        good = got == want and words in line and len(misses) == 2 and beyond
         if want[0] == "verified":
             log = class_log(db, key)
             good = good and class_state(db, key) == "verified" and log[-1] == ("measured", "verified",
                                                                                 f"{want[1]} · card {card}")
         ok &= good
         notes.append(f"{label}: исход {got}, строка {said(words in line)}")
+    notes.append(f"промах позже срока: {'записан секундой позже' if beyond else 'НЕ ВЫШЕЛ за срок — граница не измерена'}")
     return ok, " · ".join(notes) + ("" if ok else tail(r))
 
 
@@ -864,7 +945,8 @@ def case_9(run: Run) -> tuple:
     t = measured(run, where, db, "probe:set", kind="text", due_past=True)
     old = measured(run, where, db, "probe:set-old", kind="text", due_past=True)
     set_card_status(db, old, "done")
-    new = measured(run, where, db, "probe:set-old", fresh=False)
+    new = measured(run, where, db, "probe:set-old", fresh=False)       # check, срок через сутки: ждёт, срок не вышел
+    due = measured(run, where, db, "probe:set-due", due_past=True)     # check, карточка открыта: ждёт, срок вышел
     notes, ok = [], True
     before = fingerprint(db)
     r1 = settle(run, where, db)
@@ -874,9 +956,11 @@ def case_9(run: Run) -> tuple:
     notes.append(f"показ: код {r1.code}, база {'та же' if fingerprint(db) == before else 'ИЗМЕНИЛАСЬ'}"
                  + ("" if good else tail(r1)))
     r2 = settle(run, where, db, apply=True)
-    total = "итог: проверено 1 · не удержали 0 · ждут 1"
+    total = ("итог: проверено 1 · не удержали 0 · ждут 2 (срок вышел 1 · срок не вышел 1) · не проверяются 0 "
+             "(карточка dropped)")
     good = (r2.code == 0 and outcome(db, t)[:2] == ("verified", "window") and total in r2.out
-            and outcome(db, old)[0] is None and outcome(db, new)[0] is None and not line_of(r2.out, old))
+            and outcome(db, old)[0] is None and outcome(db, new)[0] is None and outcome(db, due)[0] is None
+            and not line_of(r2.out, old))
     ok &= good
     notes.append(f"--apply: исход {outcome(db, t)[:2]}, итог {said(total in r2.out)}, не последняя мера: исход "
                  f"{outcome(db, old)[0]}, строки о ней {'нет' if not line_of(r2.out, old) else 'ЕСТЬ'}"
@@ -1065,6 +1149,124 @@ def case_16(run: Run) -> tuple:
     return ok, " · ".join(notes)
 
 
+def first_line(r: Ran) -> str:
+    return next((x for x in r.out.splitlines() if x.strip()), "")
+
+
+def fail_after(run: Run, where: Path, db: Path, key: str, card: int) -> tuple:
+    """Сбой класса ПОСЛЕ меры, который add не судил: мера на час «позже», событие failure, затем мера на 10 минут
+    назад — сбой оказывается после меры, а исход пуст. Возврат — (номер, час) сбоя. Отказ — сбой случая."""
+    set_measure(db, card, created_at=utc(hours=1))
+    r = event(run, where, db, key, "failure")
+    if r.code != 0 or outcome(db, card)[0] is not None or not failures(db, key):
+        raise RuntimeError(f"сбой класса {key} не подложен: add код {r.code}, исход {outcome(db, card)[0]}{tail(r)}")
+    set_measure(db, card, created_at=utc(minutes=-10))
+    return failures(db, key)[-1]
+
+
+def case_17(run: Run) -> tuple:
+    where, db = run.base("past-due-count")
+    measured(run, where, db, "probe:m-due", due_past=True)       # check, карточка открыта, срок минуту назад — в счёт
+    measured(run, where, db, "probe:m-later")                    # срок через сутки — не в счёт
+    drop = measured(run, where, db, "probe:m-drop", due_past=True)
+    set_card_status(db, drop, "dropped")                         # карточка снята — не в счёт
+    old = measured(run, where, db, "probe:m-old", due_past=True)
+    set_card_status(db, old, "done")                             # срок вышел, но мера не последняя у класса — не в счёт
+    measured(run, where, db, "probe:m-old", fresh=False)         # последняя мера класса — срок через сутки
+    # Ни одна мера стенда сверкой не решается (check без «принято» ждёт, dropped не проверяется): запись --apply число
+    # не меняет, и вызовы ниже судят одну и ту же базу
+    notes, ok = [], True
+    head = "мер без исхода с вышедшим сроком:"
+    for label, key, apply, want in (
+            ("показ", None, False, f"{head} 1"),
+            ("--apply", None, True, f"{head} 1"),
+            ("класс со сроком минуту назад", "probe:m-due", False, f"{head} 1 (класс «probe:m-due»)"),
+            ("класс со сроком через сутки", "probe:m-later", False, f"{head} 0 (класс «probe:m-later»)")):
+        r = settle(run, where, db, key, apply=apply)
+        got = first_line(r)
+        good = r.code == 0 and got == want
+        ok &= good
+        notes.append(f"{label}: первая строка «{plain(got)[:80]}»" + ("" if good else f", ждали «{want}»" + tail(r)))
+    return ok, " · ".join(notes)
+
+
+def case_18(run: Run) -> tuple:
+    where, db = run.base("card-failed")
+    chk = measured(run, where, db, "probe:cf-check")
+    txt = measured(run, where, db, "probe:cf-text", kind="text")   # срок не вышел: окно бы ждало
+    opn = measured(run, where, db, "probe:cf-open")                # карточка открыта — другая сторона
+    evt = measured(run, where, db, "probe:cf-event")
+    fid, _fat = fail_after(run, where, db, "probe:cf-event", evt)
+    for card in (chk, txt, evt):
+        set_card_status(db, card, "failed")
+    r = settle(run, where, db, apply=True)
+    notes, ok = [], r.code == 0
+    for label, card, key in (("check", chk, "probe:cf-check"), ("text", txt, "probe:cf-text")):
+        got = outcome(db, card)[:2]
+        log = class_log(db, key)
+        said_line = "failed (card: failed)" in line_of(r.out, card)
+        good = (got == ("failed", "card: failed") and class_state(db, key) == "failed"
+                and bool(log) and log[-1] == ("measured", "failed", f"card: failed · card {card}") and said_line)
+        ok &= good
+        notes.append(f"{label}, карточка failed: исход {got}, состояние {class_state(db, key)}, журнал "
+                     f"{log[-1] if log else '—'}, строка {said(said_line)}")
+    got = outcome(db, opn)[0]
+    good = got is None and class_state(db, "probe:cf-open") == "measured"
+    ok &= good
+    notes.append(f"карточка открыта: исход {got}, состояние {class_state(db, 'probe:cf-open')}")
+    got = outcome(db, evt)[:2]
+    head = (got[1] or "").split(" (")[0]
+    good = got[0] == "failed" and head == f"event: {fid}"
+    ok &= good
+    notes.append(f"карточка failed и сбой после меры: исход {got}, ждали примечание с «event: {fid}»")
+    return ok, " · ".join(notes) + ("" if ok else tail(r))
+
+
+def case_19(run: Run) -> tuple:
+    where, db = run.base("card-dropped")
+    chk = measured(run, where, db, "probe:cd-check", due_past=True)
+    txt = measured(run, where, db, "probe:cd-text", kind="text", due_past=True)
+    evt = measured(run, where, db, "probe:cd-event")
+    fid, _fat = fail_after(run, where, db, "probe:cd-event", evt)
+    for card in (chk, txt, evt):
+        set_card_status(db, card, "dropped")
+    r = settle(run, where, db, apply=True)
+    notes, ok = [], r.code == 0
+    words = "карточка снята (dropped) — мера не проверяется"
+    for label, card, key in (("check", chk, "probe:cd-check"), ("text", txt, "probe:cd-text")):
+        got = outcome(db, card)[0]
+        said_line = words in line_of(r.out, card)
+        good = got is None and said_line and class_state(db, key) == "measured"
+        ok &= good
+        notes.append(f"{label}, срок вышел: исход {got}, строка {said(said_line)}, состояние {class_state(db, key)}")
+    total = ("итог: проверено 0 · не удержали 1 · ждут 0 (срок вышел 0 · срок не вышел 0) · не проверяются 2 "
+             "(карточка dropped)")
+    ok &= total in r.out
+    notes.append(f"итог {said(total in r.out)}")
+    want = ("failed", f"event: {fid} (карточка dropped)")
+    got = outcome(db, evt)[:2]
+    ok &= got == want
+    notes.append(f"сбой после меры, сверка: исход {got}, ждали {want}")
+    rs = run.improve(where, db, "show", "probe:cd-check")
+    shown = rs.code == 0 and "не проверяется: карточка снята (dropped)" in rs.out and "ждёт сверки" not in rs.out
+    ok &= shown
+    notes.append(f"show: «не проверяется» без «ждёт сверки» {said(shown)}" + ("" if shown else tail(rs)))
+    # add — на своей базе: сверка с поломкой settle-redecides иначе взяла бы и эти меры
+    where2, db2 = run.base("card-closed-add")
+    for status in ("dropped", "failed"):
+        key = f"probe:cd-add-{status}"
+        card = measured(run, where2, db2, key)
+        set_card_status(db2, card, status)
+        ra = event(run, where2, db2, key, "failure")
+        fails = failures(db2, key)
+        want = ("failed", f"event: {fails[-1][0] if fails else '—'} (карточка {status})")
+        got = outcome(db2, card)[:2]
+        good = ra.code == 0 and got == want
+        ok &= good
+        notes.append(f"add при карточке {status}: исход {got}" + ("" if good else f", ждали {want}" + tail(ra)))
+    return ok, " · ".join(notes) + ("" if ok else tail(r))
+
+
 @dataclass
 class Part:
     case: str
@@ -1077,6 +1279,7 @@ PARTS = [
     Part("⑤", True, case_5), Part("⑥", True, case_6), Part("⑦", True, case_7), Part("⑧", True, case_8),
     Part("⑨", True, case_9), Part("⑩", True, case_10), Part("⑪", True, case_11), Part("⑫", True, case_12),
     Part("⑬", True, case_13), Part("⑭", True, case_14), Part("⑮", True, case_15), Part("⑯", False, case_16),
+    Part("⑰", True, case_17), Part("⑱", True, case_18), Part("⑲", True, case_19),
 ]
 
 
@@ -1140,7 +1343,7 @@ def find_real_service() -> tuple:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка исхода меры класса событий: «не удержала» и сверка мер "
-                                             "(план 16, этап 4)")
+                                             "(план 16, этапы 4 и 5)")
     ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES,
                     help="только одна нарочная поломка (без ключа — все случаи и все поломки)")
     a = ap.parse_args()
