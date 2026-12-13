@@ -115,7 +115,8 @@ improve_measures приёмка названа видом «стенд» в пе
 (состояние судит ⑧: иначе state-not-updated провалила бы и ⑨); ⑫ судит способ проверки по критерию карточки, а не по
 строке backlog_tests (её судит ⑧: иначе no-tests-row провалила бы и ⑫); ⑭ не судит строки журнала; ⑲ не судит число
 строк журнала и состояние «из какого» (иначе new-one-row провалила бы и ⑲) — только сумму цены и в какое состояние
-переводит строка, несущая её.
+переводит строка, несущая её; ⑳ не судит, какие ещё строки несут цену (иначе cost-both-rows провалила бы и ⑳), —
+только то, что цену 1 несёт строка measured.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-card-close-answer.py: все вложены в одну копию исходников
 (mezo_stand.build_broken_service), каждая действует, только когда BITE_IMPROVE_MEASURE_BREAK равна её имени; помощник
@@ -1153,7 +1154,8 @@ def case_20(run: Run) -> tuple:
                       "цены нет — это отсутствие ключа, а не ноль")
     r = run.improve(where, db, *measure_args(key), "--tokens", "1")
     carriers = priced(costs_of(db, key))
-    ok2 = r.code == 0 and carriers == [("measured", 1)]
+    # Судится только граница: цена 1 принята и записана строке measured. Какие ещё строки несут цену — предмет ⑲
+    ok2 = r.code == 0 and ("measured", 1) in carriers
     return ok1 and ok2, (f"--tokens 0: {d1} · --tokens 1: код {r.code}, строки с ценой {carriers}"
                          + ("" if ok2 else tail(r)))
 
