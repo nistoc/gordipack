@@ -233,6 +233,27 @@ def refusal_event_classes(circuit):
     return [r[0] for r in circuit.query("SELECT class_key FROM improve_events ORDER BY id")]
 
 
+IMPROVE_TABLES_AGREE = ("три таблицы событий согласны: ключи improve_classes — те же, что классы событий, "
+                        "строк improve_class_log — столько же, сколько классов")
+
+
+def improve_tables_disagreement(circuit):
+    """Чем две другие таблицы событий расходятся с improve_events; пустой список — согласны.
+
+    Судится то, что тело improve обязано держать вместе (план 16, этап 1): множество ключей improve_classes равно
+    множеству классов событий, а строк improve_class_log столько же, сколько классов — класс заводится первым
+    событием ровно с одной строкой журнала «пусто → новый» (смены состояния класса в этих выпусках нет)."""
+    classes = {r[0] for r in circuit.query("SELECT class_key FROM improve_classes")}
+    event_classes = {r[0] for r in circuit.query("SELECT class_key FROM improve_events")}
+    log_rows = circuit.scalar("SELECT COUNT(*) FROM improve_class_log")
+    problems = []
+    if classes != event_classes:
+        problems.append(f"ключи improve_classes {sorted(classes)} не равны классам событий {sorted(event_classes)}")
+    if log_rows != len(classes):
+        problems.append(f"строк improve_class_log {log_rows}, а классов {len(classes)}")
+    return problems
+
+
 @pytest.fixture(scope="session")
 def circuit_template(tmp_path_factory):
     """Один контур, собранный init-group.py на всю сессию. Тестам — только через `circuit`."""

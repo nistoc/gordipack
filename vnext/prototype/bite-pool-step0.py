@@ -226,7 +226,7 @@ con.close()
 
 # ⑤ закрытие карточки пула пишет role_status тем же вызовом
 rc, out5 = run(SCRIPTS / "backlog.py", "status", "9004", "done",
-               "--actor", "ZZR", "--note", "проба закрытия", db=db)
+               "--actor", "ZZR", "--note", "проба закрытия", "--events", "none", db=db)
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 row = con.execute("SELECT status FROM role_status WHERE role='ZZR'").fetchone()
 case("⑤ done по карточке пула → role_status записан тем же вызовом",
@@ -237,7 +237,7 @@ case("⑤ и вызов сам сказал об этом", "тем же выз�
 # ⑥ встречный (ПЕРЕПИСАН 28.08 заходом 2.2): закрытие ВНЕ пула теперь ТОЖЕ пишет
 # статус (закрытие — событие «чем занята роль»), но БЕЗ пометки пула. Различие
 # пул/не-пул живёт в ТЕКСТЕ статуса, а не в факте записи.
-rc6, _ = run(SCRIPTS / "backlog.py", "status", "9003", "done", "--actor", "ZZEMPTY", db=db)
+rc6, _ = run(SCRIPTS / "backlog.py", "status", "9003", "done", "--actor", "ZZEMPTY", "--events", "none", db=db)
 row6 = con.execute("SELECT status FROM role_status WHERE role='ZZEMPTY'").fetchone()
 case("⑥ done вне пула → статус записан БЕЗ пометки пула (2.2)",
      rc6 == 0 and row6 and "#9003" in row6[0] and "(пул " not in row6[0],

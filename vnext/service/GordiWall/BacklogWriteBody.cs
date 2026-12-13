@@ -8,6 +8,8 @@ namespace GordiWall;
 /// <summary>
 /// Тело «backlog-write»: перенос с Python шести пишущих подкоманд scripts/backlog.py — claim, status, comment, add,
 /// criterion, edit. Порядок проверок, запросов и печати — как у скрипта; тексты — дословно.
+/// Седьмая подкоманда accept («принято» не автора) и ответ --events при закрытии — план 16, этап 2: их у прежнего
+/// скрипта не было, они написаны сразу здесь (BacklogWriteBody.Accept.cs, BacklogWriteBody.Status.cs).
 /// Разбор командной строки, отказы до разбора, путь базы и проверку объявлений о правке делает тонкий клиент;
 /// он же присылает то, что зависит от расположения скрипта и среды: путь проверки ссылок, интерпретатор, MEZO_ROLE.
 /// Там, где скрипт падал трассировкой Python (файла --body-file нет, число не помещается в 64 бита, значение в базе
@@ -27,9 +29,13 @@ internal static partial class BacklogWriteBody
         string Cmd, string Db, bool DryRun, bool Full, BigInteger? Id, string? Actor, string? Role, string? Title, string? Body,
         string? BodyFile, string? Priority, string? Tags, BigInteger? Parent, string? Track, string? DoneWhen, string? DoneWhenFile,
         string? Text, string? TextFile, string? NewStatus, string? Foreign, string? Note, string? NoteFile, bool Interviewed,
-        string? Reviewer, BigInteger? Minutes, bool Release, string? OffPool, string? RefsChecker, string Python, string? EnvRole);
+        string? Reviewer, BigInteger? Minutes, bool Release, string? OffPool, string? RefsChecker, string Python, string? EnvRole,
+        string? Events);
 
-    private static readonly string[] Commands = ["claim", "status", "comment", "add", "criterion", "edit"];
+    private static readonly string[] Commands = ["claim", "status", "comment", "add", "criterion", "edit", "accept"];
+
+    /// <summary>Ответ --events при закрытии карточки: перечень choices разбора аргументов клиента.</summary>
+    private static readonly string[] EventsAnswers = ["yes", "none"];
 
     private static Args Parse(JsonElement r)
     {
@@ -40,7 +46,7 @@ internal static partial class BacklogWriteBody
             Opt(r, "track"), Opt(r, "done_when"), Opt(r, "done_when_file"), Opt(r, "text"), Opt(r, "text_file"),
             Opt(r, "new_status"), Opt(r, "foreign"), Opt(r, "note"), Opt(r, "note_file"), Flag(r, "interviewed"),
             Opt(r, "reviewer"), Int(r, "minutes"), Flag(r, "release"), Opt(r, "off_pool"), Opt(r, "refs_checker"),
-            Req(r, "python"), Opt(r, "env_role"));
+            Req(r, "python"), Opt(r, "env_role"), Opt(r, "events"));
         if (Array.IndexOf(Commands, a.Cmd) < 0)
             throw new BodyRequestException($"ключ «cmd»: подкоманда «{a.Cmd}» не из перечня ({string.Join(", ", Commands)})");
         // То, что разбор аргументов скрипта требует сам (required, значения по умолчанию, перечень choices): тонкий клиент
@@ -60,8 +66,10 @@ internal static partial class BacklogWriteBody
             if (a.Id is null) throw new BodyRequestException("в запросе нужен ключ «id» (целое)");
             Need(a.Actor, "actor");
         }
-        if (a.Cmd is "claim" or "edit" or "status") Need(a.Note, "note");
+        if (a.Cmd is "claim" or "edit" or "status" or "accept") Need(a.Note, "note");
         if (a.Cmd == "status") Need(a.NewStatus, "new_status");
+        if (a.Events is not null && Array.IndexOf(EventsAnswers, a.Events) < 0)
+            throw new BodyRequestException($"ключ «events»: значение не из перечня ({string.Join(", ", EventsAnswers)})");
         if (a.Cmd == "comment") Need(a.Body, "body");
         if (a.Cmd == "criterion") Need(a.Text, "text");
         return a;
@@ -233,6 +241,7 @@ internal static partial class BacklogWriteBody
             case "comment": Comment(cards, io, a); break;
             case "add": Add(cards, io, a); break;
             case "criterion": Criterion(cards, io, a); break;
+            case "accept": Accept(cards, io, a); break;
             default: Edit(cards, io, a); break;
         }
     }

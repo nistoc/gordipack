@@ -173,7 +173,7 @@ con = sqlite3.connect(str(db))
 bid = con.execute("SELECT id FROM backlog WHERE tags LIKE '%gordi-issue #77%'").fetchone()[0]
 con.close()
 rc, out8 = run(SCRIPTS / "backlog.py", "--db", str(db), "status", str(bid), "done",
-               "--actor", "PROTO", "--note", PROBE_NOTE)
+               "--actor", "PROTO", "--note", PROBE_NOTE, "--events", "none")
 case("⑧ done карточки с тегом → напоминание «закрой и issue»",
      rc == 0 and "gordi-issue #77" in out8 and "close" in out8)
 

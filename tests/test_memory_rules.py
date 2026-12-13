@@ -27,7 +27,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import IMPROVE_TABLES, ONE_EVENT_AT_MOST, REPO_ROOT, refusal_event_classes
+from conftest import (IMPROVE_TABLES, IMPROVE_TABLES_AGREE, ONE_EVENT_AT_MOST, REPO_ROOT,
+                      improve_tables_disagreement, refusal_event_classes)
 
 PACK = REPO_ROOT                       # пакет, против которого сверяются правила контура
 SENTINEL = "SENTINEL: этот файл не должен переписываться отказом или сухим прогоном\n"
@@ -456,6 +457,7 @@ def test_expect_version_with_stale_number_is_refused(circuit):
     assert f"id={v2}" in res.out, "отказ называет новейшую версию: " + res.explain()
     assert dump_db(circuit, skip=IMPROVE_TABLES) == before, "при отказе тело не пишется"
     assert refusal_event_classes(circuit) in ([], [VERSION_MISMATCH]), ONE_EVENT_AT_MOST
+    assert improve_tables_disagreement(circuit) == [], IMPROVE_TABLES_AGREE
     assert mem(circuit, "CORE", "state")[0] == second
 
 
@@ -479,6 +481,7 @@ def test_expect_version_must_belong_to_this_section(circuit, number):
     assert res.returncode == 1, res.explain()
     assert dump_db(circuit, skip=IMPROVE_TABLES) == before
     assert refusal_event_classes(circuit) in ([], [VERSION_MISMATCH]), ONE_EVENT_AT_MOST
+    assert improve_tables_disagreement(circuit) == [], IMPROVE_TABLES_AGREE
 
 
 def test_expect_version_catches_a_text_edited_outside_the_tool(circuit):
@@ -493,6 +496,7 @@ def test_expect_version_catches_a_text_edited_outside_the_tool(circuit):
     assert res.returncode == 1, res.explain()
     assert dump_db(circuit, skip=IMPROVE_TABLES) == before
     assert refusal_event_classes(circuit) in ([], [VERSION_MISMATCH]), ONE_EVENT_AT_MOST
+    assert improve_tables_disagreement(circuit) == [], IMPROVE_TABLES_AGREE
 
 
 @pytest.mark.parametrize("mode", ["--confirm", "--history"])

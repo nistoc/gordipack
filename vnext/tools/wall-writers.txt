@@ -14,6 +14,7 @@ scripts/rules-from-pack.py · память
 scripts/share-rules.py · перенос
 vnext/prototype/bite-backup-shrink.py · стенд
 vnext/prototype/bite-brief-views.py · стенд
+vnext/prototype/bite-card-close-answer.py · стенд
 vnext/prototype/bite-check-rules-mirror.py · стенд
 vnext/prototype/bite-empty-data-reasons.py · стенд
 vnext/prototype/bite-ev.py · стенд
