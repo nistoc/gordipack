@@ -75,6 +75,14 @@
 #                итога; строка «контроль» знака не несёт. Посчитано по устройству приёмки, прогоном со службой НЕ снято:
 #                у исполнителя 13.12 службы не было (код 2, «ПРИНЯТА — пройдено 6, не проверено 40»). Число сверяется
 #                по журналу шага CI ветки.
+#                этап 4: добавлена bite-improve-close.py (своя: базу строит сама из схемы и шагов пакета, даты мер
+#                подкладывает прямой записью в свою базу, программы зовёт из копий scripts; поломки службы — одной сборкой
+#                копии, каждая включается своей переменной среды). «Было» 0 43 0 — 16 строк случаев, 26 нарочных поломок
+#                (23 службы, 2 шага схемы, 1 клиента) и строка итога; строка «контроль» знака не несёт. Посчитано по
+#                устройству приёмки, прогоном со службой НЕ снято: у исполнителя 13.12 службы не было (код 2, «ПРИНЯТА —
+#                пройдено 5, не проверено 37»). Число сверяется по журналу шага CI ветки.
+#                bite-rules-from-pack.py: «было» 0 113 0 → 0 116 0 — случаи №53а и №53б (основание контура при --adopt)
+#                и поломка «основание заменяется»; посчитано по устройству приёмки, целым прогоном не снято.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -109,6 +117,7 @@ bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 16 0
 bite-improve-baseline.py                 Г1     own  0 34 0
+bite-improve-close.py                    Г1     own  0 43 0
 bite-improve-events.py                   Г1     own  0 30 0
 bite-improve-measure.py                  Г1     own  0 47 0
 bite-index-coverage.py                   Г1     done  0 8 1
@@ -143,7 +152,7 @@ bite-review-queue.py                     Г1     own  0 7 0
 bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
-bite-rules-from-pack.py                  Г1     done  0 113 0
+bite-rules-from-pack.py                  Г1     done  0 116 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0

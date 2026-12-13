@@ -206,10 +206,13 @@ internal static partial class BacklogWriteBody
     /// </summary>
     private const string MeasureTagPrefix = "improv";
 
-    /// <summary>Карточка-мера, которую заводит оценка класса событий (тело improve): поля запроса add без меток.</summary>
+    /// <summary>
+    /// Карточка-мера, которую заводит оценка класса событий (тело improve): поля запроса add без меток. Track — набор
+    /// карточки (improve.py assess --track, план 16, этап 4): проверки и поведение — те же, что у add --track.
+    /// </summary>
     internal sealed record MeasureCard(
         string Db, string Role, string Actor, string Title, string Body, string Priority, string DoneWhen,
-        string? RefsChecker, string Python, string? EnvRole);
+        string? RefsChecker, string Python, string? EnvRole, string? Track);
 
     /// <summary>
     /// Завести карточку-меру тем же кодом записи и с теми же проверками, что у add, но с меткой improve: отказ add по
@@ -222,7 +225,7 @@ internal static partial class BacklogWriteBody
     {
         var a = new Args(
             Cmd: "add", Db: m.Db, DryRun: false, Full: false, Id: null, Actor: m.Actor, Role: m.Role, Title: m.Title,
-            Body: m.Body, BodyFile: null, Priority: m.Priority, Tags: MeasureTag, Parent: null, Track: null,
+            Body: m.Body, BodyFile: null, Priority: m.Priority, Tags: MeasureTag, Parent: null, Track: m.Track,
             DoneWhen: m.DoneWhen, DoneWhenFile: null, Text: null, TextFile: null, NewStatus: null, Foreign: null,
             Note: null, NoteFile: null, Interviewed: false, Reviewer: null, Minutes: null, Release: false, OffPool: null,
             RefsChecker: m.RefsChecker, Python: m.Python, EnvRole: m.EnvRole, Events: null);

@@ -74,6 +74,10 @@ STEPS = (
     # improve_measures_class; пишет их только тело improve службы пакета (assess). Шаг пишет журнал схемы
     # (record_step) ⇒ его место здесь, а не в NOT_SCHEMA_STEPS.
     "20261213-improve-measures",
+    # Добавлен планом 16, этап 4 (2026-12-13): исход меры — столбцы outcome, outcome_at, outcome_note в
+    # improve_measures; пишет их только тело improve службы пакета (add и settle). Шаг пишет журнал схемы
+    # (record_step) ⇒ его место здесь, а не в NOT_SCHEMA_STEPS.
+    "20261213-improve-outcome",
 )
 
 # ШАГИ НЕ-СХЕМЫ (карточка #677, этап Э3; дополнено карточкой 806, Э4): лежат в migrations/, в журнал схемы не

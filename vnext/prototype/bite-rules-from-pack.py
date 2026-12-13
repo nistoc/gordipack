@@ -94,6 +94,20 @@ gordipack issue #40, карточка #699, 2026-10-17) · «никто не н�
 active, и сверка дальше показывала «снято в пакете». Случай ㊿г исполняет НАПЕЧАТАННУЮ команду
 настоящим set-rule.py (места «<…>» заполнены) и ждёт: поле статуса «revoked», ключа в списке нет.
 Поломка (#715) возвращает прежний совет — проваливается ровно ㊿г.
+
+ПЛАН 16, ЭТАП 4 (13.12.2026): --adopt бережёт основание контура — прежде строка о пакете и commit
+ложилась в поле основания ВМЕСТО него. Фикстура — семь ключей «изменено в пакете» с разным
+основанием контура и пакет со своим файлом посева, где заготовка основания сформулирована иначе,
+чем известная строка сборки (так заготовка по посеву пакета видна отдельно от известной строки).
+Каждый случай судится дважды — показом без --apply и записью с --apply (настоящий set-rule.py):
+  №53а своё основание контура остаётся, строка о пакете дописана к нему отдельной строкой; прежняя
+       строка о пакете, написанная --adopt раньше, заменена новой, а не копится; под ключом
+       напечатано «основание контура сохранено»                               РАЗЛИЧАЮЩИЙ
+  №53б основание пусто — NULL, пустая строка, заготовка сборки известной строкой и по посеву
+       пакета, одна прежняя строка о пакете: строка о пакете ложится вместо него, как прежде,
+       строки «сохранено» нет                                                 ВСТРЕЧНЫЙ к №53а
+Поломка «основание заменяется» (строка о пакете снова ложится вместо любого основания) проваливает
+ровно №53а, №53б под ней цел. Случаев стало 98 (было 95), различающих 98.
 """
 from __future__ import annotations
 
@@ -555,6 +569,15 @@ def patch_retire_advice_body_file(src: str):
     return src.replace(old, new), src.count(old)
 
 
+def patch_basis_replaced(src: str):
+    """(№53) план 16, этап 4: --adopt снова кладёт строку о пакете ВМЕСТО основания контура —
+    своё основание контура не бережётся. Проваливает ровно №53а; №53б цел: там основание пусто, и
+    строка о пакете и должна лечь вместо него."""
+    old = '    if basis_is_seed(own, pack_seed_basis(source, row["rule_set"])):\n'
+    new = '    if True:  # ПОЛОМКА (№53): основание контура заменяется строкой о пакете\n'
+    return src.replace(old, new), src.count(old)
+
+
 def load_broken_mezo_paths(patch, name):
     """Общий модуль mezo_paths с нарочной поломкой — В ПАМЯТИ, на диск ничего не пишется (тот же
     приём, что у load_rfp). Берётся файл ИСПЫТУЕМОГО каталога — рядом с rules-from-pack.py."""
@@ -915,6 +938,124 @@ def build_sandboxed_tool(dest_dir: Path) -> Path:
     return tool_copy
 
 
+# ── ФИКСТУРА: ОСНОВАНИЕ КОНТУРА ПРИ --adopt (план 16, этап 4, случаи №53) ──────────────
+BASIS_PREFIX = "zzz-bite-rfp-basis-"
+BASIS_OWN = "замер приёмки: у правила своё основание контура"
+# Заготовка основания в посеве фиктивного пакета — НЕ та строка, что у сборки: ключ seed-pack
+# пуст только по посеву пакета, ключ seed-known — только по известной строке.
+BASIS_SEED_PACK = "заготовка основания из посева пакета приёмки"
+BASIS_SEED_KNOWN = "посеяно из шаблона при сборке контура"
+BASIS_OLD_PACK_LINE = "взято из пакета GORDI, коммит cold053, версия от 2026-09-01 00:00:00 UTC"
+BASIS_OWN_SIDE = ("own", "own-old")
+BASIS_EMPTY_SIDE = ("null", "blank", "seed-known", "seed-pack", "old-only")
+BASIS_SAVED = "основание контура сохранено"
+
+
+def build_basis_fixture(root: Path, text_sha):
+    """Семь ключей «изменено в пакете» (опора = текст контура) с разным основанием контура:
+    own — своё; own-old — своё и прежняя строка о пакете; null · blank · seed-known · seed-pack ·
+    old-only — пусто по решению инструмента. В пакете — файл посева rules/universal.sql с одним
+    блоком заготовки основания. → (circuit_db, pack_dir, {короткое имя: ключ},
+    {ключ: строка о пакете, которую ждём в основании})."""
+    bases = {"own": BASIS_OWN, "own-old": BASIS_OWN + "\n" + BASIS_OLD_PACK_LINE, "null": None,
+             "blank": "", "seed-known": BASIS_SEED_KNOWN, "seed-pack": BASIS_SEED_PACK,
+             "old-only": BASIS_OLD_PACK_LINE}
+    keys = {short: BASIS_PREFIX + short for short in bases}
+    circuit_rules, pack_rows, base_map, lines = [], [], {}, {}
+    for i, (short, basis) in enumerate(bases.items()):
+        key = keys[short]
+        mine, theirs = f"текст контура {short}\n", f"текст пакета {short}\n"
+        commit, when = f"c053{i:03d}", f"2026-12-{i + 1:02d} 00:00:00 UTC"
+        circuit_rules.append({"rule_key": key, "body": mine, "basis": basis})
+        pack_rows.append({"rule_set": RULE_SET, "rule_key": key, "body": theirs,
+                          "text_sha": text_sha(theirs), "pack_commit": commit,
+                          "pack_updated_at": when})
+        base_map[f"{RULE_SET}/{key}"] = text_sha(mine)
+        # строка о пакете — литералом приёмки, а не функцией испытуемого: ожидание не берётся
+        # из того кода, который судится
+        lines[key] = f"взято из пакета GORDI, коммит {commit}, версия от {when}"
+    circuit_db = root / "circuit.db"
+    pack_dir = root / "pack"
+    make_circuit_db(circuit_db, rules=circuit_rules,
+                    meta={"pack_rules_base": json.dumps(base_map), "pack_rules_skipped": "{}",
+                          "pack_rule_sets": json.dumps([RULE_SET])},
+                    roles=[("COORD", "alive", "координатор контура; в живом реестре")])
+    make_pack_db(pack_dir / "rules" / "pack-rules.db", rows=pack_rows)
+    (pack_dir / "rules" / "universal.sql").write_text(
+        f"UPDATE rules SET basis = COALESCE(basis, '{BASIS_SEED_PACK}') "
+        "WHERE basis IS NULL OR TRIM(basis) = '';\n", encoding="utf-8")
+    return circuit_db, pack_dir, keys, lines
+
+
+def adopt_blocks(out: str) -> dict:
+    """Вывод --adopt по ключам: {ключ: текст строк ПОД строкой «ВЗЯЛ БЫ/БЕРУ: <ключ> …»
+    до следующей такой строки}. Строки склеены переводом строки — так основание из двух строк
+    в готовой команде set-rule.py читается целиком."""
+    blocks, cur = {}, None
+    for s in out.splitlines():
+        m = re.match(r"(?:ВЗЯЛ БЫ|БЕРУ): (\S+) ", s)
+        if m:
+            cur = m.group(1)
+            blocks[cur] = []
+        elif cur is not None:
+            blocks[cur].append(s)
+    return {k: "\n".join(v) for k, v in blocks.items()}
+
+
+def adopt_basis_observe(tested, sub_root: Path) -> dict:
+    """Случаи №53: --adopt всех ключей фикстуры основания — показом без --apply и записью с
+    --apply (настоящий set-rule.py), каждый на своей копии фикстуры. Вывод перехвачен и в
+    вывод приёмки не идёт. → {"own": (верно, подробность), "empty": (верно, подробность)}."""
+    def run(sub: str, apply: bool):
+        db, pack, keys, lines = build_basis_fixture(sub_root / sub, tested.text_sha)
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode={'rw' if apply else 'ro'}", uri=True)
+        pconn = tested.open_pack_db(pack)
+        buf, refusal = io.StringIO(), None
+        try:
+            with contextlib.redirect_stdout(buf):
+                tested.adopt_keys(conn, db, pconn, tested.load_meta_map(conn, "pack_rules_base"),
+                                  list(keys.values()), None,
+                                  "владелец, приёмка bite-rules-from-pack, случай №53", apply,
+                                  "bite", source=pack)
+        except SystemExit as e:
+            refusal = str(e.code)
+        finally:
+            conn.close()
+            pconn.close()
+        check = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        written = dict(check.execute("SELECT rule_key, basis FROM rules").fetchall())
+        check.close()
+        return keys, lines, adopt_blocks(buf.getvalue()), written, refusal
+
+    keys, lines, dry, _unused, dry_refusal = run("dry", False)
+    _keys, _lines, wet, written, wet_refusal = run("apply", True)
+    sides = {}
+    for side, shorts in (("own", BASIS_OWN_SIDE), ("empty", BASIS_EMPTY_SIDE)):
+        wrong = []
+        for short in shorts:
+            key = keys[short]
+            want = (BASIS_OWN + "\n" + lines[key]) if side == "own" else lines[key]
+            saved_dry = f"{BASIS_SAVED}: «{BASIS_OWN}»" in dry.get(key, "")
+            saved_wet = f"{BASIS_SAVED}: «{BASIS_OWN}»" in wet.get(key, "")
+            replaced_named = ("заменена новой" in dry.get(key, "")
+                              and "заменена новой" in wet.get(key, ""))
+            if f'--basis "{want}"' not in dry.get(key, ""):
+                wrong.append(f"{short}: в показе нет --basis с ожидаемым основанием")
+            if written.get(key) != want:
+                wrong.append(f"{short}: записано {written.get(key)!r}, ждали {want!r}")
+            if side == "own" and not (saved_dry and saved_wet):
+                wrong.append(f"{short}: «{BASIS_SAVED}» в показе {saved_dry}, при записи {saved_wet}")
+            if side == "empty" and (BASIS_SAVED in dry.get(key, "") or BASIS_SAVED in wet.get(key, "")):
+                wrong.append(f"{short}: напечатано «{BASIS_SAVED}», хотя основание пусто")
+            if short == "own-old" and not replaced_named:
+                wrong.append(f"{short}: не названо, что прежняя строка о пакете заменена новой")
+        if dry_refusal or wet_refusal:
+            wrong.append(f"отказ: показ {dry_refusal!r}, запись {wet_refusal!r}")
+        sides[side] = (not wrong, f"ключей {len(shorts)} ({', '.join(shorts)}); "
+                       + ("расхождений нет" if not wrong else "расхождения: " + " · ".join(wrong)))
+    return sides
+
+
 def snapshot(circuit_db: Path):
     conn = sqlite3.connect(f"file:{circuit_db.as_posix()}?mode=ro", uri=True)
     rules = conn.execute("SELECT rule_key, body, locked_by, version, status FROM rules "
@@ -1238,6 +1379,23 @@ def main() -> int:
               f"опора взятого = {base_after.get(f'{RULE_SET}/{target_key}')!r}; "
               f"опора соседа не изменилась: {base_after.get(other_key) == base3.get(other_key)}")
     conn3.close(); pack_conn3.close()
+
+    # ── №53 план 16, этап 4: --adopt бережёт своё основание контура ─────────────────
+    basis53 = adopt_basis_observe(mod, root / "basis-53")
+    ok &= case("№53а --adopt: своё основание контура остаётся, строка о пакете дописана к нему "
+               "отдельной строкой (прежняя строка о пакете заменена новой), «основание контура "
+               "сохранено» напечатано и без --apply, и при --apply", *basis53["own"])
+    ok &= case("№53б --adopt: основание пусто (NULL, пустая строка, заготовка сборки известной "
+               "строкой и по посеву пакета, одна прежняя строка о пакете) — строка о пакете "
+               "ложится вместо него, как прежде, строки «сохранено» нет", *basis53["empty"])
+    mod_53 = load_rfp(patch=patch_basis_replaced, name="rfp_bite_basis_replaced")
+    basis53b = adopt_basis_observe(mod_53, root / "basis-53-break")
+    ok &= case("№53 ПОЛОМКА «основание заменяется» проваливает ровно №53а: своё основание контура "
+               "снова пропадает, №53б под ней цел",
+               not basis53b["own"][0] and basis53b["empty"][0],
+               f"под поломкой №53а {'цел' if basis53b['own'][0] else 'провален'} (ждём провален), "
+               f"№53б {'цел' if basis53b['empty'][0] else 'провален'} (ждём цел); №53а: "
+               f"{basis53b['own'][1]}")
 
     # ── ⑭ правило, залоченное владельцем, без --word отказывает ────────────────────
     circuit_db4, pack_dir4, _, _ = build_state_fixture(root / "owner-lock", mod.text_sha)
