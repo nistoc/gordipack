@@ -70,6 +70,10 @@ STEPS = (
     # improve_events, improve_class_log и указатель improve_events_class; пишет их только тело improve
     # службы пакета. Шаг пишет журнал схемы (record_step) ⇒ его место здесь, а не в NOT_SCHEMA_STEPS.
     "20261212-improve-events",
+    # Добавлен планом 16, этап 3 (2026-12-13): меры классов событий — таблица improve_measures и указатель
+    # improve_measures_class; пишет их только тело improve службы пакета (assess). Шаг пишет журнал схемы
+    # (record_step) ⇒ его место здесь, а не в NOT_SCHEMA_STEPS.
+    "20261213-improve-measures",
 )
 
 # ШАГИ НЕ-СХЕМЫ (карточка #677, этап Э3; дополнено карточкой 806, Э4): лежат в migrations/, в журнал схемы не

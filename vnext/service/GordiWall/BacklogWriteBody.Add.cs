@@ -7,6 +7,8 @@ namespace GordiWall;
 /// <summary>
 /// Подкоманда add (cmd_add) и то, что живёт при ней в скрипте: вид работы по тегам и вопросы разбора замысла
 /// (kind_and_questions, QUESTION_KINDS, OTHER_QUESTIONS, MANDATORY_QUESTION), проверка формы меток (_parse_tags).
+/// План 16, этап 3: карточку с меткой, начинающейся на «improv», add не заводит — её заводит оценка класса событий
+/// (тело improve) через AddMeasureCard тем же кодом записи (WriteCard).
 /// </summary>
 internal static partial class BacklogWriteBody
 {
@@ -191,7 +193,72 @@ internal static partial class BacklogWriteBody
 
     // ───────────── add ─────────────
 
+    /// <summary>
+    /// Метка карточки-меры класса событий (план 16, этап 3). Такую карточку заводит только оценка класса —
+    /// improve.py assess КЛАСС --measure (тело improve, ImproveBody.Assess.cs): вместе с карточкой она пишет строку
+    /// improve_measures, способ проверки и срок.
+    /// </summary>
+    internal const string MeasureTag = "improve";
+
+    /// <summary>
+    /// Начало метки, с которой подкоманда add карточку НЕ заводит (после обрезки пробелов, без учёта регистра):
+    /// improve, Improve, improvement. Иначе мера жила бы карточкой без класса, способа проверки и срока.
+    /// </summary>
+    private const string MeasureTagPrefix = "improv";
+
+    /// <summary>Карточка-мера, которую заводит оценка класса событий (тело improve): поля запроса add без меток.</summary>
+    internal sealed record MeasureCard(
+        string Db, string Role, string Actor, string Title, string Body, string Priority, string DoneWhen,
+        string? RefsChecker, string Python, string? EnvRole);
+
+    /// <summary>
+    /// Завести карточку-меру тем же кодом записи и с теми же проверками, что у add, но с меткой improve: отказ add по
+    /// такой метке обходится параметром метода внутри процесса службы, а не ключом запроса, который мог бы прислать
+    /// любой клиент. Транзакцию НЕ сохраняет: строку способа проверки, строку меры и состояние класса вызывающий пишет
+    /// тем же соединением и сохраняет одним Commit. Подсказку «три вопроса» не печатает: её отметка показа
+    /// сохранялась бы своим Commit посреди транзакции меры. Возврат — номер карточки и её начальное состояние.
+    /// </summary>
+    internal static (long Id, string Status) AddMeasureCard(CardsConn cards, BodyOutput io, MeasureCard m)
+    {
+        var a = new Args(
+            Cmd: "add", Db: m.Db, DryRun: false, Full: false, Id: null, Actor: m.Actor, Role: m.Role, Title: m.Title,
+            Body: m.Body, BodyFile: null, Priority: m.Priority, Tags: MeasureTag, Parent: null, Track: null,
+            DoneWhen: m.DoneWhen, DoneWhenFile: null, Text: null, TextFile: null, NewStatus: null, Foreign: null,
+            Note: null, NoteFile: null, Interviewed: false, Reviewer: null, Minutes: null, Release: false, OffPool: null,
+            RefsChecker: m.RefsChecker, Python: m.Python, EnvRole: m.EnvRole, Events: null);
+        var card = WriteCard(cards, io, a, fromMeasure: true);
+        return (card.Id, card.Status);
+    }
+
+    /// <summary>Записанная карточка: номер, начальное состояние, критерий, метки текстом JSON, кому засчитан показ подсказки.</summary>
+    private sealed record WrittenCard(long Id, string Status, string? DoneWhen, string Tags, string Reader);
+
     private static void Add(CardsConn cards, BodyOutput io, Args a)
+    {
+        var card = WriteCard(cards, io, a, fromMeasure: false);
+        cards.Commit();
+        io.Print($"✅ backlog #{card.Id.ToString(CultureInfo.InvariantCulture)} [{PyText.Upper(a.Role!)}] «{a.Title!}» ({a.Priority}, {card.Status})");
+        if (card.DoneWhen is not null)
+        {
+            io.Print($"   🎯 критерий: {card.DoneWhen}");
+            // приём так же честен, как отказ: «критерий есть» — не «карточка в порядке»
+            io.Print("   ⚖️ записан — проверяет ли он то, что нужно, машина не знает");
+        }
+
+        // Три вопроса разбора — подсказкой, после записи; текст зависит только от вида разбора
+        var (kindName, questions) = KindAndQuestions(card.Tags);
+        var questionsText =
+            $"   💬 разбор замысла — три вопроса к себе (вид: {kindName}; подсказка, а не запрет):\n"
+            + string.Join("\n", questions.Select(question => $"      · {question}"));
+        Hints.Show(io, cards, card.Reader, "backlog-add-три-вопроса", questionsText, full: a.Full);
+    }
+
+    /// <summary>
+    /// Проверки и запись карточки (общий код add и карточки-меры): форма меток, отказ по метке меры (только у add),
+    /// критерий и тело, предупреждение о ссылках, рождение замороженной вне единственного набора, строка карточки и её
+    /// события. Транзакцию не сохраняет — это делает вызывающий.
+    /// </summary>
+    private static WrittenCard WriteCard(CardsConn cards, BodyOutput io, Args a, bool fromMeasure)
     {
         var role = a.Role!;
         var title = a.Title!;
@@ -201,6 +268,24 @@ internal static partial class BacklogWriteBody
         var doneWhenText = PyText.Strip(CardsCommon.Text(a.DoneWhen, a.DoneWhenFile));
         var doneWhen = doneWhenText.Length > 0 ? doneWhenText : null;
         var hand = !string.IsNullOrEmpty(a.Actor) ? a.Actor : role;   // a.actor or a.role
+
+        // Карточку-меру класса событий заводит только оценка класса (план 16, этап 3): отказ сразу после формы меток,
+        // до прочих проверок. Метки уже обрезаны (ParseTags); сравнение — по началу, без учёта регистра
+        if (!fromMeasure)
+        {
+            var measureTag = tagItems.FirstOrDefault(t => PyText.Lower(t).StartsWith(MeasureTagPrefix, StringComparison.Ordinal));
+            if (measureTag is not null)
+            {
+                io.PrintErr($"⛔ карточка НЕ заведена «{title}» — метка «{measureTag}»: карточку-меру класса событий заводит "
+                            + "только оценка класса, вместе со способом проверки и сроком.");
+                io.PrintErr($"   improve.py assess <КЛАСС> --measure --actor {hand} --title \"{title}\" --layer <слой> "
+                            + "--kind <вид> --whose <чья> --body-file <файл>");
+                io.PrintErr("   слой: containment · cause · detection · systemic; вид: text · check · tool (у check и tool "
+                            + "ещё --check \"<способ проверки>\" --due <ГГГГ-ММ-ДД>); чья: pack · contour · plugin · role");
+                io.PrintErr("   классы, ждущие оценки: improve.py list --state new");
+                throw new CardsExit(1);
+            }
+        }
 
         // Критерий приёмки и непустое тело обязательны при заведении; отказ объясняет, что это такое
         var missing = new List<string>();
@@ -226,8 +311,11 @@ internal static partial class BacklogWriteBody
 
         // Предупреждение о неразрешимых ссылках — после проверок отказа и до записи
         var reader = Hints.Reader(a.Actor, a.Role, a.EnvRole);
-        RefsCheck.WarnDangling(io, body, "тело карточки", reader, a.Full, a.Db, a.RefsChecker, a.Python);
-        RefsCheck.WarnDangling(io, doneWhen, "критерий", reader, a.Full, a.Db, a.RefsChecker, a.Python);
+        // Карточку-меру тело improve пишет под замком записи: проверка ссылок — отдельный процесс — отметку показа своих
+        // пояснений записать не смогла бы и ждала бы замка. Без роли она в базу не заглядывает и печатает их целиком
+        var refsReader = fromMeasure ? null : reader;
+        RefsCheck.WarnDangling(io, body, "тело карточки", refsReader, a.Full, a.Db, a.RefsChecker, a.Python);
+        RefsCheck.WarnDangling(io, doneWhen, "критерий", refsReader, a.Full, a.Db, a.RefsChecker, a.Python);
         if (tagsNotice is not null) io.Print(tagsNotice);
 
         // При единственном активном наборе новое вне его рождается замороженным с условием разморозки;
@@ -263,20 +351,6 @@ internal static partial class BacklogWriteBody
         Event(cards, newId, hand, "created", $"created: {title}", null, initialStatus);
         if (doneWhen is not null)
             Event(cards, newId, hand, "criterion_set", $"критерий: {doneWhen}");
-        cards.Commit();
-        io.Print($"✅ backlog #{newId.ToString(CultureInfo.InvariantCulture)} [{PyText.Upper(role)}] «{title}» ({a.Priority}, {initialStatus})");
-        if (doneWhen is not null)
-        {
-            io.Print($"   🎯 критерий: {doneWhen}");
-            // приём так же честен, как отказ: «критерий есть» — не «карточка в порядке»
-            io.Print("   ⚖️ записан — проверяет ли он то, что нужно, машина не знает");
-        }
-
-        // Три вопроса разбора — подсказкой, после записи; текст зависит только от вида разбора
-        var (kindName, questions) = KindAndQuestions(tags);
-        var questionsText =
-            $"   💬 разбор замысла — три вопроса к себе (вид: {kindName}; подсказка, а не запрет):\n"
-            + string.Join("\n", questions.Select(question => $"      · {question}"));
-        Hints.Show(io, cards, reader, "backlog-add-три-вопроса", questionsText, full: a.Full);
+        return new WrittenCard(newId, initialStatus, doneWhen, tags, reader);
     }
 }

@@ -1,11 +1,20 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""СОБЫТИЯ КОНТУРА И ИХ КЛАССЫ: записать событие · показать классы · показать один класс (план 16, этап 1).
+"""СОБЫТИЯ КОНТУРА И ИХ КЛАССЫ: записать событие · показать классы · показать один класс (план 16, этап 1) ·
+первая оценка класса — «меру не вводим» или мера (план 16, этап 3).
 
 Событие — то, на чём контур учится: сбой, нехватка инструмента, новый тип задачи, близкий промах. Каждое событие
 лежит в своём КЛАССЕ (ключ вида «tool:db-q:sql-error» или «card:no-criterion»), у класса — счётчик событий и
 состояние: новый → оценён → мера внесена → проверена (или «не удержала»). Повтор одного и того же виден числом,
 а не перечитыванием ленты.
+
+ОЦЕНКА КЛАССА (assess) — ровно одно из двух:
+  --skip --reason «…» ... меру не вводим: только у нового класса, причина обязательна;
+  --measure ............. мера: карточка с меткой improve (критерий приёмки — способ проверки), способ проверки,
+                          срок, строка меры; слой (--layer), вид (--kind) и чья мера (--whose) — из перечней.
+                          Вид text: срок (сейчас + 7 суток) и способ проверки ставит служба, --check и --due не
+                          принимаются. Виды check и tool: --check и --due обязательны, срок — позже текущего часа.
+Карточку с меткой, начинающейся на «improv», backlog.py add не заводит: её заводит только assess --measure.
 
 ТЕЛО В СЛУЖБЕ. Разбор аргументов, справка и путь базы — здесь; проверки, запись и печать делает тело `improve`
 службы (vnext/service/GordiWall/ImproveBody.cs). Скрипт шлёт ему запрос и отдаёт ответ как есть; службу находит
@@ -21,11 +30,16 @@ mezo_wall.py. Служба не найдена — одна строка в stde
 📌 Записать:
     improve.py add --actor <РОЛЬ> --kind near-miss --class <ключ> --text "что случилось"
     тот же вызов с --dry-run — показать, что запишется, ничего не записав
+📌 Оценить класс:
+    improve.py assess <ключ> --actor <РОЛЬ> --skip --reason "почему меру не вводим"
+    improve.py assess <ключ> --actor <РОЛЬ> --measure --title "заголовок" --layer cause --kind check --whose pack \\
+        --body-file разбор.md --check "чем проверить, что мера держит" --due 2026-12-31
 
-Коды выхода: 0 — сделано · 1 — отказ словами (событие НЕ записано) · 2 — негодные аргументы · 64 — негодный запрос
+Коды выхода: 0 — сделано · 1 — отказ словами (ничего НЕ записано) · 2 — негодные аргументы · 64 — негодный запрос
 к телу · 69 — службы нет · 70 — внутренний сбой тела.
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -33,19 +47,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mezo_paths import resolve_db  # noqa: E402 — путь к базе от расположения скрипта, не от CWD
 
+# Проверка ссылок «#N» в теле карточки-меры — подпроцесс Python, который зовёт служба; от модуля нужен только путь
+# к ней (как у backlog.py). Модуль не подключился — в запросе null, служба скажет об этом сама.
+try:
+    import refs_check  # noqa: E402
+except Exception:  # noqa: BLE001 — поломка модуля дешевле несделанной оценки
+    refs_check = None
+
 KINDS = ("failure", "tool-gap", "new-task", "near-miss")
 SOURCES = ("role", "tool", "owner", "contour")
 STATES = ("new", "assessed", "measured", "verified", "failed")
+LAYERS = ("containment", "cause", "detection", "systemic")
+MEASURE_KINDS = ("text", "check", "tool")
+OWNERS = ("pack", "contour", "plugin", "role")
+PRIORITIES = ("low", "normal", "high", "critical")
 READ_CMDS = {"list", "show"}
 
 # Все аргументы всех подкоманд — ключи запроса к телу. Чего у подкоманды нет, уходит как null.
 REQUEST_KEYS = ("dry_run", "actor", "kind", "source", "class_key", "text", "text_file", "tool", "exit_code",
-                "card", "note", "full", "state", "limit")
+                "card", "note", "full", "state", "limit",
+                # assess (этап 3)
+                "skip", "measure", "reason", "title", "layer", "measure_kind", "whose", "body", "body_file", "role",
+                "priority", "check", "due", "refs_checker", "python", "env_role")
 
 KIND_HELP = ("вид: failure — сбой · tool-gap — не хватило инструмента · new-task — новый тип задачи · "
              "near-miss — близкий промах")
 SOURCE_HELP = ("откуда событие: role — роль (по умолчанию) · tool — инструмент · owner — владелец · "
                "contour — другой контур")
+LAYER_HELP = ("слой меры: containment — сдержать · cause — устранить причину · detection — обнаружить · "
+              "systemic — изменить систему")
+MEASURE_KIND_HELP = ("вид меры: text — текст (срок и способ проверки ставит служба) · check — проверка · "
+                     "tool — инструмент (у check и tool обязательны --check и --due)")
+OWNER_HELP = "чья мера: pack — пакет · contour — контур · plugin — plugin · role — роль"
+MEASURE_NEEDS = (("title", "--title"), ("layer", "--layer"), ("measure_kind", "--kind"), ("whose", "--whose"))
 
 
 def main() -> int:
@@ -75,12 +109,42 @@ def main() -> int:
     lst.add_argument("--full", action="store_true", help="под каждым классом — три последних события")
     lst.add_argument("--state", choices=STATES, help="только классы в этом состоянии")
 
-    show = sub.add_parser("show", help="класс и его события, от новых к старым")
+    show = sub.add_parser("show", help="класс, его меры и события, от новых к старым")
     show.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     show.add_argument("class_key", metavar="КЛЮЧ", help="ключ класса")
     show.add_argument("--limit", type=int, default=50, help="сколько событий показать (по умолчанию 50)")
 
+    ass = sub.add_parser("assess", help="первая оценка класса: --skip (меру не вводим) или --measure (мера)")
+    ass.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    ass.add_argument("class_key", metavar="КЛЮЧ", help="ключ класса")
+    ass.add_argument("--actor", required=True, help="кто оценивает: имя роли")
+    way = ass.add_mutually_exclusive_group(required=True)
+    way.add_argument("--skip", action="store_true",
+                     help="меру не вводим (нужна причина --reason); только у нового класса")
+    way.add_argument("--measure", action="store_true", help="мера: карточка, способ проверки и срок")
+    ass.add_argument("--reason", help="почему меру не вводим (для --skip)")
+    ass.add_argument("--title", help="заголовок карточки-меры (для --measure)")
+    ass.add_argument("--layer", choices=LAYERS, help=LAYER_HELP)
+    ass.add_argument("--kind", dest="measure_kind", choices=MEASURE_KINDS, help=MEASURE_KIND_HELP)
+    ass.add_argument("--whose", choices=OWNERS, help=OWNER_HELP)
+    body = ass.add_mutually_exclusive_group()
+    body.add_argument("--body", help="тело карточки-меры — разбор: почему случилось · почему не поймали · "
+                                     "почему система позволила")
+    body.add_argument("--body-file", dest="body_file", metavar="ФАЙЛ", help="то же из файла (UTF-8)")
+    ass.add_argument("--role", help="чья карточка-мера (по умолчанию — оценивающая роль)")
+    ass.add_argument("--priority", default="normal", choices=PRIORITIES,
+                     help="срочность карточки (по умолчанию normal)")
+    ass.add_argument("--check", help="способ проверки, что мера держит (виды check и tool)")
+    ass.add_argument("--due", metavar="СРОК",
+                     help='срок проверки, UTC: ГГГГ-ММ-ДД (конец этих суток) или "ГГГГ-ММ-ДД ЧЧ:ММ[:СС]" '
+                          "(виды check и tool)")
+
     a = ap.parse_args()
+    if a.cmd == "assess" and a.measure:
+        # Заголовок, слой, вид и чья мера нужны мере всегда: без них — отказ разбора ключей, служба не зовётся
+        missing = [flag for name, flag in MEASURE_NEEDS if getattr(a, name) is None]
+        if missing:
+            ass.error(f"--measure требует ещё: {' '.join(missing)}")
     a.db = str(resolve_db(a.db, __file__, readonly=(a.cmd in READ_CMDS)))
 
     # Запрос — по подкоманде, ПРЯМЫМ обращением к её аргументам: флаг, переименованный в разборщике, роняет
@@ -93,6 +157,13 @@ def main() -> int:
                        tool=a.tool, exit_code=a.exit_code, card=a.card, note=a.note)
     elif a.cmd == "list":
         request.update(full=a.full, state=a.state)
+    elif a.cmd == "assess":
+        request.update(actor=a.actor, class_key=a.class_key, skip=a.skip, measure=a.measure, reason=a.reason,
+                       title=a.title, layer=a.layer, measure_kind=a.measure_kind, whose=a.whose, body=a.body,
+                       body_file=str(Path(a.body_file).resolve()) if a.body_file else None, role=a.role,
+                       priority=a.priority, check=a.check, due=a.due,
+                       refs_checker=str(refs_check.CHECKER) if refs_check is not None else None,
+                       python=sys.executable, env_role=os.environ.get("MEZO_ROLE"))
     else:
         request.update(class_key=a.class_key, limit=a.limit)
     try:
