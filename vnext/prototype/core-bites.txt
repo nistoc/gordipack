@@ -109,6 +109,18 @@
 #                bite-rules-from-pack.py: «было» 0 116 0 → 0 122 0 — случаи №54а–№54в (основание контура при
 #                --merge) и три поломки («основание заменено», «заготовка посева — основание», «строки сведения
 #                копятся»); посчитано по устройству приёмки, целым прогоном не снято: она зовёт службу.
+#                этап 6: добавлена bite-improve-pack.py (своя: базу строит сама из схемы и шагов пакета, классы и
+#                события подкладывает прямой записью в свою базу, меры пишет служба, программы зовёт из копий scripts;
+#                канал gordi-issue.py — только с --dry-run; поломки службы — одной сборкой копии, каждая включается
+#                своей переменной среды). «Было» 0 27 0 — 16 строк случаев, 10 нарочных поломок (9 службы, 1 копии
+#                scripts) и строка итога; строка «контроль» знака не несёт. Посчитано по устройству приёмки, прогоном
+#                НЕ снято: у исполнителя службы не было, приёмки он не запускал. Число сверяется по журналу шага CI
+#                ветки. Тем же этапом у bite-improve-measure.py и bite-improve-close.py мера по умолчанию — contour,
+#                а не pack (у меры pack теперь обязателен --role); число случаев и поломок у них прежнее.
+#                bite-rules-from-pack.py: «было» 0 122 0 → 0 129 0 — случаи №55а–№55д (клон пакета по умолчанию
+#                сверяется с установленной версией) и две поломки («версия клона не сверяется», «git спрашивают
+#                и у папки без .git»); блок случаев №55 прогнан автором отдельно от остальной приёмки — 7 из 7;
+#                число 129 посчитано по устройству, целым прогоном не снято: приёмка зовёт службу.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -147,6 +159,7 @@ bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 30 0
 bite-improve-guard.py                    Г1     own  0 35 0
 bite-improve-measure.py                  Г1     own  0 56 0
+bite-improve-pack.py                     Г1     own  0 27 0
 bite-improve-pilot.py                    Г1     own  0 79 0
 bite-index-coverage.py                   Г1     done  0 8 1
 bite-interview-gates.py                  Г1     own  0 17 0
@@ -180,7 +193,7 @@ bite-review-queue.py                     Г1     own  0 7 0
 bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
-bite-rules-from-pack.py                  Г1     done  0 122 0
+bite-rules-from-pack.py                  Г1     done  0 129 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
