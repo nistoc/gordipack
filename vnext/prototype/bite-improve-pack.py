@@ -29,7 +29,9 @@ scripts/schema_step_order.py; роли ALPHA (оценивает), OMEGA (пол
   ②  координатор не назван — тот же отказ, «координатор в данных контура не назван однозначно»; ничего не записано
   ③  координаторов двое (HELM и KEEL) — «не назван однозначно», ни одно имя в отказе не названо; ничего не записано
   ④  мера pack с --role OMEGA — код 0, карточка-мера у OMEGA, в выводе строка «📮» с ролью и командой pack-body
+     и строка о публичной заявке пакета
   ⑤  мера contour без --role — как прежде: код 0, карточка у оценивающей роли, строки «📮» нет
+     (и строки о публичной заявке нет)
   ⑥  pack-body: вывод начинается заголовком ЗАМЕР и кончается строкой срока; разделы ЗАМЕР · КЛАСС · ПРЕДЛОЖЕНИЕ по
      порядку, каждый непуст; число событий, дни первого и последнего, числа по видам и по источникам — посеянные
      (failure 3 · tool-gap 1, role 2 · tool 2: нули не печатаются); КЛАСС — ключ и текст класса, ПРЕДЛОЖЕНИЕ —
@@ -51,6 +53,8 @@ scripts/schema_step_order.py; роли ALPHA (оценивает), OMEGA (пол
   ⑯  имя роли (OMEGA) в названии меры — pack-body код 0, в stderr ровно одна строка с именем и разделом ПРЕДЛОЖЕНИЕ,
      тело то же (название с именем на месте, строк «⚠️» в stdout нет); класс без имён — stderr пуст; с --out клиент
      показывает ту же строку в stderr, в файл она не попадает, файл равен выводу без --out
+  ⑰  мера pack с --role KEEL (роль закрыта) — отказ кодом 1 словами «роль KEEL закрыта», в перечне живых ролей
+     её нет, база та же; мера pack с --role спящей роли — код 0, карточка у неё      ВСТРЕЧНЫЙ: спящая — получатель
 
 Нарочные поломки — каждая обязана провалить ровно названные случаи:
   служба (одна сборка копии исходников, переключатель — переменная среды BITE_IMPROVE_PACK_BREAK):
@@ -62,6 +66,7 @@ scripts/schema_step_order.py; роли ALPHA (оценивает), OMEGA (пол
   no-zamer-section .......... раздела ЗАМЕР в теле нет                                            → ⑥ ⑪ ⑫ ⑮
   contour-accepted .......... pack-body собирает тело и по мере contour                           → ⑧
   role-not-checked .......... --role меры pack не сверяется с таблицей ролей                      → ⑭
+  closed-role-passes ........ закрытая роль принимается получателем меры pack                     → ⑰
   no-name-warning ........... строки об именах ролей в теле не печатаются                         → ⑯
   копия scripts:
   out-overwrites ............ improve.py pack-body --out затирает существующий файл               → ⑩
@@ -156,6 +161,7 @@ CHECK = "прогон пробы проходит"
 SECTIONS = ("ЗАМЕР", "КЛАСС", "ПРЕДЛОЖЕНИЕ")  # разделы тела — как SECTIONS канала gordi-issue.py
 OUT_WRITTEN = "тело заявки записано:"
 MAILBOX = "📮"
+PUBLIC_NOTE = "публичную заявку пакета"       # строка-напоминание после оценки с --whose pack
 FILE_MARK = "прежний файл приёмки\n"         # метка в файле перед повтором --out (случай ⑩)
 
 
@@ -212,6 +218,9 @@ SERVICE_BREAKS = {
     "role-not-checked": (
         PACK_CS, "        if (!KnownRole(conn, named))\n",
         "        if (!KnownRole(conn, named) && !BitePackBroken(\"role-not-checked\"))\n", {"⑭"}),
+    "closed-role-passes": (
+        PACK_CS, "        if (ClosedRole(conn, named))\n",
+        "        if (ClosedRole(conn, named) && !BitePackBroken(\"closed-role-passes\"))\n", {"⑰"}),
     "no-name-warning": (
         PACK_CS, "        WarnRoleNames(conn, io, sections);\n",
         "        if (!BitePackBroken(\"no-name-warning\")) WarnRoleNames(conn, io, sections);\n", {"⑯"}),
@@ -243,6 +252,7 @@ CASE_NAMES = {
     "⑭": "мера pack с несуществующей ролью: отказ, ничего не записано; contour — как прежде",
     "⑮": "путь машины в названии меры и в способе проверки: канал отказывает",
     "⑯": "имя роли в названии меры: строка в stderr с разделом, тело то же; без имён stderr пуст",
+    "⑰": "мера pack с закрытой ролью: отказ, ничего не записано; спящая роль карточку получает",
 }
 
 
@@ -401,6 +411,12 @@ def set_coordinators(db: Path, names) -> None:
         for role in ROLES:
             con.execute("UPDATE roles SET lifecycle_reason = ? WHERE role = ?",
                         (COORD_REASON if role in names else SEED_REASON, role))
+
+
+def set_lifecycle(db: Path, role: str, state: str) -> None:
+    """Состояние роли в таблице ролей случая: «closed» — закрыта, «dormant» — спит."""
+    with seeded(db) as con:
+        con.execute("UPDATE roles SET lifecycle = ? WHERE role = ?", (state, role))
 
 
 # ═══ СТЕНД И ПРОГОН ═════════════════════════════════════════════════════════════════════════════════════════
@@ -580,9 +596,11 @@ def case_4(run: Run) -> tuple:
     rows = measures_of(db, key)
     mailbox = next((x for x in r.out.splitlines() if MAILBOX in x), "")
     good_line = (f"карточка у роли {EDITOR}" in mailbox and f"improve.py pack-body --class {key} --out" in mailbox)
-    ok = r.code == 0 and [(m[1], m[2]) for m in rows] == [("pack", EDITOR)] and good_line
+    noted = PUBLIC_NOTE in r.out
+    ok = r.code == 0 and [(m[1], m[2]) for m in rows] == [("pack", EDITOR)] and good_line and noted
     return ok, (f"код {r.code}, меры (чья, роль карточки) {[(m[1], m[2]) for m in rows]}, строка «📮» "
-                f"{said(bool(mailbox))}, с ролью и командой {said(good_line)}" + ("" if ok else tail(r)))
+                f"{said(bool(mailbox))}, с ролью и командой {said(good_line)}, строка о публичной заявке "
+                f"{said(noted)}" + ("" if ok else tail(r)))
 
 
 def case_5(run: Run) -> tuple:
@@ -592,7 +610,7 @@ def case_5(run: Run) -> tuple:
     r = run.improve(where, db, *measure_args(key, "contour"))
     rows = measures_of(db, key)
     ok = (r.code == 0 and [(m[1], m[2]) for m in rows] == [("contour", ACTOR)] and MAILBOX not in r.out
-          and "мера записана" in r.out)
+          and PUBLIC_NOTE not in r.out and "мера записана" in r.out)
     return ok, (f"код {r.code}, меры (чья, роль карточки) {[(m[1], m[2]) for m in rows]}, строка «📮» "
                 f"{said(MAILBOX in r.out)} (ждали НЕТ)" + ("" if ok else tail(r)))
 
@@ -755,6 +773,29 @@ def case_14(run: Run) -> tuple:
                 + f" · pack --role {EDITOR.lower()}: код {r3.code}, меры {rows3}" + ("" if good3 else tail(r3)))
 
 
+def case_17(run: Run) -> tuple:
+    where, db = run.contour_base("closed-role")
+    key_closed, key_asleep = "probe:closed-role", "probe:asleep-role"
+    seat_class(db, key_closed, standard_events())
+    seat_class(db, key_asleep, standard_events())
+    set_lifecycle(db, COORD2, "closed")
+    set_lifecycle(db, WITNESS, "dormant")
+    before = fingerprint(db)
+    r1 = run.improve(where, db, *measure_args(key_closed, "pack", role=COORD2))
+    same = fingerprint(db) == before
+    alive = r1.err.split("Живые роли:", 1)[1] if "Живые роли:" in r1.err else ""
+    listed = EDITOR in alive and COORD2 not in alive
+    good1 = r1.code == 1 and f"роль {COORD2} закрыта" in r1.err and listed and same
+    r2 = run.improve(where, db, *measure_args(key_asleep, "pack", role=WITNESS))
+    rows2 = [(m[1], m[2]) for m in measures_of(db, key_asleep)]
+    good2 = r2.code == 0 and rows2 == [("pack", WITNESS)]
+    ok = good1 and good2
+    return ok, (f"pack --role {COORD2} (закрыта): код {r1.code}, слова «закрыта» "
+                f"{said(f'роль {COORD2} закрыта' in r1.err)}, в перечне живых её нет {said(listed)}, база "
+                f"{'та же' if same else 'ИЗМЕНИЛАСЬ'}" + ("" if good1 else tail(r1))
+                + f" · pack --role {WITNESS} (спит): код {r2.code}, меры {rows2}" + ("" if good2 else tail(r2)))
+
+
 def case_15(run: Run) -> tuple:
     where, db = run.contour_base("path-in-measure")
     set_coordinators(db, [COORD])
@@ -799,7 +840,7 @@ class Part:
 PARTS = [Part("①", case_1), Part("②", case_2), Part("③", case_3), Part("④", case_4), Part("⑤", case_5),
          Part("⑥", case_6), Part("⑦", case_7), Part("⑧", case_8), Part("⑨", case_9), Part("⑩", case_10),
          Part("⑪", case_11), Part("⑫", case_12), Part("⑬", case_13), Part("⑭", case_14), Part("⑮", case_15),
-         Part("⑯", case_16)]
+         Part("⑯", case_16), Part("⑰", case_17)]
 
 
 def run_part(part: Part, run: Run) -> tuple:

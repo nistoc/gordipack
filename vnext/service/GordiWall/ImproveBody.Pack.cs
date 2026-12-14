@@ -42,6 +42,9 @@ internal static partial class ImproveBody
         if (!KnownRole(conn, named))
             throw CardsCommon.Die(io, $"⛔ мера НЕ записана — роли {PyText.Upper(named)} в таблице ролей контура нет: "
                                       + $"карточку-меру получить некому. Живые роли: {AliveRolesWords(conn)}.");
+        if (ClosedRole(conn, named))
+            throw CardsCommon.Die(io, $"⛔ мера НЕ записана — роль {PyText.Upper(named)} закрыта: "
+                                      + $"карточку-меру получить некому. Живые роли: {AliveRolesWords(conn)}.");
     }
 
     /// <summary>Отказ «получатель не назван»: что назвать и кто координатор контура по данным (один — имя, иначе — слова).</summary>
@@ -64,6 +67,14 @@ internal static partial class ImproveBody
         return conn.Db.Query("SELECT role FROM roles").Any(r => r[0] is string role && PyText.Upper(role) == wanted);
     }
 
+    /// <summary>Роль закрыта. Спящая роль и роль с неизвестным состоянием закрытыми не считаются: карточку они получат.</summary>
+    private static bool ClosedRole(CardsConn conn, string named)
+    {
+        var wanted = PyText.Upper(named);
+        return conn.Db.Query("SELECT role FROM roles WHERE lifecycle = 'closed'")
+            .Any(r => r[0] is string role && PyText.Upper(role) == wanted);
+    }
+
     /// <summary>Живые роли контура через запятую — для слов отказа; нет ни одной — так и сказано.</summary>
     private static string AliveRolesWords(CardsConn conn)
     {
@@ -73,10 +84,17 @@ internal static partial class ImproveBody
         return alive.Count > 0 ? string.Join(", ", alive) : "нет ни одной";
     }
 
-    /// <summary>Строка после записи меры «инструкция пакета»: у кого карточка и чем координатор собирает тело заявки.</summary>
-    private static void PrintPackMailbox(BodyOutput io, string role, string key) =>
+    /// <summary>
+    /// Строки после записи меры «инструкция пакета»: у кого карточка, чем координатор собирает тело заявки и что текст
+    /// меры уйдёт в публичную заявку как написан.
+    /// </summary>
+    private static void PrintPackMailbox(BodyOutput io, string role, string key)
+    {
         io.Print($"📮 мера — инструкция пакета: карточка у роли {PyText.Upper(role)}; заявку в пакет готовит координатор: "
                  + $"improve.py pack-body --class {key} --out <файл>");
+        io.Print("   ✍️ название, предложение и способ проверки этой меры уйдут в публичную заявку пакета как написаны: "
+                 + "пиши их без номеров записок и карточек, имён ролей и цитат — служба их из текста не убирает");
+    }
 
     // ───────────── pack-body ─────────────
 

@@ -48,6 +48,15 @@ jobs:
         working-directory: pack
         run: python vnext/tools/guard-donor-literals.py
 
+      # Образец каждой нарочной поломки стоит в испытуемом файле ровно один раз; приёмки не запускаются, состояния
+      # приёмок — в перечне vnext/tools/break-anchors.tsv. Ни контура, ни службы не нужно: приёмка проверки строит
+      # деревья-подделки пакета во временном каталоге и убирает его сама.
+      - name: Образцы нарочных поломок в испытуемых файлах (guard-break-anchors.py и её приёмка)
+        working-directory: pack
+        run: |
+          python vnext/tools/guard-break-anchors.py
+          python vnext/tools/bite-break-anchors.py
+
       - name: База правил rules/pack-rules.db сходится с правилами HEAD
         working-directory: pack
         run: |
