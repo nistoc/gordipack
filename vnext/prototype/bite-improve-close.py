@@ -663,8 +663,9 @@ def new_class(run: Run, where: Path, db: Path, key: str) -> None:
 
 
 def measure_args(key: str, *, kind: str = "check", layer: str = "cause", track: str | None = None) -> list:
+    # Чья мера — contour: у меры pack с этапа 6 обязателен --role (ImproveBody.Pack.cs), а эта приёмка судит закрытие
     args = ["assess", key, "--actor", ACTOR, "--measure", "--title", "мера пробы", "--layer", layer, "--kind", kind,
-            "--whose", "pack", "--body", BODY]
+            "--whose", "contour", "--body", BODY]
     if kind != "text":
         args += ["--check", CHECK, "--due", utc(days=1)]
     if track is not None:

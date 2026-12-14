@@ -34,6 +34,14 @@ failed, класс → «не удержала»; следующая мера �
   assess … --tokens N — цена разбора в tokens (целое от 1): пишется в строку журнала класса, которой оценка его
             переводит; не знаешь цену — не называй ключ (ноль — не цена).
 
+МЕРА «ИНСТРУКЦИЯ ПАКЕТА» (этап 6): --whose pack — менять нужно пакет. Такой мере получатель карточки обязателен:
+  --role — редактор пакета контура, а где своего редактора нет — координатор; без --role и с ролью, которой нет в
+  таблице ролей контура, — отказ, ничего не записано. Заявку в пакет готовит координатор:
+  pack-body --class <ключ> --out <файл> — тело заявки (ЗАМЕР · КЛАСС · ПРЕДЛОЖЕНИЕ) по мере класса, только чтение;
+  файл — UTF-8 с концами строк LF, существующий файл не затирается. Имена ролей контура, найденные в теле, служба
+  называет в stderr: в файл они не идут. Дальше — прочесть файл целиком, затем gordi-issue.py create --dry-run, затем
+  create: репозиторий пакета публичный.
+
 ТЕЛО В СЛУЖБЕ. Разбор аргументов, справка и путь базы — здесь; проверки, запись и печать делает тело `improve`
 службы (vnext/service/GordiWall/ImproveBody.cs). Скрипт шлёт ему запрос и отдаёт ответ как есть; службу находит
 mezo_wall.py. Служба не найдена — одна строка в stderr и код 69. Прямого SQL в этом файле нет.
@@ -51,7 +59,9 @@ mezo_wall.py. Служба не найдена — одна строка в stde
 📌 Оценить класс:
     improve.py assess <ключ> --actor <РОЛЬ> --skip --reason "почему меру не вводим"
     improve.py assess <ключ> --actor <РОЛЬ> --measure --title "заголовок" --layer cause --kind check --whose pack \\
-        --body-file разбор.md --check "чем проверить, что мера держит" --due 2026-12-31
+        --role <ПОЛУЧАТЕЛЬ> --body-file разбор.md --check "чем проверить, что мера держит" --due 2026-12-31
+📌 Собрать тело заявки в пакет (только чтение):
+    improve.py pack-body --class <ключ> --out заявка.md
 📌 Сверить меры:
     improve.py settle --actor <РОЛЬ>              показать, что сверка поставила бы, ничего не записав
     improve.py settle <ключ> --actor <РОЛЬ> --apply   записать исходы (только этот класс)
@@ -63,6 +73,8 @@ mezo_wall.py. Служба не найдена — одна строка в stde
 к телу · 69 — службы нет · 70 — внутренний сбой тела.
 """
 import argparse
+import contextlib
+import io
 import os
 import sys
 from pathlib import Path
@@ -85,7 +97,7 @@ LAYERS = ("containment", "cause", "detection", "systemic")
 MEASURE_KINDS = ("text", "check", "tool")
 OWNERS = ("pack", "contour", "plugin", "role")
 PRIORITIES = ("low", "normal", "high", "critical")
-READ_CMDS = {"list", "show", "guard", "brief"}
+READ_CMDS = {"list", "show", "guard", "brief", "pack-body"}
 NO_SERVICE_CODE = 69                        # код клиента: служба не найдена или не запустилась (как у mezo_wall)
 GUARD_NO_SERVICE = f"⛔ улучшения не проверялись: служба недоступна (код {NO_SERVICE_CODE})"
 
@@ -99,6 +111,8 @@ REQUEST_KEYS = ("dry_run", "actor", "kind", "source", "class_key", "text", "text
                 "track", "apply",
                 # assess --tokens (этап 5)
                 "tokens")
+# pack-body (этап 6) шлёт только class_key — он уже в перечне; --out остаётся у клиента: файл пишет он, не служба
+OUT_WRITTEN = "тело заявки записано: {path} · прочти целиком перед подачей: репозиторий пакета публичный"
 
 KIND_HELP = ("вид: failure — сбой · tool-gap — не хватило инструмента · new-task — новый тип задачи · "
              "near-miss — близкий промах")
@@ -110,6 +124,37 @@ MEASURE_KIND_HELP = ("вид меры: text — текст (срок и спос
                      "tool — инструмент (у check и tool обязательны --check и --due)")
 OWNER_HELP = "чья мера: pack — пакет · contour — контур · plugin — plugin · role — роль"
 MEASURE_NEEDS = (("title", "--title"), ("layer", "--layer"), ("measure_kind", "--kind"), ("whose", "--whose"))
+
+
+def write_new(path: str, text: str) -> str | None:
+    """Записать текст в НОВЫЙ файл: UTF-8, концы строк LF. Файл уже есть или не открылся — слова отказа (прежний файл не
+    тронут), иначе None. Проверка «уже есть» — сам режим открытия «x»: между проверкой и записью окна нет."""
+    try:
+        with open(path, "x", encoding="utf-8", newline="\n") as target:
+            target.write(text.replace("\r\n", "\n"))
+    except FileExistsError:
+        return f"файл {path} уже есть: прежний не затирается — назови новый файл"
+    except OSError as e:
+        return f"файл {path} не открылся на запись ({e.strerror or e})"
+    return None
+
+
+def body_to_file(wall, request: dict, path: str) -> int:
+    """pack-body --out: тело службы — в файл, а не в stdout. Поток ошибок службы (отказы и строки об именах ролей)
+    человек видит как есть, в файл он не идёт. Файл пишется только при коде 0; иначе печатается то, что служба
+    отдала в stdout, и код службы."""
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        code = wall.run_body(__file__, "improve", request)
+    if code != 0:
+        sys.stdout.write(captured.getvalue())
+        return code
+    refused = write_new(path, captured.getvalue())
+    if refused is not None:
+        sys.stderr.write(f"⛔ тело заявки НЕ записано — {refused}\n")
+        return 1
+    print(OUT_WRITTEN.format(path=path))
+    return 0
 
 
 def main() -> int:
@@ -189,6 +234,13 @@ def main() -> int:
                                        "(при нулях — ничего; только чтение)")
     brf.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
+    pkb = sub.add_parser("pack-body", help="тело заявки в пакет по мере «инструкция пакета» — разделы ЗАМЕР · КЛАСС · "
+                                           "ПРЕДЛОЖЕНИЕ для gordi-issue.py create (только чтение)")
+    pkb.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    pkb.add_argument("--class", dest="class_key", required=True, metavar="КЛЮЧ", help="ключ класса")
+    pkb.add_argument("--out", metavar="ФАЙЛ",
+                     help="записать тело в файл (UTF-8, концы строк LF); существующий файл не затирается — отказ")
+
     a = ap.parse_args()
     if a.cmd == "assess" and a.measure:
         # Заголовок, слой, вид и чья мера нужны мере всегда: без них — отказ разбора ключей, служба не зовётся
@@ -218,8 +270,11 @@ def main() -> int:
         request.update(actor=a.actor, class_key=a.class_key, apply=a.apply)
     elif a.cmd in ("guard", "brief"):
         pass                                # кроме базы, ключей нет
+    elif a.cmd == "pack-body":
+        request.update(class_key=a.class_key)
     else:
         request.update(class_key=a.class_key, limit=a.limit)
+    out = a.out if a.cmd == "pack-body" else None
     try:
         import mezo_wall
     except ImportError as e:
@@ -227,7 +282,10 @@ def main() -> int:
                          f"его кладёт обновление контура: update-tools.py --apply\n")
         code = NO_SERVICE_CODE
     else:
-        code = mezo_wall.run_body(__file__, "improve", request)
+        if out is None:
+            code = mezo_wall.run_body(__file__, "improve", request)
+        else:
+            code = body_to_file(mezo_wall, request, out)    # pack-body --out: тело — в файл, не в stdout
     # Проверка общего прогона: служба недоступна — третий исход, не находка. Строка — в stdout: общий прогон на коде
     # не 0 берёт первую строку со знаком ⛔, и строка провала скажет «не проверялись», а не покажет находку
     if a.cmd == "guard" and code == NO_SERVICE_CODE:
