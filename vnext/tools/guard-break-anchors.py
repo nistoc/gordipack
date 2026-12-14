@@ -22,15 +22,21 @@
        копию текста, каждая считается в УЖЕ правленом тексте (так их кладёт сама приёмка);
     Ч2 запись-пара «образец, замена» (допустим третий элемент — набор случаев);
     Ч3 строка сразу за строкой-именем файла: «файл, образец[, замена…]»; за именем файла может стоять список пар (Ч1).
-  Запись из одних None и набора случаев — поломка без образца по объявлению. Запись с кодом (многострочная строка,
-  строка с отступом, невычислимый кусок), из которой не прочитан ни один образец, — непрочитанная. Невычислимый реестр,
-  который ссылается только на другие реестры, — вспомогательный: образцов не несёт.
+       Имя файла может нести приставку места «слово:» (service:Body.cs) — файлом считается часть за ней;
+    Ч4 список, где КАЖДЫЙ элемент — тройка строк «файл, образец, замена» (запись сама или вложенный список): тройки
+       одного файла кладутся на его копию по порядку, как пары Ч1.
+  Запись из одних None и набора случаев — поломка без образца по объявлению. ЛЮБАЯ другая запись, из которой не
+  прочитан ни один образец, — непрочитанная и входит в счёт: третьего состояния нет, молча запись не проходит. Новая
+  форма записи поэтому даёт отказ по счёту «не-прочитано=», пока её не научатся читать или не объявят числом.
+  Реестр, который не реестр поломок (карта «поломка → случаи», имя выбранной поломки), снимается полем «мимо=»:
+  названное не читается, а всякий НОВЫЙ реестр приёмки читается сам. Невычислимый реестр, который ссылается только
+  на другие реестры, — вспомогательный: образцов не несёт.
   Файл образца — имя из записи, иначе поле «файл=» строки перечня (путей несколько — образец обязан встретиться ровно
   один раз во всех них вместе). Имя разрешается: путь из перечня · scripts/<имя> (приёмка берёт копию scripts) ·
   единственный файл пакета с таким именем · иначе отказ «уточни путь в перечне». CRLF → LF перед счётом.
 
 ПЕРЕЧЕНЬ vnext/tools/break-anchors.tsv (табуляция; «#» — комментарий). Строка состояния у приёмки ровно одна:
-  check  приёмка [файл=путь[,путь]] [реестры=ИМЯ,…] [не-прочитано=N] — образцы сверяет эта проверка;
+  check  приёмка [файл=путь[,путь]] [мимо=ИМЯ,…] [не-прочитано=N] — образцы сверяет эта проверка;
   ci     приёмка причина — образцы всех поломок сверяет сам прогон приёмки без ключа, и она стоит в ci.yml;
   skip   приёмка причина — не покрыта (функции, лямбды, иная форма записи);
   rotten приёмка поломка до ГГГГ-ММ-ДД причина — образец устарел, ещё не починен (только у check). Срок в прошлом
@@ -42,8 +48,9 @@
 без срока или не у приёмки в check · перечня нет, строк check ноль, образцов ноль. Код 2 — нет каталога пакета.
 ГРАНИЦА, названная вслух: судятся приёмки vnext/prototype/bite-*.py; приёмки в scripts/ и vnext/tools/ — нет.
 ЧЕГО ПРОВЕРКА НЕ ВИДИТ: строка ci держится на чтении приёмки человеком — перенесёт приёмка сверку образцов под ключ
---break, проверка этого не заметит; строка skip не сверяет ничего; судится «образец на месте», а не «поломка
-проваливает ровно свои случаи» — второе по-прежнему видно только прогоном приёмки с ключом.
+--break, проверка этого не заметит; строка skip не сверяет ничего; образцы непрочитанных записей не сверяются — их
+число стоит в итоговой строке («записей не прочитано N»), а реестр из «мимо=» не читается вовсе; судится «образец на
+месте», а не «поломка проваливает ровно свои случаи» — второе по-прежнему видно только прогоном приёмки с ключом.
 """
 import argparse
 import ast
@@ -67,7 +74,8 @@ CODE_RE = re.compile(r"\n|^[ \t]|[=(){}\[\]:.,\"'#<>/\\]")     # «похоже 
 DATE_RE = re.compile(r"^до (\d{4}-\d{2}-\d{2})$")
 RUN_RE = re.compile(r"^(\s*)(?:-\s+)?run:\s*(.*)$")
 SKIP_DIRS = {".git", "__pycache__", "bin", "obj", "node_modules", "wall-build", ".venv"}
-CHECK_FIELDS = ("файл", "реестры", "не-прочитано")
+PLACE_RE = re.compile(r"^\w+:(?=[^/\\])")                      # приставка места перед именем файла: «service:Body.cs»
+CHECK_FIELDS = ("файл", "мимо", "не-прочитано")
 UNRESOLVED = object()     # невычислимый кусок: вызов, лямбда, f-строка, включение
 CASES = object()          # набор случаев {"R1", …}: не образец и не файл
 
@@ -92,8 +100,16 @@ def fold(node, env):
     return UNRESOLVED
 
 
+def file_part(value):
+    """Имя файла из строки записи: само имя либо часть за приставкой места «слово:» (service:Body.cs); иначе None."""
+    if not isinstance(value, str) or " " in value:
+        return None
+    name = PLACE_RE.sub("", value, count=1)
+    return name if FILE_RE.match(name) else None
+
+
 def names_file(value):
-    return isinstance(value, str) and " " not in value and bool(FILE_RE.match(value))
+    return file_part(value) is not None
 
 
 def looks_like_anchor(value):
@@ -114,31 +130,35 @@ def is_pair_list(items):
                     for p in items))
 
 
+def is_triple_list(items):
+    """Ч4: непустой список, где КАЖДЫЙ элемент — тройка строк «файл, образец, замена»."""
+    return (isinstance(items, (list, tuple)) and bool(items)
+            and all(isinstance(t, (list, tuple)) and len(t) == 3 and names_file(t[0]) and isinstance(t[1], str)
+                    and not names_file(t[1]) and isinstance(t[2], str) for t in items))
+
+
+def triple_groups(items):
+    """Тройки — по файлам, порядок сохранён: пары одного файла кладутся на его копию по очереди."""
+    groups = {}
+    for name, old, new in items:
+        groups.setdefault(file_part(name), []).append((old, new))
+    return list(groups.items())
+
+
 def declared_none(items):
     return isinstance(items, (list, tuple)) and None in items and all(x is None or x is CASES for x in items)
 
 
-def has_code(value):
-    """Где-то внутри — многострочная строка, строка с отступом или невычислимый кусок."""
-    if isinstance(value, str):
-        return "\n" in value or value[:1] in (" ", "\t")
-    items = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else None
-    return any(has_code(v) for v in items) if items is not None else value is UNRESOLVED
-
-
-def read_record(rec):
-    """('none' | 'read' | 'unread' | 'other', [(файл или None, [(образец, замена), …])])."""
-    if declared_none(rec):
-        return "none", []
-    if not isinstance(rec, (list, tuple)):
-        return ("unread" if has_code(rec) else "other"), []
-    items = list(rec)
+def anchors_of(items):
+    """Образцы записи по правилам Ч1–Ч4: [(файл или None, [(образец, замена), …])]; пусто — образец не прочитан."""
     if is_pair(items):
-        return "read", [(None, [(items[0], items[1])])]
+        return [(None, [(items[0], items[1])])]
     if is_pair_list(items):                         # Ч1: запись — сам список пар одной поломки
-        return "read", [(None, [tuple(p) for p in items])]
+        return [(None, [tuple(p) for p in items])]
+    if is_triple_list(items):                       # Ч4: запись — сам список троек
+        return triple_groups(items)
     at = next((i for i, x in enumerate(items) if names_file(x)), None)
-    file_name = items[at] if at is not None else None
+    file_name = file_part(items[at]) if at is not None else None
     groups = []
     if at is not None and at + 1 < len(items) and isinstance(items[at + 1], str) and not names_file(items[at + 1]):
         new = items[at + 2] if at + 2 < len(items) and isinstance(items[at + 2], str) else None
@@ -146,9 +166,17 @@ def read_record(rec):
     for x in items:
         if is_pair_list(x):
             groups.append((file_name, [tuple(p) for p in x]))
-    if groups:
-        return "read", groups
-    return ("unread" if has_code(items) else "other"), []
+        elif is_triple_list(x):
+            groups += triple_groups(x)
+    return groups
+
+
+def read_record(rec):
+    """('none' | 'read' | 'unread', образцы). Третьего не дано: запись без образца и без объявления — в счёт."""
+    if declared_none(rec):
+        return "none", []
+    groups = anchors_of(list(rec)) if isinstance(rec, (list, tuple)) else []
+    return ("read", groups) if groups else ("unread", [])
 
 
 def records_of(name, value):
@@ -169,8 +197,8 @@ def refs_only_registries(node, registries):
     return all(x in registries for x in used - bound - set(dir(builtins)))
 
 
-def read_acceptance(path, only=None):
-    """Признаки, реестры и записи приёмки; only — читать только названные реестры (поле «реестры=» перечня)."""
+def read_acceptance(path, aside=()):
+    """Признаки, реестры и записи приёмки; aside — реестры, которые перечень велит не читать (поле «мимо=»)."""
     src = path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     env, regs = {}, []
@@ -189,7 +217,7 @@ def read_acceptance(path, only=None):
             if not REGISTRY_RE.search(name):
                 continue
             regs.append(name)
-            if only is not None and name not in only:
+            if name in aside:
                 continue
             if folded is UNRESOLVED:
                 if not refs_only_registries(value, set(regs) - {name}):
@@ -316,7 +344,7 @@ class Files:
 def judge(pack, table_path):
     """(отказы, строки rotten, строки --list, числа итога, приёмок с признаками)."""
     fails, notes, listing = [], [], []
-    stat = {"check": 0, "ci": 0, "skip": 0, "rotten": 0, "expired": 0, "checked": 0, "none": 0}
+    stat = {"check": 0, "ci": 0, "skip": 0, "rotten": 0, "expired": 0, "checked": 0, "none": 0, "unread": 0}
 
     def fail(acc, brk, where, why):
         fails.append(f"ОТКАЗ {acc} · поломка {brk} · {where} — {why}")
@@ -368,12 +396,13 @@ def judge(pack, table_path):
         for p in pinned:
             if not (pack / p).is_file():
                 fail(acc, "—", f"{TABLE_NAME}:{row['line']}", f"«файл=» называет файл, которого нет: {p}")
-        only = [x.strip() for x in fields["реестры"].split(",")] if "реестры" in fields else None
-        for reg in only or []:
+        aside = [x.strip() for x in fields.get("мимо", "").split(",") if x.strip()]
+        for reg in aside:
             if reg not in parsed[acc]["regs"]:
-                fail(acc, reg, f"{TABLE_NAME}:{row['line']}", "«реестры=» называет реестр, которого нет в приёмке")
-        got = read_acceptance(path, set(only) if only is not None else None)
+                fail(acc, reg, f"{TABLE_NAME}:{row['line']}", "«мимо=» называет реестр, которого нет в приёмке")
+        got = read_acceptance(path, set(aside))
         stat["none"] += len(got["none"])
+        stat["unread"] += len(got["unread"])
         want_unread = int(fields.get("не-прочитано", "0"))
         if not got["groups"]:
             fail(acc, "—", f"vnext/prototype/{acc}", "строка check, а не прочитано ни одного образца")
@@ -451,7 +480,7 @@ def main(argv=None):
         print(line)
     summary = (f"приёмок с признаками {n_signed} · check {s['check']} · ci {s['ci']} · skip {s['skip']} · "
                f"rotten {s['rotten']} (срок вышел {s['expired']}) · образцов сверено {s['checked']} · "
-               f"поломок без образца по объявлению {s['none']}")
+               f"записей не прочитано {s['unread']} · поломок без образца по объявлению {s['none']}")
     print(("✅ ОБРАЗЦЫ СОШЛИСЬ — " if not fails else f"🔴 ОТКАЗОВ {len(fails)} — ") + summary)
     return 1 if fails else 0
 

@@ -27,6 +27,16 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
   rotten-skip · rotten-orphan        rotten у приёмки в skip и у приёмки без строки состояния — отказ (по другую
                                      сторону границы — rotten-missing: у приёмки в check проходит)
   unread-equal · unread-differ       «не-прочитано=» равно и не равно числу непрочитанных записей
+  plain-refused · plain-declared     запись «имя не файл, однострочный образец, замена, случаи»: молча не проходит —
+                                     отказ по счёту; с «не-прочитано=1» проходит, число стоит в итоговой строке
+  place-ok · place-gone              имя файла с приставкой места «service:helm.py»: образец на месте (проходит)
+                                     и испорчен (отказ называет приёмку, поломку и файл)
+  triples-ok · triples-gone · triples-chain · triples-bare
+                                     список троек «файл, образец, замена»: вложенный — на месте, испорчен, две тройки
+                                     одного файла по порядку; запись — сам список троек
+  aside-ok · aside-absent · aside-unknown
+                                     реестр-карта «поломка → случаи»: с «мимо=» проходит, без него — отказ по счёту;
+                                     «мимо=» с реестром, которого нет в приёмке, — отказ
   no-table · no-check · no-anchors   перечня нет · строк check ноль · образцов сверено ноль — отказ, не успех
   summary                            итоговая строка с числами
   no-pack                            нет каталога пакета — код 2
@@ -62,7 +72,7 @@ BREAKS = {
                      {"count-2"}, "≥1 вместо ровно 1"),
     "pairs-on-source": (GUARD_NAME, [("                    texts = {r: t.replace(old, new) for r, t in texts.items()}",
                                       "                    pass")],
-                        {"chain-ok", "chain-broken"}, "пары одной поломки считаются в исходном тексте"),
+                        {"chain-ok", "chain-broken", "triples-chain"}, "пары одной поломки считаются в исходном тексте"),
     "ci-unchecked": (GUARD_NAME, [("            if runs is None or not re.search(",
                                    "            if False and not re.search(")],
                      {"ci-absent"}, "строка ci не сверяется с ci.yml"),
@@ -87,7 +97,7 @@ BREAKS = {
                                     '                    fail(acc, brk, TABLE_NAME, "срок вышел")')],
                       {"rotten-expired", "summary"}, "вышедший срок rotten роняет проверку"),
     "unread-unchecked": (GUARD_NAME, [('        if len(got["unread"]) != want_unread:', "        if False:")],
-                         {"unread-differ"}, "«не-прочитано=» не сверяется"),
+                         {"unread-differ", "plain-refused", "aside-absent"}, "«не-прочитано=» не сверяется"),
     "no-table-passes": (GUARD_NAME, [('        fail("—", "—", table_path.as_posix(), "перечня нет — сверять не по чему")',
                                       "        pass")],
                         {"no-table"}, "перечня нет — успех"),
@@ -107,6 +117,23 @@ BREAKS = {
     "rotten-anywhere": (GUARD_NAME, [('        if r["acc"] and (r["acc"] not in states '
                                       'or states[r["acc"]][0]["state"] != "check"):', "        if False:")],
                         {"rotten-skip", "rotten-orphan"}, "rotten принимается у любой приёмки"),
+    "plain-silent": (GUARD_NAME, [('    return ("read", groups) if groups else ("unread", [])',
+                                   '    return ("read", groups) if groups else (\n'
+                                   '        "unread" if any(isinstance(x, str) and x[:1] == " " for x in rec) '
+                                   'else "other", [])')],
+                     {"plain-refused", "plain-declared", "aside-absent"}, "запись без кода проходит молча"),
+    "place-unread": (GUARD_NAME, [('    name = PLACE_RE.sub("", value, count=1)', "    name = value")],
+                     {"place-ok", "place-gone"}, "приставка места не снимается — запись не читается"),
+    "nested-triples-unread": (GUARD_NAME, [("        elif is_triple_list(x):", "        elif False:")],
+                              {"triples-ok", "triples-gone", "triples-chain"}, "вложенный список троек не читается"),
+    "bare-triples-unread": (GUARD_NAME, [("    if is_triple_list(items):", "    if False:")],
+                            {"triples-bare"}, "запись — сам список троек — не читается"),
+    "aside-ignored": (GUARD_NAME, [("            if name in aside:", "            if False:")],
+                      {"aside-ok"}, "поле «мимо=» не действует"),
+    "aside-unknown-passes": (GUARD_NAME, [('            if reg not in parsed[acc]["regs"]:', "            if False:")],
+                             {"aside-unknown"}, "«мимо=» с реестром, которого нет, пропускается"),
+    "unread-total-lost": (GUARD_NAME, [('        stat["unread"] += len(got["unread"])', "        pass")],
+                          {"plain-declared", "summary"}, "число непрочитанных записей не доходит до итоговой строки"),
 }
 
 # ── дерево-подделка пакета: испытуемый файл, приёмки, перечень, ci.yml ──────────────────────────────────────────
@@ -121,7 +148,7 @@ CI_WITH = ("jobs:\n  helm:\n    steps:\n      - name: подделка\n        
 CI_WITHOUT = ("jobs:\n  helm:\n    steps:\n      - name: приёмка bite-rudder.py\n"
               "        run: python vnext/prototype/bite-keel.py\n")
 SUMMARY_LINE = ("приёмок с признаками 3 · check 1 · ci 1 · skip 1 · rotten 1 (срок вышел 1) · образцов сверено 3 · "
-                "поломок без образца по объявлению 1")
+                "записей не прочитано 1 · поломок без образца по объявлению 1")
 
 
 def bite(records, name="BREAKS"):
@@ -141,6 +168,9 @@ def rot(brk="b1", until="до 2999-01-01"):
 
 GONE_REC = {"b1": ("helm.py", [(GONE, NEW)], {"c1"})}
 UNREAD_REC = {"b1": ("helm.py", [(ONCE, NEW)], {"c1"}), "b2": ("    steer(1)\n",)}
+PLAIN_REC = {"b1": ("helm.py", [(ONCE, NEW)], {"c1"}), "b2": ("place", "def steer(x):", "def steer(y):", {"c2"})}
+FAILS_SRC = bite({"b1": ("helm.py", [(ONCE, NEW)], {"c1"})}) + 'BREAK_FAILS = {"b1": ["c1"]}\n'
+UNREAD_ONE = "check\tbite-helm.py\tне-прочитано=1\n"
 TWIN_REC = {"b1": ("twin.py", [(ONCE, NEW)], {"c1"})}
 TWINS = {"vnext/a/twin.py": "X = 0\n", "vnext/b/twin.py": HELM}
 # (имя, что проверяем, дерево, ждём код, слова, которые обязаны быть в выводе)
@@ -196,14 +226,39 @@ CASES = [
     ("unread-equal", "«не-прочитано=» равно числу непрочитанных — проходит",
      spec(UNREAD_REC, table="check\tbite-helm.py\tне-прочитано=1\n"), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
     ("unread-differ", "«не-прочитано=» не равно — отказ", spec(UNREAD_REC), 1, ["не прочитано записей 1"]),
+    ("plain-refused", "запись «имя не файл, однострочный образец, замена, случаи» — отказ по счёту, не молчание",
+     spec(PLAIN_REC), 1, ["ОТКАЗ bite-helm.py · поломка b2", "не прочитано записей 1"]),
+    ("plain-declared", "та же запись с «не-прочитано=1» — проходит, число стоит в итоговой строке",
+     spec(PLAIN_REC, table=UNREAD_ONE), 0, ["записей не прочитано 1 ·"]),
+    ("place-ok", "имя файла с приставкой места «service:helm.py» — образец читается и сверяется",
+     spec({"b1": ("service:helm.py", ONCE, NEW, {"c1"})}), 0, ["образцов сверено 1 ·"]),
+    ("place-gone", "та же запись, образец испорчен — отказ называет приёмку, поломку и файл",
+     spec({"b1": ("service:helm.py", GONE, NEW, {"c1"})}), 1,
+     ["ОТКАЗ bite-helm.py · поломка b1 · scripts/helm.py", "найден 0 раз"]),
+    ("triples-ok", "вложенный список троек «файл, образец, замена» — читается и сверяется",
+     spec({"b1": ("service", [("helm.py", ONCE, NEW)], "описание")}), 0, ["образцов сверено 1 ·"]),
+    ("triples-gone", "тот же список, образец испорчен — отказ называет приёмку, поломку и файл",
+     spec({"b1": ("service", [("helm.py", GONE, NEW)], "описание")}), 1,
+     ["ОТКАЗ bite-helm.py · поломка b1 · scripts/helm.py", "найден 0 раз"]),
+    ("triples-chain", "две тройки одного файла: вторая находится только после первой замены — проходит",
+     spec({"b1": ("service", [("helm.py", ONCE, 'ONE = "gamma"'), ("helm.py", '"gamma"', '"delta"')], "описание")}), 0,
+     ["образцов сверено 2 ·"]),
+    ("triples-bare", "запись — сам список троек — читается и сверяется",
+     spec({"b1": [("helm.py", ONCE, NEW)]}), 0, ["образцов сверено 1 ·"]),
+    ("aside-ok", "реестр-карта «поломка → случаи» снят полем «мимо=» — проходит",
+     spec(helm_src=FAILS_SRC, table="check\tbite-helm.py\tмимо=BREAK_FAILS\n"), 0, ["записей не прочитано 0 ·"]),
+    ("aside-absent", "тот же реестр без «мимо=» — отказ по счёту, не молчание", spec(helm_src=FAILS_SRC), 1,
+     ["ОТКАЗ bite-helm.py · поломка b1", "не прочитано записей 1"]),
+    ("aside-unknown", "«мимо=» называет реестр, которого нет в приёмке, — отказ",
+     spec(table="check\tbite-helm.py\tмимо=NOPE\n"), 1, ["поломка NOPE", "«мимо=» называет реестр"]),
     ("no-table", "перечня нет — отказ", spec(table=None), 1, ["перечня нет"]),
     ("no-check", "строк check ноль — отказ", spec(helm_src=LAMBDAS, table="skip\tbite-helm.py\tпричина\n"), 1,
      ["строк check ноль"]),
     ("no-anchors", "образцов сверено ноль — отказ", spec({"b1": (None, None, {"c1"})}), 1, ["образцов сверено ноль"]),
     ("summary", "итоговая строка с числами",
      spec({"b1": ("helm.py", [(ONCE, NEW)], {"c1"}), "b2": ("helm.py", "def steer(x):", "def steer(y):"),
-           "b3": (None, None, {"c3"}), "b4": ("helm.py", [(GONE, NEW)], {"c4"})},
-          table=CHECK + "skip\tbite-omega.py\tпричина\nci\tbite-rudder.py\tпричина\n"
+           "b3": (None, None, {"c3"}), "b4": ("helm.py", [(GONE, NEW)], {"c4"}), "b5": ("    steer(1)\n",)},
+          table=UNREAD_ONE + "skip\tbite-omega.py\tпричина\nci\tbite-rudder.py\tпричина\n"
           "rotten\tbite-helm.py\tb4\tдо 2000-01-01\tпричина\n",
           extra={OMEGA: LAMBDAS, RUDDER: RUDDER_SRC}), 0, [SUMMARY_LINE]),
     ("no-pack", "нет каталога пакета — код 2", None, 2, ["НЕ НА ЧЕМ МЕРИТЬ"]),
