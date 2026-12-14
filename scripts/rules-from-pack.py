@@ -246,6 +246,81 @@ def _conn_mezo_dir(conn):
     return None
 
 
+INSTALLED_COMMIT_KEY = "template_commit"   # commit пакета, с которого поставлены инструменты контура
+COMMIT_RE = re.compile(r"[0-9a-f]{7,64}")
+VERSION_NOT_CHECKED = "не сверена с установленной версией инструментов"
+
+
+def clone_head(folder: Path) -> tuple[str | None, str]:
+    """(commit, на котором стоит клон пакета, или None; причина словами, когда commit не назван).
+
+    Клоном считается папка, в которой лежит .git (каталог у клона, файл у worktree). У папки без
+    него git назвал бы commit ВНЕШНЕГО репозитория, если она лежит внутри чужой рабочей копии, —
+    поэтому такую папку git не спрашивают вовсе."""
+    if not (folder / ".git").exists():
+        return None, "папка — не клон git (в ней нет .git)"
+    try:
+        r = subprocess.run(["git", "-C", str(folder), "rev-parse", "HEAD"],
+                           capture_output=True, text=True)
+    except OSError as e:
+        return None, f"git не запустился ({e.strerror or e})"
+    head = (r.stdout or "").strip().lower()
+    if r.returncode != 0 or not COMMIT_RE.fullmatch(head):
+        return None, f"git rev-parse HEAD не назвал commit (код {r.returncode})"
+    return head, ""
+
+
+def clone_branch(folder: Path) -> str:
+    """Имя ветки клона — для слов отказа. Клон стоит не на ветке или git не ответил — пустая строка."""
+    try:
+        r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--abbrev-ref", "HEAD"],
+                           capture_output=True, text=True)
+    except OSError:
+        return ""
+    name = (r.stdout or "").strip()
+    return name if r.returncode == 0 and name != "HEAD" else ""
+
+
+def require_installed_version(folder: Path, conn) -> None:
+    """Клон пакета, взятый ПО УМОЛЧАНИЮ (ключ template_checkout файла путей), обязан стоять на той
+    версии, с которой поставлены инструменты контура (meta.template_commit — его пишут
+    init-group.py и update-tools.py). План 16, этап 6 — мера по событию: клон стоял на рабочей
+    ветке давнего commit, сведение ответило «новых 0» и не показало правило установленной версии.
+
+    Исходов четыре:
+      совпало ............. молча дальше;
+      не совпало .......... отказ с обоими commit и готовой командой --source: сведение по такому
+                            клону сравнило бы свод контура не с установленной версией;
+      клон не назвал commit (папка — не клон git, git не ответил) — строка в stderr с причиной,
+                            работа идёт дальше: «не сверено» названо, а не выдано за «совпало»;
+      в контуре commit не записан — сверять не с чем, работа идёт как прежде, без строки: такой
+                            контур не ставился ни сборкой, ни обновлением.
+    Явный --source не сверяется: папку называет человек. Временный клон по адресу
+    (meta.template_source) тоже: это свежая голова пакета, а не давняя рабочая копия.
+    ⚖️ ГРАНИЦА: сверяется commit, на котором стоит клон; незаписанные правки его рабочей копии
+    не видны."""
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (INSTALLED_COMMIT_KEY,)).fetchone()
+    installed = ((row[0] if row else "") or "").strip().lower()
+    if not COMMIT_RE.fullmatch(installed):
+        return
+    head, why = clone_head(folder)
+    if head is None:
+        print(f"ℹ️ версия клона пакета «{folder}» {VERSION_NOT_CHECKED}: {why}", file=sys.stderr)
+        return
+    if head.startswith(installed):
+        return
+    branch = clone_branch(folder)
+    stands = f"commit {head[:12]}" + (f" (ветка {branch})" if branch else "")
+    sys.exit(
+        f"⛔ источник по умолчанию не годится: клон пакета «{folder}» стоит на {stands}, "
+        f"а инструменты контура поставлены с commit {installed}.\n"
+        "   Сведение по такому клону сравнило бы свод контура не с установленной версией пакета.\n"
+        f"   Папку на установленной версии даёт, например: git -C \"{folder}\" worktree add "
+        f"--detach <новая папка> {installed}\n"
+        "   Укажи явно: --source <папка с клоном пакета GORDI>"
+    )
+
+
 def find_pack_source(arg_source, conn) -> Path:
     """Папка с клоном пакета: --source, ключ template_checkout файла путей (готовая папка) —
     либо, когда контур знает только meta.template_source (карточка #614): АДРЕС УДАЛЁНКИ,
@@ -266,6 +341,10 @@ def find_pack_source(arg_source, conn) -> Path:
     внутри нет rules/pack-rules.db) — отказ ИЗ fetch() («⛔ НЕ ЗАБРАЛОСЬ из ...») либо
     позже из open_pack_db() («⛔ в пакете нет базы правил») — оба уже различают причину
     словами, второй способ здесь заводить не нужно.
+
+    ВЕРСИЯ КЛОНА ПО УМОЛЧАНИЮ (план 16, этап 6): папка из ключа template_checkout сверяется с
+    commit установленной версии — require_installed_version(); не совпало — отказ ЗДЕСЬ, до
+    любого чтения базы правил. Явный --source и временный клон по адресу не сверяются.
     """
     if arg_source:
         p = Path(arg_source)
@@ -278,6 +357,11 @@ def find_pack_source(arg_source, conn) -> Path:
     # (адрес пакета) остаётся в meta — ветка ниже без перемен.
     checkout = mezo_paths.local_path("template_checkout", __file__,
                                      mezo_dir=_conn_mezo_dir(conn))
+    # План 16, этап 6: клон, взятый по умолчанию, сверяется с установленной версией ДО того, как
+    # станет источником. Отдельным условием, а не строкой внутри следующего: две строки под ним —
+    # образец нарочной поломки приёмки bite-local-paths.py, их вид не меняется.
+    if checkout.outcome == mezo_paths.LOCAL_DECLARED and checkout.exists:
+        require_installed_version(checkout.path, conn)
     if checkout.outcome == mezo_paths.LOCAL_DECLARED and checkout.exists:
         return checkout.path
     src_row = conn.execute("SELECT value FROM meta WHERE key='template_source'").fetchone()
@@ -1627,7 +1711,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="БД контура (по умолчанию — живая, от расположения скрипта)")
     ap.add_argument("--source", default=None,
                     help="папка с клоном пакета (по умолчанию — ключ template_checkout файла путей "
-                         "контура, .mezosync/local/paths.json)")
+                         "контура, .mezosync/local/paths.json; такой клон обязан стоять на commit "
+                         "установленной версии инструментов, иначе отказ; явный --source не "
+                         "сверяется)")
     ap.add_argument("--state", choices=STATE_NAMES, default=None,
                     help="показать только строки этого состояния")
     mode = ap.add_mutually_exclusive_group()
