@@ -3101,6 +3101,7 @@ def main() -> int:
                "последняя строка — готовая команда --source, ключ пакета не напечатан",
                cpVa.returncode != 0 and ver_second[:12] in cpVa.stderr
                and ver_first[:12] in cpVa.stderr and READY_SOURCE_COMMAND in last_a
+               and "git clone --no-local" in cpVa.stderr and "worktree add" not in cpVa.stderr
                and ver_new_key not in cpVa.stdout,
                f"код {cpVa.returncode}; commit клона в отказе: {ver_second[:12] in cpVa.stderr}; "
                f"установленный commit в отказе: {ver_first[:12] in cpVa.stderr}; последняя "

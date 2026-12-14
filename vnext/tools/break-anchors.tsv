@@ -1,0 +1,134 @@
+# Перечень приёмок с нарочными поломками для проверки vnext/tools/guard-break-anchors.py (образец поломки стоит
+# в испытуемом файле ровно один раз). Поля — через табуляцию; у приёмки ровно одна строка состояния (check · ci · skip).
+#   check<TAB>приёмка[<TAB>файл=путь[,путь]][<TAB>мимо=ИМЯ,…][<TAB>не-прочитано=N] — образцы сверяет проверка;
+#         файл= — путь от корня пакета: для записей без имени файла (несколько путей — образец ровно один раз во всех
+#         вместе) и для уточнения имени из записи; мимо= — реестры, которые не реестры поломок (карта «поломка →
+#         случаи», имя выбранной поломки): названное не читается, всякий новый реестр приёмки читается сам;
+#         не-прочитано= — сколько записей проверка не читает (по умолчанию 0); запись без прочитанного образца
+#         и без объявления «без образца» молча не проходит — она входит в этот счёт
+#   ci<TAB>приёмка<TAB>причина — образцы всех поломок сверяет сам прогон приёмки без ключа, и она стоит в ci.yml
+#   skip<TAB>приёмка<TAB>причина — не покрыта
+#   rotten<TAB>приёмка<TAB>поломка<TAB>до ГГГГ-ММ-ДД<TAB>причина — образец устарел и ещё не починен (только у check)
+
+# ── check: образцы сверяет проверка ─────────────────────────────────────────────────────────────────────────────
+check	bite-addressee-repeat.py	файл=scripts/write-message.py
+check	bite-backlog-reviewer.py	не-прочитано=1
+check	bite-bridge-own-letters.py	файл=scripts/guard-all.py
+check	bite-coordination-scope.py	файл=scripts/guard-all.py
+check	bite-drift-no-mirror.py	файл=scripts/guard-scripts-drift.py	не-прочитано=1
+check	bite-dropped-reason.py
+check	bite-dryrun-commit-paths.py	файл=scripts/dryrun.py
+check	bite-dryrun-confirmation.py	файл=scripts/write-message.py
+check	bite-export-source.py	не-прочитано=1
+check	bite-finder-hang.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=5
+check	bite-finder-resolve.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=4
+check	bite-guard-skip.py	файл=scripts/guard-all.py
+check	bite-guard-verify-line.py	файл=scripts/guard-all.py
+check	bite-improve-baseline.py	файл=vnext/prototype/measure-improve-baseline.py
+check	bite-improve-events.py	не-прочитано=1
+check	bite-improve-pilot.py	файл=vnext/prototype/measure-improve-pilot.py
+check	bite-launcher-forms.py	файл=vnext/service/GordiWall/RoleRightsBody.cs	мимо=SCRIPT_BREAK
+check	bite-local-paths.py	мимо=SELF_BREAK	не-прочитано=1
+check	bite-loud-cleanup.py	файл=vnext/prototype/mezo_stand.py
+check	bite-machine-paths.py	файл=vnext/prototype/guard-machine-paths.py
+check	bite-md-phase.py
+check	bite-memory-history-fold.py	файл=vnext/prototype/memory-history-fold.py	мимо=STALE_ARCHIVE_BREAK,SEED_OFF_BREAK
+check	bite-memory-layers.py	не-прочитано=4
+check	bite-memory-volume.py	не-прочитано=2
+check	bite-owner-word-case.py	файл=vnext/prototype/owner-word.py
+check	bite-owner-word-chat.py
+check	bite-owner-word-source.py	файл=vnext/prototype/find-owner-word.py
+check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
+check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
+check	bite-phoenix-foreign-edit.py	файл=scripts/save-phoenix.py
+check	bite-printed-forms-sources.py
+check	bite-r15a.py	файл=scripts/mezo_paths.py
+check	bite-r16.py	файл=scripts/read-messages.py
+check	bite-read-batches-columns.py	файл=scripts/migrations/20261118-read-batches-columns.py,scripts/migrations/20260809-batch-race-lock.py
+check	bite-read-broadcasts.py	файл=scripts/read-broadcasts.py
+check	bite-read-mark.py	мимо=BREAK	не-прочитано=11
+check	bite-reviewed-own-letter.py
+check	bite-rights-amend.py	мимо=BREAK_FAILS	не-прочитано=2
+check	bite-rights-registry.py	файл=vnext/prototype/guard-rights-registry.py
+check	bite-role-rights.py	файл=scripts/role-rights.py	мимо=BREAK_FAILS
+check	bite-roles-from-data.py	мимо=BREAK_WORDS	не-прочитано=20
+check	bite-section-lag-change.py
+check	bite-send-ban-pause.py	файл=vnext/prototype/sieve-role-memory.py
+check	bite-session-store-choice.py
+check	bite-set-rule-revoke.py	файл=scripts/set-rule.py
+check	bite-shift-end.py	файл=vnext/prototype/guard-shift-end.py
+check	bite-stamp-signature.py	файл=scripts/write-message.py
+check	bite-stand-cleanup.py	файл=vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS
+check	bite-stand-keep-last.py	файл=vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS	не-прочитано=2
+check	bite-stand-needed-signs.py	файл=vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS
+check	bite-stand-pressure.py	файл=vnext/prototype/janitor-stands.py,vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS
+check	bite-unreachable-addressee.py	файл=scripts/write-message.py
+check	bite-verify-install.py	файл=scripts/verify-install.py
+
+# ── rotten: образец устарел, ещё не починен (найден проверкой при заведении перечня) ─────────────────────────────
+rotten	bite-printed-forms-sources.py	hint-set-rule	до 2027-01-15	set-rule.py стал тонким клиентом службы: строки подсказки с командой шага в нём нет
+rotten	bite-r15a.py	M1-резолв-от-CWD	до 2027-01-15	в mezo_paths.py нет строки «db = p if p.is_absolute() else (root / p)»: резолв пути переписан
+rotten	bite-set-rule-revoke.py	skip-audit	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): записи в audit_log в скрипте нет
+rotten	bite-set-rule-revoke.py	no-mirror	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): rebuild_mirror в скрипте нет
+rotten	bite-set-rule-revoke.py	no-reason-check	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): проверки --reason в скрипте нет
+rotten	bite-set-rule-revoke.py	double-mark	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): is_revoked_body в скрипте нет
+rotten	bite-set-rule-revoke.py	annex-missing-silent	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): sys.exit(3) в скрипте нет
+rotten	bite-set-rule-revoke.py	no-annex-hint	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): проверки файла приложения в скрипте нет
+
+# ── ci: образцы всех поломок сверяет прогон приёмки без ключа, приёмка стоит в .github/workflows/ci.yml ──────────
+ci	bite-card-close-answer.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_client сверяют образцы всех поломок до сборки
+ci	bite-db-ancestor.py	поломки (а)–(в) — константы ANCHOR_A–C, не реестр; broken() сверяет каждую на уровне модуля в каждом прогоне
+ci	bite-improve-close.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-wall-guard.py	поломки записаны функциями p1–p21 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
+
+# ── skip: не покрыты ───────────────────────────────────────────────────────────────────────────────────────────
+skip	bite-acceptance-env.py	поломки записаны функциями (broken_found)
+skip	bite-actor-role-hint.py	поломки записаны функциями (broken_copy, broken_copy_pairs)
+skip	bite-addressee.py	поломки записаны лямбдами (MUTANTS: имя → лямбда)
+skip	bite-bridge-layouts.py	записи другой формы: пятёрка «название, каталог, случаи, образец, замена» — имени файла перед образцом нет
+skip	bite-bridge-letter-fields.py	поломки записаны функциями (patched)
+skip	bite-card-selfcontained.py	поломки записаны функциями (broken_copy)
+skip	bite-closure.py	поломки записаны лямбдами (MUTANTS: имя → лямбда)
+skip	bite-correction-target.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-cursor-segments-step.py	поломки записаны функциями (broken_copy)
+skip	bite-cursor.py	поломки записаны лямбдами (MUTANTS: имя → лямбда)
+skip	bite-db-q.py	поломки записаны лямбдами (MUTANTS)
+skip	bite-empty-data-reasons.py	записи другой формы: файл назван именем-переменной, которое проверка не вычисляет
+skip	bite-gordi-issue.py	записи другой формы: тройка строк без имени файла
+skip	bite-local-dir.py	поломки записаны функциями (broken_copy, broken_copy_many)
+skip	bite-memory-search.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-memory-section-refs.py	поломки записаны функциями (broken_copy)
+skip	bite-migration.py	поломки записаны лямбдами (MUTANTS: имя → лямбда)
+skip	bite-milestone-step-set.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-note-partial-outcome.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-old-words-kept.py	поломки записаны функциями (patch_a, patch_b, patch_v)
+skip	bite-open-fence.py	записи другой формы: образец и замена — байтовые строки
+skip	bite-pack-copy-paths.py	записи другой формы: «образец, замена, случаи, описание» — четыре поля, не пара
+skip	bite-pack-rule-expiry.py	записи другой формы: «место, пара или None, случаи» — пара вложена кортежем
+skip	bite-phoenix-changed-vs-gone.py	поломки записаны функциями (broken_copy_of)
+skip	bite-phoenix-lag-entrypoint.py	записи другой формы: тройка строк без имени файла и список случаев
+skip	bite-phoenix-records-autoincrement.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-phoenix-service-blocks.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-pool-brief.py	поломки записаны функциями (broken_copy, broken_common_copy)
+skip	bite-read-phoenix-sections.py	записи другой формы: одна строка-образец без замены
+skip	bite-recycle-bin-checks.py	записи другой формы: пятёрка «название, описание, образец, замена, случаи» — имени файла перед образцом нет
+skip	bite-role-sessions.py	поломки записаны функциями (mutate, apply_break)
+skip	bite-rule-basis.py	поломки записаны функциями (broken_copy)
+skip	bite-rules-annex.py	поломки записаны функциями (patch_force_disabled, patch_write_disabled)
+skip	bite-rules-from-pack.py	поломки записаны функциями (patch_a, patch_b, patch_v и др.)
+skip	bite-rules-mirror-search.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-save-phoenix-dryrun-lease.py	поломки заданы в коде приёмки под ключом --break, реестра нет
+skip	bite-schema-step-wal-tail.py	поломки записаны функциями (broken_copy)
+skip	bite-scratch-folders.py	записи другой формы: тройка строк без имени файла; файл — словарём-включением BREAK_TARGET
+skip	bite-signal-templates.py	записи другой формы: тройка строк без имени файла
+skip	bite-task.py	поломки записаны лямбдами (MUTANTS: имя → лямбда)
+skip	bite-thread.py	поломки записаны лямбдами (MUTANTS: имя → лямбда)
+skip	bite-to-template.py	записи другой формы: пятёрка «название, каталог, случаи, образец, замена» — имени файла перед образцом нет
+skip	bite-tool-lease.py	записи другой формы: пятёрка «название, место, образец, замена, случаи» — имени файла перед образцом нет
+skip	bite-transfer-roots.py	записи другой формы: пятёрка «название, каталог, случаи, образец, замена» — имени файла перед образцом нет
+skip	bite-update-tools-merge.py	записи другой формы: одна строка-образец без замены
+skip	bite-update-tools-neighbours.py	записи вычисляются вызовами
+skip	bite-viewer-readonly-routes.py	поломки записаны функциями (patched)

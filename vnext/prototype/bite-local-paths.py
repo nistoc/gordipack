@@ -189,29 +189,23 @@ BREAKS = {
     "env-without-base-quiet": ("mezo_paths.py", [(
         "    paths_file = _paths_file_for_advice(loc, script_file)" + "\n"
         "    sys.exit(" + "\n"
-        '        f"ERR: корень мезосинка НЕ НАЙДЕН',
+        '        "ERR: корень мезосинка НЕ НАЙДЕН',
         "    if env:" + "\n"
         "        return Path(env)" + "\n"
         "    paths_file = _paths_file_for_advice(loc, script_file)" + "\n"
         "    sys.exit(" + "\n"
-        '        f"ERR: корень мезосинка НЕ НАЙДЕН')], {"M3"},
+        '        "ERR: корень мезосинка НЕ НАЙДЕН')], {"M3"},
         "MEZO_CONTAINER без базы тихо возвращается как корень (так и рождается пустая база)"),
     "env-first-in-mezo-root": ("mezo_paths.py", [(
         "    p = Path(script_file).resolve().parent" + "\n"
-        "    for cand in (p, *p.parents):" + "\n"
-        "        if _is_db_file(cand / DB_NAME):" + "\n"
-        "            return cand" + "\n"
-        "    # ⛔ ГРОМКО",
+        "    foreign = []",
         '    _e = os.environ.get("MEZO_CONTAINER")' + "\n"
         "    if _e:" + "\n"
         '        for _c in (Path(_e) / ".mezosync", Path(_e)):' + "\n"
         "            if _is_db_file(_c / DB_NAME):" + "\n"
         "                return _c" + "\n"
         "    p = Path(script_file).resolve().parent" + "\n"
-        "    for cand in (p, *p.parents):" + "\n"
-        "        if _is_db_file(cand / DB_NAME):" + "\n"
-        "            return cand" + "\n"
-        "    # ⛔ ГРОМКО")], {"M4"},
+        "    foreign = []")], {"M4"},
         "mezo_root слушает среду раньше признака: стенд уходит в базу, названную средой"),
     "mezo-root-words-dropped": ("mezo_paths.py", [(
         "\n        + (f\"     {loc.words}" + _NL + "\" if loc.outcome == LOCAL_UNREADABLE else \"\")",
@@ -526,15 +520,15 @@ BREAKS = {
         "«не объявлено» молчит: файлы из базы не проверены, а об этом ни слова"),
     # ── measure-rhythm.py ─────────────────────────────────────────────────────────────────────────
     "rhythm-literal": ("measure-rhythm.py", [(
-        '    return (ПАПКА_ПРОЕКТОВ / имя,' + "\n",
-        '    return (ПАПКА_ПРОЕКТОВ / "C--guts--atlas",' + "\n")], {"L9"},
+        '    return (PROJECTS_DIR / name,' + "\n",
+        '    return (PROJECTS_DIR / "C--guts--atlas",' + "\n")], {"L9"},
         "каталог записей — имя папки контура-автора, а не выведенное из пути контейнера"),
     "rhythm-unreadable-quiet": ("measure-rhythm.py", [(
         '    if res.outcome == mezo_paths.LOCAL_UNREADABLE:' + "\n",
         '    if False:' + "\n")], {"L9w"},
         "файл путей, который не читается, выдаётся за «ключа нет» и мерка идёт по выведенному"),
     "rhythm-derived-silent": ("measure-rhythm.py", [(
-        '        print(f"ℹ️ {пояснение}")' + "\n",
+        '        print(f"ℹ️ {note}")' + "\n",
         '        pass' + "\n")], {"L9w"},
         "вывод каталога записей из пути контейнера делается молча"),
     # ── обвязка самой приёмки: файла-цели нет (пустая строка), поломка — переключатель SELF_BREAK ────
