@@ -126,6 +126,27 @@ active, и сверка дальше показывала «снято в пак
 №54а; «заготовка посева — основание» (--merge решает основание без пакета под рукой) — ровно №54б;
 «строки сведения копятся» (строка --merge не узнаётся строкой о пакете) — ровно №54в. Случаев
 стало 104 (было 98), различающих 104.
+
+ПЛАН 16, ЭТАП 6 (14.12.2026): клон пакета, взятый ПО УМОЛЧАНИЮ (ключ template_checkout файла путей),
+сверяется с версией, с которой поставлены инструменты контура (meta.template_commit) — прежде
+сведение молча шло по клону, стоящему на любом commit. Фикстура — клон git с двумя commit (второй
+добавляет в базу правил ключ), папка без .git ВНУТРИ рабочей копии этого клона и четыре контура с
+разной записью об установленной версии. Каждый случай — полный прогон программы:
+  №55а клон стоит НЕ на установленном commit, --source нет — отказ: названы оба commit, последняя
+       строка несёт готовую команду --source, ключ пакета не напечатан        РАЗЛИЧАЮЩИЙ
+  №55б клон стоит на установленном commit — код 0, ключ пакета виден, строки «не сверена» нет
+                                                                              ВСТРЕЧНЫЙ к №55а
+  №55в тот же контур, что в №55а, но папка названа явно (--source) — код 0: явный источник не
+       сверяется                                                              ВСТРЕЧНЫЙ к №55а
+  №55г в контуре commit установленной версии не записан — код 0, как прежде, строки «не сверена»
+       нет: сверять не с чем
+  №55д папка по умолчанию — не клон git (лежит внутри рабочей копии клона, своего .git в ней нет) —
+       код 0 и строка «не сверена» с причиной «не клон git» в stderr: commit внешнего клона за её
+       commit не принимается                                                  РАЗЛИЧАЮЩИЙ
+Поломки: «версия клона не сверяется» (вызов сверки снят) — ровно №55а: сведение по клону на чужом
+commit снова идёт без отказа; «git спрашивают и у папки без .git» — ровно №55д: commit внешнего
+клона принят за её commit, и вместо строки «не сверена» — отказ. Случаев стало 111 (было 104),
+различающих 111.
 """
 from __future__ import annotations
 
@@ -622,6 +643,22 @@ def patch_merge_lines_pile(src: str):
     return src.replace(old, new), src.count(old)
 
 
+def patch_version_unchecked(src: str):
+    """(№55) план 16, этап 6: клон пакета, взятый по умолчанию, снова не сверяется с установленной
+    версией («версия клона не сверяется»). Проваливает ровно №55а: отказа больше нет."""
+    old = "        require_installed_version(checkout.path, conn)\n"
+    new = "        pass  # ПОЛОМКА (№55): версия клона по умолчанию не сверяется\n"
+    return src.replace(old, new), src.count(old)
+
+
+def patch_version_asks_any_folder(src: str):
+    """(№55) git спрашивают и у папки, в которой нет .git: папка внутри чужой рабочей копии называет
+    commit ВНЕШНЕГО клона. Проваливает ровно №55д: вместо строки «не сверена» — отказ."""
+    old = '    if not (folder / ".git").exists():\n'
+    new = "    if False:  # ПОЛОМКА (№55): git спрашивают и у папки без .git\n"
+    return src.replace(old, new), src.count(old)
+
+
 def load_broken_mezo_paths(patch, name):
     """Общий модуль mezo_paths с нарочной поломкой — В ПАМЯТИ, на диск ничего не пишется (тот же
     приём, что у load_rfp). Берётся файл ИСПЫТУЕМОГО каталога — рядом с rules-from-pack.py."""
@@ -959,6 +996,56 @@ def build_remote_pack_fixture(root: Path, text_sha):
     make_circuit_db(circuit_db, rules=[], meta={"template_source": file_url},
                     roles=[("COORD", "alive", "координатор контура; в живом реестре")])
     return circuit_db, file_url, key
+
+
+VERSION_PREFIX = "zzz-bite-rfp-version-"
+
+
+def build_version_fixture(root: Path, text_sha):
+    """Клон пакета с ДВУМЯ commit (git init, локально; второй добавляет в базу правил ключ), папка
+    без .git ВНУТРИ его рабочей копии (база правил — копия базы второго commit) и контуры случаев
+    №55 — каждый в своём каталоге: ключ template_checkout лежит в файле путей рядом с базой.
+    Возвращает (контуры по именам, папка клона, первый commit, второй commit, ключ второго commit)."""
+    pack_dir = root / "pack-clone"
+    (pack_dir / "rules").mkdir(parents=True)
+    pack_db = pack_dir / "rules" / "pack-rules.db"
+    git_env = dict(os.environ, GIT_AUTHOR_NAME="bite55", GIT_AUTHOR_EMAIL="bite@55",
+                   GIT_COMMITTER_NAME="bite55", GIT_COMMITTER_EMAIL="bite@55")
+
+    def git(*args) -> str:
+        done = subprocess.run(["git", *args], cwd=str(pack_dir), check=True, env=git_env,
+                              capture_output=True, text=True)
+        return (done.stdout or "").strip()
+
+    def commit(keys, message) -> str:
+        if pack_db.exists():
+            pack_db.unlink()
+        make_pack_db(pack_db, rows=[{"rule_set": RULE_SET, "rule_key": k,
+                                     "body": f"текст правила {k}\n",
+                                     "text_sha": text_sha(f"текст правила {k}\n"),
+                                     "pack_commit": "version55"} for k in keys])
+        git("add", "-A")
+        git("commit", "-q", "-m", message)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    old_key, new_key = VERSION_PREFIX + "k1", VERSION_PREFIX + "k2"
+    first = commit([old_key], "bite 55 fixture: first")
+    second = commit([old_key, new_key], "bite 55 fixture: second")
+    plain_dir = pack_dir / "nested-plain"
+    (plain_dir / "rules").mkdir(parents=True)
+    (plain_dir / "rules" / "pack-rules.db").write_bytes(pack_db.read_bytes())
+    # имя роли — нейтральное: координатора инструмент узнаёт по описанию роли, а не по имени
+    coordinator = [("HELM", "alive", "координатор контура; в живом реестре")]
+    circuits = {}
+    for name, checkout, installed in (("other", pack_dir, first), ("same", pack_dir, second),
+                                      ("unrecorded", pack_dir, None), ("plain", plain_dir, first)):
+        meta = {"template_checkout": str(checkout)}
+        if installed is not None:
+            meta["template_commit"] = installed[:12]
+        circuits[name] = root / name / "circuit.db"
+        make_circuit_db(circuits[name], rules=[], meta=meta, roles=coordinator)
+    return circuits, pack_dir, first, second, new_key
 
 
 def build_sandboxed_tool(dest_dir: Path) -> Path:
@@ -2996,6 +3083,85 @@ def main() -> int:
               state_sh == "new" and counts_sh["new"] == new_before_sh,
               f"состояние под поломкой: «{state_sh}», новых {counts_sh['new']} при "
               f"{new_before_sh} до отказа (под верным кодом — «skipped» и на один меньше)")
+
+    # ═══ №55 ПЛАН 16, ЭТАП 6: клон пакета по умолчанию сверяется с установленной версией ═══════════
+    ver_root = root / "version-55"
+    ver_root.mkdir()
+    ver_dbs, ver_pack, ver_first, ver_second, ver_new_key = build_version_fixture(ver_root, mod.text_sha)
+    not_checked = "не сверена с установленной версией"
+
+    def run_version(name, *extra):
+        return subprocess.run(
+            [sys.executable, str(RFP_PATH), "--db", str(ver_dbs[name]), *extra],
+            env=mezo_stand.stand_env(root), capture_output=True, text=True, encoding="utf-8")
+
+    cpVa = run_version("other")
+    last_a = ([ln for ln in cpVa.stderr.splitlines() if ln.strip()] or [""])[-1]
+    ok &= case("№55а клон по умолчанию стоит НЕ на установленном commit: отказ с обоими commit, "
+               "последняя строка — готовая команда --source, ключ пакета не напечатан",
+               cpVa.returncode != 0 and ver_second[:12] in cpVa.stderr
+               and ver_first[:12] in cpVa.stderr and READY_SOURCE_COMMAND in last_a
+               and ver_new_key not in cpVa.stdout,
+               f"код {cpVa.returncode}; commit клона в отказе: {ver_second[:12] in cpVa.stderr}; "
+               f"установленный commit в отказе: {ver_first[:12] in cpVa.stderr}; последняя "
+               f"строка: {last_a.strip()[:120]!r}")
+
+    cpVb = run_version("same")
+    ok &= case("№55б клон по умолчанию стоит на установленном commit: код 0, ключ пакета виден, "
+               "строки «не сверена» нет",
+               cpVb.returncode == 0 and ver_new_key in cpVb.stdout and not_checked not in cpVb.stderr,
+               f"код {cpVb.returncode}; ключ в выводе: {ver_new_key in cpVb.stdout}; stderr: "
+               f"{cpVb.stderr.strip()[:120]!r}")
+
+    cpVc = run_version("other", "--source", str(ver_pack))
+    ok &= case("№55в тот же контур, папка названа явно (--source): код 0 — явный источник не "
+               "сверяется",
+               cpVc.returncode == 0 and ver_new_key in cpVc.stdout,
+               f"код {cpVc.returncode}; ключ в выводе: {ver_new_key in cpVc.stdout}; stderr: "
+               f"{cpVc.stderr.strip()[:120]!r}")
+
+    cpVd = run_version("unrecorded")
+    ok &= case("№55г commit установленной версии в контуре не записан: код 0, как прежде, строки "
+               "«не сверена» нет",
+               cpVd.returncode == 0 and ver_new_key in cpVd.stdout and not_checked not in cpVd.stderr,
+               f"код {cpVd.returncode}; ключ в выводе: {ver_new_key in cpVd.stdout}; stderr: "
+               f"{cpVd.stderr.strip()[:120]!r}")
+
+    cpVe = run_version("plain")
+    ok &= case("№55д папка по умолчанию — не клон git (лежит внутри рабочей копии клона): код 0 и "
+               "строка «не сверена» с причиной «не клон git» в stderr",
+               cpVe.returncode == 0 and ver_new_key in cpVe.stdout and not_checked in cpVe.stderr
+               and "не клон git" in cpVe.stderr,
+               f"код {cpVe.returncode}; ключ в выводе: {ver_new_key in cpVe.stdout}; stderr: "
+               f"{cpVe.stderr.strip()[:160]!r}")
+
+    mod_ver = load_rfp(patch=patch_version_unchecked, name="rfp_bite_version_unchecked")
+    connVa = sqlite3.connect(f"file:{ver_dbs['other'].as_posix()}?mode=ro", uri=True)
+    taken_ver = refused_ver = None
+    try:
+        taken_ver = mod_ver.find_pack_source(None, connVa)
+    except SystemExit as e:
+        refused_ver = str(e)
+    connVa.close()
+    ok &= case("№55 ПОЛОМКА «версия клона не сверяется» проваливает ровно №55а: клон на чужом "
+               "commit снова взят без отказа",
+               taken_ver is not None and refused_ver is None,
+               f"взята папка: {taken_ver}; отказ: {refused_ver!r} (под верным кодом — отказ с "
+               f"обоими commit)")
+
+    mod_any = load_rfp(patch=patch_version_asks_any_folder, name="rfp_bite_version_any_folder")
+    connVe = sqlite3.connect(f"file:{ver_dbs['plain'].as_posix()}?mode=ro", uri=True)
+    refused_any = None
+    try:
+        mod_any.find_pack_source(None, connVe)
+    except SystemExit as e:
+        refused_any = str(e)
+    connVe.close()
+    ok &= case("№55 ПОЛОМКА «git спрашивают и у папки без .git» проваливает ровно №55д: commit "
+               "внешнего клона принят за её commit — отказ вместо строки «не сверена»",
+               refused_any is not None and ver_second[:12] in refused_any,
+               f"отказ: {(refused_any or '')[:160]!r} (под верным кодом отказа нет: папку без .git "
+               f"git не спрашивают)")
 
     # ── ㉟ контроль: живая база контура не изменилась ────────────────────────────────
     after_live = fake_key_count_live()

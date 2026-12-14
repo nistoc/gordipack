@@ -13,6 +13,8 @@ namespace GordiWall;
 /// add сам отмечает исходом failed (этап 4), если шаг схемы исхода применён. guard — проверка «улучшения» общего прогона
 /// guard-all.py; brief — строка стартовой сводки role-brief.py (план 16, этап 5; ImproveBody.Watch.cs). Цена разбора —
 /// столбец cost_tokens журнала класса (шаг 20261213-improve-cost.py): её пишет assess --tokens, печатает show.
+/// pack-body — тело заявки в пакет по мере «инструкция пакета»; у такой меры assess требует получателя карточки --role
+/// (план 16, этап 6; ImproveBody.Pack.cs).
 /// Таблицы improve_classes, improve_events и improve_class_log заводит шаг схемы scripts/migrations/20261212-improve-events.py,
 /// таблицу мер improve_measures — шаг 20261213-improve-measures.py, столбцы исхода меры — шаг 20261213-improve-outcome.py.
 /// Разбор командной строки и путь базы считает тонкий клиент scripts/improve.py; молчаливый помощник
@@ -20,14 +22,15 @@ namespace GordiWall;
 /// Пишут add, assess и settle --apply — каждая одной транзакцией. add: класс (если его нет) и строка журнала класса,
 /// событие, счётчик класса, а при сбое после меры — исход меры, состояние класса и строка его журнала. assess:
 /// состояние класса и строки его журнала, у меры ещё карточка, строка способа проверки и строка меры. settle --apply:
-/// исходы мер, состояния классов и строки журнала. list, show, guard, brief и settle без --apply базу не меняют вовсе.
+/// исходы мер, состояния классов и строки журнала. list, show, guard, brief, pack-body и settle без --apply базу не меняют
+/// вовсе.
 /// Коды: 0 — успех; 1 — отказ словами (ничего не записано); 64 — негодный запрос (нет обязательного ключа, вид или
 /// источник не из перечня); 70 — внутренний сбой (база не читается) — одной строкой «тело improve: причина» из общего
 /// обработчика тел.
 /// </summary>
 internal static partial class ImproveBody
 {
-    private static readonly string[] Commands = ["add", "list", "show", "assess", "settle", "guard", "brief"];
+    private static readonly string[] Commands = ["add", "list", "show", "assess", "settle", "guard", "brief", "pack-body"];
     private static readonly string[] Kinds = ["failure", "tool-gap", "new-task", "near-miss"];
     private static readonly string[] Sources = ["role", "tool", "owner", "contour"];
     private static readonly string[] States = ["new", "assessed", "measured", "verified", "failed"];
@@ -142,6 +145,10 @@ internal static partial class ImproveBody
             case "brief":
                 // Проверка общего прогона и строка сводки: кроме базы, ключей нет
                 return new Args(cmd, db, false, null, null, null, null, null, null, null, null, null, null, false, null, 0);
+            case "pack-body":
+                // Тело заявки в пакет (этап 6): кроме базы — только класс; файл вывода остаётся у клиента
+                return new Args(cmd, db, false, null, null, null, Req(r, "class_key"), null, null, null, null, null, null,
+                    false, null, 0);
             default:
             {
                 var key = Req(r, "class_key");
@@ -208,6 +215,7 @@ internal static partial class ImproveBody
                 "settle" => Settle(io, a),
                 "guard" => Guard(io, a),
                 "brief" => BriefLine(io, a),
+                "pack-body" => PackBody(io, a),
                 _ => ShowClass(io, a),
             };
         }

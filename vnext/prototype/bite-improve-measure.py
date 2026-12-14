@@ -659,7 +659,9 @@ def skip(run: Run, where: Path, db: Path, key: str, reason: str) -> Ran:
     return run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", reason)
 
 
-def measure_args(key: str, *, kind: str = "check", layer: str = "cause", whose: str = "pack",
+# Чья мера по умолчанию — contour: у меры pack с этапа 6 обязателен --role (ImproveBody.Pack.cs, своя приёмка
+# bite-improve-pack.py), а случаи этой приёмки судят прочие проверки оценки и без получателя карточки
+def measure_args(key: str, *, kind: str = "check", layer: str = "cause", whose: str = "contour",
                  check: str | None = CHECK, due: str | None = None, title: str = "мера пробы", body: str = BODY,
                  role: str | None = None) -> list:
     """Аргументы assess --measure; check=None, due=None и role=None — ключа нет. Срок по умолчанию у check и tool —
@@ -868,7 +870,7 @@ def case_8(run: Run) -> tuple:
     note = f"measure: card {card}"
     good_card = json.loads(tags or "[]") == ["improve"] and done_when == CHECK
     good_tests = tests == [(CHECK, "check")]
-    good_row = (layer, kind, owner, stored_due) == ("cause", "check", "pack", due)
+    good_row = (layer, kind, owner, stored_due) == ("cause", "check", "contour", due)
     good_state = class_state(db, key) == "measured"
     good_log = ([(x[0], x[1], x[3]) for x in log] == [("new", "assessed", note), ("assessed", "measured", note)]
                 and len({x[2] for x in log}) == 1)
@@ -899,7 +901,7 @@ def case_9(run: Run) -> tuple:
 def assess_request(db: Path, key: str, **values) -> dict:
     """Запрос assess --measure к телу improve со всеми ключами, какие шлёт клиент; values — замены."""
     request = {"cmd": "assess", "db": str(db), "actor": ACTOR, "class_key": key, "skip": False, "measure": True,
-               "reason": None, "title": "мера пробы", "layer": "cause", "measure_kind": "check", "whose": "pack",
+               "reason": None, "title": "мера пробы", "layer": "cause", "measure_kind": "check", "whose": "contour",
                "body": BODY, "body_file": None, "role": None, "priority": "normal", "check": CHECK,
                "due": utc(days=1), "refs_checker": None, "python": sys.executable, "env_role": None, "track": None}
     request.update(values)

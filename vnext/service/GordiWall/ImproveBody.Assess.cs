@@ -27,6 +27,9 @@ namespace GordiWall;
 /// нового класса с мерой — только во вторую из двух строк. Ноль и меньше — отказ (цены нет — это отсутствие ключа, а не
 /// ноль); ключ дан, а шаг схемы 20261213-improve-cost не применён — отказ с именем шага; ключа нет — оценка идёт как
 /// прежде, а при применённом шаге печатает строку о том, что цена не записана.
+/// Мера «инструкция пакета» (план 16, этап 6) — --whose pack: получатель карточки обязан быть назван ключом --role и
+/// стоять в таблице ролей контура, иначе отказ до записи; после записи — строка «📮» о том, кто готовит заявку в пакет
+/// (ImproveBody.Pack.cs). У мер contour, plugin и role поведение и вывод прежние.
 /// </summary>
 internal static partial class ImproveBody
 {
@@ -284,6 +287,9 @@ internal static partial class ImproveBody
         RequireListed(io, m.Layer, "--layer", "слой", Layers, LayerWords);
         RequireListed(io, m.MeasureKind, "--kind", "вид", MeasureKinds, MeasureKindWords);
         RequireListed(io, m.Whose, "--whose", "чья мера", Owners, OwnerWords);
+        // Мера «инструкция пакета» (этап 6, ImproveBody.Pack.cs): получатель карточки назван --role и есть в таблице
+        // ролей — иначе отказ до любой записи; у прочих мер проверки нет
+        RequirePackAddressee(conn, io, m);
         var body = CardsCommon.Text(m.Body, m.BodyFile);
         if (PyText.Strip(body).Length == 0)
         {
@@ -372,6 +378,7 @@ internal static partial class ImproveBody
         io.Print($"   способ проверки: {method}");
         io.Print($"   ⚖️ принять меру может не хозяин карточки: backlog.py accept {cardNumber} --actor <ПРИЁМЩИК> "
                  + "--note \"что проверено\"");
+        if (m.Whose == PackOwner) PrintPackMailbox(io, role, key);
         PrintCost(io, m.Tokens, costStep);
         return 0;
     }
