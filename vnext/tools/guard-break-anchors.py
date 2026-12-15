@@ -1,23 +1,91 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""guard-break-anchors — проверка по тексту: образец каждой нарочной поломки стоит в испытуемом файле ровно один раз.
+"""guard-break-anchors — проверка по тексту: каждая замена текста в приёмке сверена с испытуемым файлом или снята поимённо.
 
-    python vnext/tools/guard-break-anchors.py                   # дерево пакета (корень — каталог выше vnext/tools)
-    python vnext/tools/guard-break-anchors.py --pack <корень>   # другое дерево (приёмка гоняет подделку)
-    python vnext/tools/guard-break-anchors.py --table <файл>    # другой перечень
-    python vnext/tools/guard-break-anchors.py --list            # распечатать состояния приёмок поимённо
+    python vnext/tools/guard-break-anchors.py                    # дерево пакета (корень — каталог выше vnext/tools)
+    python vnext/tools/guard-break-anchors.py --pack <корень>    # другое дерево (приёмка гоняет подделку)
+    python vnext/tools/guard-break-anchors.py --table <файл>     # другой перечень
+    python vnext/tools/guard-break-anchors.py --list             # состояния приёмок и непрочитанное поимённо
+    python vnext/tools/guard-break-anchors.py --sites <приёмка>  # каждая замена и каждый вызов помощника приёмки
 
 ПРЕДМЕТ. Нарочная поломка приёмки находит место вставки по образцу — дословному куску кода испытуемого файла. Правка
 файла меняет кусок: поломка перестаёт вкладываться, а приёмка без поломок проходит — снаружи всё выглядит исправным.
 Проверка ловит это по тексту: приёмки НЕ запускаются и НЕ импортируются, исходник читается разбором (ast). Только чтение.
+ПРИНЦИП: каждая нетривиальная замена текста в приёмке — образец поломки, пока её поимённо не сняли в перечне. Списка
+«поломочных» имён функций для чтения нет: читается всё.
 
-ЧТО ЧИТАЕТСЯ (закрытый набор правил; сомнительное решает перечень, а не догадка в коде)
-  Признаки «у приёмки vnext/prototype/bite-*.py есть нарочные поломки» — SIGNS, их три: строка «--break» в исходнике ·
+ПРИЗНАКИ «у приёмки vnext/prototype/bite-*.py есть нарочные поломки» — SIGNS, их четыре: строка «--break» в исходнике ·
   присваивание уровня модуля с именем, содержащим BREAK или MUTANT · функция с именем на patch, break_, apply_break,
-  mutat, broken, anchored.
-  Реестр — присваивание уровня модуля с именем, содержащим BREAK или MUTANT, чьё значение вычисляется как литерал
-  (строки, склейка «+», имена-константы модуля, кортежи, списки, словари; множество — набор случаев). Запись — значение
-  словаря или элемент списка; реестр, который сам имеет форму записи, — одна запись. Образец в записи:
+  mutat, broken, anchored · помощник замены (функция, параметр которой стоит образцом). Приёмка без признаков не
+  судится; число таких приёмок с нетривиальными заменами стоит в итоговой строке, --list называет их поимённо.
+
+ВЫЧИСЛЕНИЕ (общее для всех правил). Вычисляются: строки; байты — как UTF-8 (не читаются как UTF-8 — невычислимы);
+  склейка «+»; кортежи, списки, словари и dict(k=v, …); множество — набор случаев; f-строка, все вставки которой
+  вычисляются в строки без формата и без преобразования; ИМЯ[i] от вычисленного кортежа или списка;
+  константа.replace(конст, конст[, n]) и цепочки таких вызовов. Остальное (вызовы, атрибуты, включения, лямбды) —
+  невычислимо.
+  Имя — по БЛИЖАЙШЕМУ ПРЕДШЕСТВУЮЩЕМУ связыванию: от места употребления вверх по блокам; в каждом блоке смотрятся
+  предыдущие операторы-соседи; ближайший сосед, внутри которого имя связывается или правится, решает: простое
+  присваивание «имя = выражение» → значение выражения; распаковка «a, b = источник» → переменная распаковки; любое
+  другое → невычислимо. Связывания — полный перечень: присваивание, присваивание с пометкой типа, += и прочие
+  составные присваивания, := (в том числе внутри включения или генератора: там оно связывает имя объемлющей
+  области), with … as, except … as, import … as и from … import, del, захват в match, def и class
+  (заголовок вложенной def, лямбды или класса — декораторы, значения по умолчанию, базы и ключи класса —
+  исполняется в объемлющей области: «:=» и правка в нём считаются здесь же, в том числе в заголовке лямбды,
+  стоящей внутри включения или другого заголовка; тело вложенной области — её собственное)
+  того же имени, заголовок for, распаковка, global и nonlocal (nonlocal во вложенной функции связывает имя в
+  объемлющей — связывателем считается сам def); правка — ИМЯ[k] = …, .update, .append, .extend, .insert, .pop,
+  .setdefault, .clear, .remove, .popitem, del ИМЯ[…], а у имени модуля и += на верхнем уровне; вызов правящего
+  метода считается и внутри включения или генератора — включение исполняется на месте, генератор считается так
+  же, хотя исполнится только при переборе (переменные включений этого выражения — не имена области). Составные
+  операторы — if, for, while, try и try/except*, with, match. Заголовок for над местом употребления — переменная
+  цикла (поиск выше него не идёт); части составного оператора, исполняемые раньше места (условие if и while, тело try
+  перед except/else/finally, тело цикла перед else, захват и условие case, выражения with), — тоже связывания. Замена
+  в теле цикла, а имя связано или правится в этом цикле где-то ещё, — невычислимо.
+  ПРАВКА ФОРМЫ — не связывание: «ИМЯ = ИМЯ.replace(…)[.replace(…)…]», где каждая замена меняет только концы строк
+  (и образец, и замена — непустые строки из одних знаков CR и LF), и то же в распаковке
+  «a, b = a.replace(…), b.replace(…)». Поиск идёт мимо неё выше, как будто её нет; образец сверяется в тексте ДО
+  правки формы (файлы пакета хранятся с LF). Замена любых других знаков, даже короткая («ON» → «GO»), меняет сам
+  образец — это связывание: значение вычисляется по общим правилам (у константы получается новый образец, и
+  сверяется уже он), а где вычислить нельзя, имя невычислимо и замена входит в счёт.
+  Граница функции: имя, связанное где угодно в функции, — локальное во ВСЕЙ функции, поиск не переходит за def и
+  значение модуля для него не берётся никогда. Не найдено выше места: параметр → транзит (у вызова без аргумента —
+  значение по умолчанию); связано ниже или в другой ветке → невычислимо; не связано в функции нигде — свободное.
+  Свободное имя вложенной функции или лямбды берётся в момент ВЫЗОВА: в объемлющей функции связано ровно один раз
+  простым присваиванием → его значение; распаковкой → переменная распаковки; только параметром → транзит; больше
+  одного раза, заголовком цикла или иначе → невычислимо; не связано — ищется дальше наружу. Имя модуля из функции
+  вычисляется, только если связано в модуле ровно один раз простым присваиванием на верхнем уровне, нигде не правится
+  и ни одна функция не объявляет его global. «Первое присваивание побеждает» не применяется нигде.
+
+ЗАМЕНА — вызов X.replace(a, b[, n]) с двумя и более позиционными аргументами (или со звёздочкой), КРОМЕ: тривиальной
+  (a и b вычисляются в строки не длиннее 2 знаков каждая: "\\r\\n" → "\\n"); os.replace(…); замены с вычисленным
+  получателем (это вычисление новой строки); замены внутри аргументов другой замены. Цепочка
+  X.replace(a1, b1).replace(a2, b2) — одна поломка из пар по порядку, вторая считается в уже правленом тексте.
+  X.replace(*ИМЯ), где ИМЯ вычисляется в кортеж или список «образец, замена[, число]» из строк, — та же замена вида S
+  с этой парой (тривиальна — по тем же двум строкам); звёздочка, которая так не вычисляется, — U.
+  Замена по шаблону — re.sub, re.subn, <x>.sub, <x>.subn с двумя и более позиционными аргументами — вид R: образец из
+  неё не читается никогда, она только входит в счёт. Область замены — имя ближайшей объемлющей функции; лямбда в
+  присваивании уровня модуля ИМЯ = … → область ИМЯ; код уровня модуля → «модуль».
+  Вид — по первому аргументу a. S — a вычислен в строку: это образец; метка — область, если замена видов S, U, R в
+  ней одна, иначе область#k (k — номер по тексту); у лямбды-значения словаря уровня модуля — ключ словаря (запись
+  реестра с этим ключом читается своей лямбдой). T (транзит) — образец приходит извне: a — параметр объемлющей
+  функции (функция — помощник замены); a — переменная цикла или распаковки (в том числе ИМЯ[i] от неё), чей источник
+  сводится к одному имени: параметр → помощник с параметром-списком записей; имя модуля → реестр по употреблению
+  (читается как реестр, даже без BREAK и MUTANT в имени); литерал или локальное имя, вычисленное в список записей, →
+  реестр с меткой области. U — всё остальное: невычислимо, входит в счёт.
+  Помощник переходный: функция, передающая СВОЙ параметр на место образца в вызове помощника, сама помощник.
+ВЫЗОВ ПОМОЩНИКА — helper(…) или что-то.helper(…) в любом месте модуля; метка helper#k (k — номер вызова по тексту).
+  Аргумент на месте параметра образца (позиционный, по имени или из вычисленной звёздочки; не передан — значение по
+  умолчанию): вычислен в строку → образец, замена — аргумент на месте параметра замены; None или пустая строка →
+  вызов без поломки (их число у приёмки печатает --list); транзит (параметр вызывающего, переменная цикла над
+  реестром или параметром) → не образец; иное, невычислимая звёздочка, нет аргумента и нет значения по умолчанию →
+  в счёт. У помощника с параметром-списком аргумент читается как запись по Ч1–Ч4. Помощник, которого в модуле не
+  зовёт ни один вызов (например, передан как значение), — непрочитанная метка с его именем.
+
+РЕЕСТР — присваивание верхнего уровня модуля с именем, содержащим BREAK или MUTANT, и всякий реестр по употреблению;
+  читается по КАЖДОМУ своему присваиванию. Реестр, который правится после определения или объявлен global, невычислим
+  целиком: непрочитанная запись с его именем. Запись — значение словаря или элемент списка; реестр, который сам имеет
+  форму записи, — одна запись. Образец в записи:
     Ч1 вложенный список, где КАЖДЫЙ элемент — пара строк «образец, замена»: пары одной поломки кладутся по порядку на
        копию текста, каждая считается в УЖЕ правленом тексте (так их кладёт сама приёмка);
     Ч2 запись-пара «образец, замена» (допустим третий элемент — набор случаев);
@@ -25,32 +93,64 @@
        Имя файла может нести приставку места «слово:» (service:Body.cs) — файлом считается часть за ней;
     Ч4 список, где КАЖДЫЙ элемент — тройка строк «файл, образец, замена» (запись сама или вложенный список): тройки
        одного файла кладутся на его копию по порядку, как пары Ч1.
-  Запись из одних None и набора случаев — поломка без образца по объявлению. ЛЮБАЯ другая запись, из которой не
-  прочитан ни один образец, — непрочитанная и входит в счёт: третьего состояния нет, молча запись не проходит. Новая
-  форма записи поэтому даёт отказ по счёту «не-прочитано=», пока её не научатся читать или не объявят числом.
-  Реестр, который не реестр поломок (карта «поломка → случаи», имя выбранной поломки), снимается полем «мимо=»:
-  названное не читается, а всякий НОВЫЙ реестр приёмки читается сам. Невычислимый реестр, который ссылается только
-  на другие реестры, — вспомогательный: образцов не несёт.
+  Запись из одних None и набора случаев — запись без образца: обязана стоять в «без-образца=». ЛЮБАЯ другая запись,
+  из которой не прочитан ни один образец, — непрочитанная и входит в счёт: третьего состояния нет. Невычислимый
+  реестр, который ссылается только на другие реестры, — вспомогательный: образцов не несёт. Реестр-константа (строка
+  или байты) прочитан, если его имя стоит образцом или заменой хотя бы в одной прочитанной замене, вызове или записи;
+  иначе — непрочитанная запись. Функция с именем по признаку 3, в которой нет ни замены, ни вызова помощника и которая
+  сама не помощник, — непрочитанная метка с её именем: её поломка делается не заменой текста.
   Файл образца — имя из записи, иначе поле «файл=» строки перечня (путей несколько — образец обязан встретиться ровно
-  один раз во всех них вместе). Имя разрешается: путь из перечня · scripts/<имя> (приёмка берёт копию scripts) ·
-  единственный файл пакета с таким именем · иначе отказ «уточни путь в перечне». CRLF → LF перед счётом.
+  один раз во всех них вместе). «ИМЯ@путь» в «файл=»: образцы с меткой ИМЯ… (реестр, область, помощник, метка)
+  ищутся в названном пути, остальные — в путях без «@». Имя файла из записи разрешается: путь из перечня ·
+  scripts/<имя> (приёмка берёт копию scripts) · единственный файл пакета с таким именем · иначе отказ «уточни путь в
+  перечне». CRLF → LF перед счётом.
 
 ПЕРЕЧЕНЬ vnext/tools/break-anchors.tsv (табуляция; «#» — комментарий). Строка состояния у приёмки ровно одна:
-  check  приёмка [файл=путь[,путь]] [мимо=ИМЯ,…] [не-прочитано=N] — образцы сверяет эта проверка;
+  check  приёмка [файл=путь[,путь][,ИМЯ@путь]] [мимо=ИМЯ,…] [не-прочитано=N] [поля=РЕЕСТР:i,j[,k][;…]]
+         [без-образца=ИМЯ,…] [поломок=РЕЕСТР] — образцы сверяет эта проверка.
+         мимо= — реестр, область или помощник, которые не читаются: замены снятой области и вызовы снятого помощника
+           не читаются и в счёт не входят; всякий новый реестр, область, помощник читается сам;
+         не-прочитано= — число непрочитанных меток: записей, замен U и R, невычислимых вызовов, функций по признаку 3
+           без замены (по умолчанию 0);
+         поля=РЕЕСТР:i,j[,k] — в каждой записи образец на месте i, замена на месте j, имя файла на месте k (места с 1;
+           у записей-словарей — ключи); поля=РЕЕСТР:i — на месте i пара или список пар (Ч1–Ч2), либо None — запись
+           без образца. РЕЕСТР — имя реестра или область литерала. Названное читается ТОЛЬКО этим правилом; запись
+           без строки на названном месте — непрочитанная;
+         без-образца= — поломки, которые делаются не заменой текста;
+         поломок=РЕЕСТР — реестр, перечисляющий поломки приёмки (может стоять и в «мимо=»): тогда каждое имя
+           «без-образца=» — его ключ (у списка — первый элемент записи), и прочитанных меток вместе с этими именами
+           не меньше, чем в нём записей;
+  none   приёмка [мимо=ИМЯ,…] причина — в приёмке нет ни одной поломки заменой текста: после «мимо=» не осталось ни
+         образца, ни непрочитанной метки, ни записи;
   ci     приёмка причина — образцы всех поломок сверяет сам прогон приёмки без ключа, и она стоит в ci.yml;
-  skip   приёмка причина — не покрыта (функции, лямбды, иная форма записи);
+  skip   приёмка причина — не покрыта;
   rotten приёмка поломка до ГГГГ-ММ-ДД причина — образец устарел, ещё не починен (только у check). Срок в прошлом
          проверку не роняет: строка печатается со словами «СРОК ВЫШЕЛ» и входит в итог отдельным числом.
 ОТКАЗ (код 1; строка называет приёмку, поломку и файл): образец найден не ровно один раз без строки rotten · образец
-пустой · приёмка с признаками вне перечня · две строки состояния · перечень называет приёмку, файл, реестр или поломку,
-которых нет · у check ноль образцов или непрочитанных не столько, сколько «не-прочитано=» (по умолчанию 0) · skip у
-читаемой · ci у приёмки не из строк run: ci.yml · имя файла в нескольких местах без уточнения · rotten снова находится,
-без срока или не у приёмки в check · перечня нет, строк check ноль, образцов ноль. Код 2 — нет каталога пакета.
+пустой · приёмка с признаками вне перечня · две строки состояния · перечень называет приёмку, файл, реестр, область,
+помощника, поломку или ИМЯ@, которых нет · у check ноль образцов или непрочитанных меток не столько, сколько
+«не-прочитано=» · запись без образца не названа в «без-образца=» · имя «без-образца=» не из реестра «поломок=» или
+меток меньше записей · строка none, а образец, метка или запись остались · у none, ci, skip нет причины · skip у
+читаемой · ci у приёмки не из строк run: ci.yml · имя файла в нескольких местах без уточнения · rotten снова
+находится, без срока или не у приёмки в check · перечня нет, строк check ноль, образцов ноль. Код 2 — нет каталога
+пакета.
 ГРАНИЦА, названная вслух: судятся приёмки vnext/prototype/bite-*.py; приёмки в scripts/ и vnext/tools/ — нет.
-ЧЕГО ПРОВЕРКА НЕ ВИДИТ: строка ci держится на чтении приёмки человеком — перенесёт приёмка сверку образцов под ключ
---break, проверка этого не заметит; строка skip не сверяет ничего; образцы непрочитанных записей не сверяются — их
-число стоит в итоговой строке («записей не прочитано N»), а реестр из «мимо=» не читается вовсе; судится «образец на
-месте», а не «поломка проваливает ровно свои случаи» — второе по-прежнему видно только прогоном приёмки с ключом.
+ЧЕГО ПРОВЕРКА НЕ ВИДИТ: поломка, сделанная не заменой текста и не названная в «без-образца=» (видна только функция по
+признаку 3 без замены); приёмки без признаков (их число — в итоговой строке); замена, снятая «мимо=» (область,
+помощник, реестр не читаются вовсе); строка ci держится на чтении приёмки человеком; строка skip не сверяет ничего;
+образцы непрочитанных меток не сверяются — их число стоит в итоговой строке; вызов помощника с None или пустой
+строкой на месте образца считается вызовом без поломки (их число печатает --list); тривиальная замена (образец и
+замена — строки не длиннее 2 знаков, в том числе условное выражение из таких констант) не читается вовсе; судится
+«образец на месте», а не «поломка проваливает ровно свои случаи» — второе по-прежнему видно только прогоном приёмки
+с ключом; образец с правкой формы сверяется в тексте ДО неё — ложатся ли концы строк на файл в прогоне, проверка
+не судит; связывание и правка читаются только в коде самой области (её операторы, включения и заголовки
+вложенных областей) и только из перечня выше — правка в теле вложенной def, лямбды или класса (кроме nonlocal),
+правка вызванной функцией (в том числе лямбдой, вызванной на месте), правка через другое имя того же объекта и
+правка методом не из перечня (.sort, .reverse, .__setitem__) не видны: образец читается прежним; имя,
+совпадающее с переменной любого включения в том же выражении (в том числе вложенного включения и включения в теле
+лямбды), считается переменной включения — даже в первом итерируемом, которое исполняется снаружи: правка такого
+имени не видна; пометки типа параметров и возврата вложенной def не читаются — до Python 3.14 они исполняются при
+def в объемлющей области, и «:=» или правка в них не видны, с 3.14 они не исполняются.
 """
 import argparse
 import ast
@@ -65,7 +165,8 @@ HERE = Path(__file__).resolve().parent
 TABLE_NAME = "break-anchors.tsv"
 SIGNS = ("строка «--break» в исходнике",
          "присваивание уровня модуля с именем, содержащим BREAK или MUTANT",
-         "функция с именем на patch, break_, apply_break, mutat, broken, anchored")
+         "функция с именем на patch, break_, apply_break, mutat, broken, anchored",
+         "помощник замены: функция, параметр которой стоит образцом")
 BREAK_KEY = "--break"
 REGISTRY_RE = re.compile(r"BREAK|MUTANT")
 FUNC_PREFIXES = ("patch", "break_", "apply_break", "mutat", "broken", "anchored")
@@ -75,31 +176,31 @@ DATE_RE = re.compile(r"^до (\d{4}-\d{2}-\d{2})$")
 RUN_RE = re.compile(r"^(\s*)(?:-\s+)?run:\s*(.*)$")
 SKIP_DIRS = {".git", "__pycache__", "bin", "obj", "node_modules", "wall-build", ".venv"}
 PLACE_RE = re.compile(r"^\w+:(?=[^/\\])")                      # приставка места перед именем файла: «service:Body.cs»
-CHECK_FIELDS = ("файл", "мимо", "не-прочитано")
-UNRESOLVED = object()     # невычислимый кусок: вызов, лямбда, f-строка, включение
+CHECK_FIELDS = ("файл", "мимо", "не-прочитано", "поля", "без-образца", "поломок")
+UNRESOLVED = object()     # невычислимый кусок: вызов, атрибут, включение, лямбда
 CASES = object()          # набор случаев {"R1", …}: не образец и не файл
+MODULE_AREA = "модуль"    # область замены в коде уровня модуля
+TRIVIAL_LEN = 2           # «\r\n» → «\n», «\\» → «/»: правка формы, не поломка
+MUTATORS = frozenset(("update", "append", "extend", "insert", "pop", "setdefault", "clear", "remove", "popitem"))
+FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+COMPS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+LOOPS = (ast.For, ast.AsyncFor, ast.While)
+SCOPE_EDGES = FUNCS + (ast.Lambda, ast.Module, ast.ClassDef)
+TRIES = tuple(t for t in (getattr(ast, "Try", None), getattr(ast, "TryStar", None)) if t is not None)
+TYPE_ALIAS = getattr(ast, "TypeAlias", None)
+PEEL_METHODS = ("items", "values", "get", "copy")
+PEEL_CALLS = ("sorted", "list", "tuple", "enumerate", "reversed", "iter")
+BINDER_WORDS = {"If": "if", "For": "for", "AsyncFor": "for", "While": "while", "Try": "try", "TryStar": "try/except*",
+                "With": "with … as", "AsyncWith": "with … as", "Match": "match", "match_case": "case",
+                "FunctionDef": "def", "AsyncFunctionDef": "def", "ClassDef": "class", "Import": "import",
+                "ImportFrom": "from … import", "AugAssign": "составное присваивание (+= …)", "NamedExpr": ":=",
+                "Global": "global", "Nonlocal": "nonlocal", "Delete": "del", "ExceptHandler": "except … as",
+                "Assign": "присваивание", "AnnAssign": "присваивание", "MatchAs": "захват match",
+                "MatchStar": "захват match", "MatchMapping": "захват match", "Call": "правка методом",
+                "Expr": "выражение", "TypeAlias": "type"}
 
 
-def fold(node, env):
-    """Вычислить литерал: строки, склейка «+», имена-константы модуля, кортежи, списки, словари; иначе UNRESOLVED."""
-    if isinstance(node, ast.Constant):
-        return node.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        a, b = fold(node.left, env), fold(node.right, env)
-        return a + b if isinstance(a, (str, list, tuple)) and type(a) is type(b) else UNRESOLVED
-    if isinstance(node, ast.Name):
-        return env.get(node.id, UNRESOLVED)
-    if isinstance(node, (ast.Tuple, ast.List)):
-        items = [UNRESOLVED if isinstance(e, ast.Starred) else fold(e, env) for e in node.elts]
-        return tuple(items) if isinstance(node, ast.Tuple) else items
-    if isinstance(node, ast.Set):
-        return CASES
-    if isinstance(node, ast.Dict) and all(k is not None for k in node.keys):    # {**ДРУГОЙ} — включение, не литерал
-        keys = [fold(k, env) for k in node.keys]
-        return {k if isinstance(k, str) else f"[{i + 1}]": fold(v, env) for i, (k, v) in enumerate(zip(keys, node.values))}
-    return UNRESOLVED
-
-
+# ── записи реестров: правила Ч1–Ч4 ─────────────────────────────────────────────────────────────────────────────
 def file_part(value):
     """Имя файла из строки записи: само имя либо часть за приставкой места «слово:» (service:Body.cs); иначе None."""
     if not isinstance(value, str) or " " in value:
@@ -188,6 +289,53 @@ def records_of(name, value):
     return [(name, value)]
 
 
+def field_records(name, value):
+    """Записи реестра для правила «поля=»: значения словаря · элементы списка записей · сам реестр — одна запись."""
+    if isinstance(value, dict):
+        return list(value.items())
+    if isinstance(value, (list, tuple)) and value and all(isinstance(x, (list, tuple, dict)) for x in value):
+        return [(f"{name}[{i + 1}]", v) for i, v in enumerate(value)]
+    return [(name, value)]
+
+
+def read_by_fields(rec, places):
+    """Запись по полю «поля=»: на месте i образец, на месте j замена, на месте k имя файла; одно место — пара (Ч1–Ч2)."""
+    def at(place):
+        if isinstance(rec, dict) and not place.isdigit():
+            return rec.get(place, UNRESOLVED)
+        if isinstance(rec, (list, tuple)) and place.isdigit() and 1 <= int(place) <= len(rec):
+            return rec[int(place) - 1]
+        return UNRESOLVED
+    if len(places) == 1:
+        x = at(places[0])
+        if x is None:
+            return "none", []
+        if is_pair(x):
+            return "read", [(None, [(x[0], x[1])])]
+        if is_pair_list(x):
+            return "read", [(None, [tuple(p) for p in x])]
+        return "unread", []
+    old, new = at(places[0]), at(places[1])
+    if old is None:
+        return "none", []
+    if not isinstance(old, str) or not isinstance(new, str):
+        return "unread", []
+    file_name = None
+    if len(places) > 2:
+        where = at(places[2])
+        if not isinstance(where, str):
+            return "unread", []
+        file_name = file_part(where) or where
+    return "read", [(file_name, [(old, new)])]
+
+
+def record_key(label, rec):
+    """Ключ записи для «без-образца=» и «поломок=»: ключ словаря (это метка) или первая строка записи-списка."""
+    if isinstance(rec, (list, tuple)) and rec and isinstance(rec[0], str):
+        return rec[0]
+    return label
+
+
 def refs_only_registries(node, registries):
     """Невычислимое выражение ссылается только на другие реестры (встроенные имена и свои переменные не в счёт)."""
     bound = {n.arg for n in ast.walk(node) if isinstance(n, ast.arg)}
@@ -197,42 +345,1118 @@ def refs_only_registries(node, registries):
     return all(x in registries for x in used - bound - set(dir(builtins)))
 
 
-def read_acceptance(path, aside=()):
-    """Признаки, реестры и записи приёмки; aside — реестры, которые перечень велит не читать (поле «мимо=»)."""
-    src = path.read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    env, regs = {}, []
-    out = {"groups": [], "unread": [], "none": []}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            targets, value = [t.id for t in node.targets if isinstance(t, ast.Name)], node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
-            targets, value = [node.target.id], node.value
+# ── узлы разбора ─────────────────────────────────────────────────────────────────────────────────────────────
+def has(seq, node):
+    return isinstance(seq, list) and any(x is node for x in seq)
+
+
+def block_of(p, cur):
+    """Блок операторов p, в котором стоит cur (тело, else, finally), или None."""
+    for field in ("body", "orelse", "finalbody"):
+        seq = getattr(p, field, None)
+        if has(seq, cur):
+            return seq
+    return None
+
+
+def arg_names(args):
+    names = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+    return names + [a.arg for a in (args.vararg, args.kwarg) if a is not None]
+
+
+def store_names(target):
+    return {n.id for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+
+
+def simple_assign(stmt, name):
+    """«имя = выражение» (в том числе a = b = …, с пометкой типа)."""
+    if isinstance(stmt, ast.Assign):
+        return any(isinstance(t, ast.Name) and t.id == name for t in stmt.targets)
+    return (isinstance(stmt, ast.AnnAssign) and stmt.value is not None and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == name)
+
+
+def unpack_assign(stmt, name):
+    """«a, b = источник»: имя — переменная распаковки."""
+    return (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], (ast.Tuple, ast.List))
+            and name in store_names(stmt.targets[0]))
+
+
+def binder_word(node):
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return f"правка .{node.func.attr}()"
+    return BINDER_WORDS.get(type(node).__name__, type(node).__name__)
+
+
+def describe(node):
+    """Вид невычислимого выражения — для счёта и для --sites."""
+    if isinstance(node, ast.Call):
+        f = node.func
+        if isinstance(f, ast.Attribute):
+            return f"вызов .{f.attr}()"
+        return f"вызов {f.id}()" if isinstance(f, ast.Name) else "вызов"
+    if isinstance(node, ast.Attribute):
+        return f"атрибут .{node.attr}"
+    if isinstance(node, ast.BinOp):
+        return f"операция {type(node.op).__name__}"
+    words = {"Lambda": "лямбда", "IfExp": "условное выражение", "BoolOp": "логическое выражение",
+             "Compare": "сравнение", "Subscript": "индекс", "Starred": "звёздочка", "NamedExpr": ":=",
+             "UnaryOp": "унарная операция", "Await": "await", "ListComp": "включение", "SetComp": "включение",
+             "DictComp": "включение", "GeneratorExp": "включение"}
+    return words.get(type(node).__name__, type(node).__name__)
+
+
+def int_index(node):
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    if (isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant)
+            and type(node.operand.value) is int):
+        return -node.operand.value
+    return None
+
+
+def peel(node):
+    """Источник цикла, сведённый к своему имени: X[k], X.items(), sorted(X), enumerate(X) → X."""
+    while True:
+        if isinstance(node, ast.Subscript):
+            node = node.value
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PEEL_METHODS:
+            node = node.func.value
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in PEEL_CALLS
+              and node.args and not isinstance(node.args[0], ast.Starred)):
+            node = node.args[0]
         else:
-            continue
-        folded = fold(value, env)
-        for name in targets:
-            if folded is not UNRESOLVED:
-                env[name] = folded
-            if not REGISTRY_RE.search(name):
+            return node
+
+
+def assign_target(stmt):
+    if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+        return stmt.targets[0].id
+    if isinstance(stmt, ast.AnnAssign) and stmt.value is not None and isinstance(stmt.target, ast.Name):
+        return stmt.target.id
+    return None
+
+
+def label_base(label):
+    return re.split(r"[#\[]", label, maxsplit=1)[0]
+
+
+class Script:
+    """Разбор одной приёмки: родители узлов, связывания имён, вычисление, замены, помощники и их вызовы."""
+
+    def __init__(self, tree, src):
+        self.tree, self.src = tree, src
+        self.parent = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                self.parent[child] = node
+        self._scan, self._scope, self._ev, self._look, self._busy = {}, {}, {}, {}, set()
+        self.globals = {n for x in ast.walk(tree) if isinstance(x, ast.Global) for n in x.names}
+        self.top = {}                                       # имя → [простые присваивания верхнего уровня]
+        for n in tree.body:
+            if isinstance(n, ast.Assign):
+                names = [t.id for t in n.targets if isinstance(t, ast.Name)]
+            elif isinstance(n, ast.AnnAssign) and n.value is not None and isinstance(n.target, ast.Name):
+                names = [n.target.id]
+            else:
                 continue
-            regs.append(name)
+            for name in names:
+                self.top.setdefault(name, []).append(n)
+        self.mutated = self._mutated()
+        self.calls = {}                                     # имя вызываемого → [вызовы по тексту]
+        for c in sorted((n for n in ast.walk(tree) if isinstance(n, ast.Call)), key=lambda n: (n.lineno, n.col_offset)):
+            name = c.func.id if isinstance(c.func, ast.Name) else c.func.attr if isinstance(c.func, ast.Attribute) else None
+            if name:
+                self.calls.setdefault(name, []).append(c)
+
+    # ── связывания ──
+    def scan(self, node):
+        """Связывания и правки имён внутри узла в его области: ({имя: [связыватель]}, {имя: [правка]}).
+        Вложенные def и class дают своё имя и всё, что связывает или правит их заголовок; лямбды — только
+        заголовок; включения и генераторы — цели «:=», вызовы правящих методов у имён области и заголовки
+        лямбд внутри них."""
+        key = id(node)
+        if key not in self._scan:
+            binds, muts = {}, {}
+            self._visit(node, binds, muts)
+            self._scan[key] = (binds, muts)
+        return self._scan[key]
+
+    def _target(self, t, owner, binds, muts):
+        if isinstance(t, ast.Name):
+            binds.setdefault(t.id, []).append(owner)
+        elif isinstance(t, (ast.Tuple, ast.List)):
+            for e in t.elts:
+                self._target(e, owner, binds, muts)
+        elif isinstance(t, ast.Starred):
+            self._target(t.value, owner, binds, muts)
+        elif isinstance(t, (ast.Subscript, ast.Attribute)):
+            base = t
+            while isinstance(base, (ast.Subscript, ast.Attribute)):
+                base = base.value
+            if isinstance(base, ast.Name):
+                muts.setdefault(base.id, []).append(owner)
+
+    @staticmethod
+    def _head(n):
+        """Выражения заголовка вложенной def, лямбды или класса: декораторы, значения по умолчанию, базы и ключи
+        класса. Исполняются в ОБЪЕМЛЮЩЕЙ области — там же, где сам оператор или сама лямбда."""
+        if isinstance(n, ast.ClassDef):
+            return n.decorator_list + n.bases + [k.value for k in n.keywords]
+        return getattr(n, "decorator_list", []) + n.args.defaults + [d for d in n.args.kw_defaults if d is not None]
+
+    def _comp_effects(self, comp, binds, muts):
+        """Что включение или генератор comp делает с именами ОБЪЕМЛЮЩЕЙ области, исполняясь на месте: цель «:=» —
+        связывание (PEP 572), вызов правящего метода у имени — правка. own — переменные ВСЕХ включений этого
+        выражения (и вложенных, и в телах лямбд): имя из own не считается именем области нигде, даже в первом
+        итерируемом, которое исполняется снаружи, — граница названа в шапке. В тело вложенной лямбды обход не
+        идёт (своя область, свой час исполнения), в её заголовок — идёт: он исполняется во включении."""
+        own = {x for c in ast.walk(comp) if isinstance(c, COMPS) for g in c.generators for x in store_names(g.target)}
+        stack = list(ast.iter_child_nodes(comp))
+        while stack:
+            x = stack.pop()
+            if isinstance(x, ast.Lambda):
+                stack.extend(self._head(x))
+                continue
+            if isinstance(x, ast.NamedExpr):
+                self._target(x.target, x, binds, muts)
+            elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in MUTATORS:
+                base = x.func.value
+                while isinstance(base, (ast.Subscript, ast.Attribute)):
+                    base = base.value
+                if isinstance(base, ast.Name) and base.id not in own:
+                    muts.setdefault(base.id, []).append(x)
+            stack.extend(ast.iter_child_nodes(x))
+
+    def _visit(self, n, binds, muts):
+        if isinstance(n, FUNCS + (ast.ClassDef, ast.Lambda)):
+            for e in self._head(n):                        # заголовок исполняется в объемлющей области
+                self._visit(e, binds, muts)
+        if isinstance(n, FUNCS + (ast.ClassDef,)):
+            binds.setdefault(n.name, []).append(n)
+            for name in (x for inner in ast.walk(n) if isinstance(inner, ast.Nonlocal) for x in inner.names):
+                binds.setdefault(name, []).append(n)       # nonlocal внутри — def связывает имя объемлющей функции
+            return
+        if isinstance(n, COMPS):
+            self._comp_effects(n, binds, muts)
+            return
+        if isinstance(n, ast.Lambda):
+            return
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                self._target(t, n, binds, muts)
+        elif isinstance(n, (ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor, ast.NamedExpr)):
+            self._target(n.target, n, binds, muts)
+        elif isinstance(n, (ast.With, ast.AsyncWith)):
+            for it in n.items:
+                if it.optional_vars is not None:
+                    self._target(it.optional_vars, n, binds, muts)
+        elif isinstance(n, ast.Delete):
+            for t in n.targets:
+                self._target(t, n, binds, muts)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                if a.name != "*":
+                    binds.setdefault((a.asname or a.name).split(".")[0], []).append(n)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            for x in n.names:
+                binds.setdefault(x, []).append(n)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            binds.setdefault(n.name, []).append(n)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+            binds.setdefault(n.name, []).append(n)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            binds.setdefault(n.rest, []).append(n)
+        elif TYPE_ALIAS is not None and isinstance(n, TYPE_ALIAS) and isinstance(n.name, ast.Name):
+            binds.setdefault(n.name.id, []).append(n)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in MUTATORS:
+            base = n.func.value
+            while isinstance(base, (ast.Subscript, ast.Attribute)):
+                base = base.value
+            if isinstance(base, ast.Name):
+                muts.setdefault(base.id, []).append(n)
+        for c in ast.iter_child_nodes(n):
+            self._visit(c, binds, muts)
+
+    def scope_scan(self, scope):
+        """Связывания и правки во всей области функции, лямбды или модуля (параметры — отдельно)."""
+        key = id(scope)
+        if key not in self._scope:
+            binds, muts = {}, {}
+            for stmt in ([scope.body] if isinstance(scope, ast.Lambda) else scope.body):
+                b, m = self.scan(stmt)
+                for k, v in b.items():
+                    binds.setdefault(k, []).extend(v)
+                for k, v in m.items():
+                    muts.setdefault(k, []).extend(v)
+            self._scope[key] = (binds, muts)
+        return self._scope[key]
+
+    def _mutated(self):
+        """Имена модуля, которые правятся после определения: на уровне модуля и в функциях, где имя не локальное."""
+        _, muts = self.scope_scan(self.tree)
+        out = set(muts)
+        out |= {n.target.id for n in ast.walk(self.tree)       # += у имени модуля на верхнем уровне — правка
+                if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)
+                and isinstance(self.outer(n), ast.Module)}
+        for f in ast.walk(self.tree):
+            if isinstance(f, FUNCS + (ast.Lambda,)):
+                fb, fm = self.scope_scan(f)
+                out |= {x for x in fm if x not in fb and x not in arg_names(f.args)}
+        return out
+
+    def outer(self, node):
+        """Объемлющая область (функция, лямбда, модуль); тело класса функциям не видно — пропускается."""
+        q = self.parent.get(node)
+        while q is not None and not isinstance(q, FUNCS + (ast.Lambda, ast.Module)):
+            q = self.parent.get(q)
+        return q
+
+    def enclosing_loops(self, at):
+        out, n = [], at
+        while True:
+            q = self.parent.get(n)
+            if q is None or isinstance(q, SCOPE_EDGES):
+                return out
+            if isinstance(q, LOOPS) and (has(q.body, n) or has(q.orelse, n)):
+                out.append(q)
+            n = q
+
+    def clash(self, name, binder, at):
+        """Место в теле цикла, а имя связано или правится в этом цикле ещё где-то — значение не одно."""
+        for loop in self.enclosing_loops(at):
+            binds, muts = self.scan(loop)
+            if any(o is not binder and not self.reshapes(o, name) for o in binds.get(name, []) + muts.get(name, [])):
+                return "имя связано ещё раз в том же цикле"
+        return None
+
+    def reshapes(self, owner, name):
+        """owner переписывает имя его же значением через одни замены концов строк («\\n» → «\\r\\n» у образца под
+        концы строк файла): правка формы, не новое связывание — поиск идёт выше. ИМЯ = ИМЯ.replace(…)[.replace(…)] и
+        распаковка a, b = a.replace(…), b.replace(…). Граница — eol_only, а не длина замены."""
+        if not isinstance(owner, ast.Assign) or len(owner.targets) != 1 or (id(owner), name) in self._busy:
+            return False
+        target, value = owner.targets[0], owner.value
+        pairs = [(target, value)]
+        if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) \
+                and len(target.elts) == len(value.elts):
+            pairs = list(zip(target.elts, value.elts))
+        self._busy.add((id(owner), name))
+        try:
+            for t, v in pairs:
+                if isinstance(t, ast.Name) and t.id == name:
+                    links = []
+                    while self.is_replace(v):
+                        links.append(v)
+                        v = v.func.value
+                    return bool(links) and isinstance(v, ast.Name) and v.id == name and all(map(self.eol_only, links))
+            return False
+        finally:
+            self._busy.discard((id(owner), name))
+
+    def lookup(self, name, at):
+        """Где связано имя, употреблённое в узле at: ('assign', оператор) · ('unpack', источник, связыватель) ·
+        ('param', функция, имя) · ('module',) — свободное имя функции · ('unresolved', почему)."""
+        key = (name, id(at))
+        if key not in self._look:
+            self._look[key] = self._lookup(name, at)
+        return self._look[key]
+
+    def _lookup(self, name, at):
+        cur = at
+        while True:
+            p = self.parent.get(cur)
+            if p is None:
+                return ("unresolved", "имя не связано до употребления")
+            if isinstance(p, ast.comprehension) and cur is p.iter:
+                comp = self.parent.get(p)
+                for g in comp.generators:
+                    if g is p:
+                        break
+                    if name in store_names(g.target):
+                        return ("unpack", g.iter, g)
+                cur = comp
+                continue
+            if isinstance(p, COMPS):
+                for g in p.generators:
+                    if name in store_names(g.target):
+                        return ("unpack", g.iter, g)
+            block = block_of(p, cur)
+            if block is not None:
+                i = next(k for k, s in enumerate(block) if s is cur)
+                for sib in reversed(block[:i]):
+                    res = self.decide(name, sib, at)
+                    if res is not None:
+                        return res
+            if isinstance(p, ast.Lambda) and cur is p.body or isinstance(p, FUNCS) and has(p.body, cur):
+                return self.scope_top(name, p)
+            res = self.header(name, p, cur, at)
+            if res is not None:
+                return res
+            cur = p
+
+    def decide(self, name, sib, at):
+        """Сосед выше места: None — имя в нём не связано; иначе — решение по ближайшему связыванию."""
+        binds, muts = self.scan(sib)
+        if name in muts:
+            return ("unresolved", f"имя правится выше: {binder_word(muts[name][0])}")
+        owners = [o for o in binds.get(name, []) if not self.reshapes(o, name)]
+        if not owners:
+            return None
+        if len(owners) == 1 and owners[0] is sib:
+            if simple_assign(sib, name):
+                found = ("assign", sib)
+            elif unpack_assign(sib, name):
+                found = ("unpack", sib.value, sib)
+            else:
+                return ("unresolved", f"имя связано выше: {binder_word(sib)}")
+            why = self.clash(name, sib, at)
+            return ("unresolved", why) if why else found
+        if all(o is sib for o in owners):
+            return ("unresolved", f"имя связано выше: {binder_word(sib)}")
+        return ("unresolved", f"имя связано выше внутри {binder_word(sib)}: {binder_word(owners[-1])}")
+
+    def header(self, name, p, cur, at):
+        """Части составного оператора p, исполняемые раньше места cur (cur — в блоке p или его обработчик/case)."""
+        if block_of(p, cur) is None and not isinstance(cur, (ast.ExceptHandler, ast.match_case)):
+            return None
+        parts = []
+        if isinstance(p, ast.If):
+            parts = [p.test]
+        elif isinstance(p, (ast.For, ast.AsyncFor)):
+            if name in store_names(p.target):
+                if has(p.orelse, cur):
+                    return ("unresolved", "переменная цикла после конца цикла")
+                why = self.clash(name, p, at)
+                return ("unresolved", why) if why else ("unpack", p.iter, p)
+            parts = [p.iter] + (list(p.body) if has(p.orelse, cur) else [])
+        elif isinstance(p, ast.While):
+            parts = [p.test] + (list(p.body) if has(p.orelse, cur) else [])
+        elif isinstance(p, (ast.With, ast.AsyncWith)):
+            for it in p.items:
+                if it.optional_vars is not None and name in store_names(it.optional_vars):
+                    return ("unresolved", "имя связано выше: with … as")
+            parts = [it.context_expr for it in p.items]
+        elif TRIES and isinstance(p, TRIES):
+            if isinstance(cur, ast.ExceptHandler) or has(p.orelse, cur):
+                parts = list(p.body)
+            elif has(p.finalbody, cur):
+                parts = list(p.body) + list(p.handlers) + list(p.orelse)
+        elif isinstance(p, ast.ExceptHandler):
+            if p.name == name:
+                return ("unresolved", "имя связано выше: except … as")
+            parts = [p.type] if p.type is not None else []
+        elif isinstance(p, ast.Match):
+            parts = [p.subject]
+        elif isinstance(p, ast.match_case):
+            parts = [p.pattern] + ([p.guard] if p.guard is not None else [])
+        for part in parts:
+            binds, muts = self.scan(part)
+            if name in binds or name in muts:
+                return ("unresolved", f"имя связано выше в заголовке {binder_word(p)}")
+        return None
+
+    def scope_top(self, name, fn):
+        """Поиск дошёл до верха функции или лямбды fn: граница функции."""
+        if name in arg_names(fn.args):
+            return ("param", fn, name)
+        binds, _ = self.scope_scan(fn)
+        if name in binds:
+            return ("unresolved", f"имя связано в функции ниже места или в другой ветке: {binder_word(binds[name][0])}")
+        return self.free(name, fn)
+
+    def free(self, name, fn):
+        """Свободное имя вложенной функции или лямбды: значение в момент вызова, а не определения."""
+        scope = self.outer(fn)
+        while scope is not None and not isinstance(scope, ast.Module):
+            params = arg_names(scope.args)
+            binds, muts = self.scope_scan(scope)
+            owners = binds.get(name, [])
+            if name in params or owners:
+                if name in muts:
+                    return ("unresolved", "свободное имя правится в объемлющей функции")
+                if not owners:
+                    return ("param", scope, name)
+                if len(owners) == 1 and name not in params:
+                    o = owners[0]
+                    if simple_assign(o, name):
+                        return ("assign", o)
+                    if unpack_assign(o, name):
+                        return ("unpack", o.value, o)
+                    return ("unresolved", f"свободное имя связано в объемлющей функции: {binder_word(o)}")
+                return ("unresolved", "свободное имя связано в объемлющей функции больше одного раза")
+            scope = self.outer(scope)
+        return ("module",)
+
+    def module_bad(self, name):
+        if name in self.globals:
+            return "имя модуля объявлено global в функции"
+        if name in self.mutated:
+            return "имя модуля правится после определения"
+        return None
+
+    def module_value(self, name):
+        """Имя модуля из функции: связано в модуле ровно один раз простым присваиванием на верхнем уровне."""
+        bad = self.module_bad(name)
+        if bad:
+            return UNRESOLVED, bad
+        binds, _ = self.scope_scan(self.tree)
+        owners = binds.get(name, [])
+        if not owners:
+            return UNRESOLVED, "имя не связано в модуле"
+        if len(owners) > 1:
+            return UNRESOLVED, "имя модуля связано больше одного раза"
+        o = owners[0]
+        if self.parent.get(o) is not self.tree or not simple_assign(o, name):
+            return UNRESOLVED, f"имя модуля связано не простым присваиванием: {binder_word(o)}"
+        return self.stmt_value(o)
+
+    def module_binder(self, name):
+        binds, _ = self.scope_scan(self.tree)
+        owners = binds.get(name, [])
+        return owners[0] if len(owners) == 1 and simple_assign(owners[0], name) else None
+
+    # ── вычисление ──
+    def stmt_value(self, stmt):
+        key = id(stmt)
+        if key in self._busy:
+            return UNRESOLVED, "круговая ссылка"
+        self._busy.add(key)
+        try:
+            return self.ev(stmt.value)
+        finally:
+            self._busy.discard(key)
+
+    def name_value(self, node):
+        res = self.lookup(node.id, node)
+        if res[0] == "assign":
+            if isinstance(self.outer(res[1]), ast.Module):
+                bad = self.module_bad(node.id)
+                if bad:
+                    return UNRESOLVED, bad
+            return self.stmt_value(res[1])
+        if res[0] == "module":
+            return self.module_value(node.id)
+        if res[0] == "param":
+            return UNRESOLVED, "параметр функции"
+        if res[0] == "unpack":
+            return UNRESOLVED, "переменная цикла или распаковки"
+        return UNRESOLVED, res[1]
+
+    def ev(self, node):
+        """(значение, почему невычислимо): значение — строка, число, None, кортеж, список, словарь, CASES; иначе
+        UNRESOLVED. Контейнер вычисляется всегда, невычислимые части в нём — UNRESOLVED."""
+        key = id(node)
+        if key not in self._ev:
+            self._ev[key] = self._evaluate(node)
+        return self._ev[key]
+
+    def _evaluate(self, node):
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bytes):
+                try:
+                    return node.value.decode("utf-8"), None
+                except UnicodeDecodeError:
+                    return UNRESOLVED, "байтовая строка не читается как UTF-8"
+            return node.value, None
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            (a, wa), (b, wb) = self.ev(node.left), self.ev(node.right)
+            if isinstance(a, (str, list, tuple)) and type(a) is type(b):
+                return a + b, None
+            return UNRESOLVED, wa or wb or "склейка разных видов"
+        if isinstance(node, ast.Name):
+            return self.name_value(node)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            items = [UNRESOLVED if isinstance(e, ast.Starred) else self.ev(e)[0] for e in node.elts]
+            return (tuple(items) if isinstance(node, ast.Tuple) else items), None
+        if isinstance(node, ast.Set):
+            return CASES, None
+        if isinstance(node, ast.Dict):
+            if any(k is None for k in node.keys):                   # {**ДРУГОЙ} — включение, не литерал
+                return UNRESOLVED, "словарь с включением **"
+            keys = [self.ev(k)[0] for k in node.keys]
+            return ({k if isinstance(k, str) else f"[{i + 1}]": self.ev(v)[0]
+                     for i, (k, v) in enumerate(zip(keys, node.values))}, None)
+        if isinstance(node, ast.JoinedStr):
+            out = []
+            for part in node.values:
+                if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                    out.append(part.value)
+                elif isinstance(part, ast.FormattedValue) and part.conversion == -1 and part.format_spec is None:
+                    v, why = self.ev(part.value)
+                    if not isinstance(v, str):
+                        return UNRESOLVED, why or "вставка f-строки — не строка"
+                    out.append(v)
+                else:
+                    return UNRESOLVED, "f-строка с форматом или преобразованием"
+            return "".join(out), None
+        if isinstance(node, ast.Subscript):
+            base, why = self.ev(node.value)
+            if base is UNRESOLVED:
+                return UNRESOLVED, why
+            i = int_index(node.slice)
+            if isinstance(base, (tuple, list)) and i is not None and -len(base) <= i < len(base):
+                return (base[i], None) if base[i] is not UNRESOLVED else (UNRESOLVED, "элемент невычислим")
+            return UNRESOLVED, "индекс не номером кортежа или списка"
+        if isinstance(node, ast.Call):
+            f = node.func
+            if (isinstance(f, ast.Attribute) and f.attr == "replace" and not node.keywords and 2 <= len(node.args) <= 3
+                    and not any(isinstance(a, ast.Starred) for a in node.args)):
+                recv, why = self.ev(f.value)
+                if isinstance(recv, str):
+                    args = [self.ev(a)[0] for a in node.args]
+                    if isinstance(args[0], str) and isinstance(args[1], str) and (len(args) == 2 or type(args[2]) is int):
+                        return recv.replace(*args), None
+                    return UNRESOLVED, "аргументы замены над вычисленной строкой невычислимы"
+                return UNRESOLVED, describe(node)
+            if isinstance(f, ast.Name) and f.id == "dict" and not node.args and all(k.arg for k in node.keywords):
+                return {k.arg: self.ev(k.value)[0] for k in node.keywords}, None
+        return UNRESOLVED, describe(node)
+
+    # ── замены ──
+    @staticmethod
+    def is_replace(c):
+        return (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "replace"
+                and (len(c.args) >= 2 or any(isinstance(a, ast.Starred) for a in c.args)))
+
+    @staticmethod
+    def is_sub(c):
+        return (isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in ("sub", "subn")
+                and (len(c.args) >= 2 or any(isinstance(a, ast.Starred) for a in c.args)))
+
+    def is_link(self, c):
+        """c — получатель другой замены: звено цепочки, а не отдельная замена."""
+        f = self.parent.get(c)
+        outer = self.parent.get(f)
+        return isinstance(f, ast.Attribute) and f.value is c and self.is_replace(outer) and outer.func is f
+
+    def in_args(self, c):
+        """c стоит внутри аргументов другой замены (кроме получателя и разбираемого текста у sub): вычисляет строку."""
+        child, q = c, self.parent.get(c)
+        while q is not None:
+            if (self.is_replace(q) or self.is_sub(q)) and child is not q.func:
+                subject = None
+                if self.is_sub(q):
+                    subject = 2 if isinstance(q.func.value, ast.Name) and q.func.value.id == "re" else 1
+                if not (subject is not None and subject < len(q.args) and q.args[subject] is child):
+                    return True
+            child, q = q, self.parent.get(q)
+        return False
+
+    def options(self, node, depth=0):
+        """Возможные строки выражения для признака тривиальности: константа · условное выражение из констант ·
+        имя, связанное простым присваиванием такого выражения; иначе None."""
+        if isinstance(node, ast.IfExp) and depth < 4:
+            a, b = self.options(node.body, depth + 1), self.options(node.orelse, depth + 1)
+            return a | b if a is not None and b is not None else None
+        if isinstance(node, ast.Name) and depth < 4:
+            res = self.lookup(node.id, node)
+            if res[0] == "assign" and isinstance(res[1].value, ast.IfExp):
+                return self.options(res[1].value, depth + 1)
+        v = self.ev(node)[0]
+        return {v} if isinstance(v, str) else None
+
+    def star_pair(self, link):
+        """X.replace(*ИМЯ): звёздочка вычисляется в кортеж или список «образец, замена[, число]» → (образец, замена);
+        иначе None."""
+        if len(link.args) != 1 or not isinstance(link.args[0], ast.Starred) or link.keywords:
+            return None
+        v = self.ev(link.args[0].value)[0]
+        if (isinstance(v, (tuple, list)) and len(v) in (2, 3) and all(isinstance(x, str) for x in v[:2])
+                and (len(v) == 2 or type(v[2]) is int)):
+            return v[0], v[1]
+        return None
+
+    def trivial(self, link):
+        """Тривиальная замена: и образец, и замена — строки не длиннее 2 знаков (в том числе «\\r\\n» if … else «\\n»)."""
+        sp = self.star_pair(link)
+        if sp is not None:
+            return all(len(x) <= TRIVIAL_LEN for x in sp)
+        if len(link.args) < 2 or any(isinstance(a, ast.Starred) for a in link.args[:2]):
+            return False
+        a, b = self.options(link.args[0]), self.options(link.args[1])
+        return a is not None and b is not None and all(len(x) <= TRIVIAL_LEN for x in a | b)
+
+    def eol_only(self, link):
+        """Замена концов строк: и образец, и замена — непустые строки из одних знаков CR и LF (в том числе условное
+        выражение из таких констант и вычисленная звёздочка). Только она — правка формы: короткая замена других
+        знаков («ON» → «GO») меняет сам образец, поэтому длина здесь не граница."""
+        sp = self.star_pair(link)
+        if sp is not None:
+            vals = set(sp)
+        else:
+            if len(link.args) < 2 or any(isinstance(a, ast.Starred) for a in link.args[:2]):
+                return False
+            a, b = self.options(link.args[0]), self.options(link.args[1])
+            if a is None or b is None:
+                return False
+            vals = a | b
+        return all(x and set(x) <= {"\r", "\n"} for x in vals)
+
+    def area_of(self, node):
+        """(область, ключ словаря или None): имя ближайшей функции · ИМЯ присваивания модуля с лямбдой · «модуль»."""
+        chain, n = [node], node
+        while True:
+            q = self.parent.get(n)
+            if q is None:
+                return MODULE_AREA, None
+            if isinstance(q, FUNCS):
+                return q.name, None
+            if isinstance(q, ast.Module):
+                target = assign_target(n)
+                if target is None or not any(isinstance(x, ast.Lambda) for x in chain):
+                    return MODULE_AREA, None
+                key = None
+                if isinstance(n.value, ast.Dict):
+                    for k, v in zip(n.value.keys, n.value.values):
+                        if k is not None and any(x is v for x in chain):
+                            kv = self.ev(k)[0]
+                            key = kv if isinstance(kv, str) else None
+                return target, key
+            chain.append(q)
+            n = q
+
+    def helper_name(self, fn):
+        if isinstance(fn, FUNCS):
+            return fn.name
+        q = self.parent.get(fn)
+        return assign_target(q) if isinstance(q, (ast.Assign, ast.AnnAssign)) and q.value is fn else None
+
+    def param_spec(self, fn, name, is_list):
+        helper = self.helper_name(fn)
+        if helper is None:
+            return {"kind": "U", "why": "образец — параметр безымянной лямбды"}
+        return {"kind": "P", "fn": fn, "param": name, "list": is_list, "helper": helper}
+
+    def source_spec(self, src, depth=0):
+        """Источник переменной цикла или распаковки: параметр · имя модуля · литерал или локальное имя · невычислимо."""
+        root = peel(src)
+        if isinstance(root, ast.Name):
+            res = self.lookup(root.id, root)
+            if res[0] == "param":
+                return self.param_spec(res[1], root.id, True)
+            if res[0] == "module" or res[0] == "assign" and self.parent.get(res[1]) is self.tree:
+                if root.id not in self.top:
+                    return {"kind": "U", "why": "источник цикла — имя модуля без присваивания на верхнем уровне"}
+                return {"kind": "G", "reg": root.id}
+            if res[0] == "assign":
+                v, why = self.stmt_value(res[1])
+                if isinstance(v, (list, tuple, dict)):
+                    return {"kind": "L", "value": v, "node": res[1].value}
+                return {"kind": "U", "why": why or "источник цикла — не список записей"}
+            if res[0] == "unpack" and depth < 4:
+                return self.source_spec(res[1], depth + 1)
+            return {"kind": "U", "why": res[1] if res[0] == "unresolved" else "источник цикла невычислим"}
+        v, why = self.ev(src)
+        if isinstance(v, (list, tuple, dict)):
+            return {"kind": "L", "value": v, "node": src}
+        return {"kind": "U", "why": f"источник цикла: {why or describe(src)}"}
+
+    def classify(self, x):
+        """Вид образца: S (строка) · N (None) · P (параметр — помощник) · G (реестр по употреблению) ·
+        L (литерал на месте) · U (невычислимо)."""
+        v, why = self.ev(x)
+        if isinstance(v, str):
+            return {"kind": "S", "value": v}
+        if v is None:
+            return {"kind": "N"}
+        if v is not UNRESOLVED:
+            return {"kind": "U", "why": "образец — не строка"}
+        base, sub = x, False
+        while isinstance(base, ast.Subscript):
+            base, sub = base.value, True
+        if isinstance(base, ast.Name):
+            res = self.lookup(base.id, base)
+            if res[0] == "param":
+                return self.param_spec(res[1], base.id, sub)
+            if res[0] == "unpack":
+                return self.source_spec(res[1])
+        return {"kind": "U", "why": why or describe(x)}
+
+    def replace_site(self, c, links):
+        area, key = self.area_of(c)
+        site = {"node": c, "line": c.lineno, "area": area, "key": key, "pairs": [], "specs": [], "why": None,
+                "nodes": [], "label": None, "helper": None}
+        for link in links:
+            sp = self.star_pair(link)
+            if sp is not None:
+                site["pairs"].append(sp)
+                site["nodes"].append(link.args[0].value)
+                continue
+            if len(link.args) < 2 or any(isinstance(a, ast.Starred) for a in link.args[:2]):
+                site["why"] = site["why"] or "звёздочка в аргументах замены"
+                continue
+            cls = self.classify(link.args[0])
+            if cls["kind"] == "S":
+                rv = self.ev(link.args[1])[0]
+                site["pairs"].append((cls["value"], rv if isinstance(rv, str) else None))
+                site["nodes"] += link.args[:2]
+            elif cls["kind"] in ("U", "N"):
+                site["why"] = site["why"] or cls.get("why", "образец — None")
+            else:
+                if cls["kind"] == "P" and isinstance(link.args[1], ast.Name):
+                    rb = self.lookup(link.args[1].id, link.args[1])
+                    if rb[0] == "param" and rb[1] is cls["fn"]:
+                        cls["rep"] = link.args[1].id
+                site["specs"].append(cls)
+        if site["why"] is None and site["pairs"] and site["specs"]:
+            site["why"] = "цепочка из образца и транзита"
+        site["kind"] = "U" if site["why"] else "S" if site["pairs"] else "T"
+        return site
+
+    def collect_sites(self):
+        """Все замены приёмки по тексту (тривиальные, os.replace, над вычисленным, внутри аргументов — не замены)."""
+        sites = []
+        for c in (x for xs in self.calls.values() for x in xs):
+            if self.is_replace(c):
+                if self.is_link(c) or self.in_args(c):
+                    continue
+                links = [c]
+                while self.is_replace(links[-1].func.value):
+                    links.append(links[-1].func.value)
+                links.reverse()
+                base = links[0].func.value
+                if isinstance(base, ast.Name) and base.id == "os":
+                    continue
+                if self.ev(base)[0] is not UNRESOLVED:
+                    continue
+                real = [link for link in links if not self.trivial(link)]
+                if real:
+                    sites.append(self.replace_site(c, real))
+            elif self.is_sub(c) and not self.in_args(c):
+                area, key = self.area_of(c)
+                sites.append({"node": c, "line": c.lineno, "area": area, "key": key, "kind": "R", "pairs": [],
+                              "specs": [], "why": "замена по шаблону (re.sub)", "nodes": [], "label": None,
+                              "helper": None})
+        sites.sort(key=lambda s: (s["line"], s["node"].col_offset))
+        groups = {}
+        for s in sites:
+            if s["kind"] in ("S", "U", "R"):
+                groups.setdefault((s["area"], s["key"]), []).append(s)
+        for (area, key), seq in groups.items():
+            base = key if key is not None else area
+            for k, s in enumerate(seq, 1):
+                s["label"] = base if len(seq) == 1 else f"{base}#{k}"
+        for s in sites:
+            if s["kind"] == "T":
+                s["label"] = f"{s['area']} (транзит)"
+        return sites
+
+    # ── помощники ──
+    def add_helper(self, helpers, spec, rep=None, force_list=False):
+        h = helpers.setdefault(spec["helper"], {"fn": spec["fn"], "pats": [], "lists": []})
+        if spec["list"] or force_list:
+            if spec["param"] in h["lists"]:
+                return False
+            h["lists"].append(spec["param"])
+            return True
+        if any(p == spec["param"] for p, _ in h["pats"]):
+            return False
+        h["pats"].append((spec["param"], rep))
+        return True
+
+    def arg_of(self, call, fn, pname):
+        """(узел, значение, как): аргумент вызова на месте параметра; из вычисленной звёздочки — значение;
+        не передан — значение по умолчанию; (None, None, почему) — нет."""
+        a = fn.args
+        pos = [x.arg for x in a.posonlyargs + a.args]
+        static = any(isinstance(d, ast.Name) and d.id == "staticmethod" for d in getattr(fn, "decorator_list", []))
+        shift = (1 if isinstance(self.parent.get(fn), ast.ClassDef) and not static and pos and pos[0] in ("self", "cls")
+                 and isinstance(call.func, ast.Attribute) else 0)
+        if pname in pos and pos.index(pname) - shift >= 0:
+            want, i = pos.index(pname) - shift, 0
+            for x in call.args:
+                if isinstance(x, ast.Starred):
+                    v = self.ev(x.value)[0]
+                    if not isinstance(v, (tuple, list)):
+                        return None, None, "невычислимая звёздочка в вызове"
+                    if want < i + len(v):
+                        return x, v[want - i], "из звёздочки"
+                    i += len(v)
+                    continue
+                if i == want:
+                    return x, None, "аргумент"
+                i += 1
+        for kw in call.keywords:
+            if kw.arg == pname:
+                return kw.value, None, "аргумент"
+        if any(kw.arg is None for kw in call.keywords):
+            return None, None, "невычислимая звёздочка ** в вызове"
+        default = None
+        if pname in pos:
+            k = pos.index(pname) - (len(pos) - len(a.defaults))
+            default = a.defaults[k] if k >= 0 else None
+        elif pname in [x.arg for x in a.kwonlyargs]:
+            default = a.kw_defaults[[x.arg for x in a.kwonlyargs].index(pname)]
+        if default is not None:
+            return default, None, "по умолчанию"
+        return None, None, "нет аргумента и значения по умолчанию"
+
+    def find_helpers(self, sites):
+        """Помощники замены: функции, чей параметр стоит образцом; переходно — до неподвижной точки."""
+        helpers = {}
+        for s in sites:
+            if s["kind"] == "T":
+                for spec in s["specs"]:
+                    if spec["kind"] == "P":
+                        self.add_helper(helpers, spec, spec.get("rep"))
+        changed = True
+        while changed:
+            changed = False
+            for name in list(helpers):
+                h = helpers[name]
+                for c in self.calls.get(name, []):
+                    for p, r in list(h["pats"]):
+                        x, _v, _how = self.arg_of(c, h["fn"], p)
+                        if x is None or _v is not None:
+                            continue
+                        cls = self.classify(x)
+                        if cls["kind"] != "P":
+                            continue
+                        rep = None
+                        if r is not None:
+                            xr, _vr, _hr = self.arg_of(c, h["fn"], r)
+                            if isinstance(xr, ast.Name):
+                                rr = self.lookup(xr.id, xr)
+                                rep = xr.id if rr[0] == "param" and rr[1] is cls["fn"] else None
+                        changed |= self.add_helper(helpers, cls, rep)
+                    for lst in list(h["lists"]):
+                        x, _v, _how = self.arg_of(c, h["fn"], lst)
+                        if x is None or _v is not None:
+                            continue
+                        cls = self.classify(x)
+                        if cls["kind"] == "P":
+                            changed |= self.add_helper(helpers, cls, None, force_list=True)
+        return helpers
+
+    def helper_calls(self, helpers):
+        """Каждый вызов каждого помощника: образец · без поломки · транзит · невычислимо (в счёт)."""
+        out = []
+        for name, h in helpers.items():
+            for k, c in enumerate(self.calls.get(name, []), 1):
+                area, _key = self.area_of(c)
+                item = {"node": c, "line": c.lineno, "area": area, "key": None, "helper": name, "label": f"{name}#{k}",
+                        "pairs": [], "groups": [], "specs": [], "why": None, "nodes": [], "none": False}
+                for p, r in h["pats"]:
+                    x, v, how = self.arg_of(c, h["fn"], p)
+                    if x is None:
+                        item["why"] = how
+                        break
+                    if how == "из звёздочки":
+                        cls = ({"kind": "S", "value": v} if isinstance(v, str) else {"kind": "N"} if v is None
+                               else {"kind": "U", "why": "элемент звёздочки — не строка"})
+                    else:
+                        cls = self.classify(x)
+                    if cls["kind"] == "S" and cls["value"] == "":     # пустой образец у помощника — «без поломки»
+                        cls = {"kind": "N"}
+                    if cls["kind"] == "S":
+                        rep = None
+                        if r is not None:
+                            xr, vr, hr = self.arg_of(c, h["fn"], r)
+                            rv = vr if hr == "из звёздочки" else self.ev(xr)[0] if xr is not None else None
+                            rep = rv if isinstance(rv, str) else None
+                            item["nodes"] += [xr] if xr is not None else []
+                        item["pairs"].append((cls["value"], rep))
+                        item["nodes"].append(x)
+                    elif cls["kind"] == "N":
+                        item["none"] = True
+                    elif cls["kind"] == "U":
+                        item["why"] = f"{how}: {cls['why']}"
+                        break
+                    else:
+                        item["specs"].append(cls)
+                for lst in ([] if item["why"] else h["lists"]):
+                    x, v, how = self.arg_of(c, h["fn"], lst)
+                    if x is None:
+                        item["why"] = how
+                        break
+                    value = v if how == "из звёздочки" else self.ev(x)[0]
+                    if value is None:
+                        item["none"] = True
+                    elif value is not UNRESOLVED:
+                        kind, groups = read_record(value)
+                        if kind == "read":
+                            item["groups"] += groups
+                            item["nodes"].append(x)
+                        elif kind == "none":
+                            item["none"] = True
+                        else:
+                            item["why"] = "аргумент-список не читается правилами Ч1–Ч4"
+                            break
+                    else:
+                        cls = self.classify(x)
+                        if cls["kind"] == "U":
+                            item["why"] = f"{how}: {cls['why']}"
+                            break
+                        item["specs"].append(cls)
+                item["kind"] = ("U" if item["why"] else "S" if item["pairs"] or item["groups"]
+                                else "N" if item["none"] else "T")
+                out.append(item)
+        return sorted(out, key=lambda i: (i["line"], i["node"].col_offset))
+
+    # ── чтение ──
+    def reach(self, node, acc, seen=None):
+        """Имена, до которых доходит выражение: сами и через присваивания (для реестров-констант)."""
+        seen = set() if seen is None else seen
+        for n in ast.walk(node):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                acc.add(n.id)
+                res = self.lookup(n.id, n)
+                stmt = res[1] if res[0] == "assign" else self.module_binder(n.id) if res[0] == "module" else None
+                if stmt is not None and id(stmt) not in seen:
+                    seen.add(id(stmt))
+                    self.reach(stmt.value, acc, seen)
+
+    def record_nodes(self, name, node, value):
+        """Метка записи → узел её выражения (для реестров-констант, до которых доходит запись)."""
+        out = {}
+        if isinstance(node, ast.Dict) and isinstance(value, dict):
+            for i, (k, v) in enumerate(zip(node.keys, node.values)):
+                kv = self.ev(k)[0] if k is not None else None
+                out[kv if isinstance(kv, str) else f"[{i + 1}]"] = v
+        elif isinstance(node, ast.Call) and isinstance(value, dict):
+            out = {k.arg: k.value for k in node.keywords if k.arg}
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            out = {f"{name}[{i + 1}]": e for i, e in enumerate(node.elts)}
+        return out
+
+    def read_records(self, name, value, node, places, lambda_keys, out, reached):
+        recs = field_records(name, value) if places else records_of(name, value)
+        nodes = self.record_nodes(name, node, value)
+        for label, rec in recs:
+            if (name, label) in lambda_keys:                  # запись читается своей лямбдой (меткой-ключом)
+                continue
+            out["records"] += 1
+            kind, groups = read_by_fields(rec, places) if places else read_record(rec)
+            if kind == "none":
+                out["none"].append((label, record_key(label, rec)))
+            elif kind == "unread":
+                why = "«поля=»: на названном месте нет строки" if places else "запись не читается правилами Ч1–Ч4"
+                out["unread"].append((label, "record", why))
+            else:
+                out["groups"] += [(label, f, pairs, {label, name}) for f, pairs in groups]
+                self.reach(nodes.get(label, node), reached)
+
+    def registry_keys(self, name):
+        """Ключи записей реестра и их число — для «поломок=» (реестр может стоять и в «мимо=»)."""
+        keys, count = set(), 0
+        for stmt in self.top.get(name, []):
+            value, _ = self.stmt_value(stmt)
+            if value is UNRESOLVED:
+                continue
+            for label, rec in records_of(name, value):
+                count += 1
+                keys |= {label, record_key(label, rec)}
+        return keys, count
+
+    def read(self, aside, fields):
+        out = {"groups": [], "unread": [], "none": [], "records": 0, "keys": {}, "sites": [], "areas": set(),
+               "helpers": [], "usage": [], "nontrivial": 0, "literal": set()}
+        break_regs = [name for name in self.top if REGISTRY_RE.search(name)]
+        sites = self.collect_sites()
+        helpers = self.find_helpers(sites)
+        calls = self.helper_calls(helpers)
+        reached, lambda_keys, usage, literal = set(), set(), [], []
+        out["nontrivial"] = len(sites)
+        out["helpers"] = list(helpers)
+
+        def transit(specs, area):
+            for spec in specs:
+                if spec["kind"] == "G":
+                    usage.append(spec["reg"])
+                elif spec["kind"] == "L":
+                    literal.append((area, spec["value"], spec["node"]))
+
+        for s in sites:
+            out["areas"].add(s["area"])
+            if s["key"] is not None:
+                lambda_keys.add((s["area"], s["key"]))
+            if s["area"] in aside:
+                continue
+            if s["kind"] == "S":
+                out["groups"].append((s["label"], None, s["pairs"], {s["label"], label_base(s["label"]), s["area"]}))
+                for n in s["nodes"]:
+                    self.reach(n, reached)
+            elif s["kind"] in ("U", "R"):
+                out["unread"].append((s["label"], "site", s["why"]))
+            else:
+                transit(s["specs"], s["area"])
+        for name in helpers:
+            if name not in aside and not self.calls.get(name):
+                out["unread"].append((name, "site", "помощник замены без вызова в модуле"))
+        out["nobreak"] = sum(c["kind"] == "N" and c["helper"] not in aside for c in calls)
+        for c in calls:
+            if c["helper"] in aside:
+                continue
+            names = {c["label"], c["helper"]}
+            if c["kind"] == "U":
+                out["unread"].append((c["label"], "site", c["why"]))
+                continue
+            if c["pairs"]:
+                out["groups"].append((c["label"], None, c["pairs"], names))
+            out["groups"] += [(c["label"], f, pairs, names) for f, pairs in c["groups"]]
+            for n in c["nodes"]:
+                self.reach(n, reached)
+            transit(c["specs"], c["area"])
+        regs = break_regs + [u for u in dict.fromkeys(usage) if u not in break_regs]
+        out["regs"], out["usage"] = regs, [u for u in dict.fromkeys(usage) if u not in break_regs]
+        constants = []
+        for name in regs:
+            out["keys"][name] = self.registry_keys(name)
             if name in aside:
                 continue
-            if folded is UNRESOLVED:
-                if not refs_only_registries(value, set(regs) - {name}):
-                    out["unread"].append(name)
+            bad = self.module_bad(name)
+            if bad:
+                out["unread"].append((name, "record", f"реестр невычислим целиком: {bad}"))
                 continue
-            for label, rec in records_of(name, folded):
-                kind, groups = read_record(rec)
-                if kind in ("none", "unread"):
-                    out[kind].append(label)
-                out["groups"] += [(label, f, pairs) for f, pairs in groups]
-    funcs = [n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-             and n.name.startswith(FUNC_PREFIXES)]
-    out["signs"] = (BREAK_KEY in src, bool(regs), bool(funcs))
-    out["regs"] = regs
-    return out
+            for stmt in self.top.get(name, []):
+                value, why = self.stmt_value(stmt)
+                if value is UNRESOLVED:
+                    if not refs_only_registries(stmt.value, set(regs) - {name}):
+                        out["unread"].append((name, "record", why or "реестр невычислим"))
+                    continue
+                if isinstance(value, str) and name in break_regs and name not in fields:
+                    constants.append(name)
+                    continue
+                self.read_records(name, value, stmt.value, fields.get(name), lambda_keys, out, reached)
+        sources = {}                                      # литерал на месте: один узел читается один раз
+        for area, value, node in literal:
+            sources.setdefault(area, {}).setdefault(id(node), (value, node))
+        for area, found in sources.items():
+            for k, (value, node) in enumerate(found.values(), 1):
+                label = area if len(found) == 1 else f"{area}#{k}"
+                out["literal"].add(label)
+                if area not in aside:
+                    self.read_records(label, value, node, fields.get(label), set(), out, reached)
+        for name in dict.fromkeys(constants):
+            if name not in reached:
+                out["unread"].append((name, "record", "реестр-константа не стоит образцом или заменой ни в одной "
+                                                      "прочитанной замене, вызове или записи"))
+        touched = [s["node"] for s in sites] + [c["node"] for c in calls]
+        prefixed = [f for f in ast.walk(self.tree) if isinstance(f, FUNCS) and f.name.startswith(FUNC_PREFIXES)]
+        bare = {}
+        for fn in prefixed:
+            if fn.name not in helpers:
+                bare[fn.name] = bare.get(fn.name, True) and not any(self.within(n, fn) for n in touched)
+        for name, empty in bare.items():
+            if empty:
+                out["unread"].append((name, "site", "функция по признаку 3 без замены текста и вызова помощника"))
+        out["sites"] = sorted(sites + calls, key=lambda i: (i["line"], i["node"].col_offset))
+        out["signs"] = (BREAK_KEY in self.src, bool(break_regs), bool(prefixed), bool(helpers))
+        return out
+
+    def within(self, node, fn):
+        while node is not None:
+            if node is fn:
+                return True
+            node = self.parent.get(node)
+        return False
+
+
+def read_acceptance(path, aside=(), fields=None):
+    """Признаки, реестры, замены, вызовы помощников и записи приёмки; aside — поле «мимо=», fields — «поля=»."""
+    src = path.read_text(encoding="utf-8")
+    return Script(ast.parse(src), src).read(set(aside), fields or {})
 
 
 def ci_runs(pack):
@@ -270,6 +1494,20 @@ def read_table(path, fail):
             if len(cells) < 3 or not cells[2]:
                 fail(acc, "—", where, f"у строки {kind} нет причины")
             states.setdefault(acc, []).append(row)
+        elif kind == "none":
+            row["fields"], words = {}, []
+            for c in cells[2:]:
+                key, eq, val = c.partition("=")
+                if eq and key == "мимо":
+                    if "мимо" in row["fields"] or not val:
+                        fail(acc, "—", where, f"поле строки none не читается: {c!r}")
+                    row["fields"]["мимо"] = val
+                elif c:
+                    words.append(c)
+            if not words:
+                fail(acc, "—", where, "у строки none нет причины")
+            row["reason"] = " ".join(words)
+            states.setdefault(acc, []).append(row)
         elif kind == "check":
             row["fields"] = {}
             for c in cells[2:]:
@@ -297,8 +1535,39 @@ def read_table(path, fail):
                 fail(acc, row["brk"] or "—", where, "у строки rotten нет причины")
             rotten.append(row)
         else:
-            fail(acc, "—", where, f"состояние {kind!r} не из check · ci · skip · rotten")
+            fail(acc, "—", where, f"состояние {kind!r} не из check · none · ci · skip · rotten")
     return states, rotten
+
+
+def split_names(value):
+    return [x.strip() for x in value.split(",") if x.strip()]
+
+
+def parse_files(value):
+    """«файл=путь,путь,ИМЯ@путь» → ([пути без @], {ИМЯ: [пути]})."""
+    plain, named = [], {}
+    for x in split_names(value):
+        name, at, rel = x.partition("@")
+        if at:
+            named.setdefault(name.strip(), []).append(rel.strip())
+        else:
+            plain.append(x)
+    return plain, named
+
+
+def parse_fields(value):
+    """«поля=РЕЕСТР:i,j[,k];…» → ({РЕЕСТР: [места]}, [ошибки])."""
+    places, errors = {}, []
+    for part in (x.strip() for x in value.split(";") if x.strip()):
+        name, colon, spots = part.partition(":")
+        spots = split_names(spots)
+        numeric = {s.isdigit() for s in spots}
+        if not colon or not name.strip() or not 1 <= len(spots) <= 3 or len(numeric) != 1 \
+                or (True in numeric and any(int(s) < 1 for s in spots)):
+            errors.append(f"«поля=» не читается: {part!r} (ждали РЕЕСТР:i,j[,k] — номера с 1 или ключи)")
+            continue
+        places[name.strip()] = spots
+    return places, errors
 
 
 class Files:
@@ -340,11 +1609,18 @@ class Files:
                 self.texts[rel] = None
         return self.texts[rel]
 
+    def package_texts(self):
+        """Все читаемые тексты пакета, кроме самих приёмок vnext/prototype/bite-*.py."""
+        rels = sorted(r for rs in self.index.values() for r in rs
+                      if not re.match(r"^vnext/prototype/bite-[^/]*\.py$", r))
+        return {r: t for r in rels if (t := self.text(r)) is not None}
+
 
 def judge(pack, table_path):
     """(отказы, строки rotten, строки --list, числа итога, приёмок с признаками)."""
     fails, notes, listing = [], [], []
-    stat = {"check": 0, "ci": 0, "skip": 0, "rotten": 0, "expired": 0, "checked": 0, "none": 0, "unread": 0}
+    stat = {"check": 0, "ci": 0, "skip": 0, "none": 0, "rotten": 0, "expired": 0, "checked": 0, "declared": 0,
+            "unread": 0, "unread_sites": 0, "unsigned": 0}
 
     def fail(acc, brk, where, why):
         fails.append(f"ОТКАЗ {acc} · поломка {brk} · {where} — {why}")
@@ -354,9 +1630,13 @@ def judge(pack, table_path):
     for p in sorted(bites.glob("bite-*.py")):
         try:
             parsed[p.name] = read_acceptance(p)
-        except (SyntaxError, UnicodeDecodeError, ValueError) as e:
+        except (SyntaxError, UnicodeDecodeError, ValueError, RecursionError) as e:
             fail(p.name, "—", f"vnext/prototype/{p.name}", f"приёмка не разобрана ({e.__class__.__name__})")
     signed = [n for n, r in parsed.items() if any(r["signs"])]
+    for n, r in parsed.items():
+        if not any(r["signs"]) and r["nontrivial"]:
+            stat["unsigned"] += 1
+            listing.append(f"  —      {n}  (без признаков, нетривиальных замен {r['nontrivial']} — не судится)")
     if not table_path.is_file():
         fail("—", "—", table_path.as_posix(), "перечня нет — сверять не по чему")
         return fails, notes, listing, stat, len(signed)
@@ -389,28 +1669,68 @@ def judge(pack, table_path):
                 fail(acc, got["groups"][0][0], f"vnext/prototype/{acc}",
                      f"строка skip, а проверка читает из приёмки образцов {sum(len(g[2]) for g in got['groups'])}")
             listing.append(f"  skip   {acc}  (образцов читается {sum(len(g[2]) for g in got['groups'])}, "
-                           f"непрочитанных записей {len(got['unread'])})")
+                           f"непрочитанных меток {len(got['unread'])})")
             continue
         fields = row.get("fields", {})
-        pinned = [x.strip() for x in fields.get("файл", "").split(",") if x.strip()]
-        for p in pinned:
-            if not (pack / p).is_file():
-                fail(acc, "—", f"{TABLE_NAME}:{row['line']}", f"«файл=» называет файл, которого нет: {p}")
-        aside = [x.strip() for x in fields.get("мимо", "").split(",") if x.strip()]
+        where = f"{TABLE_NAME}:{row['line']}"
+        aside = split_names(fields.get("мимо", ""))
+        places, errors = parse_fields(fields.get("поля", ""))
+        for e in errors:
+            fail(acc, "—", where, e)
+        got = read_acceptance(path, set(aside), places)
         for reg in aside:
-            if reg not in parsed[acc]["regs"]:
-                fail(acc, reg, f"{TABLE_NAME}:{row['line']}", "«мимо=» называет реестр, которого нет в приёмке")
-        got = read_acceptance(path, set(aside))
-        stat["none"] += len(got["none"])
-        stat["unread"] += len(got["unread"])
+            if reg not in got["regs"] and reg not in got["areas"] and reg not in got["helpers"]:
+                fail(acc, reg, where, "«мимо=» называет реестр, область или помощника, которых нет в приёмке")
+        if row["state"] == "none":
+            left = (sum(len(g[2]) for g in got["groups"]), len(got["unread"]), got["records"])
+            if any(left):
+                fail(acc, (got["groups"] and got["groups"][0][0]) or (got["unread"] and got["unread"][0][0]) or "—",
+                     f"vnext/prototype/{acc}", f"образец читается — строка none не годится (образцов {left[0]}, "
+                                               f"непрочитанных меток {left[1]}, записей {left[2]})")
+            listing.append(f"  none   {acc}  причина: {row.get('reason', '')}")
+            continue
+        for reg in places:
+            if reg not in got["regs"] and reg not in got["literal"]:
+                fail(acc, reg, where, "«поля=» называет реестр, которого нет в приёмке")
+        plain, named = parse_files(fields.get("файл", ""))
+        for p in plain + [p for ps in named.values() for p in ps]:
+            if not (pack / p).is_file():
+                fail(acc, "—", where, f"«файл=» называет файл, которого нет: {p}")
+        for name in named:
+            if not any(name in g[3] for g in got["groups"]):
+                fail(acc, name, where, f"«файл=» уточняет {name}@, а такой метки, реестра, области или помощника "
+                                       f"среди прочитанных нет")
+        records_unread = [u for u in got["unread"] if u[1] == "record"]
+        stat["unread"] += len(records_unread)
+        stat["unread_sites"] += len(got["unread"]) - len(records_unread)
         want_unread = int(fields.get("не-прочитано", "0"))
         if not got["groups"]:
             fail(acc, "—", f"vnext/prototype/{acc}", "строка check, а не прочитано ни одного образца")
         if len(got["unread"]) != want_unread:
-            fail(acc, ",".join(got["unread"][:4]) or "—", f"vnext/prototype/{acc}",
-                 f"не прочитано записей {len(got['unread'])}, а перечень объявляет «не-прочитано={want_unread}»")
+            fail(acc, ",".join(u[0] for u in got["unread"][:4]) or "—", f"vnext/prototype/{acc}",
+                 f"не прочитано записей {len(records_unread)} и замен и вызовов "
+                 f"{len(got['unread']) - len(records_unread)}, а перечень объявляет «не-прочитано={want_unread}»")
+        declared = split_names(fields.get("без-образца", ""))
+        stat["declared"] += len(declared)
+        for label, key in got["none"]:
+            if label not in declared and key not in declared:
+                fail(acc, label, f"vnext/prototype/{acc}", "запись без образца не названа в «без-образца=»")
+        if "поломок" in fields:
+            reg = fields["поломок"]
+            if reg not in got["keys"]:
+                fail(acc, reg, where, "«поломок=» называет реестр, которого нет в приёмке")
+            else:
+                keys, count = got["keys"][reg]
+                for name in declared:
+                    if name not in keys:
+                        fail(acc, name, where, f"«без-образца=» называет поломку, которой нет в реестре {reg}")
+                labels = {g[0] for g in got["groups"]}
+                if len(labels) + len(declared) < count:
+                    fail(acc, reg, where, f"прочитано меток {len(labels)} и без образца {len(declared)} — меньше, "
+                                          f"чем записей в реестре «поломок=» ({count})")
         counts = {}                                  # поломка → [(файл, № пары, всего пар, найдено, образец)]
-        for label, file_name, pairs in got["groups"]:
+        for label, file_name, pairs, names in got["groups"]:
+            pinned = [p for n in sorted(names) if n in named for p in named[n]] or plain
             rels, why = files.resolve(file_name, pinned)
             if rels is None:
                 fail(acc, label, file_name or "файл не назван", why)
@@ -430,7 +1750,9 @@ def judge(pack, table_path):
                 if isinstance(new, str):         # следующая пара той же поломки ищется в уже правленом тексте
                     texts = {r: t.replace(old, new) for r, t in texts.items()}
         listing.append(f"  check  {acc}  образцов {sum(len(v) for v in counts.values())} · "
-                       f"не прочитано {len(got['unread'])} · без образца {len(got['none'])}")
+                       f"не прочитано {len(got['unread'])} · без образца {len(got['none'])} · "
+                       f"вызовов без поломки {got['nobreak']}")
+        listing += [f"           не прочитано: {u[0]} — {u[2]}" for u in got["unread"]]
         mine = {r["brk"]: r for r in rotten if r["acc"] == acc}
         for brk, r in mine.items():
             if brk not in counts:
@@ -460,12 +1782,53 @@ def judge(pack, table_path):
     return fails, notes, listing, stat, len(signed)
 
 
+def site_lines(pack, table, acc):
+    """--sites: каждая замена и каждый вызов помощника приёмки — строка, область, вид, метка, образец, где найден."""
+    path = pack / "vnext" / "prototype" / acc
+    if not path.is_file():
+        return [f"⛔ --sites: приёмки {acc} нет в vnext/prototype"]
+    fields = {}
+    if table.is_file():
+        states, _ = read_table(table, lambda *a: None)
+        fields = (states.get(acc) or [{}])[0].get("fields", {})
+    places, _ = parse_fields(fields.get("поля", ""))
+    got = read_acceptance(path, set(split_names(fields.get("мимо", ""))), places)
+    files = Files(pack)
+    plain, named = parse_files(fields.get("файл", ""))
+    package = files.package_texts()
+    out = [f"замены и вызовы помощников {acc}: {len(got['sites'])} (строка · область · вид · метка · образец · "
+           f"найден в «файл=» · в пакете вне приёмок)"]
+    for s in got["sites"]:
+        kind = ("вызов " if "helper" in s and s.get("helper") else "") + s["kind"]
+        head = f"  строка {s['line']} · {s['area']} · {kind} · {s['label']}"
+        if s["kind"] in ("U", "R"):
+            out.append(f"{head} · невычислимо: {s['why']}")
+            continue
+        if s["kind"] in ("T", "N"):
+            what = "; ".join(f"помощник {x['helper']}, параметр {x['param']}" if x["kind"] == "P" else
+                             f"реестр по употреблению {x['reg']}" if x["kind"] == "G" else
+                             f"литерал на месте → метки {s['area']}…" for x in s["specs"]) or "вызов без поломки"
+            out.append(f"{head} · транзит: {what}")
+            continue
+        names = {s["label"], label_base(s["label"]), s["area"], s.get("helper") or s["area"]}
+        pinned = [p for n in sorted(names) if n in named for p in named[n]] or plain
+        pairs = list(s["pairs"]) + [p for _f, ps in s.get("groups", []) for p in ps]
+        for old, _new in pairs:
+            here = ", ".join(f"{r}×{(files.text(r) or '').count(old)}" for r in pinned) or "«файл=» нет"
+            seen = [(r, t.count(old)) for r, t in package.items() if old and old in t]
+            where = ", ".join(f"{r}×{n}" for r, n in seen[:4]) + (f" и ещё {len(seen) - 4}" if len(seen) > 4 else "")
+            out.append(f"{head} · «{old.strip()[:50]}» · {here} · {where or 'нигде'}")
+    return out
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Образец каждой нарочной поломки стоит в испытуемом файле ровно один раз",
+    ap = argparse.ArgumentParser(description="Каждая замена текста в приёмке сверена с испытуемым файлом или снята поимённо",
                                  epilog="Код выхода: 0 — всё сошлось; 1 — есть отказы; 2 — нет каталога пакета.")
     ap.add_argument("--pack", default=str(HERE.parent.parent), help="корень пакета (по умолчанию — выше vnext/tools)")
     ap.add_argument("--table", default=None, help=f"перечень (по умолчанию — vnext/tools/{TABLE_NAME} пакета)")
     ap.add_argument("--list", action="store_true", dest="show", help="распечатать состояния приёмок поимённо")
+    ap.add_argument("--sites", default=None, metavar="ПРИЁМКА",
+                    help="распечатать каждую замену и каждый вызов помощника приёмки (на код выхода не влияет)")
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -476,11 +1839,12 @@ def main(argv=None):
         return 2
     table = Path(a.table) if a.table else pack / "vnext" / "tools" / TABLE_NAME
     fails, notes, listing, s, n_signed = judge(pack, table)
-    for line in (listing if a.show else []) + notes + fails:
+    for line in (listing if a.show else []) + (site_lines(pack, table, a.sites) if a.sites else []) + notes + fails:
         print(line)
     summary = (f"приёмок с признаками {n_signed} · check {s['check']} · ci {s['ci']} · skip {s['skip']} · "
-               f"rotten {s['rotten']} (срок вышел {s['expired']}) · образцов сверено {s['checked']} · "
-               f"записей не прочитано {s['unread']} · поломок без образца по объявлению {s['none']}")
+               f"none {s['none']} · rotten {s['rotten']} (срок вышел {s['expired']}) · образцов сверено {s['checked']} · "
+               f"записей не прочитано {s['unread']} · замен и вызовов не прочитано {s['unread_sites']} · "
+               f"поломок без образца по объявлению {s['declared']} · без признаков с заменами {s['unsigned']}")
     print(("✅ ОБРАЗЦЫ СОШЛИСЬ — " if not fails else f"🔴 ОТКАЗОВ {len(fails)} — ") + summary)
     return 1 if fails else 0
 
