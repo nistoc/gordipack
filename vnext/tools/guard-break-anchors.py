@@ -30,9 +30,14 @@
   другое → невычислимо. Связывания — полный перечень: присваивание, присваивание с пометкой типа, += и прочие
   составные присваивания, := (в том числе внутри включения или генератора: там оно связывает имя объемлющей
   области), with … as, except … as, import … as и from … import, del, захват в match, def и class
+  (заголовок вложенной def, лямбды или класса — декораторы, значения по умолчанию, базы и ключи класса —
+  исполняется в объемлющей области: «:=» и правка в нём считаются здесь же, в том числе в заголовке лямбды,
+  стоящей внутри включения или другого заголовка; тело вложенной области — её собственное)
   того же имени, заголовок for, распаковка, global и nonlocal (nonlocal во вложенной функции связывает имя в
   объемлющей — связывателем считается сам def); правка — ИМЯ[k] = …, .update, .append, .extend, .insert, .pop,
-  .setdefault, .clear, .remove, .popitem, del ИМЯ[…], а у имени модуля и += на верхнем уровне. Составные
+  .setdefault, .clear, .remove, .popitem, del ИМЯ[…], а у имени модуля и += на верхнем уровне; вызов правящего
+  метода считается и внутри включения или генератора — оно исполняется на месте (переменные самого включения —
+  его собственные). Составные
   операторы — if, for, while, try и try/except*, with, match. Заголовок for над местом употребления — переменная
   цикла (поиск выше него не идёт); части составного оператора, исполняемые раньше места (условие if и while, тело try
   перед except/else/finally, тело цикла перед else, захват и условие case, выражения with), — тоже связывания. Замена
@@ -138,7 +143,10 @@
 замена — строки не длиннее 2 знаков, в том числе условное выражение из таких констант) не читается вовсе; судится
 «образец на месте», а не «поломка проваливает ровно свои случаи» — второе по-прежнему видно только прогоном приёмки
 с ключом; образец с правкой формы сверяется в тексте ДО неё — ложатся ли концы строк на файл в прогоне, проверка
-не судит.
+не судит; связывание и правка читаются только в коде самой области (её операторы, включения и заголовки
+вложенных областей) и только из перечня выше — правка в теле вложенной def, лямбды или класса (кроме nonlocal),
+правка вызванной функцией (в том числе лямбдой, вызванной на месте), правка через другое имя того же объекта и
+правка методом не из перечня (.sort, .reverse, .__setitem__) не видны: образец читается прежним.
 """
 import argparse
 import ast
@@ -460,8 +468,9 @@ class Script:
     # ── связывания ──
     def scan(self, node):
         """Связывания и правки имён внутри узла в его области: ({имя: [связыватель]}, {имя: [правка]}).
-        Вложенные def и class дают только своё имя; лямбды — ничего; включения и генераторы — только цели «:=»
-        (такое присваивание связывает имя объемлющей области)."""
+        Вложенные def и class дают своё имя и всё, что связывает или правит их заголовок; лямбды — только
+        заголовок; включения и генераторы — цели «:=», вызовы правящих методов у имён области и заголовки
+        лямбд внутри них."""
         key = id(node)
         if key not in self._scan:
             binds, muts = {}, {}
@@ -484,23 +493,47 @@ class Script:
             if isinstance(base, ast.Name):
                 muts.setdefault(base.id, []).append(owner)
 
+    @staticmethod
+    def _head(n):
+        """Выражения заголовка вложенной def, лямбды или класса: декораторы, значения по умолчанию, базы и ключи
+        класса. Исполняются в ОБЪЕМЛЮЩЕЙ области — там же, где сам оператор или сама лямбда."""
+        if isinstance(n, ast.ClassDef):
+            return n.decorator_list + n.bases + [k.value for k in n.keywords]
+        return getattr(n, "decorator_list", []) + n.args.defaults + [d for d in n.args.kw_defaults if d is not None]
+
+    def _comp_effects(self, comp, binds, muts):
+        """Что включение или генератор comp делает с именами ОБЪЕМЛЮЩЕЙ области, исполняясь на месте: цель «:=» —
+        связывание (PEP 572), вызов правящего метода у имени — правка. Переменные самого включения и вложенных
+        в него (own) — их собственные. В тело вложенной лямбды обход не идёт (своя область, свой час исполнения),
+        в её заголовок — идёт: он исполняется во включении."""
+        own = {x for c in ast.walk(comp) if isinstance(c, COMPS) for g in c.generators for x in store_names(g.target)}
+        stack = list(ast.iter_child_nodes(comp))
+        while stack:
+            x = stack.pop()
+            if isinstance(x, ast.Lambda):
+                stack.extend(self._head(x))
+                continue
+            if isinstance(x, ast.NamedExpr):
+                self._target(x.target, x, binds, muts)
+            elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in MUTATORS:
+                base = x.func.value
+                while isinstance(base, (ast.Subscript, ast.Attribute)):
+                    base = base.value
+                if isinstance(base, ast.Name) and base.id not in own:
+                    muts.setdefault(base.id, []).append(x)
+            stack.extend(ast.iter_child_nodes(x))
+
     def _visit(self, n, binds, muts):
+        if isinstance(n, FUNCS + (ast.ClassDef, ast.Lambda)):
+            for e in self._head(n):                        # заголовок исполняется в объемлющей области
+                self._visit(e, binds, muts)
         if isinstance(n, FUNCS + (ast.ClassDef,)):
             binds.setdefault(n.name, []).append(n)
             for name in (x for inner in ast.walk(n) if isinstance(inner, ast.Nonlocal) for x in inner.names):
                 binds.setdefault(name, []).append(n)       # nonlocal внутри — def связывает имя объемлющей функции
             return
         if isinstance(n, COMPS):
-            # «:=» внутри включения или генератора связывает имя ОБЪЕМЛЮЩЕЙ области (PEP 572): его цели — связывания
-            # этого узла; во вложенные def, class и лямбды обход не идёт — у них своя область
-            stack = list(ast.iter_child_nodes(n))
-            while stack:
-                x = stack.pop()
-                if isinstance(x, FUNCS + (ast.ClassDef, ast.Lambda)):
-                    continue
-                if isinstance(x, ast.NamedExpr):
-                    self._target(x.target, x, binds, muts)
-                stack.extend(ast.iter_child_nodes(x))
+            self._comp_effects(n, binds, muts)
             return
         if isinstance(n, ast.Lambda):
             return

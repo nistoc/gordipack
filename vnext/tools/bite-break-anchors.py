@@ -117,6 +117,17 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
   comp-walrus-bound · comp-walrus-free · comp-walrus-lambda
                                      «:=» внутри включения связывает имя объемлющей области (в счёт); другое имя и
                                      «:=» в лямбде внутри включения его не связывают (образец читается)
+  head-def-default · head-def-kwonly · head-lambda-default · head-decorator · head-class-base ·
+  head-class-keyword · head-lambda-nested · head-mutation · head-other-name · head-lambda-body ·
+  head-method-default
+                                     заголовок вложенной def, лямбды или класса исполняется в объемлющей области:
+                                     «:=» и правка в значении по умолчанию, декораторе, базе и ключе класса, в
+                                     заголовке вложенной туда лямбды — в счёт; другое имя, тело лямбды и значение
+                                     по умолчанию метода (исполняется в теле класса) — образец читается
+  comp-lambda-default · comp-mutation · comp-mutation-own
+                                     включение исполняется на месте: «:=» в заголовке лямбды внутри него и вызов
+                                     правящего метода у имени области — в счёт; правка переменной самого
+                                     включения — образец читается
   sites-print                        --sites печатает замену: строка, область, вид, метка, образец, сколько найден
   real-pack                          настоящее дерево пакета — код 0 (отдельный процесс)
 
@@ -133,8 +144,10 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
 помощник без вызова и «мимо=» у него, число вызовов без поломки в --list, каждый метод правки реестра (.append,
 .extend, .insert, .pop, .setdefault), del и += у реестра, связывания «except … as», «import … as», del, global,
 nonlocal, def и class того же имени, присваивание с пометкой типа; звёздочка в замене не вычисляется; правка формы
-считается связыванием; «:=» внутри включения не связывает, обход включения входит в лямбду, граница правки формы —
-длина замены, а не концы строк.
+считается связыванием; «:=» внутри включения не связывает, обход включения входит в тело лямбды, граница правки
+формы — длина замены, а не концы строк; заголовок вложенной области не разбирается, заголовок лямбды внутри
+включения не обходится, правка внутри включения не замечается, правка переменной самого включения считается
+правкой имени области.
 
 КОДЫ ВЫХОДА: 0 — всё прошло · 1 — есть провал · 2 — провалов нет, но поломка не легла (НЕ ПРОВЕРЕНО).
 
@@ -164,9 +177,10 @@ REG_CASES = {f"reg-{form}" for form in ("append", "extend", "insert", "pop", "se
 BOUND_CASES = {f"{form}-bound" for form in ("except", "import", "del", "def", "class", "nonlocal", "global")}
 
 
-def drop_mutator(method):
-    """Поломка: метод правки реестра выпадает из перечня правок."""
-    return (GUARD_NAME, [(MUT_LINE, MUT_LINE.replace(f'"{method}", ', ""))], {f"reg-{method}"},
+def drop_mutator(method, also=frozenset()):
+    """Поломка: метод правки реестра выпадает из перечня правок; also — случаи вне реестра, которые держатся
+    на том же методе."""
+    return (GUARD_NAME, [(MUT_LINE, MUT_LINE.replace(f'"{method}", ', ""))], {f"reg-{method}"} | set(also),
             f".{method}() у реестра не считается правкой")
 
 # Нарочные поломки проверки: имя → (файл, [(образец, замена)], {случаи, которые обязаны провалиться}, что ломаем)
@@ -247,12 +261,17 @@ BREAKS = {
                                  "                for sib in block[:i]:")],
                    {"nearest-ok", "unpack-stmt", "branch-counted", "walrus-bound", "with-bound", "aug-bound",
                     "match-bound", "ann-bound", "comp-walrus-bound", "reshape-short-plain"}
-                   | BOUND_CASES - {"global-bound"},
+                   | BOUND_CASES - {"global-bound"}
+                   | {"comp-lambda-default", "comp-mutation", "head-class-base", "head-class-keyword",
+                      "head-decorator", "head-def-default", "head-def-kwonly", "head-lambda-default",
+                      "head-lambda-nested", "head-mutation"},
                    "первое присваивание выше места вместо ближайшего"),
     "compound-ignored": (GUARD_NAME, [('        return ("unresolved", f"имя связано выше внутри {binder_word(sib)}: '
                                        '{binder_word(owners[-1])}")', "        return None")],
                          {"branch-counted", "walrus-bound", "match-bound", "except-bound", "reshape-wide", "reshape-short",
-                          "comp-walrus-bound"},
+                          "comp-walrus-bound"}
+                         | {"comp-lambda-default", "head-class-base", "head-class-keyword", "head-decorator",
+                            "head-def-default", "head-def-kwonly", "head-lambda-default", "head-lambda-nested"},
                          "составной оператор выше места имя не связывает"),
     "loop-check-off": (GUARD_NAME, [('                return "имя связано ещё раз в том же цикле"',
                                      "                return None")],
@@ -347,7 +366,8 @@ BREAKS = {
                                    {"fstring-conversion"}, "вставка f-строки с !r вычисляется как без него"),
     "index-off": (GUARD_NAME, [("            if isinstance(base, (tuple, list)) and i is not None "
                                 "and -len(base) <= i < len(base):", "            if False:")],
-                  {"index-ok"}, "ИМЯ[i] не вычисляется"),
+                  {"index-ok"}
+                  | {"comp-mutation-own"}, "ИМЯ[i] не вычисляется"),
     "derived-off": (GUARD_NAME, [("                if isinstance(recv, str):\n"
                                   "                    args = [self.ev(a)[0] for a in node.args]",
                                   "                if False:\n"
@@ -369,14 +389,21 @@ BREAKS = {
                            "star-unknown", "comp-walrus-bound", "comp-walrus-free", "comp-walrus-lambda", "reshape-short",
                            "reshape-short-loop", "reshape-short-plain"} | REG_CASES
                           | {f"{c}-other" for c in REG_CASES} | BOUND_CASES
-                          | {c.replace("-bound", "-free") for c in BOUND_CASES}, "замены в коде не читаются"),
+                          | {c.replace("-bound", "-free") for c in BOUND_CASES}
+                          | {"comp-lambda-default", "comp-mutation", "comp-mutation-own", "head-class-base",
+                             "head-class-keyword", "head-decorator", "head-def-default", "head-def-kwonly",
+                             "head-lambda-body", "head-lambda-default", "head-lambda-nested", "head-method-default",
+                             "head-mutation", "head-other-name"}, "замены в коде не читаются"),
     "unread-sites-lost": (GUARD_NAME, [('        stat["unread_sites"] += len(got["unread"]) - len(records_unread)',
                                         "        pass")],
                           {"aug-bound", "branch-counted", "bytes-bad", "free-loop", "free-twice", "fstring-conversion",
                            "func-no-replace", "helper-unknown", "index-bad", "local-later", "loop-rebound",
                            "loop-uncomputable", "match-bound", "sub-counted", "walrus-bound", "with-bound",
                            "helper-uncalled", "param-shadow", "reshape-wide", "star-unknown", "comp-walrus-bound",
-                           "reshape-short", "reshape-short-loop"} | BOUND_CASES,
+                           "reshape-short", "reshape-short-loop"} | BOUND_CASES
+                          | {"comp-lambda-default", "comp-mutation", "head-class-base", "head-class-keyword",
+                             "head-decorator", "head-def-default", "head-def-kwonly", "head-lambda-default",
+                             "head-lambda-nested", "head-mutation"},
                           "число непрочитанных замен и вызовов не доходит до итоговой строки"),
     "helper-empty-read": (GUARD_NAME, [('                    if cls["kind"] == "S" and cls["value"] == "":',
                                         "                    if False:")],
@@ -444,7 +471,9 @@ BREAKS = {
                                      'else ("unresolved", "?")')],
                        {"free-loop"}, "свободное имя из заголовка цикла читается"),
     "walrus-off": (GUARD_NAME, [(BINDERS, BINDERS.replace(", ast.NamedExpr", ""))],
-                   {"walrus-bound"}, "«:=» не связывает имя"),
+                   {"walrus-bound"}
+                   | {"head-class-base", "head-class-keyword", "head-decorator", "head-def-default",
+                      "head-def-kwonly", "head-lambda-default", "head-lambda-nested"}, "«:=» не связывает имя"),
     "aug-off": (GUARD_NAME, [(BINDERS, BINDERS.replace("ast.AugAssign, ", ""))],
                 {"aug-bound"}, "«+=» не связывает имя"),
     "with-off": (GUARD_NAME, [("                if it.optional_vars is not None:\n"
@@ -465,7 +494,7 @@ BREAKS = {
                          {"helper-empty"}, "--list не печатает число вызовов без поломки"),
     "append-off": drop_mutator("append"),
     "extend-off": drop_mutator("extend"),
-    "insert-off": drop_mutator("insert"),
+    "insert-off": drop_mutator("insert", {"comp-mutation", "head-mutation"}),
     "pop-off": drop_mutator("pop"),
     "setdefault-off": drop_mutator("setdefault"),
     "aug-reg-off": (GUARD_NAME, [("                if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)\n"
@@ -503,14 +532,28 @@ BREAKS = {
                                         "if any(o is not binder for o in")],
                           {"reshape-loop"}, "правка формы в том же цикле делает имя невычислимым"),
     # ── возврат приёмки не автором: «:=» внутри включения и граница правки формы ──
-    "comp-walrus-off": (GUARD_NAME, [("                if isinstance(x, ast.NamedExpr):\n"
-                                      "                    self._target(x.target, x, binds, muts)",
-                                      "                if False:\n"
-                                      "                    self._target(x.target, x, binds, muts)")],
-                        {"comp-walrus-bound"}, "«:=» внутри включения не связывает имя объемлющей области"),
-    "comp-lambda-entered": (GUARD_NAME, [("                if isinstance(x, FUNCS + (ast.ClassDef, ast.Lambda)):",
-                                          "                if isinstance(x, FUNCS + (ast.ClassDef,)):")],
-                            {"comp-walrus-lambda"}, "обход включения входит в лямбду: её «:=» связывает чужую область"),
+    "comp-walrus-off": (GUARD_NAME, [("            if isinstance(x, ast.NamedExpr):\n"
+                                      "                self._target(x.target, x, binds, muts)",
+                                      "            if False:\n"
+                                      "                self._target(x.target, x, binds, muts)")],
+                        {"comp-walrus-bound", "comp-lambda-default"},
+                        "«:=» внутри включения не связывает имя объемлющей области"),
+    "comp-lambda-entered": (GUARD_NAME, [("                stack.extend(self._head(x))\n                continue",
+                                          "                stack.extend(self._head(x))")],
+                            {"comp-walrus-lambda"}, "обход включения входит в тело лямбды: её «:=» связывает чужую область"),
+    "comp-lambda-head-off": (GUARD_NAME, [("                stack.extend(self._head(x))\n                continue",
+                                           "                continue")],
+                             {"comp-lambda-default"}, "заголовок лямбды внутри включения не обходится"),
+    "comp-mutation-off": (GUARD_NAME, [("            elif isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) "
+                                        "and x.func.attr in MUTATORS:", "            elif False:")],
+                          {"comp-mutation"}, "правка имени внутри включения не замечается"),
+    "comp-own-counted": (GUARD_NAME, [("                if isinstance(base, ast.Name) and base.id not in own:",
+                                       "                if isinstance(base, ast.Name):")],
+                         {"comp-mutation-own"}, "правка переменной самого включения считается правкой имени области"),
+    "head-off": (GUARD_NAME, [("            for e in self._head(n):", "            for e in ():")],
+                 {"head-def-default", "head-def-kwonly", "head-lambda-default", "head-decorator", "head-class-base",
+                  "head-class-keyword", "head-lambda-nested", "head-mutation"},
+                 "заголовок вложенной def, лямбды или класса не разбирается в объемлющей области"),
     "reshape-by-length": (GUARD_NAME, [("all(map(self.eol_only, links))", "all(map(self.trivial, links))")],
                           {"reshape-short", "reshape-short-loop", "reshape-short-plain"},
                           "граница правки формы — длина замены, а не концы строк"),
@@ -941,6 +984,21 @@ def swap(t, old, new):
 def run(t):
     return swap(t, %s, "x")
 '''
+IN_TIDY = r'''
+
+def tidy(t):
+    old = 'ONE = "alpha"'
+%s
+    return t.replace(old, "x")
+'''
+PAIR_TIDY = r'''
+
+def tidy(t):
+    pair = ['ONE = "alpha"', 'x']
+%s
+    return t.replace(pair[0], pair[1])
+'''
+READ2 = ["образцов сверено 2 ·", "замен и вызовов не прочитано 0 ·"]
 RESHAPE_SHORT_PLAIN = r'''
 
 def tidy(t):
@@ -1283,6 +1341,34 @@ CASES = [
      ["образцов сверено 2 ·", "замен и вызовов не прочитано 0 ·"]),
     ("comp-walrus-lambda", "«:=» в лямбде внутри включения связывает имя лямбды, не объемлющей области — читается",
      code(COMP_WALRUS_LAMBDA), 0, ["образцов сверено 2 ·", "замен и вызовов не прочитано 0 ·"]),
+    ("head-def-default", "«:=» в значении по умолчанию вложенной def связывает имя объемлющей области — в счёт",
+     code(IN_TIDY % '    def g(a=(old := "GONE = 1")): return a', U1), 0, [SITES1]),
+    ("head-def-kwonly", "то же у параметра только по ключу — в счёт",
+     code(IN_TIDY % '    def g(*, a=(old := "GONE = 1")): return a', U1), 0, [SITES1]),
+    ("head-lambda-default", "«:=» в значении по умолчанию лямбды — в счёт",
+     code(IN_TIDY % '    f = lambda a=(old := "GONE = 1"): a', U1), 0, [SITES1]),
+    ("head-decorator", "«:=» в декораторе вложенной def — в счёт",
+     code(IN_TIDY % '    @((old := "GONE = 1") and (lambda f: f))\n    def g(): pass', U1), 0, [SITES1]),
+    ("head-class-base", "«:=» в базе вложенного класса — в счёт",
+     code(IN_TIDY % '    class K((old := "GONE = 1") and object): pass', U1), 0, [SITES1]),
+    ("head-class-keyword", "«:=» в ключе вложенного класса — в счёт",
+     code(IN_TIDY % '    class K(metaclass=(old := "GONE = 1") and type): pass', U1), 0, [SITES1]),
+    ("head-lambda-nested", "«:=» в заголовке лямбды, стоящей в значении по умолчанию def, — в счёт",
+     code(IN_TIDY % '    def g(a=(lambda b=(old := "GONE = 1"): b)): return a', U1), 0, [SITES1]),
+    ("head-mutation", "правка имени в значении по умолчанию вложенной def — в счёт",
+     code(PAIR_TIDY % "    def g(a=pair.insert(0, 'GONE = 1')): return a", U1), 0, [SITES1]),
+    ("head-other-name", "«:=» в заголовке связывает другое имя — образец читается",
+     code(IN_TIDY % '    def g(a=(other := "GONE = 1")): return a'), 0, READ2),
+    ("head-lambda-body", "«:=» в теле лямбды, стоящей в значении по умолчанию, — её собственная область: читается",
+     code(IN_TIDY % '    def g(a=(lambda: (old := "GONE = 1"))): return a'), 0, READ2),
+    ("head-method-default", "значение по умолчанию метода исполняется в теле класса, не в функции: читается",
+     code(IN_TIDY % '    class K:\n        def m(self, a=(old := "GONE = 1")): return a'), 0, READ2),
+    ("comp-lambda-default", "«:=» в заголовке лямбды внутри включения — в счёт",
+     code(IN_TIDY % '    [(lambda a=(old := x): a) for x in ["GONE = 1"]]', U1), 0, [SITES1]),
+    ("comp-mutation", "правка имени внутри включения — в счёт",
+     code(PAIR_TIDY % "    [pair.insert(0, p) for p in ['GONE = 1']]", U1), 0, [SITES1]),
+    ("comp-mutation-own", "правка переменной самого включения имя области не трогает — читается",
+     code(PAIR_TIDY % "    [pair.insert(0, 'GONE = 1') for pair in [[1]]]"), 0, READ2),
 ] + reg_cases() + name_cases()
 
 
