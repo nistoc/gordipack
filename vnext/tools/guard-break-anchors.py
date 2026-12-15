@@ -28,7 +28,8 @@
   предыдущие операторы-соседи; ближайший сосед, внутри которого имя связывается или правится, решает: простое
   присваивание «имя = выражение» → значение выражения; распаковка «a, b = источник» → переменная распаковки; любое
   другое → невычислимо. Связывания — полный перечень: присваивание, присваивание с пометкой типа, += и прочие
-  составные присваивания, :=, with … as, except … as, import … as и from … import, del, захват в match, def и class
+  составные присваивания, := (в том числе внутри включения или генератора: там оно связывает имя объемлющей
+  области), with … as, except … as, import … as и from … import, del, захват в match, def и class
   того же имени, заголовок for, распаковка, global и nonlocal (nonlocal во вложенной функции связывает имя в
   объемлющей — связывателем считается сам def); правка — ИМЯ[k] = …, .update, .append, .extend, .insert, .pop,
   .setdefault, .clear, .remove, .popitem, del ИМЯ[…], а у имени модуля и += на верхнем уровне. Составные
@@ -36,9 +37,12 @@
   цикла (поиск выше него не идёт); части составного оператора, исполняемые раньше места (условие if и while, тело try
   перед except/else/finally, тело цикла перед else, захват и условие case, выражения with), — тоже связывания. Замена
   в теле цикла, а имя связано или правится в этом цикле где-то ещё, — невычислимо.
-  ПРАВКА ФОРМЫ — не связывание: «ИМЯ = ИМЯ.replace(…)[.replace(…)…]», где каждая замена тривиальна (концы строк
-  образца под файл), и то же в распаковке «a, b = a.replace(…), b.replace(…)». Поиск идёт мимо неё выше, как будто
-  её нет; образец сверяется в тексте ДО правки формы (файлы пакета хранятся с LF).
+  ПРАВКА ФОРМЫ — не связывание: «ИМЯ = ИМЯ.replace(…)[.replace(…)…]», где каждая замена меняет только концы строк
+  (и образец, и замена — непустые строки из одних знаков CR и LF), и то же в распаковке
+  «a, b = a.replace(…), b.replace(…)». Поиск идёт мимо неё выше, как будто её нет; образец сверяется в тексте ДО
+  правки формы (файлы пакета хранятся с LF). Замена любых других знаков, даже короткая («ON» → «GO»), меняет сам
+  образец — это связывание: значение вычисляется по общим правилам (у константы получается новый образец, и
+  сверяется уже он), а где вычислить нельзя, имя невычислимо и замена входит в счёт.
   Граница функции: имя, связанное где угодно в функции, — локальное во ВСЕЙ функции, поиск не переходит за def и
   значение модуля для него не берётся никогда. Не найдено выше места: параметр → транзит (у вызова без аргумента —
   значение по умолчанию); связано ниже или в другой ветке → невычислимо; не связано в функции нигде — свободное.
@@ -133,7 +137,8 @@
 строкой на месте образца считается вызовом без поломки (их число печатает --list); тривиальная замена (образец и
 замена — строки не длиннее 2 знаков, в том числе условное выражение из таких констант) не читается вовсе; судится
 «образец на месте», а не «поломка проваливает ровно свои случаи» — второе по-прежнему видно только прогоном приёмки
-с ключом.
+с ключом; образец с правкой формы сверяется в тексте ДО неё — ложатся ли концы строк на файл в прогоне, проверка
+не судит.
 """
 import argparse
 import ast
@@ -455,7 +460,8 @@ class Script:
     # ── связывания ──
     def scan(self, node):
         """Связывания и правки имён внутри узла в его области: ({имя: [связыватель]}, {имя: [правка]}).
-        Вложенные def и class дают только своё имя; лямбды и включения — ничего."""
+        Вложенные def и class дают только своё имя; лямбды — ничего; включения и генераторы — только цели «:=»
+        (такое присваивание связывает имя объемлющей области)."""
         key = id(node)
         if key not in self._scan:
             binds, muts = {}, {}
@@ -484,7 +490,19 @@ class Script:
             for name in (x for inner in ast.walk(n) if isinstance(inner, ast.Nonlocal) for x in inner.names):
                 binds.setdefault(name, []).append(n)       # nonlocal внутри — def связывает имя объемлющей функции
             return
-        if isinstance(n, (ast.Lambda,) + COMPS):
+        if isinstance(n, COMPS):
+            # «:=» внутри включения или генератора связывает имя ОБЪЕМЛЮЩЕЙ области (PEP 572): его цели — связывания
+            # этого узла; во вложенные def, class и лямбды обход не идёт — у них своя область
+            stack = list(ast.iter_child_nodes(n))
+            while stack:
+                x = stack.pop()
+                if isinstance(x, FUNCS + (ast.ClassDef, ast.Lambda)):
+                    continue
+                if isinstance(x, ast.NamedExpr):
+                    self._target(x.target, x, binds, muts)
+                stack.extend(ast.iter_child_nodes(x))
+            return
+        if isinstance(n, ast.Lambda):
             return
         if isinstance(n, ast.Assign):
             for t in n.targets:
@@ -575,9 +593,9 @@ class Script:
         return None
 
     def reshapes(self, owner, name):
-        """owner переписывает имя его же значением через одни тривиальные замены («\\n» → «\\r\\n» у образца под концы
-        строк файла): правка формы, не новое связывание — поиск идёт выше. ИМЯ = ИМЯ.replace(…)[.replace(…)] и
-        распаковка a, b = a.replace(…), b.replace(…)."""
+        """owner переписывает имя его же значением через одни замены концов строк («\\n» → «\\r\\n» у образца под
+        концы строк файла): правка формы, не новое связывание — поиск идёт выше. ИМЯ = ИМЯ.replace(…)[.replace(…)] и
+        распаковка a, b = a.replace(…), b.replace(…). Граница — eol_only, а не длина замены."""
         if not isinstance(owner, ast.Assign) or len(owner.targets) != 1 or (id(owner), name) in self._busy:
             return False
         target, value = owner.targets[0], owner.value
@@ -593,7 +611,7 @@ class Script:
                     while self.is_replace(v):
                         links.append(v)
                         v = v.func.value
-                    return bool(links) and isinstance(v, ast.Name) and v.id == name and all(map(self.trivial, links))
+                    return bool(links) and isinstance(v, ast.Name) and v.id == name and all(map(self.eol_only, links))
             return False
         finally:
             self._busy.discard((id(owner), name))
@@ -920,6 +938,22 @@ class Script:
             return False
         a, b = self.options(link.args[0]), self.options(link.args[1])
         return a is not None and b is not None and all(len(x) <= TRIVIAL_LEN for x in a | b)
+
+    def eol_only(self, link):
+        """Замена концов строк: и образец, и замена — непустые строки из одних знаков CR и LF (в том числе условное
+        выражение из таких констант и вычисленная звёздочка). Только она — правка формы: короткая замена других
+        знаков («ON» → «GO») меняет сам образец, поэтому длина здесь не граница."""
+        sp = self.star_pair(link)
+        if sp is not None:
+            vals = set(sp)
+        else:
+            if len(link.args) < 2 or any(isinstance(a, ast.Starred) for a in link.args[:2]):
+                return False
+            a, b = self.options(link.args[0]), self.options(link.args[1])
+            if a is None or b is None:
+                return False
+            vals = a | b
+        return all(x and set(x) <= {"\r", "\n"} for x in vals)
 
     def area_of(self, node):
         """(область, ключ словаря или None): имя ближайшей функции · ИМЯ присваивания модуля с лямбдой · «модуль»."""

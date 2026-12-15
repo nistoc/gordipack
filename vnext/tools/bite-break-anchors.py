@@ -109,9 +109,14 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
   star-ok · star-gone · star-trivial · star-unknown
                                      X.replace(*ИМЯ): пара из имени модуля читается (образец на месте — прошло,
                                      испорчен — отказ), тривиальная пара — не замена, звёздочка от параметра — в счёт
-  reshape-ok · reshape-loop · reshape-wide
-                                     «ИМЯ = ИМЯ.replace(тривиально)» под if и распаковкой в цикле — правка формы, поиск
-                                     идёт выше (читается); нетривиальная правка — связывание (в счёт)
+  reshape-ok · reshape-loop · reshape-wide · reshape-short · reshape-short-loop · reshape-short-plain
+                                     «ИМЯ = ИМЯ.replace(концы строк)» под if и распаковкой в цикле — правка формы,
+                                     поиск идёт выше (читается); длинная правка и короткая правка других знаков
+                                     («ON» → «GO») — связывание (в счёт); та же короткая правка без условия у
+                                     константы вычисляется, и отказ называет настоящий образец
+  comp-walrus-bound · comp-walrus-free · comp-walrus-lambda
+                                     «:=» внутри включения связывает имя объемлющей области (в счёт); другое имя и
+                                     «:=» в лямбде внутри включения его не связывают (образец читается)
   sites-print                        --sites печатает замену: строка, область, вид, метка, образец, сколько найден
   real-pack                          настоящее дерево пакета — код 0 (отдельный процесс)
 
@@ -128,7 +133,8 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
 помощник без вызова и «мимо=» у него, число вызовов без поломки в --list, каждый метод правки реестра (.append,
 .extend, .insert, .pop, .setdefault), del и += у реестра, связывания «except … as», «import … as», del, global,
 nonlocal, def и class того же имени, присваивание с пометкой типа; звёздочка в замене не вычисляется; правка формы
-считается связыванием.
+считается связыванием; «:=» внутри включения не связывает, обход включения входит в лямбду, граница правки формы —
+длина замены, а не концы строк.
 
 КОДЫ ВЫХОДА: 0 — всё прошло · 1 — есть провал · 2 — провалов нет, но поломка не легла (НЕ ПРОВЕРЕНО).
 
@@ -240,15 +246,17 @@ BREAKS = {
     "first-wins": (GUARD_NAME, [("                for sib in reversed(block[:i]):",
                                  "                for sib in block[:i]:")],
                    {"nearest-ok", "unpack-stmt", "branch-counted", "walrus-bound", "with-bound", "aug-bound",
-                    "match-bound", "ann-bound"} | BOUND_CASES - {"global-bound"},
+                    "match-bound", "ann-bound", "comp-walrus-bound", "reshape-short-plain"}
+                   | BOUND_CASES - {"global-bound"},
                    "первое присваивание выше места вместо ближайшего"),
     "compound-ignored": (GUARD_NAME, [('        return ("unresolved", f"имя связано выше внутри {binder_word(sib)}: '
                                        '{binder_word(owners[-1])}")', "        return None")],
-                         {"branch-counted", "walrus-bound", "match-bound", "except-bound", "reshape-wide"},
+                         {"branch-counted", "walrus-bound", "match-bound", "except-bound", "reshape-wide", "reshape-short",
+                          "comp-walrus-bound"},
                          "составной оператор выше места имя не связывает"),
     "loop-check-off": (GUARD_NAME, [('                return "имя связано ещё раз в том же цикле"',
                                      "                return None")],
-                       {"loop-rebound"}, "второе связывание в том же цикле не замечается"),
+                       {"loop-rebound", "reshape-short-loop"}, "второе связывание в том же цикле не замечается"),
     "trivial-counted": (GUARD_NAME, [("        return a is not None and b is not None and all(len(x) <= TRIVIAL_LEN "
                                       "for x in a | b)", "        return False")],
                         {"trivial-skipped", "trivial-ifexp", "skip-unread", "summary", "reshape-ok", "reshape-loop"},
@@ -344,7 +352,7 @@ BREAKS = {
                                   "                    args = [self.ev(a)[0] for a in node.args]",
                                   "                if False:\n"
                                   "                    args = [self.ev(a)[0] for a in node.args]")],
-                    {"derived-ok"}, "константа.replace(конст, конст) не вычисляется"),
+                    {"derived-ok", "reshape-short-plain"}, "константа.replace(конст, конст) не вычисляется"),
     "replace-sites-off": (GUARD_NAME, [("        sites = self.collect_sites()", "        sites = []")],
                           {"aside-area", "aside-helper", "at-path", "aug-bound", "aug-free", "branch-counted",
                            "bytes-bad", "const-gone", "const-ok", "const-used", "default-passed", "default-used",
@@ -358,14 +366,17 @@ BREAKS = {
                            "unsigned-count", "usage-gone", "usage-ok", "walrus-bound", "walrus-free", "with-bound",
                            "with-free", "ann-bound", "ann-free", "helper-uncalled", "helper-uncalled-aside",
                            "param-shadow", "reshape-ok", "reshape-loop", "reshape-wide", "star-ok", "star-gone",
-                           "star-unknown"} | REG_CASES | {f"{c}-other" for c in REG_CASES} | BOUND_CASES
+                           "star-unknown", "comp-walrus-bound", "comp-walrus-free", "comp-walrus-lambda", "reshape-short",
+                           "reshape-short-loop", "reshape-short-plain"} | REG_CASES
+                          | {f"{c}-other" for c in REG_CASES} | BOUND_CASES
                           | {c.replace("-bound", "-free") for c in BOUND_CASES}, "замены в коде не читаются"),
     "unread-sites-lost": (GUARD_NAME, [('        stat["unread_sites"] += len(got["unread"]) - len(records_unread)',
                                         "        pass")],
                           {"aug-bound", "branch-counted", "bytes-bad", "free-loop", "free-twice", "fstring-conversion",
                            "func-no-replace", "helper-unknown", "index-bad", "local-later", "loop-rebound",
                            "loop-uncomputable", "match-bound", "sub-counted", "walrus-bound", "with-bound",
-                           "helper-uncalled", "param-shadow", "reshape-wide", "star-unknown"} | BOUND_CASES,
+                           "helper-uncalled", "param-shadow", "reshape-wide", "star-unknown", "comp-walrus-bound",
+                           "reshape-short", "reshape-short-loop"} | BOUND_CASES,
                           "число непрочитанных замен и вызовов не доходит до итоговой строки"),
     "helper-empty-read": (GUARD_NAME, [('                    if cls["kind"] == "S" and cls["value"] == "":',
                                         "                    if False:")],
@@ -491,6 +502,18 @@ BREAKS = {
     "reshape-clash-off": (GUARD_NAME, [("if any(o is not binder and not self.reshapes(o, name) for o in",
                                         "if any(o is not binder for o in")],
                           {"reshape-loop"}, "правка формы в том же цикле делает имя невычислимым"),
+    # ── возврат приёмки не автором: «:=» внутри включения и граница правки формы ──
+    "comp-walrus-off": (GUARD_NAME, [("                if isinstance(x, ast.NamedExpr):\n"
+                                      "                    self._target(x.target, x, binds, muts)",
+                                      "                if False:\n"
+                                      "                    self._target(x.target, x, binds, muts)")],
+                        {"comp-walrus-bound"}, "«:=» внутри включения не связывает имя объемлющей области"),
+    "comp-lambda-entered": (GUARD_NAME, [("                if isinstance(x, FUNCS + (ast.ClassDef, ast.Lambda)):",
+                                          "                if isinstance(x, FUNCS + (ast.ClassDef,)):")],
+                            {"comp-walrus-lambda"}, "обход включения входит в лямбду: её «:=» связывает чужую область"),
+    "reshape-by-length": (GUARD_NAME, [("all(map(self.eol_only, links))", "all(map(self.trivial, links))")],
+                          {"reshape-short", "reshape-short-loop", "reshape-short-plain"},
+                          "граница правки формы — длина замены, а не концы строк"),
 }
 
 # ── дерево-подделка пакета: испытуемый файл, приёмки, перечень, ci.yml ──────────────────────────────────────────
@@ -907,6 +930,50 @@ def swap(t, old, new):
 def run(t):
     return swap(t, %s, "x")
 '''
+RESHAPE_SHORT = r'''
+
+def swap(t, old, new):
+    if "\r\n" in t:
+        old = old.replace("ON", "GO")
+    return t.replace(old, new)
+
+
+def run(t):
+    return swap(t, %s, "x")
+'''
+RESHAPE_SHORT_PLAIN = r'''
+
+def tidy(t):
+    old = 'ONE = "alpha"'
+    old = old.replace("ON", "GO")
+    return t.replace(old, "x")
+'''
+RESHAPE_SHORT_LOOP = r'''
+
+def plant(t, swaps):
+    for old, new in swaps:
+        old, new = old.replace("ON", "GO"), new.replace("ON", "GO")
+        t = t.replace(old, new, 1)
+    return t
+
+
+def run(t):
+    return plant(t, %s)
+'''
+COMP_WALRUS = r'''
+
+def tidy(t):
+    old = 'ONE = "alpha"'
+    [(%s := x) for x in ["GONE = 1"]]
+    return t.replace(old, "x")
+'''
+COMP_WALRUS_LAMBDA = r'''
+
+def tidy(t):
+    old = 'ONE = "alpha"'
+    [(lambda: (old := x)) for x in ["GONE = 1"]]
+    return t.replace(old, "x")
+'''
 
 
 def reg_cases():
@@ -1204,6 +1271,18 @@ CASES = [
      ["образцов сверено 2 ·", "замен и вызовов не прочитано 0 ·"]),
     ("reshape-wide", "«old = old.replace(«alpha», «gamma»)» — нетривиальная правка связывает имя, в счёт",
      code(RESHAPE_WIDE % ONE_LIT, U1), 0, [SITES1]),
+    ("reshape-short", "«old = old.replace(«ON», «GO»)» — короткая правка других знаков: связывание, в счёт",
+     code(RESHAPE_SHORT % ONE_LIT, U1), 0, [SITES1]),
+    ("reshape-short-loop", "то же в распаковке в цикле — имя связано в цикле ещё раз, в счёт",
+     code(RESHAPE_SHORT_LOOP % repr([(ONCE, 'ONE = "gamma"')]), U1), 0, [SITES1]),
+    ("reshape-short-plain", "та же правка без условия у константы — значение вычислено, отказ называет настоящий образец",
+     code(RESHAPE_SHORT_PLAIN), 1, ["образец найден 0 раз", "'GOE = \"alpha\"'"]),
+    ("comp-walrus-bound", "«:=» внутри включения выше места связывает имя объемлющей области — в счёт",
+     code(COMP_WALRUS % "old", U1), 0, [SITES1]),
+    ("comp-walrus-free", "«:=» внутри включения связывает другое имя — образец читается", code(COMP_WALRUS % "other"), 0,
+     ["образцов сверено 2 ·", "замен и вызовов не прочитано 0 ·"]),
+    ("comp-walrus-lambda", "«:=» в лямбде внутри включения связывает имя лямбды, не объемлющей области — читается",
+     code(COMP_WALRUS_LAMBDA), 0, ["образцов сверено 2 ·", "замен и вызовов не прочитано 0 ·"]),
 ] + reg_cases() + name_cases()
 
 
