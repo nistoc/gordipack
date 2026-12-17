@@ -16,8 +16,9 @@
 
 ПРИЗНАКИ «у приёмки vnext/prototype/bite-*.py есть нарочные поломки» — SIGNS, их четыре: строка «--break» в исходнике ·
   присваивание уровня модуля с именем, содержащим BREAK или MUTANT · функция с именем на patch, break_, apply_break,
-  mutat, broken, anchored · помощник замены (функция, параметр которой стоит образцом). Приёмка без признаков не
-  судится; число таких приёмок с нетривиальными заменами стоит в итоговой строке, --list называет их поимённо.
+  mutat, broken, anchored · помощник замены (функция, параметр которой стоит образцом). Судится приёмка с признаками
+  ИЛИ хотя бы с одной нетривиальной заменой текста (в счёт входят и невычислимые замены — re.sub и прочие): она обязана
+  стоять в перечне. Приёмка без признаков и без нетривиальных замен не судится и в --list не печатается.
 
 ВЫЧИСЛЕНИЕ (общее для всех правил). Вычисляются: строки; байты — как UTF-8 (не читаются как UTF-8 — невычислимы);
   склейка «+»; кортежи, списки, словари и dict(k=v, …); множество — набор случаев; f-строка, все вставки которой
@@ -124,20 +125,23 @@
          образца, ни непрочитанной метки, ни записи;
   ci     приёмка причина — образцы всех поломок сверяет сам прогон приёмки без ключа, и она стоит в ci.yml;
   skip   приёмка причина — не покрыта;
-  rotten приёмка поломка до ГГГГ-ММ-ДД причина — образец устарел, ещё не починен (только у check). Срок в прошлом
-         проверку не роняет: строка печатается со словами «СРОК ВЫШЕЛ» и входит в итог отдельным числом.
+  rotten приёмка поломка до ГГГГ-ММ-ДД причина — образец устарел, ещё не починен (только у check). Строка rotten
+         в выводе несёт свою причину из перечня. Срок в прошлом проверку не роняет: строка печатается со словами
+         «СРОК ВЫШЕЛ» и входит в итог отдельным числом.
 ОТКАЗ (код 1; строка называет приёмку, поломку и файл): образец найден не ровно один раз без строки rotten · образец
-пустой · приёмка с признаками вне перечня · две строки состояния · перечень называет приёмку, файл, реестр, область,
-помощника, поломку или ИМЯ@, которых нет · у check ноль образцов или непрочитанных меток не столько, сколько
-«не-прочитано=» · запись без образца не названа в «без-образца=» · имя «без-образца=» не из реестра «поломок=» или
-меток меньше записей · строка none, а образец, метка или запись остались · у none, ci, skip нет причины · skip у
-читаемой · ci у приёмки не из строк run: ci.yml · имя файла в нескольких местах без уточнения · rotten снова
-находится, без срока или не у приёмки в check · перечня нет, строк check ноль, образцов ноль. Код 2 — нет каталога
-пакета.
+пустой · приёмка с заменами или признаками вне перечня · две строки состояния · перечень называет приёмку, файл,
+реестр, область, помощника, поломку или ИМЯ@, которых нет · у check ноль образцов или непрочитанных меток не
+столько, сколько «не-прочитано=» · запись без образца не названа в «без-образца=» · имя «без-образца=» не из
+реестра «поломок=» или меток меньше записей · строка none, а образец, метка или запись остались · у none, ci, skip,
+rotten нет причины · skip у читаемой · ci у приёмки не из строк run: ci.yml · имя файла в нескольких местах без
+уточнения · rotten снова находится, без срока или не у приёмки в check · перечня нет, строк check ноль, образцов
+ноль. Код 2 — нет каталога пакета.
 ГРАНИЦА, названная вслух: судятся приёмки vnext/prototype/bite-*.py; приёмки в scripts/ и vnext/tools/ — нет.
 ЧЕГО ПРОВЕРКА НЕ ВИДИТ: поломка, сделанная не заменой текста и не названная в «без-образца=» (видна только функция по
-признаку 3 без замены); приёмки без признаков (их число — в итоговой строке); замена, снятая «мимо=» (область,
-помощник, реестр не читаются вовсе); строка ci держится на чтении приёмки человеком; строка skip не сверяет ничего;
+признаку 3 без замены); приёмка без признаков и без единой нетривиальной замены текста (поломка записью файла,
+срезом, удалением строки) — она не судится и не считается; проверка сверяет, что образец стоит в названном файле, а
+не что замена в прогоне идёт по тексту именно этого файла; замена, снятая «мимо=» (область, помощник, реестр не
+читаются вовсе); строка ci держится на чтении приёмки человеком; строка skip не сверяет ничего;
 образцы непрочитанных меток не сверяются — их число стоит в итоговой строке; вызов помощника с None или пустой
 строкой на месте образца считается вызовом без поломки (их число печатает --list); тривиальная замена (образец и
 замена — строки не длиннее 2 знаков, в том числе условное выражение из таких констант) не читается вовсе; судится
@@ -1531,7 +1535,8 @@ def read_table(path, fail):
                 fail(acc, "—", where, "у строки rotten нет имени поломки")
             if row["until"] is None:
                 fail(acc, row["brk"] or "—", where, "у строки rotten нет поля срока в виде «до ГГГГ-ММ-ДД»")
-            if len([c for c in cells[3:] if c and not DATE_RE.match(c)]) < 1:
+            row["reason"] = " ".join(c for c in cells[3:] if c and not DATE_RE.match(c))
+            if not row["reason"]:
                 fail(acc, row["brk"] or "—", where, "у строки rotten нет причины")
             rotten.append(row)
         else:
@@ -1617,10 +1622,10 @@ class Files:
 
 
 def judge(pack, table_path):
-    """(отказы, строки rotten, строки --list, числа итога, приёмок с признаками)."""
+    """(отказы, строки rotten, строки --list, числа итога, приёмок с заменами или признаками)."""
     fails, notes, listing = [], [], []
     stat = {"check": 0, "ci": 0, "skip": 0, "none": 0, "rotten": 0, "expired": 0, "checked": 0, "declared": 0,
-            "unread": 0, "unread_sites": 0, "unsigned": 0}
+            "unread": 0, "unread_sites": 0}
 
     def fail(acc, brk, where, why):
         fails.append(f"ОТКАЗ {acc} · поломка {brk} · {where} — {why}")
@@ -1632,24 +1637,22 @@ def judge(pack, table_path):
             parsed[p.name] = read_acceptance(p)
         except (SyntaxError, UnicodeDecodeError, ValueError, RecursionError) as e:
             fail(p.name, "—", f"vnext/prototype/{p.name}", f"приёмка не разобрана ({e.__class__.__name__})")
-    signed = [n for n, r in parsed.items() if any(r["signs"])]
-    for n, r in parsed.items():
-        if not any(r["signs"]) and r["nontrivial"]:
-            stat["unsigned"] += 1
-            listing.append(f"  —      {n}  (без признаков, нетривиальных замен {r['nontrivial']} — не судится)")
+    # судится приёмка с признаками поломок ИЛИ хотя бы с одной нетривиальной заменой текста (в счёт входят и
+    # невычислимые: re.sub и прочие); без признаков и без замен — не судится и не печатается
+    judged = [n for n, r in parsed.items() if any(r["signs"]) or r["nontrivial"]]
     if not table_path.is_file():
         fail("—", "—", table_path.as_posix(), "перечня нет — сверять не по чему")
-        return fails, notes, listing, stat, len(signed)
+        return fails, notes, listing, stat, len(judged)
     states, rotten = read_table(table_path, fail)
     files, runs = Files(pack), ci_runs(pack)
     today = dt.datetime.now(dt.timezone.utc).date()
     for acc in sorted(set(states) | {r["acc"] for r in rotten if r["acc"]}):
         if not (bites / acc).is_file():
             fail(acc, "—", TABLE_NAME, "строка перечня называет приёмку, которой нет в vnext/prototype")
-    for acc in signed:
+    for acc in judged:
         if acc not in states:
             listing.append(f"  —      {acc}  (вне перечня)")
-            fail(acc, "—", f"vnext/prototype/{acc}", "приёмка с признаками поломок не стоит в перечне")
+            fail(acc, "—", f"vnext/prototype/{acc}", "приёмка с заменами или признаками поломок не стоит в перечне")
     for acc, rows in sorted(states.items()):
         if len(rows) > 1:
             fail(acc, "—", TABLE_NAME + ":" + ",".join(str(r["line"]) for r in rows),
@@ -1766,7 +1769,7 @@ def judge(pack, table_path):
                 stat["expired"] += late
                 notes.append(f"rotten {acc} · поломка {brk} · {counts[brk][0][0]} — образец найден "
                              f"{'/'.join(str(c[3]) for c in counts[brk])} раз; до {r['until']}"
-                             + (" · СРОК ВЫШЕЛ" if late else ""))
+                             + (" · СРОК ВЫШЕЛ" if late else "") + f" · причина: {r['reason']}")
         for brk, found in counts.items():
             for rel, i, total, n, old in ([] if brk in mine else found):
                 if n is not None and n != 1:
@@ -1779,7 +1782,7 @@ def judge(pack, table_path):
         fail("—", "—", TABLE_NAME, "строк check ноль — сверять нечего")
     if not stat["checked"]:
         fail("—", "—", TABLE_NAME, "образцов сверено ноль — успехом это не считается")
-    return fails, notes, listing, stat, len(signed)
+    return fails, notes, listing, stat, len(judged)
 
 
 def site_lines(pack, table, acc):
@@ -1838,13 +1841,13 @@ def main(argv=None):
         print(f"⛔ НЕ НА ЧЕМ МЕРИТЬ: нет каталога пакета {(pack / 'vnext' / 'prototype').as_posix()}")
         return 2
     table = Path(a.table) if a.table else pack / "vnext" / "tools" / TABLE_NAME
-    fails, notes, listing, s, n_signed = judge(pack, table)
+    fails, notes, listing, s, n_judged = judge(pack, table)
     for line in (listing if a.show else []) + (site_lines(pack, table, a.sites) if a.sites else []) + notes + fails:
         print(line)
-    summary = (f"приёмок с признаками {n_signed} · check {s['check']} · ci {s['ci']} · skip {s['skip']} · "
+    summary = (f"приёмок с заменами или признаками {n_judged} · check {s['check']} · ci {s['ci']} · skip {s['skip']} · "
                f"none {s['none']} · rotten {s['rotten']} (срок вышел {s['expired']}) · образцов сверено {s['checked']} · "
                f"записей не прочитано {s['unread']} · замен и вызовов не прочитано {s['unread_sites']} · "
-               f"поломок без образца по объявлению {s['declared']} · без признаков с заменами {s['unsigned']}")
+               f"поломок без образца по объявлению {s['declared']}")
     print(("✅ ОБРАЗЦЫ СОШЛИСЬ — " if not fails else f"🔴 ОТКАЗОВ {len(fails)} — ") + summary)
     return 1 if fails else 0
 
