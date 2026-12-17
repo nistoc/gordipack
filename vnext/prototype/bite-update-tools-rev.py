@@ -636,7 +636,10 @@ case("⑫ та же поломка НЕ трогает ⑪в: текст вне 
      and "❓ write-message.py" in line_of(out12, "write-message.py"),
      "")
 
-# ═══ ⑥ КОНТРОЛЬ нарочной поломкой: --rev молча игнорируется (rev=a.rev → rev=None)
+# ═══ ⑥ КОНТРОЛЬ нарочной поломкой: --rev молча игнорируется (rev=rev → rev=None)
+# Поломка стоит внутри fetch_noting_refusal(): оба вызывающих места (запись источника и само
+# обновление) ходят в fetch() только через неё, и строка «return fetch(source, rev=rev)» в
+# испытуемом одна — её единственность сверяет vnext/tools/guard-break-anchors.py.
 # 🩸 БЕЗ ЭТОГО СЛУЧАЯ приёмка могла бы зеленеть по СЛУЧАЙНОЙ причине (например, если бы
 # --rev тихо не долетал до fetch()). Ломаем РОВНО эту строку и смотрим, что покраснеет:
 # должны покраснеть ОБА случая ②, завязанных на --rev, и НИ ОДИН случай ③ — он от --rev
@@ -644,9 +647,9 @@ case("⑫ та же поломка НЕ трогает ⑪в: текст вне 
 broken_dir = stand / "broken"
 broken_tool = mezo_stand.copy_tool(TARGET, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
-broken_text = original_text.replace("fetch(source, rev=a.rev)", "fetch(source, rev=None)")
+broken_text = original_text.replace("return fetch(source, rev=rev)", "return fetch(source, rev=None)")
 if broken_text == original_text:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «fetch(source, rev=a.rev)» не найдена в "
+    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «return fetch(source, rev=rev)» не найдена в "
              "испытуемом — переименовали аргумент, поломка бьёт мимо")
 broken_tool.write_text(broken_text, encoding="utf-8")
 
