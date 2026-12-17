@@ -1,5 +1,7 @@
 # Перечень приёмок с нарочными поломками для проверки vnext/tools/guard-break-anchors.py: образец каждой поломки,
-# сделанной заменой текста, стоит в испытуемом файле ровно один раз. Поля — через табуляцию; строка с «#» в начале —
+# сделанной заменой текста, стоит в испытуемом файле ровно один раз. Строку состояния обязана иметь каждая приёмка
+# с нетривиальной заменой текста или с признаками поломок (без признаков и без замен приёмка не судится).
+# Поля — через табуляцию; строка с «#» в начале —
 # комментарий: над строкой приёмки по одной фразе на каждое имя «мимо=» и на каждый вид причины «не-прочитано=»,
 # над «без-образца=» — что держит такую поломку честной. У приёмки ровно одна строка состояния:
 #   check<TAB>приёмка[<TAB>поле=…]… — образцы сверяет проверка. Поля строки check:
@@ -19,7 +21,7 @@
 #           меток вместе с этими именами не меньше его записей;
 #   none<TAB>приёмка[<TAB>мимо=…]<TAB>причина — в приёмке нет ни одной поломки заменой текста
 #   ci<TAB>приёмка<TAB>причина — образцы всех поломок сверяет сам прогон приёмки без ключа, и она стоит в ci.yml
-#   skip<TAB>приёмка<TAB>причина — не покрыта (строк skip нет: каждая приёмка с признаками размечена)
+#   skip<TAB>приёмка<TAB>причина — не покрыта: из приёмки не читается ни один образец, а в ci.yml она не стоит
 #   rotten<TAB>приёмка<TAB>поломка<TAB>до ГГГГ-ММ-ДД<TAB>причина — образец найден не ровно один раз и ещё не починен
 #         (только у check; поломка — метка из вывода --sites); образец снова найден ровно раз — строка обязана уйти
 
@@ -27,25 +29,37 @@
 check	bite-acceptance-env.py	файл=vnext/prototype/check-acceptance-env.py
 # мимо: check_synonyms — правит вывод испытуемого перед сравнением («#<номер>» → «#N»), не копию файла
 check	bite-actor-role-hint.py	файл=scripts/backlog.py	мимо=check_synonyms
+check	bite-addressee-dictionary.py	файл=main#1@vnext/prototype/migrate-addressee-vnext.py,main#2@scripts/write-message.py
 check	bite-addressee-repeat.py	файл=scripts/write-message.py
 check	bite-addressee.py	файл=vnext/prototype/schema_vnext.sql,M3-флаг-протёк-в-index@vnext/prototype/feed.py
 check	bite-aia-e3-findings.py	файл=weakened#1@scripts/set-rule.py,weakened#2@vnext/prototype/guard-printed-forms.py,weakened#3@scripts/export-rules.py,weakened#4@scripts/update-tools.py
+check	bite-archive-move-look.py	файл=scripts/read-phoenix.py,модуль#1@vnext/prototype/memory-archive.py
+check	bite-archive-move-records.py	файл=vnext/prototype/memory-archive.py
 check	bite-backlog-reviewer.py
 check	bite-backup-restore.py	файл=scripts/backup-db.py,weaken_self#1@vnext/prototype/bite-backup-restore.py
 # не-прочитано: weaken#7 — образец f-строкой от переменной цикла над литералом (три ветки журнала)
 check	bite-backup-shrink.py	файл=scripts/backup-db.py	не-прочитано=1
+check	bite-birth-memory-version.py	файл=scripts/init-group.py
 check	bite-bridge-layouts.py	файл=BREAKS@scripts/sync_backoff.py,GROUPS_BREAKS@scripts/bridge-groups.py	поля=BREAKS:4,5;GROUPS_BREAKS:4,5
 # мимо: main — правит текст письма-подделки (входные данные), не копию испытуемого
 check	bite-bridge-letter-fields.py	файл=patched#1@scripts/bridge_letter.py,patched#2@scripts/new-bridge-letter.py,scripts/guard-all.py	мимо=main
 # не-прочитано: main#3 — замена по шаблону (re.sub)
 check	bite-bridge-own-letters.py	файл=main#1@scripts/bridge_letter.py,main#2@scripts/bridge_letter.py,scripts/guard-all.py	не-прочитано=1
+# мимо: set_with — замена по шаблону правит вывод испытуемого перед сравнением, не копию файла
+check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
+# файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
+check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
 check	bite-closure.py	файл=vnext/prototype/write-message-vnext.py,M2-urgency-игнорирует-закрытие@vnext/prototype/schema_vnext.sql
+check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py
 check	bite-coordination-scope.py	файл=scripts/guard-all.py
+# файл: модуль#3 правит копию исполнителя приёмок bite-all.py — он и есть испытуемый этой поломки
+check	bite-core-fixture.py	файл=vnext/prototype/mezo_stand.py,модуль#3@vnext/prototype/bite-all.py
 check	bite-cursor-segments-step.py	файл=scripts/migrations/20260812-cursor-segments-truth.py
 check	bite-cursor.py	файл=vnext/prototype/schema_vnext.sql,vnext/prototype/cursor-advance.py
 check	bite-db-q.py	файл=scripts/db-q.py
 check	bite-drift-no-mirror.py	файл=scripts/guard-scripts-drift.py
+check	bite-drift-sanitize.py	файл=scripts/guard-scripts-drift.py
 check	bite-dropped-reason.py
 check	bite-dryrun-commit-paths.py	файл=scripts/dryrun.py
 check	bite-dryrun-confirmation.py	файл=scripts/write-message.py
@@ -53,8 +67,12 @@ check	bite-empty-data-reasons.py	файл=lag-always-empty@vnext/prototype/guard
 check	bite-export-source.py
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
+check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py
 check	bite-finder-hang.py	файл=vnext/prototype/find-owner-word.py	поля=BREAKS:3
 check	bite-finder-resolve.py	файл=vnext/prototype/find-owner-word.py	поля=BREAKS:3
+# не-прочитано: main#9 — образец из re.search стоит в условном выражении
+# не-прочитано: main#14 — замена по шаблону (re.sub)
+check	bite-fresh-circuit.py	файл=scripts/init-group.py,main#8@scripts/migrations/20260905-phoenix-history-archive.py,main#10@scripts/schema_step_order.py,main#11@scripts/migrations/20260915-foreign-rebirth-marks.py,main#12@scripts/migrations/20260904-rule-skill-delivery.py,main#13@scripts/migrations/20260904-rule-skill-delivery.py	не-прочитано=2
 # без-образца: seed-without-clear — портит посев ролей стенда, а не текст; честной её держит прогон приёмки с --porcha seed-without-clear
 check	bite-gordi-issue.py	файл=main@scripts/gordi-issue.py,scripts/mezo_paths.py	поля=COMMON_BREAKS:1,2	без-образца=seed-without-clear
 # не-прочитано: replaced#1 — аргумент-список из переменной цикла над литералом троек (образцы — константы P1, P2)
@@ -66,7 +84,10 @@ check	bite-improve-baseline.py	файл=vnext/prototype/measure-improve-baseline
 # мимо: normalized — метки путей и часа в выводе заменяются перед сличением
 check	bite-improve-events.py	мимо=plain,normalized
 check	bite-improve-pilot.py	файл=vnext/prototype/measure-improve-pilot.py
+# поля: selftest — литерал поломок «название, строка кода, замена, случаи»: образец на месте 2, замена на месте 3
+check	bite-install-lag.py	файл=vnext/prototype/guard-install-lag.py	поля=selftest:2,3
 check	bite-interview-gates.py	файл=scripts/role-brief.py
+check	bite-issue-loop.py	файл=scripts/gordi-issue.py
 # мимо: SCRIPT_BREAK — ломает механизм role-rights.py стенда (входные данные проверки форм)
 # мимо: main — обрезка «.py» у имени, путь через chr(92), *SCRIPT_BREAK и переименование «"--role"» в механизмах стенда (входные данные)
 # мимо: stand_pair — переименование «"--role"» в подсаженном механизме стенда (входные данные)
@@ -88,6 +109,8 @@ check	bite-loud-cleanup.py	файл=vnext/prototype/mezo_stand.py	мимо=main
 # мимо: main — путь-подделка с удвоенными разделителями (входные данные)
 check	bite-machine-paths.py	файл=vnext/prototype/guard-machine-paths.py	мимо=main
 check	bite-md-phase.py	файл=scripts/read-phoenix.py
+check	bite-measure-rhythm.py	файл=vnext/prototype/measure-rhythm.py
+check	bite-memory-archive-nodate.py	файл=vnext/prototype/memory-archive.py
 # мимо: STALE_ARCHIVE_BREAK, SEED_OFF_BREAK — имена двух поломок стенда (ключи --break), не реестры
 # без-образца: stale-archive (архив роли на копии не чищен), seed-off (посев недостающего выключен) — поломки стенда, не текста; держит их прогон приёмки с --break
 check	bite-memory-history-fold.py	файл=vnext/prototype/memory-history-fold.py	мимо=STALE_ARCHIVE_BREAK,SEED_OFF_BREAK	без-образца=stale-archive,seed-off
@@ -96,13 +119,18 @@ check	bite-memory-history-fold.py	файл=vnext/prototype/memory-history-fold.p
 # не-прочитано: break_caller_env — функция по признаку 3 без замены: поломка П15 подменяет среду вызывающего в самой приёмке
 check	bite-memory-layers.py	не-прочитано=5	без-образца=П11,П12,П13,П14	поломок=BUILDER_BREAKS
 check	bite-memory-records-case.py	файл=vnext/prototype/memory-records.py
+check	bite-memory-records.py	файл=vnext/prototype/memory-records.py
 # не-прочитано: build_broken_save_phoenix — поломка no-hook кладётся re.sub по шаблону (что якорь один, сверяет сама приёмка)
 check	bite-memory-search.py	файл=scripts/find-phoenix.py	не-прочитано=1
 check	bite-memory-section-refs.py	файл=vnext/prototype/guard-memory-section-refs.py
 check	bite-memory-volume.py	файл=scripts/guard-all.py
+check	bite-messages-archive.py	файл=scripts/mezo_refs.py
+# не-прочитано: main#3 — источник цикла: индекс не номером кортежа или списка
+check	bite-messages-fold.py	файл=scripts/messages-fold.py,main#4@scripts/read-broadcasts.py,main#5@scripts/read-broadcasts.py	не-прочитано=1
 # мимо: norm — свёртка пробелов и комментариев SQL перед сравнением определений (вывод)
 check	bite-migration.py	файл=vnext/prototype/migrate-live.py	мимо=norm
 check	bite-milestone-step-set.py	файл=scripts/schema_journal.py,sandbox#3@scripts/migrations/20260810-milestone-v4.py
+check	bite-neighbour-asks.py	файл=scripts/sync_backoff.py
 check	bite-note-partial-outcome.py	файл=scripts/write-message.py
 check	bite-old-words-kept.py	файл=vnext/prototype/measure-old-words.py
 check	bite-open-fence.py	файл=scripts/write-message.py
@@ -118,8 +146,12 @@ check	bite-pack-copy-paths.py	файл=vnext/prototype/mezo_paths.py	поля=BR
 check	bite-pack-rule-expiry.py	файл=rules/universal.sql,scripts/rules-from-pack.py	мимо=strip_expiry	не-прочитано=2	поля=BREAKS:2	без-образца=insert-drops-expiry	поломок=BREAKS
 check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-changed-vs-gone.py	файл=scripts/save-phoenix.py
+check	bite-phoenix-confirm.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
+check	bite-phoenix-empty.py	файл=scripts/save-phoenix.py
+check	bite-phoenix-file-time.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-foreign-edit.py	файл=scripts/save-phoenix.py
+check	bite-phoenix-invariant.py	файл=vnext/prototype/check-phoenix-invariant.py
 # мимо: judge — вырезает «python » из указателя, напечатанного испытуемым (вывод перед сравнением)
 check	bite-phoenix-lag-entrypoint.py	файл=scripts/phoenix_lag.py	мимо=judge	поля=BREAKS:2,3
 # мимо: strip_counter — снимает AUTOINCREMENT в схеме копии базы (входные данные: база прежнего вида для шага)
@@ -131,6 +163,7 @@ check	bite-r15a.py	файл=scripts/mezo_paths.py
 check	bite-r16.py	файл=scripts/read-messages.py
 check	bite-read-batches-columns.py	файл=scripts/migrations/20261118-read-batches-columns.py,scripts/migrations/20260809-batch-race-lock.py
 check	bite-read-broadcasts.py	файл=scripts/read-broadcasts.py
+check	bite-read-debt-visible.py	файл=scripts/guard-all.py
 # мимо: BREAK — имя выбранной поломки (None или ключ BREAKS), не реестр
 # не-прочитано: десять записей с тройкой на месте «migration» (шаг схемы 20261031-read-mark-at-save, путь собирает приёмка) — слово места, а не имя файла: Ч4 их не читает
 # не-прочитано: stand-env-leak — тройка с пустым образцом: поломка подменяет функцию среды в самой приёмке
@@ -140,9 +173,12 @@ check	bite-read-mark.py	мимо=BREAK	не-прочитано=11
 # без-образца: return, break, pass, return-no-full, first-line, declared-return, declared-layer-return — правка по строкам; место — строка-якорь, которую сама приёмка обязана найти ровно раз (иначе отказ «НЕ ЛЕГЛА»)
 check	bite-read-phoenix-sections.py	файл=scripts/read-phoenix.py	мимо=BREAKS,BREAK_FAILS	без-образца=return,break,pass,return-no-full,first-line,declared-return,declared-layer-return	поломок=BREAKS
 check	bite-recycle-bin-checks.py	файл=vnext/prototype/mezo_stand.py	поля=BREAKS:3,4
+check	bite-refs-check-entry.py	файл=scripts/refs_check.py
 check	bite-remove-rows-shrink.py	файл=weaken@scripts/backup-db.py,weaken_remove_tool@scripts/remove-rows.py
 check	bite-retired-prescription.py	файл=scripts/check-retired-mechanism.py
+check	bite-retold-numbers.py	файл=vnext/prototype/check-retold-numbers.py
 check	bite-reviewed-own-letter.py
+check	bite-reviewed-repeat.py	файл=scripts/write-message.py
 # мимо: BREAK_FAILS — словарь «поломка → случаи»
 check	bite-rights-amend.py	мимо=BREAK_FAILS
 check	bite-rights-registry.py	файл=vnext/prototype/guard-rights-registry.py
@@ -155,6 +191,8 @@ check	bite-role-sessions.py	файл=vnext/prototype/signal-templates.py,mutate#
 # не-прочитано: stand-no-rules-to-skills, pack-schema-untracked, stand-no-service — пустой список правок: поломка флагом или подменой в самой приёмке
 check	bite-roles-from-data.py	мимо=BREAK_WORDS	не-прочитано=20
 check	bite-rule-basis.py	файл=vnext/prototype/check-rule-basis.py
+check	bite-rule-body-bounds.py	файл=vnext/prototype/check-rules-mirror.py
+check	bite-rule-expiry.py	файл=vnext/prototype/guard-rule-expiry.py
 check	bite-rules-annex.py	файл=scripts/rules-from-pack.py
 # мимо: RETIRE_FILL — словарь «дыра в напечатанной команде → значение»: заполняет вывод испытуемого перед запуском
 # не-прочитано: patch_show_duplicate_pack_text — функция по признаку 3 без замены: вставляет две строки по строке-якорю комментария (что якорь один, сверяет сама приёмка)
@@ -176,6 +214,9 @@ check	bite-shift-end.py	файл=vnext/prototype/guard-shift-end.py
 # мимо: BREAK_FAILS — словарь «поломка → случаи»
 # мимо: BREAK_ALIASES — словарь «прежнее имя поломки → имя»
 check	bite-signal-templates.py	файл=vnext/prototype/signal-templates.py	мимо=BREAK_FAILS,BREAK_ALIASES	поля=BREAKS:1,2
+check	bite-skills-foreign-contour.py	файл=vnext/prototype/rules-to-skills.py
+# мимо: sleeping_section — замена «--to» правит вывод испытуемого, не копию файла
+check	bite-sleeping-addressee.py	файл=scripts/write-message.py	мимо=sleeping_section
 check	bite-stamp-signature.py	файл=scripts/write-message.py
 # мимо: BREAK_FAILS — словарь «поломка → случаи»
 check	bite-stand-cleanup.py	файл=vnext/prototype/mezo_stand.py,broken_copy@vnext/prototype/janitor-stands.py,broken_copy@vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS
@@ -189,12 +230,17 @@ check	bite-stand-needed-signs.py	файл=vnext/prototype/mezo_stand.py	мимо
 # мимо: run_cases — срезает приставку имён в строке вывода случая (4)
 # не-прочитано: tool_copy — пары из BREAKS[имя поломки] под условным выражением (образцы — записи BREAKS, они читаются)
 check	bite-stand-pressure.py	файл=vnext/prototype/janitor-stands.py,vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS,run_cases	не-прочитано=1
+check	bite-strict-syntax.py	файл=vnext/prototype/guard-strict-syntax.py
 check	bite-task.py	файл=vnext/prototype/schema_vnext.sql
+check	bite-temp-paths.py	файл=vnext/prototype/check-dangling-refs.py
 check	bite-thread.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-to-template.py	файл=scripts/guard-scripts-drift.py	поля=BREAKS:4,5
 check	bite-tool-lease.py	файл=scripts/lease.py	поля=BREAKS:3,4
 check	bite-transfer-roots.py	файл=vnext/tools/sync-to-template.py	поля=BREAKS:4,5
+check	bite-two-locks.py	файл=scripts/mezo_paths.py
 check	bite-unreachable-addressee.py	файл=scripts/write-message.py
+# не-прочитано: main#1 — образец собран вызовом chr() (правка концов строк)
+check	bite-unreadable-base.py	файл=vnext/prototype/mezo_stand.py	не-прочитано=1
 # мимо: BREAKS — словарь «поломка → встречный случай», образцов не несёт
 # мимо: BREAK — имя выбранной поломки
 # без-образца: state-template, state-meta — поломки суда самой приёмки (возвращают суд по разнице состояния); держит их прогон приёмки с --break
@@ -204,13 +250,46 @@ check	bite-update-tools-merge.py	файл=scripts/update-tools.py	мимо=BREAK
 # мимо: plan_rows — re.sub срезает приставку ключа в строке плана (вывод)
 # не-прочитано: broken_copy#1–#3, patched_pack#1 — аргументы из BREAKS.get(BREAK) под условным выражением (образцы — записи BREAKS, они читаются по «поля=»)
 check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken
+# не-прочитано: модуль#6 — замена по шаблону (re.sub)
+check	bite-update-tools-rev.py	файл=scripts/update-tools.py	не-прочитано=1
 # мимо: mutate — правит файлы-подделки установленного стенда («A = 1» и т. п.), не копию испытуемого
 # мимо: case_b6 — тела лишних файлов .bak собираются заменой в подделке (входные данные)
 check	bite-verify-install.py	файл=scripts/verify-install.py,case_b2@scripts/update-tools.py	мимо=mutate,case_b6
+check	bite-viewer-outcomes.py	файл=vnext/prototype/check-viewer-readonly.py
 check	bite-viewer-readonly-routes.py	файл=vnext/prototype/check-viewer-readonly.py
+check	bite-wake-brief.py	файл=scripts/read-messages.py
+check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py
+# файл: main — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева (входные данные проверки)
+# поля: main — литерал поломок П1–П3 «имя, якорь, замена, …»: образец на месте 2, замена на месте 3
+check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py	поля=main:2,3
 
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 none	bite-correction-target.py	поломки под ключом --break меняют поведение самой приёмки (выбор ветки суда), текст испытуемого не правится
+# мимо: make_mutant_analyzer — правит копию текста самой приёмки, образец приходит параметром
+none	bite-db-snapshot.py	мимо=make_mutant_analyzer	замена правит копию текста самой приёмки — выключает переключатель её разбора; испытуемый файл не правится, а пропажу переключателя приёмка ловит сама
+# мимо: _strip_noise — замены по шаблону чистят вывод испытуемого перед сравнением
+none	bite-gordi-door.py	мимо=_strip_noise	замены по шаблону чистят вывод испытуемого перед сравнением; текст испытуемого не правится
+# мимо: main — замена «перевод строки → ⏎» правит вывод испытуемого для печати
+none	bite-memory-lag.py	мимо=main	единственная замена правит вывод испытуемого для печати в одну строку; текст испытуемого не правится
+# мимо: _without_substitutions, _without_format_args, _without_target_name — замены по шаблону нормализуют строки при разборе
+# мимо: main — замены правят собственный список образцов приёмки в памяти
+none	bite-plain-words.py	мимо=_without_substitutions,_without_format_args,_without_target_name,main	замены правят собственный список образцов приёмки в памяти и нормализуют строки при разборе; образец main#2 совпадает со строкой measure-old-words.py, но прогон этот файл не правит
+# мимо: load — замена строит имя модуля для импорта
+none	bite-rule-status.py	мимо=load	замена «.py» → «» строит имя модуля для импорта; текст испытуемого не правится
+# мимо: main — замена по шаблону вырезает правило из копии зеркала
+none	bite-rules-mirror.py	мимо=main	замена по шаблону вырезает правило из копии зеркала — правка входных данных стенда, не испытуемого
+# мимо: main — замена стоит в выражении проверки и ничего не пишет
+none	bite-schema-journal.py	мимо=main	замена стоит в выражении случая ⑦ и ничего не пишет; образец совпадает со строкой schema_journal.py, но прогон этот файл не правит
+# мимо: main — замена правит текст вывода испытуемого
+none	bite-shared-repo-guard.py	мимо=main	замена правит текст вывода испытуемого перед сравнением; образец совпадает со строкой hook-shared-repo-guard.py, но прогон этот файл не правит
+# мимо: main — замены правят заголовки копий проверок, входные данные испытуемого
+none	bite-surface-map.py	мимо=main	замены правят заголовки копий проверок — входные данные испытуемого map-surface-guards; текст испытуемого не правится
+# мимо: main — замены «перевод строки → ⏎» правят вывод испытуемого для печати
+none	bite-sync-backoff.py	мимо=main	пять замен правят вывод испытуемого для печати в одну строку; текст испытуемого не правится
+# мимо: tested_choice_cases — замена портит копию другой приёмки, входные данные проверки выбора
+none	bite-target-selection.py	мимо=tested_choice_cases	замена портит копию другой приёмки — входные данные проверки выбора испытуемой копии; пропажу образца приёмка ловит сама (случай ⑮)
+# мимо: quenched — замена подставляет номер в строку подделки
+none	bite-time-correction.py	мимо=quenched	замена «#REF» подставляет номер в строку подделки; текст испытуемого не правится
 
 # ── rotten: образец найден не ровно один раз, ещё не починен ───────────────────────────────────────────────────
 rotten	bite-printed-forms-sources.py	hint-set-rule	до 2027-01-15	set-rule.py стал тонким клиентом службы: строки подсказки с командой шага в нём нет
@@ -229,6 +308,15 @@ rotten	bite-save-phoenix-dryrun-lease.py	main	до 2027-01-15	save-phoenix.py п
 rotten	bite-update-tools-neighbours.py	helper-shadowed	до 2027-01-15	образец «show_name(» стоит в update-tools.py двенадцать раз по замыслу (запись несёт count=12, число сверяет сама приёмка); правило «ровно один раз» к такой поломке не подходит — решить
 rotten	bite-update-tools-neighbours.py	default-dir-guess	до 2027-01-15	между «return None, None» и заголовком «КАТАЛОГ МЕСТНОГО И --release» в update-tools.py встала функция install_path (вынесена из main()): образец из двух кусков не находится
 rotten	bite-thread.py	M5-витрина-игнорирует-адресата	до 2027-01-15	образец стоит в schema_vnext.sql дважды с заведения поломки (представления open_high_for_role и open_questions_for_role): замена правит обе — решить, задумано ли
+rotten	bite-update-tools-rev.py	модуль#2	до 2027-01-15	настоящая находка: в update-tools.py нет строки «fetch(source, rev=a.rev)» — оба вызова стали «fetch_noting_refusal(db, source, rev=a.rev)», поломка не вкладывается, и приёмка на этом месте останавливается сама
+rotten	bite-common-helpers.py	main	до 2027-01-15	образец по замыслу стоит несколько раз: «return check_shared_helpers()» — в guard-scripts-drift.py трижды, замена без счёта снимает все три вызова
+rotten	bite-messages-fold.py	main#4	до 2027-01-15	образец по замыслу стоит несколько раз: «messages_all» — в read-broadcasts.py трижды, замена без счёта делает весь читатель слепым к архиву (случай ⑥)
+rotten	bite-messages-fold.py	main#5	до 2027-01-15	образец по замыслу стоит несколько раз: «FROM messages_all» — в read-broadcasts.py трижды, замена со счётом 1 уводит мимо вида ровно один запрос (случай ⑥б)
+rotten	bite-core-fixture.py	модуль#2	до 2027-01-15	файл выбирается в прогоне: поломка правит первую переведённую приёмку из списка ядра, назвать её в «файл=» нельзя
+rotten	bite-install-lag.py	selftest[3]	до 2027-01-15	образец по замыслу стоит несколько раз: «print(BODY_BOUNDARY_LINE)» — в guard-install-lag.py дважды, замена без счёта снимает оба вызова, прогон проверяет только, что строка нашлась
+
+# ── skip: не покрыта — образцы не читаются, а прогон приёмки в ci.yml не стоит ──────────────────────────
+skip	bite-skill-sequence.py	образцов нет ни одного читаемого: якоря шагов вычисляются из правила в прогоне и снимаются из копии навыка по одному (условное выражение в цикле), копия правила правится заменой по шаблону; прогон сам требует, чтобы снятие каждого якоря проваливало ровно ①, но в ci.yml приёмка не стоит
 
 # ── ci: образцы всех поломок сверяет прогон приёмки без ключа, приёмка стоит в .github/workflows/ci.yml ──────────
 ci	bite-card-close-answer.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_client сверяют образцы всех поломок до сборки

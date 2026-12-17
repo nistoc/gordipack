@@ -3,7 +3,8 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
 
 ЧТО ПРОВЕРЯЕТ. Проверка без запуска приёмок сверяет: каждая нетривиальная замена текста в приёмке (в реестре, в коде,
 в вызове помощника, в лямбде) сверена с испытуемым файлом — образец стоит там ровно один раз — или снята поимённо, а
-каждая приёмка с признаками поломок стоит в перечне vnext/tools/break-anchors.tsv одной строкой состояния. Приёмка
+каждая приёмка с признаками поломок или хотя бы с одной нетривиальной заменой текста стоит в перечне
+vnext/tools/break-anchors.tsv одной строкой состояния. Приёмка
 строит маленькие деревья-подделки пакета во временном каталоге (tempfile.mkdtemp; после себя убирает только его) и
 гоняет проверку ключом --pack: по одному случаю с каждой стороны каждой границы. Последний случай — на НАСТОЯЩЕМ
 дереве пакета, отдельным процессом. Службу не зовёт и не требует.
@@ -16,7 +17,16 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
   chain-ok · chain-broken            две пары одной поломки: вторая находится только после первой замены (проходит);
                                      первая замена уничтожает образец второй (отказ)
   empty                              пустой образец — отказ
-  outside-signs · outside-plain      приёмка вне перечня: с признаками (отказ), без признаков (проходит)
+  outside-signs · outside-plain      приёмка вне перечня: с признаками (отказ); без признаков и без нетривиальных
+                                     замен (не судится — проходит, в счёт отбора не входит)
+  nosign-outside · nosign-check-ok · nosign-check-gone
+                                     приёмка без признаков с нетривиальной заменой: вне перечня — отказ; в check с
+                                     «файл=» — образец сверен (проходит); образец найден 0 раз — отказ
+  nosign-none-aside · nosign-none-left
+                                     та же приёмка в none: замена снята «мимо=» (проходит); после «мимо=» осталась
+                                     другая замена (отказ)
+  sub-only-outside · sub-only-skip   приёмка без признаков только с re.sub: вне перечня — отказ (re.sub входит в счёт
+                                     отбора); в skip — проходит (в check не годится: прочитанных образцов ноль)
   skip-read · skip-unread            skip у читаемой (отказ) и у нечитаемой (проходит)
   ci-present · ci-absent             ci при запуске в строке run: ci.yml (проходит) и без него (отказ; имя — только в name:)
   twin-bare · twin-pinned            файл в двух местах без уточнения (отказ) и с «файл=» (проходит)
@@ -27,6 +37,7 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
                                      в реестре (отказ) · срока нет (отказ) · срок вышел (проходит, «СРОК ВЫШЕЛ»)
   rotten-skip · rotten-orphan        rotten у приёмки в skip и у приёмки без строки состояния — отказ (по другую
                                      сторону границы — rotten-missing: у приёмки в check проходит)
+  rotten-reason                      строка rotten в выводе несёт свою причину из перечня
   unread-equal · unread-differ       «не-прочитано=» равно и не равно числу непрочитанных записей
   plain-refused · plain-declared     запись «имя не файл, однострочный образец, замена, случаи»: молча не проходит —
                                      отказ по счёту; с «не-прочитано=1» проходит, число стоит в итоговой строке
@@ -77,8 +88,7 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
                                      (отказ) · без причины (отказ)
   func-no-replace · func-with-replace
                                      функция по признаку 3 без замены — метка в счёт; с заменой — образец
-  sign4-outside · unsigned-count     помощник замены — четвёртый признак: вне перечня отказ · приёмка без признаков с
-                                     заменой не судится, но стоит в итоге числом
+  sign4-outside                      приёмка с одним помощником замены (четвёртый признак) вне перечня — отказ
   bytes-ok · bytes-bad               байтовый образец читается как UTF-8; не читается — в счёт
   const-used · const-unused          реестр-константа: стоит образцом в замене (прочитан) и нигде (в счёт)
   at-path · at-unknown               «файл=…,ИМЯ@путь»: образцы ИМЯ ищутся в своём пути · имени нет — отказ
@@ -138,7 +148,8 @@ r"""ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НАРОЧНЫХ ПОЛОМ
 выключена, os.replace и замена в аргументе читаются, цепочка рвётся, re.sub не в счёте, метка лямбды — область,
 вызовы помощников не читаются, переходность и параметр-список выключены, реестр по употреблению не читается, «мимо=»
 не снимает область или помощника, «поля=», dict(…), «без-образца=», «поломок=», строка none, метка функции по
-признаку 3, четвёртый признак, байты, реестр-константа, «ИМЯ@путь», f-строка, индекс, вычисленная замена, правка
+признаку 3, отбор только по признакам и отбор без условия, байты, реестр-константа, «ИМЯ@путь», f-строка, индекс,
+вычисленная замена, правка
 реестра, параметр после модуля, локальное имя, заголовок for, распаковка, невычислимый источник, значение по
 умолчанию, свободное имя в момент определения, «:=», «with … as», «+=», захват match, --sites, --list, итоговые числа;
 помощник без вызова и «мимо=» у него, число вызовов без поломки в --list, каждый метод правки реестра (.append,
@@ -147,7 +158,9 @@ nonlocal, def и class того же имени, присваивание с п�
 считается связыванием; «:=» внутри включения не связывает, обход включения входит в тело лямбды, граница правки
 формы — длина замены, а не концы строк; заголовок вложенной области не разбирается, заголовок лямбды внутри
 включения не обходится, правка внутри включения не замечается, правка переменной самого включения считается
-правкой имени области.
+правкой имени области; строка rotten печатается без причины. Отдельной поломки у четвёртого признака нет: помощник
+находится только по замене, параметр которой стоит образцом, а такая замена сама входит в счёт отбора — выключенный
+признак ничего не меняет.
 
 КОДЫ ВЫХОДА: 0 — всё прошло · 1 — есть провал · 2 — провалов нет, но поломка не легла (НЕ ПРОВЕРЕНО).
 
@@ -198,8 +211,10 @@ BREAKS = {
     "skip-read-passes": (GUARD_NAME, [('            if got["groups"]:', "            if False:")],
                          {"skip-read"}, "skip у читаемой пропускается"),
     "outside-passes": (GUARD_NAME, [('            fail(acc, "—", f"vnext/prototype/{acc}", '
-                                     '"приёмка с признаками поломок не стоит в перечне")', "            pass")],
-                       {"outside-signs", "sign4-outside"}, "приёмка вне перечня пропускается"),
+                                     '"приёмка с заменами или признаками поломок не стоит в перечне")',
+                                     "            pass")],
+                       {"outside-signs", "sign4-outside", "nosign-outside", "sub-only-outside"},
+                       "приёмка вне перечня пропускается"),
     "rotten-found-passes": (GUARD_NAME, [("            elif all(c[3] == 1 for c in counts[brk]):",
                                           "            elif False:")],
                             {"rotten-found"}, "найденный rotten пропускается"),
@@ -294,7 +309,7 @@ BREAKS = {
                                   "                while False:")],
                     {"site-chain"}, "цепочка .replace().replace() — только последнее звено"),
     "sub-ignored": (GUARD_NAME, [('c.func.attr in ("sub", "subn")', "c.func.attr in ()")],
-                    {"sub-counted"}, "re.sub не входит в счёт"),
+                    {"sub-counted", "sub-only-outside"}, "re.sub не входит в счёт"),
     "lambda-label-area": (GUARD_NAME, [("                            key = kv if isinstance(kv, str) else None",
                                         "                            key = None")],
                           {"lambda-key-ok", "lambda-key-gone"}, "метка лямбды-значения словаря — область, не ключ"),
@@ -314,7 +329,7 @@ BREAKS = {
                                 '                return {"kind": "U", "why": "поломка"}')],
                   {"usage-ok", "usage-gone"}, "реестр по употреблению не читается"),
     "aside-area-off": (GUARD_NAME, [('            if s["area"] in aside:', "            if False:")],
-                       {"aside-area"}, "«мимо=» не снимает область"),
+                       {"aside-area", "nosign-none-aside"}, "«мимо=» не снимает область"),
     "aside-helper-off": (GUARD_NAME, [('            if c["helper"] in aside:', "            if False:")],
                          {"aside-helper"}, "«мимо=» не снимает помощника"),
     "fields-off": (GUARD_NAME, [("                self.read_records(name, value, stmt.value, fields.get(name), "
@@ -335,7 +350,7 @@ BREAKS = {
                                             "                if False:")],
                               {"fails-short"}, "меток меньше записей «поломок=» — не отказ"),
     "none-readable-passes": (GUARD_NAME, [("            if any(left):", "            if False:")],
-                             {"none-readable"}, "строка none при читаемом образце проходит"),
+                             {"none-readable", "nosign-none-left"}, "строка none при читаемом образце проходит"),
     "none-reason-optional": (GUARD_NAME, [("            if not words:", "            if False:")],
                              {"none-noreason"}, "строка none без причины проходит"),
     "func-label-off": (GUARD_NAME, [("                " + FILL, "                pass")],
@@ -343,10 +358,13 @@ BREAKS = {
     "func-label-always": (GUARD_NAME, [("bare.get(fn.name, True) and not any(self.within(n, fn) for n in touched)",
                                         "True")],
                           {"func-with-replace"}, "функция по признаку 3 в счёте и с заменой"),
-    "sign4-off": (GUARD_NAME, [("bool(prefixed), bool(helpers))", "bool(prefixed), False)")],
-                  {"sign4-outside"}, "помощник замены — не признак"),
-    "unsigned-count-off": (GUARD_NAME, [('            stat["unsigned"] += 1', "            pass")],
-                           {"unsigned-count"}, "приёмки без признаков с заменами не считаются"),
+    "signs-only": (GUARD_NAME, [('if any(r["signs"]) or r["nontrivial"]]', 'if any(r["signs"])]')],
+                   {"nosign-outside", "sub-only-outside"},
+                   "возвращено условие «судится только приёмка с признаками»"),
+    "judge-all": (GUARD_NAME, [('if any(r["signs"]) or r["nontrivial"]]', "if True]")],
+                  {"outside-plain"}, "судится и приёмка без признаков и без замен"),
+    "rotten-reason-off": (GUARD_NAME, [(""" + f" · причина: {r['reason']}")""", ")")],
+                          {"rotten-reason"}, "строка rotten печатается без причины"),
     "bytes-off": (GUARD_NAME, [('                    return node.value.decode("utf-8"), None',
                                 '                    return UNRESOLVED, "поломка"')],
                   {"bytes-ok"}, "байтовый образец не читается"),
@@ -383,7 +401,7 @@ BREAKS = {
                            "local-later", "loop-over-old", "loop-rebound", "loop-uncomputable", "match-bound",
                            "match-free", "nearest-ok", "nontrivial-read", "reg-mutated-call", "reg-mutated-item",
                            "sign4-outside", "site-chain", "sites-print", "sub-counted", "unpack-local", "unpack-stmt",
-                           "unsigned-count", "usage-gone", "usage-ok", "walrus-bound", "walrus-free", "with-bound",
+                           "usage-gone", "usage-ok", "walrus-bound", "walrus-free", "with-bound",
                            "with-free", "ann-bound", "ann-free", "helper-uncalled", "helper-uncalled-aside",
                            "param-shadow", "reshape-ok", "reshape-loop", "reshape-wide", "star-ok", "star-gone",
                            "star-unknown", "comp-walrus-bound", "comp-walrus-free", "comp-walrus-lambda", "reshape-short",
@@ -393,7 +411,9 @@ BREAKS = {
                           | {"comp-lambda-default", "comp-mutation", "comp-mutation-own", "head-class-base",
                              "head-class-keyword", "head-decorator", "head-def-default", "head-def-kwonly",
                              "head-lambda-body", "head-lambda-default", "head-lambda-nested", "head-method-default",
-                             "head-mutation", "head-other-name"}, "замены в коде не читаются"),
+                             "head-mutation", "head-other-name"}
+                          | {"nosign-outside", "nosign-check-ok", "nosign-check-gone", "nosign-none-aside",
+                             "nosign-none-left", "sub-only-outside"}, "замены в коде не читаются"),
     "unread-sites-lost": (GUARD_NAME, [('        stat["unread_sites"] += len(got["unread"]) - len(records_unread)',
                                         "        pass")],
                           {"aug-bound", "branch-counted", "bytes-bad", "free-loop", "free-twice", "fstring-conversion",
@@ -571,9 +591,9 @@ CI_WITH = ("jobs:\n  helm:\n    steps:\n      - name: подделка\n        
            "          python vnext/prototype/bite-rudder.py\n          python vnext/prototype/bite-keel.py\n")
 CI_WITHOUT = ("jobs:\n  helm:\n    steps:\n      - name: приёмка bite-rudder.py\n"
               "        run: python vnext/prototype/bite-keel.py\n")
-SUMMARY_LINE = ("приёмок с признаками 3 · check 1 · ci 1 · skip 1 · none 0 · rotten 1 (срок вышел 1) · "
+SUMMARY_LINE = ("приёмок с заменами или признаками 3 · check 1 · ci 1 · skip 1 · none 0 · rotten 1 (срок вышел 1) · "
                 "образцов сверено 3 · записей не прочитано 1 · замен и вызовов не прочитано 0 · "
-                "поломок без образца по объявлению 1 · без признаков с заменами 0")
+                "поломок без образца по объявлению 1")
 SITES1, RECS1 = "замен и вызовов не прочитано 1 ·", "записей не прочитано 1 ·"
 
 
@@ -601,8 +621,8 @@ def code(body, table=None, **kw):
     return spec(helm_src=BASE + body, table=table or row(), **kw)
 
 
-def rot(brk="b1", until="до 2999-01-01"):
-    return CHECK + "\t".join(["rotten", "bite-helm.py", brk] + ([until] if until else []) + ["причина"]) + "\n"
+def rot(brk="b1", until="до 2999-01-01", reason="причина"):
+    return CHECK + "\t".join(["rotten", "bite-helm.py", brk] + ([until] if until else []) + [reason]) + "\n"
 
 
 GONE_REC = {"b1": ("helm.py", [(GONE, NEW)], {"c1"})}
@@ -1070,6 +1090,13 @@ def fields(records, *more):
     return spec(records, table=row(FIELDS, *more))
 
 
+# подделки приёмки bite-keel.py без признаков (нет реестра, «--break» и функции по признаку 3): только замена текста
+KEEL_TIDY, KEEL_GONE = TIDY % ONE_LIT, TIDY % GONE_LIT
+KEEL_SPARE = KEEL_TIDY + "\n\ndef spare(t):\n    return t.replace(%s, \"y\")\n" % ONE_LIT
+KEEL_SUB = "import re\n\n\ndef tidy(t):\n    return re.sub(r\"a+\", \"b\", t)\n"
+KEEL_ROW = "check\tbite-keel.py\tфайл=scripts/helm.py\n"
+KEEL_NONE = "none\tbite-keel.py\tмимо=tidy\tпричина\n"
+
 # (имя, что проверяем, дерево, ждём код, слова, которые обязаны быть в выводе)
 CASES = [
     ("count-1", "образец найден 1 раз — проходит", spec(), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
@@ -1084,8 +1111,26 @@ CASES = [
      spec({"b1": ("helm.py", [("", NEW)], {"c1"}), "b2": ("helm.py", [(ONCE, NEW)], {"c2"})}), 1, ["пустой"]),
     ("outside-signs", "приёмка с признаками вне перечня — отказ",
      spec(extra={KEEL: "def patch_keel(text):\n    return text\n"}), 1, ["ОТКАЗ bite-keel.py", "не стоит в перечне"]),
-    ("outside-plain", "приёмка без признаков вне перечня — проходит",
-     spec(extra={KEEL: "print('keel')\n"}), 0, ["приёмок с признаками 1 "]),
+    ("outside-plain", "приёмка без признаков и без нетривиальных замен вне перечня — не судится, проходит",
+     spec(extra={KEEL: "print('keel')\n"}), 0, ["приёмок с заменами или признаками 1 "]),
+    # ── приёмка без признаков с заменой текста: по обе стороны новой границы отбора ──
+    ("nosign-outside", "приёмка без признаков с нетривиальной заменой вне перечня — отказ",
+     spec(extra={KEEL: "def tidy(t):\n    return t.replace(\"left\", \"right\")\n"}), 1,
+     ["ОТКАЗ bite-keel.py", "не стоит в перечне", "приёмок с заменами или признаками 2 "]),
+    ("nosign-check-ok", "она же в check с «файл=»: образец стоит в файле один раз — сверен, проходит",
+     spec(table=CHECK + KEEL_ROW, extra={KEEL: KEEL_TIDY}), 0, ["· check 2 ·", "образцов сверено 2 ·"]),
+    ("nosign-check-gone", "та же строка, образец найден 0 раз — отказ называет приёмку, метку и файл",
+     spec(table=CHECK + KEEL_ROW, extra={KEEL: KEEL_GONE}), 1,
+     ["ОТКАЗ bite-keel.py · поломка tidy · scripts/helm.py", "найден 0 раз"]),
+    ("nosign-none-aside", "она же в none: замена снята «мимо=» — проходит",
+     spec(table=CHECK + KEEL_NONE, extra={KEEL: KEEL_TIDY}), 0, ["· none 1 ·"]),
+    ("nosign-none-left", "none, а после «мимо=» осталась другая замена — отказ",
+     spec(table=CHECK + KEEL_NONE, extra={KEEL: KEEL_SPARE}), 1,
+     ["ОТКАЗ bite-keel.py", "образец читается — строка none не годится"]),
+    ("sub-only-outside", "приёмка без признаков только с re.sub вне перечня — отказ: re.sub входит в счёт отбора",
+     spec(extra={KEEL: KEEL_SUB}), 1, ["ОТКАЗ bite-keel.py", "не стоит в перечне"]),
+    ("sub-only-skip", "она же в skip — проходит (в check не годится: прочитанных образцов у неё ноль)",
+     spec(table=CHECK + "skip\tbite-keel.py\tпричина\n", extra={KEEL: KEEL_SUB}), 0, ["· skip 1 ·"]),
     ("skip-read", "skip у читаемой приёмки — отказ",
      spec(table=CHECK + "skip\tbite-omega.py\tпричина\n", extra={OMEGA: bite({"o1": ("helm.py", ONCE, NEW)})}), 1,
      ["ОТКАЗ bite-omega.py", "строка skip"]),
@@ -1118,6 +1163,9 @@ CASES = [
     ("rotten-orphan", "rotten у приёмки без строки состояния — отказ",
      spec(table=CHECK + "rotten\tbite-keel.py\tk1\tдо 2999-01-01\tпричина\n", extra={KEEL: "print('keel')\n"}), 1,
      ["ОТКАЗ bite-keel.py · поломка k1", "только у приёмки в check"]),
+    ("rotten-reason", "строка rotten в выводе несёт свою причину из перечня",
+     spec(GONE_REC, table=rot(reason="образец по замыслу стоит дважды")), 0,
+     ["rotten bite-helm.py · поломка b1", "· причина: образец по замыслу стоит дважды"]),
     ("unread-equal", "«не-прочитано=» равно числу непрочитанных — проходит",
      spec(UNREAD_REC, table="check\tbite-helm.py\tне-прочитано=1\n"), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
     ("unread-differ", "«не-прочитано=» не равно — отказ", spec(UNREAD_REC), 1, ["не прочитано записей 1"]),
@@ -1252,9 +1300,6 @@ CASES = [
     ("sign4-outside", "приёмка с одним четвёртым признаком (помощник замены) вне перечня — отказ",
      spec(extra={KEEL: "def swap(t, old, new):\n    return t.replace(old, new)\n"}), 1,
      ["признаков поломок 4", "ОТКАЗ bite-keel.py", "не стоит в перечне"]),
-    ("unsigned-count", "приёмка без признаков с нетривиальной заменой не судится, но стоит числом в итоге",
-     spec(extra={KEEL: "def tidy(t):\n    return t.replace(\"left\", \"right\")\n"}), 0,
-     ["без признаков с заменами 1"]),
     ("bytes-ok", "байтовый образец читается как UTF-8",
      spec(helm_src="BREAKS = {\"b1\": (\"helm.py\", [(%s, %s)], {\"c1\"})}\n" % (repr(ONCE.encode()),
                                                                               repr(NEW.encode()))), 0,
