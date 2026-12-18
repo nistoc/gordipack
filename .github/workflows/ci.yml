@@ -122,6 +122,11 @@ jobs:
       - name: Приёмка установки службы (bite-wall-install.py)
         run: python pack/vnext/prototype/bite-wall-install.py
 
+      # Ни контура, ни службы, ни настоящего dotnet ей не нужно: вместо dotnet в PATH стоит подставная программа,
+      # записывающая свои вызовы. Случай ⑩ мерит настоящую память этой машины — на Linux строкой MemAvailable.
+      - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
+        run: python pack/vnext/prototype/bite-wall-memory-check.py
+
       - name: Приёмка отказа записи мимо службы (bite-wall-guard.py)
         run: python pack/vnext/prototype/bite-wall-guard.py
 
@@ -332,6 +337,11 @@ jobs:
       # Исходный случай был на Windows: посторонний файл базы лежал в корне временной папки системы.
       - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
         run: python vnext/prototype/bite-db-ancestor.py
+
+      # Та же приёмка, что в задании python: настоящую память Windows отдаёт вызовом GlobalMemoryStatusEx, а
+      # подставной dotnet здесь — файл .cmd; на Linux ни то, ни другое не проверяется.
+      - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
+        run: python vnext/prototype/bite-wall-memory-check.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
