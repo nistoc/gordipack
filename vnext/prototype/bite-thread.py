@@ -188,7 +188,9 @@ MUTANTS = {
         "SELECT t.thread_id AS root_id,")),
     # Адресат перестаёт фильтровать — роль видит чужие вопросы как свои.
     "M5-витрина-игнорирует-адресата": (SCHEMA_FILE, lambda s: s.replace(
+        "JOIN message_thread t  ON t.message_id = m.id AND t.kind = 'question'\n"
         "JOIN message_addressee ma ON ma.message_id = m.id AND ma.kind = 'to'",
+        "JOIN message_thread t  ON t.message_id = m.id AND t.kind = 'question'\n"
         "JOIN message_addressee ma ON ma.message_id = m.id")),
     # Кандидаты на сшивку исчезают — «пусто» станет неотличимо от «связей нет».
     "M6-кандидаты-backfill-скрыты": (SCHEMA_FILE, lambda s: s.replace(

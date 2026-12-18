@@ -94,7 +94,8 @@ def main() -> int:
 
     save_tool = SAVE_PHOENIX
     if a.break_name == "no-readonly":
-        was = "    readonly = True if args.dry_run else None\n    args.db = str(resolve_db(args.db, __file__, readonly=readonly))"
+        was = ("    readonly = True if (args.dry_run or args.read) else None\n"
+               "    args.db = str(resolve_db(args.db, __file__, readonly=readonly))")
         became = "    args.db = str(resolve_db(args.db, __file__))"
         text = SAVE_PHOENIX.read_text(encoding="utf-8")
         if was not in text:

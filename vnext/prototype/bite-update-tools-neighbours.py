@@ -197,7 +197,9 @@ UT_UNREADABLE = "    if res.outcome == mezo_paths.LOCAL_UNREADABLE:"
 # карточка #641, найдено попутно: прежний хвост «# 🪤 КАРТОЧКА #637 (находка COORD» за этой строкой
 # пропал (там теперь раздел карточки #679), и поломка отказывала «якорь встречен 0 раз» — молча,
 # потому что поломки «ut» и так падали трассировкой (см. case_b)
-UT_NO_KEY_TAIL = "    return None, None\n\n\n# ═══ КАТАЛОГ МЕСТНОГО И --release"
+# хвост образца — заголовок функции install_path: она встала между концом разбора ключа и разделом
+# «КАТАЛОГ МЕСТНОГО И --release», и прежний хвост (заголовок раздела) за этой строкой больше не стоит
+UT_NO_KEY_TAIL = "    return None, None\n\n\ndef install_path("
 UT_IS_SCRIPTS = "    if second_dir is not None and second_dir.resolve() == tools.resolve():"
 UT_INDEX = "                if in_second:\n                    src_index[second_rel(f.name)] = f\n"
 UT_LINK_LAID = "                    if not in_second:"
@@ -1306,7 +1308,7 @@ BREAKS = {
         broken=('    guess = pathlib.Path(db).resolve().parent.parent / "vnext-tools"  '
                 '# ПОЛОМКА default-dir-guess — без ключа угадывает соседний каталог\n'
                 '    return (guess, None) if guess.is_dir() else (None, None)\n\n\n'
-                '# ═══ КАТАЛОГ МЕСТНОГО И --release'),
+                'def install_path('),
         expect={"k-plan", "k-apply", "k-record"},
         why="без ключа инструмент угадывает соседний vnext-tools: «без ключа» перестаёт быть прежним разбором"),
     "second-is-scripts": dict(

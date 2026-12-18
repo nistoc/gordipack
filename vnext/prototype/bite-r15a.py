@@ -153,7 +153,8 @@ def verify(target, sandbox):
 MUTANTS = {
     # M1 — вернуть резолв ОТ CWD: ровно то, что было до R15a.
     "M1-резолв-от-CWD": ([
-        ("        db = p if p.is_absolute() else (root / p)", "        db = p"),
+        ("        db = (root / DB_NAME) if p is None else (root / p)",
+         "        db = (root / DB_NAME) if p is None else p"),
     ], ("S2", "S4")),
     # M2 — снять громкий отказ: путь не существует ⇒ тихо поедем дальше и создадим фантом.
     "M2-тихий-фантом": ([
