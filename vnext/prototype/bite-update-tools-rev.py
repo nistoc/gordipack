@@ -659,12 +659,21 @@ db3 = db3_dir / "mezosync.db"
 upd3 = db3_dir / "scripts" / "update-tools.py"
 meta3_before = meta_of(db3)
 rc3, out3 = run(upd3, "--source", str(PACKAGE), "--rev", OLD_REV, "--apply")
+meta3_after = meta_of(db3)
+meta3_changed = sorted(k for k in set(meta3_before) | set(meta3_after)
+                       if meta3_before.get(k) != meta3_after.get(k))
 consumer_backlog3 = db3_dir / "scripts" / "backlog.py"
 broken_took_old = (consumer_backlog3.exists()
                         and norm(consumer_backlog3.read_bytes()) == norm(OLD_CONTENT))
+# Контур собран из HEAD пакета, поэтому «старая версия не взята» верно и тогда, когда сломанный
+# инструмент отказал и не поставил ничего. Поломка засчитывается, только если установка дошла
+# до конца: код 0 и запись об установке в meta изменилась.
+last_line3 = (out3.strip().splitlines() or [""])[-1][:160]
 case("⑥ поломка (--rev игнорируется) КРАСИТ случай «--rev берёт названную версию»",
-     not broken_took_old,
-     f"сломанный инструмент {'ВСЁ РАВНО взял старую версию (поломка НЕ сработала)' if broken_took_old else 'взял HEAD вместо старой версии — поломка сработала, как и предсказано'}")
+     rc3 == 0 and bool(meta3_changed) and not broken_took_old,
+     f"код {rc3} · запись об установке изменилась: {', '.join(meta3_changed) or 'нет'} · "
+     f"старая версия взята: {broken_took_old}"
+     + ("" if rc3 == 0 else f" · последняя строка вывода: {last_line3}"))
 
 t4 = stand / "t4"
 db4_dir = make_contour(t4, broken_tool)
