@@ -125,6 +125,31 @@ jobs:
       - name: Приёмка отказа записи мимо службы (bite-wall-guard.py)
         run: python pack/vnext/prototype/bite-wall-guard.py
 
+      # Снятие правила идёт через клиента set-rule.py в службу. Поведение службы держат тесты контрактов,
+      # а эта приёмка судит путь целиком и нарочную поломку клиента: он подставляет причину снятия сам.
+      - name: Приёмка снятия правила (bite-set-rule-revoke.py)
+        run: |
+          python pack/vnext/prototype/bite-set-rule-revoke.py
+          python pack/vnext/prototype/bite-set-rule-revoke.py --break no-reason-check
+
+      # Подсказки инструментов печатают команду с настоящим путём. Нарочная поломка: клиент set-rule.py
+      # передаёт службе заглушку вместо своего каталога — тестов контрактов на эту подсказку нет.
+      - name: Приёмка печатных форм в подсказках инструментов (bite-printed-forms-sources.py)
+        run: |
+          python pack/vnext/prototype/bite-printed-forms-sources.py
+          # С ключом одной поломки приёмка по замыслу выходит с провалом: случай поломки обязан упасть.
+          # Шаг проходит, когда код не нулевой и приёмка сама сказала, что упал ровно ожидаемый случай.
+          set +e
+          python pack/vnext/prototype/bite-printed-forms-sources.py --break hint-set-rule | tee "$RUNNER_TEMP/bite-printed-forms-break.txt"
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ] && grep -q "ожидание поломки «hint-set-rule» ПОДТВЕРДИЛОСЬ" "$RUNNER_TEMP/bite-printed-forms-break.txt"; then
+            echo "поломка hint-set-rule подтверждена: упал ровно ожидаемый случай — шаг прошёл"
+            exit 0
+          fi
+          echo "поломка hint-set-rule не подтверждена (код $code) — шаг не прошёл"
+          exit 1
+
       # 17.11.2026 копия базы, оставленная в корне временной папки, семь часов подменяла базу копиям
       # инструментов в стендах, и эта приёмка давала 11 случаев из 16. Здесь такой файл подложен нарочно:
       # временная папка шага — отдельный каталог с непустым mezosync.db, стенд приёмки ложится внутрь него.

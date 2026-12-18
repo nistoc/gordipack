@@ -189,8 +189,13 @@ MUTANTS = {
     "M1-kind-check-снят": (SCHEMA_FILE, lambda s: s.replace(
         "kind        TEXT NOT NULL CHECK (kind IN ('to', 'cc'))",
         "kind        TEXT NOT NULL")),
+    # образец несёт заголовок таблицы: «ON DELETE CASCADE» стоит в схеме у четырёх таблиц,
+    # а поломка задумана для одной — таблицы адресатов
     "M2-cascade-снят": (SCHEMA_FILE, lambda s: s.replace(
-        "REFERENCES messages(id) ON DELETE CASCADE", "REFERENCES messages(id)")),
+        "CREATE TABLE message_addressee (\n"
+        "    message_id  INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,",
+        "CREATE TABLE message_addressee (\n"
+        "    message_id  INTEGER NOT NULL REFERENCES messages(id),")),
     # Ровно та ошибка, которую живой человек и допустит: флаг «протёк» в пишущую
     # команду копипастом. Без этого мутанта P12/P13 зелены и у кода, где разрешение
     # раздано всем подряд — то есть не доказывают ничего.

@@ -43,14 +43,14 @@
       инструмента на такой базе отказывает — значит ㉕ зелен не на пустом месте
 
 Нарочные поломки (--break; --porcha — прежний синоним), каждая на своей копии set-rule.py:
-  skip-audit ............ снятие не пишет журнал                       → ④
-  no-mirror ............. снятие не пересобирает зеркало                → ⑤
-  no-reason-check ....... снятие без причины проходит                   → ⑥
-  double-mark ........... пометка ставится поверх уже стоящей           → ⑪
-  annex-missing-silent .. нет приложения — молчаливый код 0             → ⑭
-  no-annex-hint ......... --show не называет приложение                 → ⑯
+  no-reason-check ....... клиент подставляет причину сам: снятие без причины проходит → ⑥
   legacy-ignored ........ ключ annex_dir файла путей не читается        → ㉒
   legacy-literal ........ без ключа берётся каталог автора, как литерал   → ㉒б
+
+Пять прежних поломок сняты (skip-audit, no-mirror, double-mark, annex-missing-silent, no-annex-hint):
+их логика живёт в службе, а не в set-rule.py, и вложить их в копию клиента некуда. То же поведение
+держат тесты контрактов на собранной службе (tests/test_memory_rules.py) — имена у реестра BREAKS.
+Случаи ④ ⑤ ⑪ ⑭ ⑯ ㉒б остались: они судят службу через клиента без нарочной поломки.
 
 Живой базы не касается: подставная база (mezo_stand.empty_db), подставные правила zz-*,
 инструменты — копиями в стенде, среда — mezo_stand.stand_env.
@@ -79,24 +79,14 @@ import mezo_stand  # noqa: E402
 sys.path.pop(0)
 
 BREAKS = {
-    "skip-audit": ([("    conn.execute(\n        \"INSERT INTO audit_log (actor_role, action, target, diff_md)"
-                     " VALUES (?,?,?,?)\",\n        (args.actor, \"revoke_rule\", args.key,",
-                     "    (lambda *a: None)(\n        \"INSERT INTO audit_log (actor_role, action, target,"
-                     " diff_md) VALUES (?,?,?,?)\",\n        (args.actor, \"revoke_rule\", args.key,")],
-                   {"④"}),
-    "no-mirror": ([("    rebuild_mirror(args.db)\n    print(\"👉 Если правило",
-                    "    print(\"👉 Если правило")], {"⑤"}),
-    "no-reason-check": ([("((\"--reason      почему снято\", reason),",
-                          "((\"--reason      почему снято\", \"есть\"),")], {"⑥"}),
-    "double-mark": ([("    already_marked = RS.is_revoked_body(body)\n",
-                      "    already_marked = False\n")], {"⑪"}),
-    # ⚖️ ждём ДВА провала, а не один: отказ кодом 3 при отсутствующем приложении — опора
-    # и у ⑭, и у ㉒б (тот судит «каталог автора без ключа не смотрится» тем же кодом).
-    # Прежде ждали только ⑭, и прогон этой поломки был красным на НЕТРОНУТОМ коде
-    # (перемер PROTO 13.11 на main 74f1875: «провалились ⑭ ㉒б · ждали ⑭»).
-    # Проверка, краснеющая без причины, учит не верить и настоящей находке.
-    "annex-missing-silent": ([("        sys.exit(3)\n", "        return\n")], {"⑭", "㉒б"}),
-    "no-annex-hint": ([("        if annex.is_file():\n", "        if False:\n")], {"⑯"}),
+    # Причину службе передаёт клиент: поломка подставляет её сам, и снятие без --reason проходит.
+    "no-reason-check": ([('"reason": args.reason, ', '"reason": args.reason or "есть", ')], {"⑥"}),
+    # Пять поломок сняты: записи в журнал правок, пересборки зеркала, проверки повторной пометки, кода 3 без
+    # приложения и подсказки «--annex» в set-rule.py нет — это логика службы. Её держат тесты контрактов
+    # на собранной службе, tests/test_memory_rules.py:
+    #   skip-audit, no-mirror (④ ⑤) ........... test_revoke_apply_marks_field_and_text_logs_and_rebuilds_mirror
+    #   double-mark (⑪) ....................... test_revoking_twice_changes_nothing
+    #   annex-missing-silent (⑭ ㉒б), no-annex-hint (⑯) . test_annex_exit_codes_and_show_hint
     # Место приложений ищет mezo_paths.annex_dir, а не set-rule.py: обе поломки вкладываются в
     # КОПИЮ mezo_paths.py стенда (третий элемент — имя файла-цели). Прежняя поломка «legacy-ignored»
     # целилась в строку, которой в set-rule.py давно нет (образец найден 0 раз), и не запускалась.

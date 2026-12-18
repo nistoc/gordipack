@@ -196,8 +196,8 @@ weak_dir = stand / "weak"
 weak_dir.mkdir()
 weak_src = (Path(mezo_stand.__file__)).read_text(encoding="utf-8")
 ANCHOR = "mem.execute(f\"INSERT INTO {_q(name)}({_q(name)}) VALUES ('rebuild')\")"
-if ANCHOR not in weak_src:
-    raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь перестройки поиска в mezo_stand.py не найден — "
+if weak_src.count(ANCHOR) != 1:
+    raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь перестройки поиска стоит в mezo_stand.py не ровно один раз — "
                      "обратный ход ⑥ судил бы не тот код")
 (weak_dir / "mezo_stand_weak.py").write_text(weak_src.replace(ANCHOR, "pass"), encoding="utf-8")
 spec = importlib.util.spec_from_file_location("mezo_stand_weak", weak_dir / "mezo_stand_weak.py")
@@ -391,8 +391,9 @@ extra_run = "вне списка" in real_out or "bite-zz-extra" in real_out
 br_code, br_out, _ = run_set(RUNNER, broken_dir)
 SAME_ANCHOR = "same = got == want"
 runner_text = RUNNER.read_text(encoding="utf-8")
-if SAME_ANCHOR not in runner_text:
-    raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: в bite-all.py нет «{SAME_ANCHOR}» — обратный ход ⑰ не поставить")
+if runner_text.count(SAME_ANCHOR) != 1:
+    raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: «{SAME_ANCHOR}» стоит в bite-all.py не ровно один раз — "
+                     "обратный ход ⑰ не поставить")
 weak_runner = planted.parent / "bite-all-weak.py"
 weak_runner.write_text(runner_text.replace(SAME_ANCHOR, "same = True", 1), encoding="utf-8")
 # копия зовётся из стенда: mezo_paths и mezo_stand — из каталога приёмки
