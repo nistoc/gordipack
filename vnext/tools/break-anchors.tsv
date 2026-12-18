@@ -19,6 +19,10 @@
 #     без-образца=ИМЯ,… — поломки, которые делаются не заменой текста; запись из одних None обязана стоять здесь;
 #     поломок=РЕЕСТР — реестр, перечисляющий поломки приёмки: каждое имя «без-образца=» — его ключ, и прочитанных
 #           меток вместе с этими именами не меньше его записей;
+#     раз=ПОЛОМКА:N[,ПОЛОМКА:N…] — у названной поломки образец по замыслу стоит ровно N раз, а не один (N — целое
+#           ≥ 2; ПОЛОМКА — метка из вывода --sites); найдено не N — отказ; N меньше 2, поломка не из прочитанных,
+#           повтор поломки и строка rotten у той же поломки — отказ; над строкой — «# раз: <метка> — почему N мест
+#           задуманы»;
 #   none<TAB>приёмка[<TAB>мимо=…]<TAB>причина — в приёмке нет ни одной поломки заменой текста
 #   ci<TAB>приёмка<TAB>причина — образцы всех поломок сверяет сам прогон приёмки без ключа, и она стоит в ci.yml
 #   skip<TAB>приёмка<TAB>причина — не покрыта: из приёмки не читается ни один образец, а в ci.yml она не стоит
@@ -50,7 +54,8 @@ check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
-check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py
+# раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
+check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main:3
 check	bite-coordination-scope.py	файл=scripts/guard-all.py
 check	bite-cursor-segments-step.py	файл=scripts/migrations/20260812-cursor-segments-truth.py
 check	bite-cursor.py	файл=vnext/prototype/schema_vnext.sql,vnext/prototype/cursor-advance.py
@@ -82,7 +87,8 @@ check	bite-improve-baseline.py	файл=vnext/prototype/measure-improve-baseline
 check	bite-improve-events.py	мимо=plain,normalized
 check	bite-improve-pilot.py	файл=vnext/prototype/measure-improve-pilot.py
 # поля: selftest — литерал поломок «название, строка кода, замена, случаи»: образец на месте 2, замена на месте 3
-check	bite-install-lag.py	файл=vnext/prototype/guard-install-lag.py	поля=selftest:2,3
+# раз: selftest[3] — «print(BODY_BOUNDARY_LINE)» стоит в guard-install-lag.py дважды: строка границы суждения печатается на обоих исходах (отставания нет и отставание есть); поломка снимает оба вызова, случай ⑧ судит оба исхода
+check	bite-install-lag.py	файл=vnext/prototype/guard-install-lag.py	поля=selftest:2,3	раз=selftest[3]:2
 check	bite-interview-gates.py	файл=scripts/role-brief.py
 check	bite-issue-loop.py	файл=scripts/gordi-issue.py
 # мимо: SCRIPT_BREAK — ломает механизм role-rights.py стенда (входные данные проверки форм)
@@ -123,7 +129,9 @@ check	bite-memory-section-refs.py	файл=vnext/prototype/guard-memory-section-
 check	bite-memory-volume.py	файл=scripts/guard-all.py
 check	bite-messages-archive.py	файл=scripts/mezo_refs.py
 # не-прочитано: main#3 — источник цикла: индекс не номером кортежа или списка
-check	bite-messages-fold.py	файл=scripts/messages-fold.py,main#4@scripts/read-broadcasts.py,main#5@scripts/read-broadcasts.py	не-прочитано=1
+# раз: main#4 — «messages_all» стоит в read-broadcasts.py трижды: каждый из трёх запросов читателя идёт через вид с архивом; случай ⑥ заменяет все три — читатель целиком слеп к архиву
+# раз: main#5 — «FROM messages_all» — те же три запроса; случай ⑥б заменяет только первый (счёт 1) — мимо вида уходит ровно один запрос; какой из трёх, проверка не судит — это доказывает прогон приёмки
+check	bite-messages-fold.py	файл=scripts/messages-fold.py,main#4@scripts/read-broadcasts.py,main#5@scripts/read-broadcasts.py	не-прочитано=1	раз=main#4:3,main#5:3
 # мимо: norm — свёртка пробелов и комментариев SQL перед сравнением определений (вывод)
 check	bite-migration.py	файл=vnext/prototype/migrate-live.py	мимо=norm
 check	bite-milestone-step-set.py	файл=scripts/schema_journal.py,sandbox#3@scripts/migrations/20260810-milestone-v4.py
@@ -155,7 +163,8 @@ check	bite-phoenix-lag-entrypoint.py	файл=scripts/phoenix_lag.py	мимо=ju
 check	bite-phoenix-records-autoincrement.py	файл=scripts/migrations/20260904-phoenix-records-autoincrement.py	мимо=strip_counter
 check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py
 check	bite-pool-brief.py	файл=scripts/role-brief.py,broken_common_copy@scripts/mezo_paths.py
-check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3
+# раз: wmod#1 — ANCHOR_EXPAND стоит в guard-printed-forms.py дважды: раскрытие сокращений идёт в обоих судах строк — канона (scan_canon) и источников из базы или наказа (judged_lines); weakened правит оба вхождения, и Р1а выключает раскрытие везде; сам случай Р1а судит путь источников из базы
+check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3	раз=wmod#1:2
 check	bite-r15a.py	файл=scripts/mezo_paths.py
 check	bite-r16.py	файл=scripts/read-messages.py
 check	bite-read-batches-columns.py	файл=scripts/migrations/20261118-read-batches-columns.py,scripts/migrations/20260809-batch-race-lock.py
@@ -246,7 +255,8 @@ check	bite-update-tools-merge.py	файл=scripts/update-tools.py	мимо=BREAK
 # мимо: make_contour — подставляет корень в шаблон файла стенда (входные данные)
 # мимо: plan_rows — re.sub срезает приставку ключа в строке плана (вывод)
 # не-прочитано: broken_copy#1–#3, patched_pack#1 — аргументы из BREAKS.get(BREAK) под условным выражением (образцы — записи BREAKS, они читаются по «поля=»)
-check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken
+# раз: helper-shadowed — «show_name(» стоит в update-tools.py двенадцать раз (определение помощника плана и одиннадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 12 живёт в двух местах — count=12 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
+check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:12
 # не-прочитано: модуль#6 — замена по шаблону (re.sub)
 check	bite-update-tools-rev.py	файл=scripts/update-tools.py	не-прочитано=1
 # мимо: mutate — правит файлы-подделки установленного стенда («A = 1» и т. п.), не копию испытуемого
@@ -291,12 +301,6 @@ none	bite-target-selection.py	мимо=tested_choice_cases	замена порт
 none	bite-time-correction.py	мимо=quenched	замена «#REF» подставляет номер в строку подделки; текст испытуемого не правится
 
 # ── rotten: образец найден не ровно один раз, ещё не починен ───────────────────────────────────────────────────
-rotten	bite-printed-forms-sources.py	wmod#1	до 2027-01-15	образец ANCHOR_EXPAND стоит в guard-printed-forms.py дважды с заведения поломки: weakened правит оба вхождения — решить, задумано ли
-rotten	bite-update-tools-neighbours.py	helper-shadowed	до 2027-01-15	образец «show_name(» стоит в update-tools.py двенадцать раз по замыслу (запись несёт count=12, число сверяет сама приёмка); правило «ровно один раз» к такой поломке не подходит — решить
-rotten	bite-common-helpers.py	main	до 2027-01-15	образец по замыслу стоит несколько раз: «return check_shared_helpers()» — в guard-scripts-drift.py трижды, замена без счёта снимает все три вызова
-rotten	bite-messages-fold.py	main#4	до 2027-01-15	образец по замыслу стоит несколько раз: «messages_all» — в read-broadcasts.py трижды, замена без счёта делает весь читатель слепым к архиву (случай ⑥)
-rotten	bite-messages-fold.py	main#5	до 2027-01-15	образец по замыслу стоит несколько раз: «FROM messages_all» — в read-broadcasts.py трижды, замена со счётом 1 уводит мимо вида ровно один запрос (случай ⑥б)
-rotten	bite-install-lag.py	selftest[3]	до 2027-01-15	образец по замыслу стоит несколько раз: «print(BODY_BOUNDARY_LINE)» — в guard-install-lag.py дважды, замена без счёта снимает оба вызова, прогон проверяет только, что строка нашлась
 
 # ── skip: не покрыта — образцы не читаются, а прогон приёмки в ci.yml не стоит ──────────────────────────
 skip	bite-skill-sequence.py	образцов нет ни одного читаемого: якоря шагов вычисляются из правила в прогоне и снимаются из копии навыка по одному (условное выражение в цикле), копия правила правится заменой по шаблону; прогон сам требует, чтобы снятие каждого якоря проваливало ровно ①, но в ci.yml приёмка не стоит
