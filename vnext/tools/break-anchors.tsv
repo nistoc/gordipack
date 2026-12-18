@@ -163,8 +163,7 @@ check	bite-phoenix-lag-entrypoint.py	файл=scripts/phoenix_lag.py	мимо=ju
 check	bite-phoenix-records-autoincrement.py	файл=scripts/migrations/20260904-phoenix-records-autoincrement.py	мимо=strip_counter
 check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py
 check	bite-pool-brief.py	файл=scripts/role-brief.py,broken_common_copy@scripts/mezo_paths.py
-# раз: wmod#1 — ANCHOR_EXPAND стоит в guard-printed-forms.py дважды: раскрытие сокращений идёт в обоих судах строк — канона (scan_canon) и источников из базы или наказа (judged_lines); weakened правит оба вхождения, и Р1а выключает раскрытие везде; сам случай Р1а судит путь источников из базы
-check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3	раз=wmod#1:2
+check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3
 check	bite-r15a.py	файл=scripts/mezo_paths.py
 check	bite-r16.py	файл=scripts/read-messages.py
 check	bite-read-batches-columns.py	файл=scripts/migrations/20261118-read-batches-columns.py,scripts/migrations/20260809-batch-race-lock.py
