@@ -15,6 +15,7 @@
 
 · «no such column» → печатаются НАСТОЯЩИЕ колонки всех таблиц запроса;
 · «no such table»  → печатается список таблиц базы;
+· отказ, который сам назвал настоящие имена, событием контура НЕ записывается: он объяснил себя сам;
 · пишущий запрос   → отказ ДО исполнения + база под PRAGMA query_only (двойной затвор);
 · хвост длиннее --limit строк обрезается, и обрезание НАЗВАНО вслух, не молчит.
 """
@@ -43,8 +44,13 @@ def tables_of(sql: str) -> list[str]:
     return re.findall(r"(?:FROM|JOIN)\s+['\"`]?([A-Za-z_][A-Za-z0-9_]*)", sql, re.I)
 
 
-def hint(con: sqlite3.Connection, sql: str, err: str) -> None:
+def hint(con: sqlite3.Connection, sql: str, err: str) -> bool:
+    """Печатает отказ и подсказку. Ответ — назвала ли подсказка настоящие имена: напечатана хотя бы одна строка
+    «настоящие колонки …» либо перечень таблиц при исходной ошибке «no such table». Перечень таблиц, напечатанный
+    внутри «no such column» (таблица из запроса в базе не нашлась — так бывает у имени из WITH), столбцов не
+    называет и за ответ не считается."""
     print(f"⛔ {err}", file=sys.stderr)
+    named = "no such table" in err
     if "no such column" in err:
         for t in dict.fromkeys(tables_of(sql)):
             try:
@@ -53,6 +59,7 @@ def hint(con: sqlite3.Connection, sql: str, err: str) -> None:
                 cols = []
             if cols:
                 print(f"   настоящие колонки {t}: {', '.join(cols)}", file=sys.stderr)
+                named = True
             else:
                 print(f"   таблицы {t} нет — список таблиц ниже", file=sys.stderr)
                 err = "no such table"  # провалиться в подсказку списком
@@ -61,6 +68,7 @@ def hint(con: sqlite3.Connection, sql: str, err: str) -> None:
             "SELECT name FROM sqlite_master WHERE type IN ('table','view') "
             "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
         print(f"   таблицы базы: {', '.join(names)}", file=sys.stderr)
+    return named
 
 
 def event_text(err: str) -> str:
@@ -73,7 +81,8 @@ def event_text(err: str) -> str:
 def note_sql_error(db, err: str) -> None:
     """Событие «ошибка SQL» (класс tool:db-q:sql-error) — МОЛЧА, через scripts/mezo_improve.py: ни печати, ни
     исключения, код выхода прежний. Событие пишется, только когда программа работает с живой базой контура;
-    работая с копией, не пишет никуда. Сам запрос в событие НЕ идёт — только текст ошибки."""
+    работая с копией, не пишет никуда. Сам запрос в событие НЕ идёт — только текст ошибки. Зовётся, только когда
+    подсказка hint() настоящих имён не назвала."""
     try:
         import mezo_improve
         mezo_improve.record_refusal(__file__, db, "sql-error", event_text(err), 1)
@@ -107,9 +116,10 @@ def main() -> int:
         cols = [d[0] for d in cur.description] if cur.description else []
         rows = cur.fetchmany(a.limit + 1)
     except sqlite3.Error as e:
-        hint(con, a.sql, str(e))
+        named = hint(con, a.sql, str(e))
         con.close()           # соединение больше не нужно; служба, пишущая событие, не ждёт его
-        note_sql_error(db, str(e))
+        if not named:         # отказ, назвавший настоящие имена, объяснил себя сам — событием не считается
+            note_sql_error(db, str(e))
         return 1
     if cols:
         print("\t".join(cols))

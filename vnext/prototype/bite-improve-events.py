@@ -60,6 +60,12 @@ update-tools.py — и текста отказа git внутри его отк�
      текстах ошибок SQLite
   ⑬ статика: guard-wall-writers.py видит прямую SQL-запись в каждую из трёх таблиц событий (подложенное дерево; запись
      в чужую таблицу improve_notes — не находка), на дереве пакета находок нет; bite-wall-writers.py проходит
+  ⑭ db-q: отказ, который сам назвал настоящие имена, события не оставляет — «no such column» с таблицей запроса,
+     найденной в базе (напечатаны её столбцы), и «no such table» (напечатан перечень таблиц): запросов подставной
+     службе 0, у настоящей событий 0; подсказка напечатана, код и оба потока равны эталону
+  ⑮ db-q: «no such column» без таблицы в запросе (SELECT nope) — имён не названо, событие одно, как в ⑦
+  ⑯ db-q: «no such column» у имени из WITH — напечатан перечень таблиц, столбцов не названо: событие одно, как в ⑦
+  Случай ⑦ db-q зовёт ошибку без подсказки вовсе (SELECT abs() — «wrong number of arguments to function abs()»)
 
 ⚖️ ОТСТУПЛЕНИЯ ОТ ДОСЛОВНОГО ЗАДАНИЯ — ради правила «поломка проваливает РОВНО свой случай»:
   · «второе событие — счётчик 2» сверяет ④, а не ②: поломка приращения счётчика иначе провалила бы и ②;
@@ -75,7 +81,9 @@ update-tools.py — и текста отказа git внутри его отк�
 чистого прогона:
   class-not-required ...... ImproveBody.cs: убрана проверка «класс назван»            → ③  (сборка копии службы)
   counter-not-bumped ...... ImproveBody.cs: убрано приращение счётчика класса         → ④  (сборка копии службы)
-  db-q-no-record .......... db-q.py: вызов записи события убран                       → ⑦ db-q
+  db-q-no-record .......... db-q.py: вызов записи события убран                       → ⑦ db-q ⑮ ⑯
+  db-q-hint-always-named .. db-q.py: подсказка всегда отвечает «имена названы»        → ⑦ db-q ⑮ ⑯
+  db-q-hinted-recorded .... db-q.py: событие пишется и при названных именах           → ⑭
   read-messages-no-record . read-messages.py: вызов записи убран                      → ⑦ read-messages
   lease-no-record ......... lease.py: вызов записи убран                              → ⑦ lease
   update-tools-no-record .. update-tools.py: вызов записи убран                       → ⑦ update-tools
@@ -237,7 +245,13 @@ BREAKS = {
         "service:ImproveBody.cs", "events_count = events_count + 1, last_at = ?", "last_at = ?", {"④"}),
     "db-q-no-record": (
         "db-q.py", '        mezo_improve.record_refusal(__file__, db, "sql-error", event_text(err), 1)\n',
-        "        pass  # нарочная поломка: вызов записи события убран\n", {"⑦ db-q"}),
+        "        pass  # нарочная поломка: вызов записи события убран\n", {"⑦ db-q", "⑮", "⑯"}),
+    "db-q-hint-always-named": (
+        "db-q.py", "    return named\n",
+        "    return True  # нарочная поломка: подсказка всегда отвечает «имена названы»\n", {"⑦ db-q", "⑮", "⑯"}),
+    "db-q-hinted-recorded": (
+        "db-q.py", "        if not named:",
+        "        if True:  # нарочная поломка: событие пишется и при названных именах ·", {"⑭"}),
     "read-messages-no-record": (
         "read-messages.py", '        mezo_improve.record_refusal(__file__, db, "ack-refused", words, 1)\n',
         "        pass  # нарочная поломка: вызов записи события убран\n", {"⑦ read-messages"}),
@@ -289,6 +303,9 @@ CASE_NAMES = {
     "⑪": "отказ с явным ключом холостого прогона события не оставляет; вызов как у плана update-tools — оставляет",
     "⑫": "в тексте события db-q нет содержимого запроса: цитата в ошибке SQLite заменена многоточием",
     "⑬": "статика: проверка пишущих видит запись в таблицы событий; на пакете находок нет; bite-wall-writers проходит",
+    "⑭": "db-q: отказ, назвавший настоящие имена (столбцы таблицы запроса · перечень таблиц), события не оставляет",
+    "⑮": "db-q: «no such column» без таблицы в запросе — имён не названо, событие одно",
+    "⑯": "db-q: «no such column» у имени из WITH — столбцов не названо, событие одно",
 }
 
 
@@ -454,8 +471,8 @@ class Program:
 
 
 PROGRAMS = [
-    Program("⑦ db-q", "db-q.py", "db-q.py", seed_none, ["SELECT nope FROM roles"], [], "tool:db-q:sql-error",
-            "db-q.py", 1, "tool:db-q.py", "no such column: nope", {}),
+    Program("⑦ db-q", "db-q.py", "db-q.py", seed_none, ["SELECT abs()"], [], "tool:db-q:sql-error",
+            "db-q.py", 1, "tool:db-q.py", "wrong number of arguments to function abs()", {}),
     Program("⑦ read-messages", "read-messages.py", "read-messages.py", seed_roles,
             ["--role", "ALPHA", "--ack", "zzzz-yyyy"], [], "tool:read-messages:ack-refused", "read-messages.py", 1,
             "ALPHA",
@@ -473,6 +490,24 @@ PROGRAMS = [
             "сверка --expect-version не сошлась: раздел ALPHA/state, названа версия id=999, новейшая id=1", {}),
 ]
 PROGRAM_BY_KEY = {p.key: p for p in PROGRAMS}
+
+
+def db_q_variant(key: str, sql: str, text: str) -> Program:
+    """Программа ⑦ db-q с другим запросом; ключ свой — по нему хранится эталон."""
+    p = PROGRAM_BY_KEY["⑦ db-q"]
+    return Program(key, p.file, p.run, p.seed, [sql], [], p.class_key, p.tool, p.code, p.actor, text, {})
+
+
+# ⑭ отказ назвал настоящие имена — события нет: (метка части, программа, слова подсказки в stderr)
+HINTED = [
+    ("столбцы", db_q_variant("⑭ столбцы", "SELECT nope FROM roles", ""), "настоящие колонки roles: "),
+    ("таблицы", db_q_variant("⑭ таблицы", "SELECT * FROM no_such_table", ""), "таблицы базы: "),
+]
+# ⑮ ⑯ «no such column», которому подсказка настоящих имён не назвала, — событие одно, как у ⑦
+UNHINTED = [
+    db_q_variant("⑮", "SELECT nope", "no such column: nope"),
+    db_q_variant("⑯", "WITH x AS (SELECT 1 AS a) SELECT nope FROM x", "no such column: nope"),
+]
 # Чего в запросе быть не должно: ключ подтверждения, текст SQL, тела раздела и записки
 SECRET_LIKE = ("zzzz-yyyy", "SELECT", "nope FROM", "первое тело", "вторая правка", "проба записки")
 
@@ -889,6 +924,22 @@ def part_program_real(run: Run, prog: Program) -> tuple:
     return ok, detail
 
 
+def part_hinted(run: Run, kind: str, prog: Program, said: str) -> tuple:
+    """⑭ отказ, назвавший настоящие имена: подсказка напечатана, код и потоки — как у эталона, события нет."""
+    ref = run.reference(prog)
+    r, db, live, reqs, scripts, container = run.call_program(kind, prog)
+    marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
+    same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
+    shown = said in r.err
+    if kind == "fake":
+        left, what = len(reqs), "запросов подставной службе"
+    else:
+        left = len(events_of(db)) + read_rows(live, "SELECT COUNT(*) FROM improve_events")[0][0]
+        what = "событий в базе программы и в живой"
+    ok = same and r.code == 1 and shown and left == 0
+    return ok, f"код {r.code}, подсказка {'напечатана' if shown else 'НЕ напечатана'}, {what} {left}; {why}"
+
+
 def part_no_service_programs(run: Run) -> tuple:
     notes, ok = [], True
     for prog in PROGRAMS:
@@ -1109,6 +1160,16 @@ def _parts() -> list:
         Part("⑬", "пакет", frozenset(), False, part_guard_pack),
         Part("⑬", "bite-wall-writers", frozenset(), False, part_bite_writers),
     ]
+    for label, prog, said in HINTED:
+        parts.append(Part("⑭", f"{label}, подставная служба", frozenset({HELPER, prog.file}), False,
+                          lambda run, p=prog, w=said: part_hinted(run, "fake", p, w)))
+        parts.append(Part("⑭", f"{label}, настоящая служба", frozenset({HELPER, prog.file, s}), True,
+                          lambda run, p=prog, w=said: part_hinted(run, "real", p, w)))
+    for prog in UNHINTED:
+        parts.append(Part(prog.key, "подставная служба", frozenset({HELPER, prog.file}), False,
+                          lambda run, p=prog: part_program_fake(run, p)))
+        parts.append(Part(prog.key, "настоящая служба", frozenset({HELPER, prog.file, s}), True,
+                          lambda run, p=prog: part_program_real(run, p)))
     return parts
 
 
