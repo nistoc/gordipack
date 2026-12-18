@@ -97,9 +97,9 @@ BREAKS = {
     # имя: (метка случая, где лежит файл, имя файла, якорь, замена, что ломаем)
     "hint-set-rule": (
         "㉓", "scripts", "set-rule.py",
-        'f"   python {mig}")',
-        '"   python <КОНТУР>/.mezosync/scripts/migrations/20260904-rule-skill-delivery.py")',
-        "подсказка про шаг схемы снова несёт заглушку"),
+        '"script_dir_posix": script_dir.as_posix(),',
+        '"script_dir_posix": "<КОНТУР>/.mezosync/scripts",',
+        "клиент передаёт службе заглушку вместо своего каталога: подсказка про шаг схемы снова несёт заглушку"),
     "hint-guard-all": (
         "㉔", "scripts", "guard-all.py",
         'f"\\n      python {SCRIPTS.as_posix()}/write-message.py"',

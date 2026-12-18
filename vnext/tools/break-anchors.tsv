@@ -291,13 +291,6 @@ none	bite-target-selection.py	мимо=tested_choice_cases	замена порт
 none	bite-time-correction.py	мимо=quenched	замена «#REF» подставляет номер в строку подделки; текст испытуемого не правится
 
 # ── rotten: образец найден не ровно один раз, ещё не починен ───────────────────────────────────────────────────
-rotten	bite-printed-forms-sources.py	hint-set-rule	до 2027-01-15	set-rule.py стал тонким клиентом службы: строки подсказки с командой шага в нём нет
-rotten	bite-set-rule-revoke.py	skip-audit	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): записи в audit_log в скрипте нет
-rotten	bite-set-rule-revoke.py	no-mirror	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): rebuild_mirror в скрипте нет
-rotten	bite-set-rule-revoke.py	no-reason-check	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): проверки --reason в скрипте нет
-rotten	bite-set-rule-revoke.py	double-mark	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): is_revoked_body в скрипте нет
-rotten	bite-set-rule-revoke.py	annex-missing-silent	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): sys.exit(3) в скрипте нет
-rotten	bite-set-rule-revoke.py	no-annex-hint	до 2027-01-15	set-rule.py стал тонким клиентом службы (run_body): проверки файла приложения в скрипте нет
 rotten	bite-printed-forms-sources.py	wmod#1	до 2027-01-15	образец ANCHOR_EXPAND стоит в guard-printed-forms.py дважды с заведения поломки: weakened правит оба вхождения — решить, задумано ли
 rotten	bite-update-tools-neighbours.py	helper-shadowed	до 2027-01-15	образец «show_name(» стоит в update-tools.py двенадцать раз по замыслу (запись несёт count=12, число сверяет сама приёмка); правило «ровно один раз» к такой поломке не подходит — решить
 rotten	bite-common-helpers.py	main	до 2027-01-15	образец по замыслу стоит несколько раз: «return check_shared_helpers()» — в guard-scripts-drift.py трижды, замена без счёта снимает все три вызова

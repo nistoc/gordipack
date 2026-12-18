@@ -125,6 +125,20 @@ jobs:
       - name: Приёмка отказа записи мимо службы (bite-wall-guard.py)
         run: python pack/vnext/prototype/bite-wall-guard.py
 
+      # Снятие правила идёт через клиента set-rule.py в службу. Поведение службы держат тесты контрактов,
+      # а эта приёмка судит путь целиком и нарочную поломку клиента: он подставляет причину снятия сам.
+      - name: Приёмка снятия правила (bite-set-rule-revoke.py)
+        run: |
+          python pack/vnext/prototype/bite-set-rule-revoke.py
+          python pack/vnext/prototype/bite-set-rule-revoke.py --break no-reason-check
+
+      # Подсказки инструментов печатают команду с настоящим путём. Нарочная поломка: клиент set-rule.py
+      # передаёт службе заглушку вместо своего каталога — тестов контрактов на эту подсказку нет.
+      - name: Приёмка печатных форм в подсказках инструментов (bite-printed-forms-sources.py)
+        run: |
+          python pack/vnext/prototype/bite-printed-forms-sources.py
+          python pack/vnext/prototype/bite-printed-forms-sources.py --break hint-set-rule
+
       # 17.11.2026 копия базы, оставленная в корне временной папки, семь часов подменяла базу копиям
       # инструментов в стендах, и эта приёмка давала 11 случаев из 16. Здесь такой файл подложен нарочно:
       # временная папка шага — отдельный каталог с непустым mezosync.db, стенд приёмки ложится внутрь него.
