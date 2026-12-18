@@ -636,7 +636,10 @@ case("⑫ та же поломка НЕ трогает ⑪в: текст вне 
      and "❓ write-message.py" in line_of(out12, "write-message.py"),
      "")
 
-# ═══ ⑥ КОНТРОЛЬ нарочной поломкой: --rev молча игнорируется (rev=a.rev → rev=None)
+# ═══ ⑥ КОНТРОЛЬ нарочной поломкой: --rev молча игнорируется (rev=rev → rev=None)
+# Поломка стоит внутри fetch_noting_refusal(): оба вызывающих места (запись источника и само
+# обновление) ходят в fetch() только через неё, и строка «return fetch(source, rev=rev)» в
+# испытуемом одна — её единственность сверяет vnext/tools/guard-break-anchors.py.
 # 🩸 БЕЗ ЭТОГО СЛУЧАЯ приёмка могла бы зеленеть по СЛУЧАЙНОЙ причине (например, если бы
 # --rev тихо не долетал до fetch()). Ломаем РОВНО эту строку и смотрим, что покраснеет:
 # должны покраснеть ОБА случая ②, завязанных на --rev, и НИ ОДИН случай ③ — он от --rev
@@ -644,9 +647,9 @@ case("⑫ та же поломка НЕ трогает ⑪в: текст вне 
 broken_dir = stand / "broken"
 broken_tool = mezo_stand.copy_tool(TARGET, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
-broken_text = original_text.replace("fetch(source, rev=a.rev)", "fetch(source, rev=None)")
+broken_text = original_text.replace("return fetch(source, rev=rev)", "return fetch(source, rev=None)")
 if broken_text == original_text:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «fetch(source, rev=a.rev)» не найдена в "
+    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «return fetch(source, rev=rev)» не найдена в "
              "испытуемом — переименовали аргумент, поломка бьёт мимо")
 broken_tool.write_text(broken_text, encoding="utf-8")
 
@@ -656,12 +659,21 @@ db3 = db3_dir / "mezosync.db"
 upd3 = db3_dir / "scripts" / "update-tools.py"
 meta3_before = meta_of(db3)
 rc3, out3 = run(upd3, "--source", str(PACKAGE), "--rev", OLD_REV, "--apply")
+meta3_after = meta_of(db3)
+meta3_changed = sorted(k for k in set(meta3_before) | set(meta3_after)
+                       if meta3_before.get(k) != meta3_after.get(k))
 consumer_backlog3 = db3_dir / "scripts" / "backlog.py"
 broken_took_old = (consumer_backlog3.exists()
                         and norm(consumer_backlog3.read_bytes()) == norm(OLD_CONTENT))
+# Контур собран из HEAD пакета, поэтому «старая версия не взята» верно и тогда, когда сломанный
+# инструмент отказал и не поставил ничего. Поломка засчитывается, только если установка дошла
+# до конца: код 0 и запись об установке в meta изменилась.
+last_line3 = (out3.strip().splitlines() or [""])[-1][:160]
 case("⑥ поломка (--rev игнорируется) КРАСИТ случай «--rev берёт названную версию»",
-     not broken_took_old,
-     f"сломанный инструмент {'ВСЁ РАВНО взял старую версию (поломка НЕ сработала)' if broken_took_old else 'взял HEAD вместо старой версии — поломка сработала, как и предсказано'}")
+     rc3 == 0 and bool(meta3_changed) and not broken_took_old,
+     f"код {rc3} · запись об установке изменилась: {', '.join(meta3_changed) or 'нет'} · "
+     f"старая версия взята: {broken_took_old}"
+     + ("" if rc3 == 0 else f" · последняя строка вывода: {last_line3}"))
 
 t4 = stand / "t4"
 db4_dir = make_contour(t4, broken_tool)
