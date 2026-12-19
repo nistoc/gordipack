@@ -55,6 +55,7 @@ check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
+check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py
 # раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
 check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main:3
 check	bite-coordination-scope.py	файл=scripts/guard-all.py
@@ -266,7 +267,7 @@ check	bite-viewer-outcomes.py	файл=vnext/prototype/check-viewer-readonly.py
 check	bite-viewer-readonly-routes.py	файл=vnext/prototype/check-viewer-readonly.py
 check	bite-wake-brief.py	файл=scripts/read-messages.py
 check	bite-wall-memory-check.py	файл=scripts/mezo_wall.py
-check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py
+check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py,READY_BREAKS@scripts/mezo_wall.py
 # файл: main — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева (входные данные проверки)
 # поля: main — литерал поломок П1–П3 «имя, якорь, замена, …»: образец на месте 2, замена на месте 3
 check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py	поля=main:2,3

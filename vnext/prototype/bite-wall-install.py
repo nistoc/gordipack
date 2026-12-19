@@ -38,6 +38,26 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   ⑬ среда «без dotnet», которой случай ④ изображает машину без dotnet: в каталоге PATH, где лежат и dotnet, и
      другая программа (на Linux это /usr/bin: там и dotnet, и git), пропадает только dotnet, сосед находится.
 
+  КАТАЛОГ ГОТОВЫХ СБОРОК ИЗ ПЕРЕМЕННОЙ MEZO_WALL_READY_BUILD (⑭–⑲). Каждая сторона случая — отдельный прогон
+  «mezo_wall.py build» на источнике без готовой сборки в дереве (pack-b) со своим каталогом готовых сборок
+  (свой каталог из tempfile) и своим каталогом установки. Вместо dotnet в PATH стоит подставная программа:
+  вызовы она записывает в файл, на «--list-sdks» называет SDK 10, а «build» проваливает кодом 7. Поэтому у
+  прогона три различимых исхода: взята готовая (код 0, вызовов dotnet нет) · не подошла (строка с причиной,
+  потом начатая и проваленная сборка) · не смотрелась (о переменной ни слова, потом сборка). Образец готовой
+  сборки — настоящая сборка службы (готовая из pack-a или поставленная в контур c7) с commit X в описании и
+  лишним файлом zz-ready-note.txt, названным в описании: его порча службу не роняет, а сверку проваливает.
+  ⑭ переменная названа, сборка годна, commit X назван установке — взята копией; строка журнала называет
+     переменную и каталог, dotnet не вызван, описание поставленной сборки называет X, каталог готовых сборок
+     не тронут (ни один файл не изменён, не добавлен и не переписан);
+  ⑮ переменной нет / в ней одни пробелы — каталог не смотрится и не называется, хотя он и есть текущий
+     каталог прогона, и в нём лежит годная сборка;
+  ⑯ отпечаток не тот: в описании сборки другой отпечаток / каталога с этим отпечатком нет (есть другой) —
+     не подошла, причина названа, дальше сборка;
+  ⑰ каталог повреждён: файл описания изменён / пропал — не подошла, причина называет файл;
+  ⑱ commit не тот: сборка с X, установке назван Y — не подошла, названы оба;
+  ⑲ commit не назван — взята; затем каталог готовых сборок убирается (mezo_stand.remove_tree), а поставленная
+     сборка проходит «mezo_wall.py check»: взята копией, а не ссылкой.
+
 НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
   (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
   (b) update-tools.py, который при ошибке установки службы всё равно копирует файлы (копия) → ④ проваливается;
@@ -55,21 +75,34 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   (h) среда «без dotnet» строится прежним способом — каталог PATH с dotnet выкидывается целиком → ⑬
       проваливается: сосед потерян. Так в первом прогоне CI на Linux из PATH пропал git, и случай ④ провалился
       не по своему предмету.
+  Поломки (i)–(r) — копия mezo_wall.py с одной правкой (реестр READY_BREAKS); каждая обязана провалить РОВНО
+  названные случаи из ⑭–⑲. У каждой границы — поломка на каждую сторону:
+  (i) переменная не читается ............................. ⑭ ⑯ ⑰ ⑱ ⑲ (сторона «названа»);
+  (j) пустая переменная не отсекается — это текущий каталог .. ⑮ (сторона «нет»);
+  (k) отпечаток не сверяется ............................... ⑯;   (l) годный отпечаток отвергается .... ⑭ ⑰ ⑱ ⑲;
+  (m) файлы не сверяются ................................... ⑰;   (n) целый файл считается изменённым .. ⑭ ⑰ ⑱ ⑲;
+  (o) commit не сверяется .................................. ⑱;   (p) commit сверяется и когда не назван . ⑲;
+  (q) названный и равный commit отвергается ................ ⑭;
+  (r) ссылка на каталог вместо копии ....................... ⑭ ⑲ (каталог готовых сборок переписан, а без него
+      поставленная сборка не живёт). Где ссылку на каталог не сделать, поломка называется «не измерена».
 
 ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
 испытываются. Служба собирается только там, где готовой сборки нет или она не годится: в случаях ⑨–⑪ и поломках
-(e), (f), (g) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая.
+(e), (f), (g) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая. В случаях ⑭–⑲ и поломках
+(i)–(r) настоящей сборки нет вовсе: там, где готовая не взята, сборку начинает подставной dotnet.
 Живого контура приёмка не касается: всё во временном каталоге стенда.
 
     python vnext/prototype/bite-wall-install.py
 """
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -468,9 +501,277 @@ def deep_self_check(pack: Path, exe: Path, temp_dir: Path, env):
     return rc, (lines[-1][:220] if lines else "вывода нет")
 
 
+# ═══ ⑭–⑲ КАТАЛОГ ГОТОВЫХ СБОРОК ИЗ ПЕРЕМЕННОЙ MEZO_WALL_READY_BUILD ═══
+READY_ENV = "MEZO_WALL_READY_BUILD"
+READY_TAKEN = f"беру готовую из каталога {READY_ENV}"     # так установка говорит, что взяла готовую
+READY_COMMIT = "0123456789abcdef0123456789abcdef01234567"  # commit X в описании образцовой готовой сборки
+OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"  # commit Y, которого у готовой сборки нет
+READY_NOTE = "zz-ready-note.txt"         # лишний файл, названный в описании: его порча службу не роняет
+CALLS_ENV = "BITE_READY_DOTNET_CALLS"    # файл вызовов подставного dotnet; имя не MEZO_*: сборка их срезает
+FAKE_BUILD_FAILED = "сборка не удалась (код 7)"
+TAKEN, TAKEN_ALONE, REFUSED, SILENT = "взята", "взята и живёт без исходного каталога", "не подошла", "не смотрелась"
+
+FAKE_DOTNET = (
+    "import os, sys\n"
+    f"with open(os.environ['{CALLS_ENV}'], 'a', encoding='utf-8') as f:\n"
+    "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+    "if sys.argv[1:2] == ['--list-sdks']:\n"
+    "    print('10.0.100 [fake]')\n"
+    "    sys.exit(0)\n"
+    "sys.exit(7)\n"
+)
+
+# случай → (название, стороны); сторона — (раскладка каталога готовых сборок, переменная, commit установки,
+# ожидаемый исход, слова в строке «не подошла»). Раскладка: good · wrong-digest · other-name · changed · missing.
+# Переменная: root — каталог готовых сборок; None — переменной нет; blank — одни пробелы. Текущий каталог прогона —
+# всегда каталог готовых сборок: так «пустое значение = текущий каталог» не прячется (поломка (j)).
+READY_CASES = {
+    "⑭": ("переменная названа, сборка годна, commit тот же — взята копией, dotnet не звался, каталог готовых сборок "
+          "не тронут", [("good", "root", READY_COMMIT, TAKEN, [])]),
+    "⑮": ("переменной нет или в ней одни пробелы — каталог не смотрится и не называется, хотя он текущий",
+          [("good", None, READY_COMMIT, SILENT, []), ("good", "blank", READY_COMMIT, SILENT, [])]),
+    "⑯": ("отпечаток не тот — не подошла с причиной, дальше сборка из исходников",
+          [("wrong-digest", "root", READY_COMMIT, REFUSED, ["собрана из других исходников"]),
+           ("other-name", "root", READY_COMMIT, REFUSED, ["нет каталога {name}", "0000000000000000"])]),
+    "⑰": ("каталог повреждён — не подошла, причина называет файл",
+          [("changed", "root", READY_COMMIT, REFUSED, [f"файл {READY_NOTE} изменён"]),
+           ("missing", "root", READY_COMMIT, REFUSED, [f"нет файла {READY_NOTE}"])]),
+    "⑱": ("commit не тот — не подошла, названы оба commit",
+          [("good", "root", OTHER_COMMIT, REFUSED, [f"собрана с commit {READY_COMMIT}, а установке назван {OTHER_COMMIT}"])]),
+    "⑲": ("commit не назван — взята; каталог готовых сборок убран, а поставленная сборка проходит проверку и "
+          "самопроверку: взята копией, а не ссылкой", [("good", "root", None, TAKEN_ALONE, [])]),
+}
+
+# поломка → (образец в mezo_wall.py, замена, случаи из ⑭–⑲, которые она обязана провалить)
+READY_BREAKS = {
+    "(i) переменная не читается": (
+        "    given = os.environ.get(READY_ENV, \"\").strip()\n",
+        "    given = \"\"  # нарочная поломка: переменная не читается\n", {"⑭", "⑯", "⑰", "⑱", "⑲"}),
+    "(j) пустая переменная — текущий каталог": (
+        "    if not given:\n        return None\n",
+        "    # нарочная поломка: пустая переменная не отсекается\n", {"⑮"}),
+    "(k) отпечаток не сверяется": (
+        "        stamp = verify_folder(folder, digest)\n",
+        "        stamp = verify_folder(folder)  # нарочная поломка: отпечаток не сверяется\n", {"⑯"}),
+    "(l) годный отпечаток отвергается": (
+        "        stamp = verify_folder(folder, digest)\n",
+        "        stamp = verify_folder(folder, digest.upper())  # нарочная поломка: годный отпечаток отвергается\n",
+        {"⑭", "⑰", "⑱", "⑲"}),
+    "(m) файлы не сверяются": (
+        "        if _sha256_file(path) != want:\n",
+        "        if False:  # нарочная поломка: файлы не сверяются\n", {"⑰"}),
+    "(n) целый файл считается изменённым": (
+        "        if _sha256_file(path) != want:\n",
+        "        if _sha256_file(path) == want:  # нарочная поломка: целый файл считается изменённым\n",
+        {"⑭", "⑰", "⑱", "⑲"}),
+    "(o) commit не сверяется": (
+        "    if commit is not None and stamp.get(\"commit\") != commit:\n",
+        "    if False:  # нарочная поломка: commit не сверяется\n", {"⑱"}),
+    "(p) commit сверяется и когда не назван": (
+        "    if commit is not None and stamp.get(\"commit\") != commit:\n",
+        "    if stamp.get(\"commit\") != commit:  # нарочная поломка: commit сверяется и когда не назван\n", {"⑲"}),
+    "(q) названный и равный commit отвергается": (
+        "    if commit is not None and stamp.get(\"commit\") != commit:\n",
+        "    if commit is not None and stamp.get(\"commit\") != commit.upper():  # нарочная поломка\n", {"⑭"}),
+    "(r) ссылка на каталог вместо копии": (
+        "            _copy_tree(ready, tmp)\n",
+        "            if os.name == \"nt\":  # нарочная поломка: ссылка на каталог вместо копии\n"
+        "                import _winapi\n"
+        "                _winapi.CreateJunction(str(ready), str(tmp))\n"
+        "            else:\n"
+        "                os.symlink(ready, tmp, target_is_directory=True)\n", {"⑭", "⑲"}),
+}
+NEEDS_DIR_LINK = "(r) ссылка на каталог вместо копии"
+
+
+def tree_snapshot(folder: Path) -> dict:
+    """Файл → (sha256, размер, время правки в нс) под folder: так сверяется «каталог только прочитан»."""
+    shot = {}
+    for p in sorted(folder.rglob("*")):
+        if p.is_file():
+            st = p.stat()
+            shot[p.relative_to(folder).as_posix()] = (hashlib.sha256(p.read_bytes()).hexdigest(), st.st_size,
+                                                      st.st_mtime_ns)
+    return shot
+
+
+def read_stamp(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "wall-build.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def dir_link_possible(base: Path):
+    """Можно ли на этой машине сделать ссылку на каталог тем способом, каким её делает поломка (r):
+    (да или нет, пояснение). Нельзя — поломка «не измерена», а не «поймана» отказом установки."""
+    target, link = base / "target", base / "link"
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except (OSError, ImportError, AttributeError) as e:
+        return False, f"{e.__class__.__name__}: {e}"
+    return True, ""
+
+
+class ReadyStand:
+    """Стенд случаев ⑭–⑲: образцовая готовая сборка, подставной dotnet и среда прогона «mezo_wall.py build»."""
+
+    def __init__(self, base: Path, pack_b: Path, sources, env):
+        self.base, self.service, self.refusal, self.runs = base, pack_b / "vnext" / "service", None, 0
+        base.mkdir(parents=True, exist_ok=True)
+        wall = load_wall(pack_b)
+        digest = wall.source_digest(self.service)
+        self.name = digest[:wall.DIGEST_SHORT]
+        source = None
+        for candidate in sources:
+            try:
+                wall.verify_folder(candidate, digest)
+                source = candidate
+                break
+            except wall.WallError:
+                continue
+        if source is None:
+            self.refusal = ("образца готовой сборки для ⑭–⑲ нет — ни одна из целых сборок этого отпечатка не "
+                            "нашлась: " + ", ".join(Path(s).as_posix() for s in sources))
+            return
+        # образец: настоящая сборка, commit X в описании и лишний файл, названный в описании. Описание пишется
+        # с другим отступом, чем пишет установка: перепиши она его в каталоге готовых сборок — ⑭ это увидит
+        self.master = base / "master" / self.name
+        shutil.copytree(source, self.master)
+        note = self.master / READY_NOTE
+        note.write_text("файл приёмки: его порча службу не роняет, а сверку готовой сборки проваливает\n",
+                        encoding="utf-8", newline="\n")
+        stamp = read_stamp(self.master)
+        stamp["commit"] = READY_COMMIT
+        stamp["files"][READY_NOTE] = hashlib.sha256(note.read_bytes()).hexdigest()
+        (self.master / "wall-build.json").write_text(json.dumps(stamp, ensure_ascii=False, indent=2) + "\n",
+                                                     encoding="utf-8", newline="\n")
+        fake = base / "fake-dotnet"
+        fake.mkdir()
+        body = fake / "fake_dotnet.py"
+        body.write_text(FAKE_DOTNET, encoding="utf-8", newline="\n")
+        if os.name == "nt":
+            (fake / "dotnet.cmd").write_text(f'@"{sys.executable}" "{body}" %*\n', encoding="utf-8", newline="\n")
+        else:
+            script = fake / "dotnet"
+            script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{body}" "$@"\n', encoding="utf-8", newline="\n")
+            script.chmod(0o755)
+        self.env = dict(env, PATH=str(fake) + os.pathsep + env.get("PATH", ""), PYTHONUTF8="1",
+                        MEZO_WALL_MIN_FREE_RAM_GB="0", MEZO_WALL_MIN_COMMIT_ROOM_GB="0")
+        self.env.pop(READY_ENV, None)
+
+    def side(self, wall_py: Path, layout: str, variable, commit, expected: str, words) -> tuple:
+        """Одна сторона случая — прогон «mezo_wall.py build» в своём каталоге → (сошлось ли, подробности)."""
+        self.runs += 1
+        side_dir = Path(tempfile.mkdtemp(prefix=f"side-{self.runs}-", dir=self.base))
+        root = Path(tempfile.mkdtemp(prefix="ready-root-", dir=side_dir))   # свой каталог: ⑲ его убирает
+        dest, calls = side_dir / "wall", side_dir / "dotnet-calls.txt"
+        folder = root / ("0" * 16 if layout == "other-name" else self.name)
+        shutil.copytree(self.master, folder)
+        if layout == "wrong-digest":
+            stamp = read_stamp(folder)
+            stamp["digest"] = "0" * 64
+            (folder / "wall-build.json").write_text(json.dumps(stamp, ensure_ascii=False, indent=2) + "\n",
+                                                    encoding="utf-8", newline="\n")
+        elif layout == "changed":
+            with open(folder / READY_NOTE, "ab") as handle:
+                handle.write(b"\0")
+        elif layout == "missing":
+            (folder / READY_NOTE).rename(folder / f"{READY_NOTE}.off")    # для сверки файл пропал, лишний — не в счёт
+        env = dict(self.env, **{CALLS_ENV: str(calls)})
+        if variable == "root":
+            env[READY_ENV] = str(root)
+        elif variable == "blank":
+            env[READY_ENV] = "   "
+        before = tree_snapshot(root)
+        rc, out = run([wall_py, "build", "--source", self.service, "--dest", dest]
+                      + (["--commit", commit] if commit else []), env, root)
+        seen = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        shown = root.resolve().as_posix()
+        said = [ln.strip() for ln in out.splitlines() if READY_ENV in ln]
+        built = (len(seen) == 2 and seen[0] == "--list-sdks" and seen[1].startswith("build ")
+                 and FAKE_BUILD_FAILED in out)
+        untouched = tree_snapshot(root) == before
+        notes = [f"код {rc}", f"вызовов подставного dotnet {len(seen)}",
+                 # путь каталога готовых сборок длинный и известен — в подробностях он «…», видна причина
+                 "о переменной: " + (f"«{'…'.join(said[0].split(shown))[:300]}»" if said else "ни слова")]
+        if expected in (TAKEN, TAKEN_ALONE):
+            taken = f"сборка {self.name}: {READY_TAKEN} ({shown})" in out
+            try:
+                current = (dest / "current.txt").read_text(encoding="utf-8").strip()
+            except OSError:
+                current = ""
+            got = read_stamp(dest / self.name).get("commit")
+            good = rc == 0 and taken and not seen and current == self.name and got == READY_COMMIT and untouched
+            notes += [f"commit в описании поставленной {got!r}", f"каталог готовых сборок {'не тронут' if untouched else 'ИЗМЕНЁН'}"]
+            if expected == TAKEN_ALONE:
+                removed = mezo_stand.remove_tree(root) and not root.exists()
+                rc2, out2 = run([wall_py, "check", "--wall-dir", dest], env, side_dir)
+                alive = rc2 == 0 and "самопроверка службы сошлась" in out2
+                good = good and removed and alive
+                notes += [f"каталог готовых сборок {'убран' if removed else 'НЕ убран'}",
+                          f"проверка поставленной без него: код {rc2} — {last_line(out2)}"]
+        elif expected == REFUSED:
+            head = f"сборка {self.name}: готовая из каталога {READY_ENV} ({shown}) не подошла — "
+            line = next((s for s in said if head in s), "")
+            want = [w.format(name=self.name) for w in words]
+            good = rc == 1 and bool(line) and all(w in line for w in want) and built and untouched
+            notes.append(f"сборка {'начата подставным dotnet' if built else 'НЕ начата'}")
+        else:
+            good = rc == 1 and not said and built
+            notes.append(f"сборка {'начата подставным dotnet' if built else 'НЕ начата'}")
+        if not good:
+            notes.append(f"последняя строка: «{last_line(out)}»")
+        return good, f"{layout}, переменная {variable or 'нет'}, commit {commit[:7] if commit else 'не назван'} → " \
+                     + "; ".join(notes)
+
+    def run_cases(self, wall_py: Path) -> dict:
+        """Все случаи ⑭–⑲ на одной копии mezo_wall.py → {случай: (прошёл, подробности)}."""
+        verdicts = {}
+        for key, (_title, sides) in READY_CASES.items():
+            results = [self.side(wall_py, *one) for one in sides]
+            verdicts[key] = (all(good for good, _ in results), " · ".join(detail for _, detail in results))
+        return verdicts
+
+
+def ready_breaks(ready: ReadyStand, wall_py: Path):
+    """Поломки (i)–(r): копия mezo_wall.py с одной правкой обязана провалить РОВНО свои случаи из ⑭–⑲.
+    Возвращает 2, если образец поломки стоит в испытуемом не ровно один раз (поломка била бы мимо), иначе None."""
+    text = wall_py.read_text(encoding="utf-8")
+    link_ok, link_note = dir_link_possible(ready.base / "link-probe")
+    for name, (anchor, replacement, must_fail) in READY_BREAKS.items():
+        if text.count(anchor) != 1:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: образец поломки {name} стоит в mezo_wall.py {text.count(anchor)} раз, "
+                  f"а нужен ровно один — поломка била бы мимо")
+            return 2
+        if name == NEEDS_DIR_LINK and not link_ok:
+            NOT_MEASURED.append(f"поломка {name} — ссылку на каталог на этой машине не сделать ({link_note})")
+            print(f"⚪ ПОЛОМКА {name} НЕ ИЗМЕРЕНА: ссылку на каталог на этой машине не сделать — {link_note}")
+            continue
+        broken = Path(tempfile.mkdtemp(prefix="broken-", dir=ready.base)) / "mezo_wall.py"
+        broken.write_text(text.replace(anchor, replacement), encoding="utf-8", newline="\n")
+        verdicts = ready.run_cases(broken)
+        failed = {key for key, (good, _) in verdicts.items() if not good}
+        exact = failed == set(must_fail)
+        CAUGHT.append((name, exact))
+        odd = sorted(failed ^ set(must_fail))
+        case(f"{' '.join(sorted(must_fail))} ПОЛОМКА {name} ЛОВИТСЯ РОВНО ЭТИМИ СЛУЧАЯМИ", exact,
+             f"провалила: {' '.join(sorted(failed)) or 'ничего'} (ждём {' '.join(sorted(must_fail))})"
+             + (f"; {odd[0]} — {verdicts[odd[0]][1][:500]}" if odd else ""))
+    return None
+
+
 def main() -> int:
     tmp = mezo_stand.new("bite-wall-")
     env = mezo_stand.stand_env(tmp, PYTHONUTF8="1")
+    # каталог готовых сборок вызывающего сюда не проходит: случаи ①–⑬ судят свой каталог, дерево и сборку,
+    # а ⑭–⑲ ставят переменную сами
+    env.pop(READY_ENV, None)
     try:
         t0 = time.monotonic()
         pack_a = make_pack(tmp / "pack-a", with_build=True)
@@ -609,6 +910,17 @@ def main() -> int:
         case("⑬ среда без dotnet: в каталоге PATH, где лежат dotnet и другая программа, пропадает только dotnet",
              good13, det13)
 
+        # ⑭–⑲ каталог готовых сборок из переменной MEZO_WALL_READY_BUILD
+        ready_wall = pack_b / "scripts" / "mezo_wall.py"
+        ready = ReadyStand(tmp / "ready", pack_b,
+                           [pack_a / "vnext" / "service" / "wall-build" / digest_a[:wall_a.DIGEST_SHORT],
+                            mez7 / "wall" / name7], env)
+        if ready.refusal:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {ready.refusal}")
+            return 2
+        for key, (good, detail) in ready.run_cases(ready_wall).items():
+            case(f"{key} {READY_CASES[key][0]}", good, detail)
+
         # ── нарочные поломки
         # (a) установка не пишет current.txt
         pack_x = make_pack(tmp / "pack-x", with_build=True)
@@ -735,6 +1047,10 @@ def main() -> int:
         CAUGHT.append(("(h) среда без dotnet выкидывает каталог PATH целиком", caught_h))
         case("⑬ ПОЛОМКА (h) (каталог PATH с dotnet выкидывается целиком) ЛОВИТСЯ СЛУЧАЕМ ⑬", caught_h,
              f"суждение ⑬ прежним способом: {'сошлось (ПЛОХО)' if good13h else 'не сошлось'} — {det13h}")
+
+        # (i)–(r) поломки каталога готовых сборок: каждая — копия mezo_wall.py с одной правкой
+        if ready_breaks(ready, ready_wall) == 2:
+            return 2
     finally:
         mezo_stand.release(tmp)  # уборка отложена до исхода прогона
 

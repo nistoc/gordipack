@@ -17,6 +17,19 @@ Python-скрипты стали тонкими клиентами: разобр
 правит их сам. Манифест процесса (app.manifest) входит в отпечаток: он меняет поведение сборки (длинные пути
 Windows), и правка его одного обязана давать другую сборку.
 
+УСТАНОВКА (install), по порядку — берётся первое, что подошло:
+    а) каталог этого отпечатка в wall_dir уже есть и цел — самопроверка и current.txt, без сборки;
+    б) переменная MEZO_WALL_READY_BUILD называет каталог готовых сборок вне дерева пакета (раскладка та же, что
+       у wall-build: <каталог>/<16 знаков отпечатка>/ с wall-build.json внутри). Сверка та же, что у пути в:
+       каталог есть, отпечаток тот же, каждый файл на месте и цел, commit тот, что назван установке (или не
+       назван никакой). Подошла — берётся КОПИЕЙ, а каталог переменной установка только читает и ничего в него
+       не пишет. Журнал установки называет переменную и каталог: и когда взяла готовую, и когда она не подошла
+       (с причиной). Переменной нет или она пуста — шага нет и строки о нём нет;
+    в) готовая сборка в дереве источника (service_dir/wall-build/<отпечаток>/) — та же сверка, тоже копией;
+    г) сборка из копии исходников: сначала замер памяти (ПАМЯТЬ ПЕРЕД СБОРКОЙ ниже), потом dotnet.
+    Сборку из б, в и г самопроверка проверяет там, где она будет жить, и только потом каталог получает своё имя
+    и current.txt.
+
 ПОИСК ИСПОЛНЯЕМОГО ФАЙЛА (locate), по порядку:
     0) wall-origin.txt в каталоге скрипта — ДВЕ строки: (1) полный путь к исполняемому файлу, (2) каталог, для которого
        файл написан. Годен, если строка 2 после resolve() равна каталогу скрипта и файл из строки 1 есть. Файл есть, но
@@ -30,7 +43,9 @@ Windows), и правка его одного обязана давать дру
     2) признака нет: mezo_paths.container_root(скрипт) → .mezosync/wall/current.txt; контейнер не нашёлся или службы
        в нём нет — дальше;
     3) отказ одной строкой: где искали и какой командой собрать.
-Переменной среды для указания службы нет нарочно: она перекрывала бы всё остальное и пряталась бы от проверки.
+Переменной среды для указания службы клиенту нет нарочно: она перекрывала бы всё остальное и пряталась бы от
+проверки. MEZO_WALL_READY_BUILD (УСТАНОВКА, путь б) службу клиенту НЕ указывает: она только предлагает установке
+готовую сборку, и та проходит ту же сверку, что готовая сборка из дерева источника.
 
 КОМАНДЫ:
     python mezo_wall.py build  [--source <каталог vnext/service>] [--dest <каталог сборок>] [--commit <sha>]
@@ -265,6 +280,37 @@ def _copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, dirs_exist_ok=True)
 
 
+READY_ENV = "MEZO_WALL_READY_BUILD"     # каталог готовых сборок вне дерева: установка берёт оттуда копией
+
+
+def _ready_root() -> Path | None:
+    """Каталог готовых сборок из переменной MEZO_WALL_READY_BUILD; переменной нет или она пуста — None."""
+    given = os.environ.get(READY_ENV, "").strip()
+    if not given:
+        return None
+    return Path(given).resolve()
+
+
+def _ready_verdict(folder: Path, digest: str, commit: str | None) -> tuple[dict | None, str]:
+    """Годна ли готовая сборка в folder для установки → (описание сборки, "") или (None, причина словами).
+    Сверка одна на оба источника готовой сборки — каталог MEZO_WALL_READY_BUILD и дерево источника: каталог есть,
+    описание читается, отпечаток тот же, каждый файл на месте и цел, commit тот, что назван (или не назван
+    никакой): описание сборки обязано называть тот commit, который вшит в сам файл службы."""
+    if not folder.is_dir():
+        if not folder.parent.is_dir():
+            return None, f"нет самого каталога {folder.parent.as_posix()}"
+        others = sorted(p.name for p in folder.parent.iterdir() if p.is_dir())
+        there = ", ".join(others[:3]) + (" …" if len(others) > 3 else "") if others else "ни одного каталога"
+        return None, f"нет каталога {folder.name} — сборки этого отпечатка; в нём есть: {there}"
+    try:
+        stamp = verify_folder(folder, digest)
+    except WallError as e:
+        return None, str(e)
+    if commit is not None and stamp.get("commit") != commit:
+        return None, f"собрана с commit {stamp.get('commit') or '(не назван)'}, а установке назван {commit}"
+    return stamp, ""
+
+
 # ───────────────────────────── память перед сборкой ─────────────────────────────
 
 MIN_FREE_RAM_ENV = "MEZO_WALL_MIN_FREE_RAM_GB"          # порог свободной физической памяти, ГБ; 0 — не судить
@@ -452,9 +498,12 @@ def install(service_dir, wall_dir, commit=None, log=print) -> Path:
     """Установить сборку службы в wall_dir и сделать её действующей. Возвращает путь к исполняемому файлу.
 
     (а) каталог с этим отпечатком есть и цел → самопроверка → current.txt, без сборки;
-    (б) иначе, если в дереве источника (service_dir/wall-build/<отпечаток>/) лежит целая сборка, это другой
-        каталог и её commit тот же, что назван (или не назван никакой), — копируем её;
-        (в) иначе собираем из копии исходников. Сборку проверяет самопроверка ОТТУДА,
+    (б) иначе, если переменная MEZO_WALL_READY_BUILD называет каталог готовых сборок и в нём лежит годная сборка
+        этого отпечатка (сверка _ready_verdict), — копируем её; каталог переменной только читается. Журнал
+        называет переменную и каталог: взяла готовую — так и говорит, не подошла — говорит почему;
+    (в) иначе, если годная сборка лежит в дереве источника (service_dir/wall-build/<отпечаток>/) и это другой
+        каталог, — копируем её;
+    (г) иначе собираем из копии исходников (сначала замер памяти). Сборку проверяет самопроверка ОТТУДА,
         где она будет жить, и только потом каталог получает своё имя и current.txt. Любой сбой — WallError,
         current.txt не тронут, временные каталоги убраны."""
     service_dir, wall_dir = Path(service_dir).resolve(), Path(wall_dir).resolve()
@@ -476,14 +525,29 @@ def install(service_dir, wall_dir, commit=None, log=print) -> Path:
     if tmp.exists():
         shutil.rmtree(tmp)
     try:
-        in_tree = (service_dir / "wall-build" / name).resolve()
         sdk, built_from = None, None
-        prior = _intact_or_none(in_tree, digest) if in_tree != final else None
-        # готовая сборка годится, только если её commit — тот же, что назван (или не назван никакой): описание
-        # сборки обязано называть тот commit, который вшит в сам файл службы
-        if prior is not None and (commit is None or prior.get("commit") == commit):
-            log(f"сборка {name}: беру готовую из дерева источника")
-            _copy_tree(in_tree, tmp)
+        ready, prior = None, None
+        # (б) каталог готовых сборок из переменной — только чтение; строка журнала и при взятии, и при отказе
+        root = _ready_root()
+        if root is not None:
+            offered = (root / name).resolve()
+            prior, why = _ready_verdict(offered, digest, commit)
+            if prior is not None:
+                ready = offered
+                log(f"сборка {name}: беру готовую из каталога {READY_ENV} ({root.as_posix()})")
+            else:
+                log(f"сборка {name}: готовая из каталога {READY_ENV} ({root.as_posix()}) не подошла — {why}")
+        # (в) дерево источника — та же сверка
+        if ready is None:
+            in_tree = (service_dir / "wall-build" / name).resolve()
+            prior = _ready_verdict(in_tree, digest, commit)[0] if in_tree != final else None
+            if prior is not None:
+                ready = in_tree
+                log(f"сборка {name}: беру готовую из дерева источника")
+        if ready is not None:
+            _copy_tree(ready, tmp)
+            # копию сверяем с описанием ещё раз: сборка, изменённая между сверкой и копированием, не проходит
+            verify_folder(tmp, digest)
             sdk, commit, built_from = prior.get("sdk_version"), prior.get("commit"), prior.get("built_at_utc")
             (tmp / STAMP_NAME).unlink()
         else:
