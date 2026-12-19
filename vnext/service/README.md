@@ -77,7 +77,9 @@ comment, criterion, edit, accept (status при закрытии done и failed 
 revoke, amend, list и пометка координатора coordinator; у `improve.py` — `improve`: add, list, show, assess, settle, guard, brief — события контура и их классы
 со счётчиком в таблицах `improve_classes`, `improve_events`, `improve_class_log`; assess — первая оценка класса: «меру не вводим»
 с причиной или мера — карточка с меткой improve, строка способа проверки в `backlog_tests` и строка `improve_measures` одной
-транзакцией (план 16, этап 3); исход меры — столбцы `outcome`, `outcome_at`, `outcome_note` таблицы `improve_measures`
+транзакцией (план 16, этап 3); у обоих исходов — слово о цене разбора, ровно один ключ: `--tokens N` (tokens помощников)
+или `--own-hand` (своей рукой) — в столбцы `cost_tokens` и `cost_kind` строки журнала, переводящей класс; без шага схемы
+`20261219-improve-cost-kind` оценка отказывает (выпуск 19.12); исход меры — столбцы `outcome`, `outcome_at`, `outcome_note` таблицы `improve_measures`
 (план 16, этап 4): сбой (failure или tool-gap) класса после его меры add в той же транзакции отмечает исходом failed
 («event: N»), класс → failed; settle — сверка мер: последняя мера класса с пустым исходом при классе measured — сбой
 после неё → failed, вид text по вышедшему сроку окна → verified («window», близкие промахи названы), виды check и tool —

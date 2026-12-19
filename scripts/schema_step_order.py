@@ -82,6 +82,11 @@ STEPS = (
     # записана; ноль и меньше запрещены CHECK); пишет его только тело improve службы пакета (assess --tokens). Шаг пишет
     # журнал схемы (record_step) ⇒ его место здесь, а не в NOT_SCHEMA_STEPS.
     "20261213-improve-cost",
+    # Добавлен планом 16, выпуск 2026-12-19: вид цены разбора — столбец cost_kind в improve_class_log ('tokens' с числом
+    # в cost_tokens либо 'own-hand' с пустым cost_tokens, CHECK; пусто — строка до шага); пишет его только тело improve
+    # службы пакета (assess --tokens N либо --own-hand), без шага оценка отказывает. Шаг пишет журнал схемы
+    # (record_step) ⇒ его место здесь, а не в NOT_SCHEMA_STEPS.
+    "20261219-improve-cost-kind",
 )
 
 # ШАГИ НЕ-СХЕМЫ (карточка #677, этап Э3; дополнено карточкой 806, Э4): лежат в migrations/, в журнал схемы не

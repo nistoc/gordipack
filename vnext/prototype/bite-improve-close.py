@@ -37,7 +37,8 @@ improve_events и improve_class_log приёмка прямо не пишет. �
   ④  слой меры (add): containment — без перехода; cause — failed
   ⑤  состояние класса (add): new и assessed (мера подложена) — без перехода; measured — failed (verified — в ⑮)
   ⑥  без шага схемы: add пишет событие как прежде, код 0, исхода нет; settle — отказ «шаг схемы
-     20261213-improve-outcome не применён», код 1, база та же
+     20261213-improve-outcome не применён», код 1, база та же. Шаги цены разбора (20261213-improve-cost и
+     20261219-improve-cost-kind) случай ставит на эту базу сам: без них служба отказывает в оценке, а мера случаю нужна
   ⑦  окно text: срок вышел, событий нет — verified «window», класс → verified, строка журнала; срок не вышел — нет,
      строка «срок не вышел»; мера сдерживания вида text (подложена: прежний выпуск) — нет, строка «мера сдерживания
      окном не проверяется»; два близких промаха после меры, второй — ровно в час срока (граница включительно) —
@@ -187,6 +188,8 @@ BACKLOG = "backlog.py"
 MEASURES_STEP = "20261213-improve-measures"
 STEP = "20261213-improve-outcome"            # испытуемый шаг: база «без исхода» — без него
 STEP_FILE = f"migrations/{STEP}.py"
+# Шаги цены разбора (этап 5 и выпуск 19.12): без них оценка отказывает — случай ⑥ ставит их на базу «без исхода» сам
+COST_STEPS = ("20261213-improve-cost", "20261219-improve-cost-kind")
 OUTCOME_COLUMNS = ("outcome", "outcome_at", "outcome_note")
 SWITCH_ENV = "BITE_IMPROVE_CLOSE_BREAK"     # какая поломка копии службы включена
 WORKERS = 4                                 # прогонов поломок одновременно (контроль и поломки)
@@ -663,9 +666,10 @@ def new_class(run: Run, where: Path, db: Path, key: str) -> None:
 
 
 def measure_args(key: str, *, kind: str = "check", layer: str = "cause", track: str | None = None) -> list:
-    # Чья мера — contour: у меры pack с этапа 6 обязателен --role (ImproveBody.Pack.cs), а эта приёмка судит закрытие
+    # Чья мера — contour: у меры pack с этапа 6 обязателен --role (ImproveBody.Pack.cs), а эта приёмка судит закрытие.
+    # Слово о цене разбора — --own-hand: без него оценка отказывает (выпуск 19.12), а цену эта приёмка не судит
     args = ["assess", key, "--actor", ACTOR, "--measure", "--title", "мера пробы", "--layer", layer, "--kind", kind,
-            "--whose", "contour", "--body", BODY]
+            "--whose", "contour", "--body", BODY, "--own-hand"]
     if kind != "text":
         args += ["--check", CHECK, "--due", utc(days=1)]
     if track is not None:
@@ -835,7 +839,7 @@ def case_5(run: Run) -> tuple:
     for key, prep in (("probe:state-new", "new"), ("probe:state-assessed", "assessed")):
         new_class(run, where, db, key)
         if prep == "assessed":
-            r = run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", "проба")
+            r = run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", "проба", "--own-hand")
             if r.code != 0:
                 return False, f"--skip код {r.code}" + tail(r)
         card = seat_measure(db, key, kind="check", layer="cause", check_due=utc(days=1), created_at=utc(minutes=-10))
@@ -857,6 +861,13 @@ def case_6(run: Run) -> tuple:
     where, db = run.base("no-step", "pre4")
     key = "probe:no-step"
     new_class(run, where, db, key)
+    # Шаги цены разбора стоят в STEPS после шага исхода, но от него не зависят; без них оценка отказывает (выпуск
+    # 19.12) — на базу «без исхода» они ставятся здесь, из копии scripts шага: мера ложится, шаг исхода остаётся не применён
+    for cost_step in COST_STEPS:
+        rs = run_py(run.scripts("step") / "migrations" / f"{cost_step}.py", ["--db", db],
+                    env=case_env(where, container=None), cwd=where)
+        if rs.code != 0:
+            return False, f"шаг {cost_step} на базе без исхода: код {rs.code}" + tail(rs)
     r0 = assess(run, where, db, key)
     if r0.code != 0:
         return False, f"мера без шага исхода: код {r0.code}" + tail(r0)

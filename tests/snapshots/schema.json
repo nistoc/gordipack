@@ -13,7 +13,8 @@
   "20261212-improve-events",
   "20261213-improve-measures",
   "20261213-improve-outcome",
-  "20261213-improve-cost"
+  "20261213-improve-cost",
+  "20261219-improve-cost-kind"
  ],
  "tables": {
   "audit_log": {
@@ -114,6 +115,7 @@
    "actor_role": "TEXT",
    "at": "TEXT",
    "class_key": "TEXT",
+   "cost_kind": "TEXT",
    "cost_tokens": "INTEGER",
    "from_state": "TEXT",
    "id": "INTEGER",

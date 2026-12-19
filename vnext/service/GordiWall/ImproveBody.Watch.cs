@@ -108,7 +108,8 @@ internal static partial class ImproveBody
         foreach (var c in overdue)
             io.Print($"🔴 класс «{c.Key}» без первой оценки {Number(c.AgeDays)} сут: первое событие {c.FirstAt} UTC, "
                      + $"событий {Number(c.Events)}, записали: {string.Join(", ", EventAuthors(conn, c.Key))} — "
-                     + $"improve.py assess {c.Key} --actor <РОЛЬ> --skip --reason \"…\" либо --measure …");
+                     + $"improve.py assess {c.Key} --actor <РОЛЬ> --skip --reason \"…\" либо --measure …, "
+                     + "с ценой разбора: --tokens N либо --own-hand");
         long methodless = 0;
         if (HasTable(conn, "improve_measures"))
         {
