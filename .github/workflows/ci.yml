@@ -57,6 +57,15 @@ jobs:
           python vnext/tools/guard-break-anchors.py
           python vnext/tools/bite-break-anchors.py
 
+      # Каждая сборка dotnet, которую Python пакета зовёт сам, меряет память перед собой (check_build_memory) либо
+      # лежит в mezo_wall.py. Разбор кода (ast), без запуска; каталог .github проверка не судит. Ни контура, ни службы,
+      # ни dotnet не нужно: приёмка проверки строит деревья-подделки пакета во временном каталоге и убирает его сама.
+      - name: Сборки dotnet из Python меряют память перед собой (guard-dotnet-builds.py и её приёмка)
+        working-directory: pack
+        run: |
+          python vnext/tools/guard-dotnet-builds.py
+          python vnext/tools/bite-dotnet-builds.py
+
       - name: База правил rules/pack-rules.db сходится с правилами HEAD
         working-directory: pack
         run: |
