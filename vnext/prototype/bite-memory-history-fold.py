@@ -180,6 +180,18 @@ def file_fingerprint(p):
     return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()[:16]
 
 
+def db_fingerprint(conn, p):
+    """Отпечаток базы, не зависящий от того, когда журнал WAL переносится в основной файл.
+
+    Прежде отпечаток файла снимался при открытом соединении приёмки. На Linux чтение файла чужим дескриптором
+    снимает блокировки SQLite этого процесса, и инструмент, закрывая своё соединение последним, переносит журнал
+    в основной файл — байты файла меняются без единой записи. На Windows этого нет. Теперь перед отпечатком журнал
+    переносит своё соединение приёмки (wal_checkpoint(TRUNCATE)): до вызова инструмента он пуст, а настоящая запись
+    инструмента после вызова попадает в основной файл этим же переносом и меняет отпечаток."""
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    return file_fingerprint(p)
+
+
 def history_snapshot(conn, role):
     return conn.execute("SELECT id, section, saved_at, body FROM phoenix_history WHERE role=? ORDER BY id",
                         (role,)).fetchall()
@@ -398,16 +410,16 @@ def main() -> int:
 
         history_before = history_snapshot(conn, role)
         rebirth_marks = [r[0] for r in conn.execute("SELECT at FROM role_rebirths WHERE role=? ORDER BY at", (role,))]
-        fp_before = file_fingerprint(db)
+        fp_before = db_fingerprint(conn, db)
 
         # ① холостой прогон — ни байта
         code, output = run(["--role", role, "--dry-run"], db=db, tool=tool, stand_env=stand_env)
         case("① --dry-run считает и не пишет ни байта (отпечаток файла базы совпал)",
-             code == 0 and "ВХОЛОСТУЮ" in output and file_fingerprint(db) == fp_before, output.strip().splitlines()[-1] if output.strip() else "")
+             code == 0 and "ВХОЛОСТУЮ" in output and db_fingerprint(conn, db) == fp_before, output.strip().splitlines()[-1] if output.strip() else "")
         # ② чужая рука — отказ, база не тронута
         code, output = run(["--role", other_role], env_role=role, db=db, tool=tool, stand_env=stand_env)
         case("② чужую историю не сворачивает: отказ кодом 2, база не тронута",
-             code == 2 and "ТОЛЬКО СВОЮ" in output and file_fingerprint(db) == fp_before, output.strip().splitlines()[-1])
+             code == 2 and "ТОЛЬКО СВОЮ" in output and db_fingerprint(conn, db) == fp_before, output.strip().splitlines()[-1])
         code, output = run(["--role", role], db=db, tool=tool, stand_env=stand_env)
         case("②-бис без MEZO_ROLE перенос отказан кодом 2", code == 2 and "ЧЬЯ РУКА" in output)
 

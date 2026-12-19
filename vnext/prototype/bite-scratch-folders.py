@@ -1199,26 +1199,33 @@ def main() -> int:
              f"{(trash(14) / n('small')).is_dir()}")
 
         # ── ⑮ папка занята процессом ──
-        a15 = folder(scratch(15), n("a15"))
-        (a15 / "second.bin").write_bytes(b"\1" * 4096)
-        age(a15, 2 * DAY)
-        folder(scratch(15), n("b15"))
-        held = open(a15 / "data.bin", "rb")
-        try:
-            code, out, _t = run_tool(tool, stand, root(15), trash(15), "--role", role, "--apply",
-                                     "--owner-word", word, role=role)
-        finally:
-            held.close()
-        stop_line = next((x for x in out.splitlines() if "ОСТАНОВКА" in x and n("a15") in x), "")
-        busy_named = "занята процессом" in stop_line
-        a15_whole = (a15 / "data.bin").is_file() and (a15 / "second.bin").is_file()
-        case("⑮ папка занята процессом (файл внутри открыт) → названа занятой до переноса, "
-             "остановка всей уборки на ней, её файлы и следующая папка на месте, код 1",
-             code == 1 and bool(stop_line) and busy_named and a15_whole
-             and (scratch(15) / n("b15")).is_dir(),
-             f"код {code} (ждём 1) · строка остановки: «{stop_line.strip()}» · «занята процессом»: "
-             f"{busy_named} · оба файла первой на месте: {a15_whole} · следующая на месте: "
-             f"{(scratch(15) / n('b15')).is_dir()}")
+        # Занятость здесь ставится открытым файлом: на Windows он не даёт перенести каталог. Вне Windows
+        # открытый файл переносу не мешает — занятость этим способом не построить, и случай не ставится
+        # (как ⑱ ⑲ ㉙, где без Windows нет ссылки-junction).
+        if os.name != "nt":
+            unmeasured("⑮ папка занята процессом → названа занятой, остановка уборки, код 1",
+                       "вне Windows открытый файл не мешает переносу каталога — занятость так не построить")
+        else:
+            a15 = folder(scratch(15), n("a15"))
+            (a15 / "second.bin").write_bytes(b"\1" * 4096)
+            age(a15, 2 * DAY)
+            folder(scratch(15), n("b15"))
+            held = open(a15 / "data.bin", "rb")
+            try:
+                code, out, _t = run_tool(tool, stand, root(15), trash(15), "--role", role, "--apply",
+                                         "--owner-word", word, role=role)
+            finally:
+                held.close()
+            stop_line = next((x for x in out.splitlines() if "ОСТАНОВКА" in x and n("a15") in x), "")
+            busy_named = "занята процессом" in stop_line
+            a15_whole = (a15 / "data.bin").is_file() and (a15 / "second.bin").is_file()
+            case("⑮ папка занята процессом (файл внутри открыт) → названа занятой до переноса, "
+                 "остановка всей уборки на ней, её файлы и следующая папка на месте, код 1",
+                 code == 1 and bool(stop_line) and busy_named and a15_whole
+                 and (scratch(15) / n("b15")).is_dir(),
+                 f"код {code} (ждём 1) · строка остановки: «{stop_line.strip()}» · «занята процессом»: "
+                 f"{busy_named} · оба файла первой на месте: {a15_whole} · следующая на месте: "
+                 f"{(scratch(15) / n('b15')).is_dir()}")
 
         # ── ⑯ жёсткая ссылка ──
         hl = scratch(16) / n("hl16")

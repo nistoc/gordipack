@@ -356,6 +356,20 @@ def case(number: str, title: str, ok: bool, detail: str) -> None:
     print(f"{'✅' if ok else '🔴'} {number} {title}\n   {detail}")
 
 
+SKIPPED: list[str] = []      # случаи, не поставленные на этой системе (вне Windows — ㉑ и ㊶)
+
+
+def unmeasured(number: str, title: str, reason: str) -> None:
+    """Случай не поставлен: на этой системе его условие не построить. В счёт пройденных и проваленных не идёт."""
+    SKIPPED.append(number)
+    print(f"⚪ {number} {title}\n   не поставлен: {reason}")
+
+
+# Занятость стенда в ㉑ и ㊶ ставится открытым файлом: на Windows он не даёт перенести каталог. Вне Windows
+# открытый файл переносу не мешает — занятость этим способом не построить (как ⑮ ⑱ ⑲ ㉙ в bite-scratch-folders.py).
+NOT_WINDOWS_BUSY = "вне Windows открытый файл не мешает переносу каталога — занятость так не построить"
+
+
 def said(out: str, phrase: str, n: int) -> bool:
     """Строка с числом n ЦЕЛЫМ словом: «убрано: 1» не находится в «убрано: 10» (находка PROTO)."""
     return re.search(re.escape(phrase) + rf" {n}(?!\d)", out) is not None
@@ -781,18 +795,22 @@ def run_cases(root: Path, helper: Path) -> None:
          f"стенд A после падения B: {r['alive']} · после конца A с меткой провала: {a_final}")
 
     # ㉑ занятый стенд прежнего провала (в нём открыт файл) не трогается вовсе, а не по частям
-    lab = Lab(root, "c21", helper)
-    (s1,), _, _ = lab.run("fail")
-    held = open(s1 / "data.txt", encoding="utf-8")
-    try:
-        (s2,), out2, _ = lab.run("fail")
-    finally:
-        held.close()
-    case("㉑", "занятый стенд прежнего провала — цел ЦЕЛИКОМ (метка и файлы), назван «занято»",
-         s1.exists() and (s1 / MARKER).is_file() and (s1 / "data.txt").is_file() and s2.exists()
-         and said(out2, SAID_FAIL, 0) and said(out2, SAID_BUSY, 1),
-         f"стенд на месте: {s1.exists()} · метка: {(s1 / MARKER).is_file()} · файл: {(s1 / 'data.txt').is_file()} · "
-         f"строка «занято, не тронуто: 1»: {said(out2, SAID_BUSY, 1)}")
+    if os.name != "nt":
+        unmeasured("㉑", "занятый стенд прежнего провала — цел ЦЕЛИКОМ (метка и файлы), назван «занято»",
+                   NOT_WINDOWS_BUSY)
+    else:
+        lab = Lab(root, "c21", helper)
+        (s1,), _, _ = lab.run("fail")
+        held = open(s1 / "data.txt", encoding="utf-8")
+        try:
+            (s2,), out2, _ = lab.run("fail")
+        finally:
+            held.close()
+        case("㉑", "занятый стенд прежнего провала — цел ЦЕЛИКОМ (метка и файлы), назван «занято»",
+             s1.exists() and (s1 / MARKER).is_file() and (s1 / "data.txt").is_file() and s2.exists()
+             and said(out2, SAID_FAIL, 0) and said(out2, SAID_BUSY, 1),
+             f"стенд на месте: {s1.exists()} · метка: {(s1 / MARKER).is_file()} · файл: {(s1 / 'data.txt').is_file()} · "
+             f"строка «занято, не тронуто: 1»: {said(out2, SAID_BUSY, 1)}")
 
     # ㉒ копия стенда рядом («<стенд> - Copy» из Проводника) — метка указывает не на неё
     lab = Lab(root, "c22", helper)
@@ -1098,18 +1116,22 @@ def run_sweep_cases(root: Path, helper: Path) -> None:
          f"код {rc} · на месте: {bad_ts.exists()}")
 
     # ㊶ занятый (открыт файл) — цел целиком, назван «занятых не тронуто: 1»
-    lab = Lab(root, "c41", helper)
-    busy = aged(lab, PREFIX + "busy0001")
-    held = open(busy / "data.txt", encoding="utf-8")
-    try:
-        _, out, rc = lab.run("ok", host="host-s")
-    finally:
-        held.close()
-    case("㊶", "старый стенд с открытым файлом — цел целиком (метка и файл), назван «занятых не тронуто: 1»",
-         rc == 0 and busy.exists() and (busy / MARKER).is_file() and (busy / "data.txt").is_file()
-         and said(out, SAID_SWEEP_BUSY, 1) and said(out, SAID_SWEEP, 0),
-         f"код {rc} · на месте: {busy.exists()} · метка: {(busy / MARKER).is_file()} · "
-         f"«занятых не тронуто: 1»: {said(out, SAID_SWEEP_BUSY, 1)}")
+    if os.name != "nt":
+        unmeasured("㊶", "старый стенд с открытым файлом — цел целиком (метка и файл), назван «занятых не тронуто: 1»",
+                   NOT_WINDOWS_BUSY)
+    else:
+        lab = Lab(root, "c41", helper)
+        busy = aged(lab, PREFIX + "busy0001")
+        held = open(busy / "data.txt", encoding="utf-8")
+        try:
+            _, out, rc = lab.run("ok", host="host-s")
+        finally:
+            held.close()
+        case("㊶", "старый стенд с открытым файлом — цел целиком (метка и файл), назван «занятых не тронуто: 1»",
+             rc == 0 and busy.exists() and (busy / MARKER).is_file() and (busy / "data.txt").is_file()
+             and said(out, SAID_SWEEP_BUSY, 1) and said(out, SAID_SWEEP, 0),
+             f"код {rc} · на месте: {busy.exists()} · метка: {(busy / MARKER).is_file()} · "
+             f"«занятых не тронуто: 1»: {said(out, SAID_SWEEP_BUSY, 1)}")
 
     # ㊷ остаток прерванной уборки «<имя>.removing-<номер>»: известное начало — в Корзину отдельным
     #    числом; чужое начало — цело
@@ -1398,7 +1420,11 @@ def run_prev_cases(root: Path, helper: Path) -> None:
     kept = s1.exists() and f"{SAID_KEPT_PREV}{s1} — идёт прогон: жив процесс {os.getpid()}" in out2
     lab_b = Lab(root, "v8b", helper)
     (t1,), _, _ = lab_b.run("fail")
-    time.sleep(0.05)
+    # Пауза между концом прогона из метки и началом процесса «после»: на Windows час создания процесса точен,
+    # хватает 0,05 с. На Linux начало процесса = btime из /proc/stat (целые секунды) + такты от загрузки, и оно
+    # выходит до секунды раньше настоящего: процесс, начатый через 0,05 с, читался бы начатым ДО конца прогона.
+    # Поэтому вне Windows пауза 1,5 с — больше этой погрешности.
+    time.sleep(0.05 if os.name == "nt" else 1.5)
     sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=lab_b.env())
     try:
         set_marker(t1, pid=str(sleeper.pid))
@@ -1437,7 +1463,7 @@ def main() -> int:
     print("")
     mismatch = False
     if a.break_name:
-        expected = set(BREAK_FAILS[a.break_name])
+        expected = set(BREAK_FAILS[a.break_name]) - set(SKIPPED)    # не поставленный случай провалиться не может
         if expected == set(failed):
             print(f"🧪 ожидание поломки «{a.break_name}» ПОДТВЕРДИЛОСЬ: провалены ровно {' '.join(failed)}")
             mezo_stand.expected_break()
@@ -1447,7 +1473,14 @@ def main() -> int:
                   f"{' '.join(n for n in CASE_IDS if n in expected)}, провалены {' '.join(failed) or 'ничего'}")
     print(f"ИТОГ: {passed} из {len(RESULTS)} · покрыто нарочными поломками {len(covered)}: {' '.join(covered)} · "
           f"без поломки (контрольные): {' '.join(uncovered) or 'нет'}")
-    return 0 if not failed and not mismatch else 1
+    if failed or mismatch:
+        return 1
+    if SKIPPED:
+        # принята, но часть не поставлена — код 2 и строка, которую набор приёмок читает как «принята, пропущено N»
+        print(f"✅ ПРИНЯТА, не проверено {len(SKIPPED)}: {' '.join(SKIPPED)} — на этой системе не поставить")
+        mezo_stand.accepted_with_skips()
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
