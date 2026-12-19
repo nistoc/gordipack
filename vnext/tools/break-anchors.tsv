@@ -238,6 +238,7 @@ check	bite-stand-needed-signs.py	файл=vnext/prototype/mezo_stand.py	мимо
 # не-прочитано: tool_copy — пары из BREAKS[имя поломки] под условным выражением (образцы — записи BREAKS, они читаются)
 check	bite-stand-pressure.py	файл=vnext/prototype/janitor-stands.py,vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS,run_cases	не-прочитано=1
 check	bite-strict-syntax.py	файл=vnext/prototype/guard-strict-syntax.py
+check	bite-target-refusal-exit.py	файл=vnext/prototype/mezo_target.py
 check	bite-task.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-temp-paths.py	файл=vnext/prototype/check-dangling-refs.py
 check	bite-thread.py	файл=vnext/prototype/schema_vnext.sql
