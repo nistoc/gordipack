@@ -121,6 +121,17 @@
 #                сверяется с установленной версией) и две поломки («версия клона не сверяется», «git спрашивают
 #                и у папки без .git»); блок случаев №55 прогнан автором отдельно от остальной приёмки — 7 из 7;
 #                число 129 посчитано по устройству, целым прогоном не снято: приёмка зовёт службу.
+#                выпуск 19.12 (слово о цене разбора обязательно — --tokens N либо --own-hand; шаг схемы
+#                20261219-improve-cost-kind): bite-improve-measure.py 0 56 0 → 0 67 0 — 27 случаев и 39 поломок
+#                (34 службы, 3 шагов схемы, 2 клиента): случаи ㉓–㉗ (нет ключа, оба ключа, своей рукой у меры и у «меру
+#                не вводим», CHECK столбца cost_kind) и шесть новых поломок; ⑲–㉒ переписаны под слово о цене. Посчитано
+#                по устройству приёмки, прогоном НЕ снято: у исполнителя службы не было, приёмку он не запускал. Число
+#                сверяется по журналу шага CI ветки. bite-improve-pilot.py 0 79 0 → 0 86 0 — 28 строк случаев и 57
+#                поломок: случаи ㉖ ㉗ (М6: разборы «своей рукой», строки до шага вида цены) и пять новых поломок;
+#                совпало с её целым прогоном у исполнителя 19.12 (код 0, «ПРИНЯТА — случаев 28 из 28, поломок 57 из 57»).
+#                Случаи не о цене у bite-improve-measure.py, bite-improve-close.py и bite-improve-pack.py зовут оценку
+#                с --own-hand; случай ⑥ bite-improve-close.py сам ставит шаги цены на базу «без исхода» (без них
+#                оценка отказывает). Число случаев и поломок у двух последних прежнее.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -158,9 +169,9 @@ bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 30 0
 bite-improve-guard.py                    Г1     own  0 35 0
-bite-improve-measure.py                  Г1     own  0 56 0
+bite-improve-measure.py                  Г1     own  0 67 0
 bite-improve-pack.py                     Г1     own  0 29 0
-bite-improve-pilot.py                    Г1     own  0 79 0
+bite-improve-pilot.py                    Г1     own  0 86 0
 bite-index-coverage.py                   Г1     done  0 8 1
 bite-interview-gates.py                  Г1     own  0 17 0
 bite-lease-read-subcommands.py           Г1     done  0 8 0

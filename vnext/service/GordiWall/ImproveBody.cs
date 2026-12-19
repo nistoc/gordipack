@@ -12,7 +12,8 @@ namespace GordiWall;
 /// settle — сверка мер: исход verified или failed (план 16, этап 4; ImproveBody.Settle.cs). Сбой класса после его меры
 /// add сам отмечает исходом failed (этап 4), если шаг схемы исхода применён. guard — проверка «улучшения» общего прогона
 /// guard-all.py; brief — строка стартовой сводки role-brief.py (план 16, этап 5; ImproveBody.Watch.cs). Цена разбора —
-/// столбец cost_tokens журнала класса (шаг 20261213-improve-cost.py): её пишет assess --tokens, печатает show.
+/// столбцы cost_tokens (шаг 20261213-improve-cost.py) и cost_kind (шаг 20261219-improve-cost-kind.py) журнала класса:
+/// их пишет assess — --tokens N (tokens помощников) либо --own-hand (своей рукой), ровно один ключ; печатает show.
 /// pack-body — тело заявки в пакет по мере «инструкция пакета»; у такой меры assess требует получателя карточки --role
 /// (план 16, этап 6; ImproveBody.Pack.cs).
 /// Таблицы improve_classes, improve_events и improve_class_log заводит шаг схемы scripts/migrations/20261212-improve-events.py,
@@ -398,10 +399,12 @@ internal static partial class ImproveBody
                 measures = conn.Db.Query("SELECT m.backlog_id, b.status, m.check_due, m.layer, m.kind, m.owner, "
                                          + outcomeColumns + " FROM improve_measures m LEFT JOIN backlog b ON b.id = m.backlog_id "
                                          + "WHERE m.class_key = ? ORDER BY m.id DESC", key);
-            // Цена разбора (этап 5) — у строк журнала класса, где она записана; шаг схемы цены не применён — строк нет
+            // Цена разбора (этап 5) — у строк журнала класса, где она записана: число tokens помощников либо «своей рукой»
+            // (выпуск 19.12). Шаг схемы цены не применён — строк нет; шаг вида цены не применён — только строки с числом
+            var ownHandRows = HasCostKind(conn) ? $" OR cost_kind = '{CostKindOwnHand}'" : "";
             if (HasCost(conn))
                 costs = conn.Db.Query("SELECT substr(at, 1, 16), from_state, to_state, cost_tokens FROM improve_class_log "
-                                      + "WHERE class_key = ? AND cost_tokens IS NOT NULL ORDER BY id", key);
+                                      + $"WHERE class_key = ? AND (cost_tokens IS NOT NULL{ownHandRows}) ORDER BY id", key);
         }
 
         io.Print($"📋 КЛАСС «{key}» · состояние: {StateWords(head[0])} · событий {Show(head[1])}");
@@ -421,7 +424,9 @@ internal static partial class ImproveBody
             io.Print(line);
         }
         foreach (var cost in costs)
-            io.Print($"   цена разбора: {Show(cost[3])} tokens · оценка {Show(cost[0])} UTC ({Show(cost[1])} → {Show(cost[2])})");
+            io.Print((cost[3] is null ? "   цена разбора: своей рукой (помощников не было)"
+                         : $"   цена разбора: {Show(cost[3])} tokens помощников")
+                     + $" · оценка {Show(cost[0])} UTC ({Show(cost[1])} → {Show(cost[2])})");
         // Счётчик класса и число строк событий обязаны совпадать; расхождение называется, а не сглаживается
         if ((head[1] as long?) != rows)
             io.Print($"   ⚠️ счётчик класса ({Show(head[1])}) не равен числу его событий в базе ({Number(rows)})");

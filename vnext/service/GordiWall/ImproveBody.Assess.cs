@@ -22,11 +22,16 @@ namespace GordiWall;
 /// отказ: дальше только check и tool (этап 4). --track — набор карточки-меры, тем же кодом, что у backlog.py add --track.
 /// Проверки и запись — одной транзакцией под замком записи с самого начала: любой отказ — откат закрытием соединения,
 /// база не меняется. Исходы verified и failed ставят add и settle (ImproveBody.Settle.cs).
-/// Цена разбора (план 16, этап 5) — ключ --tokens N у обоих исходов: число от 1 пишется в столбец cost_tokens РОВНО одной
-/// строки журнала класса — той, которой оценка переводит класс в measured (мера) или в assessed (меру не вводим); у
-/// нового класса с мерой — только во вторую из двух строк. Ноль и меньше — отказ (цены нет — это отсутствие ключа, а не
-/// ноль); ключ дан, а шаг схемы 20261213-improve-cost не применён — отказ с именем шага; ключа нет — оценка идёт как
-/// прежде, а при применённом шаге печатает строку о том, что цена не записана.
+/// Цена разбора (план 16, этап 5; слово о цене обязательно с выпуска 19.12) — у обоих исходов роль называет РОВНО один
+/// из двух ключей: --tokens N — tokens помощников (subagent, workflow), целое от 1; --own-hand — разбор своей рукой,
+/// помощников не было. Цена — это tokens помощников: работа своей рукой в цену не входит и не меряется, и это не ноль.
+/// Слово пишется РОВНО в одну строку журнала класса — ту, которой оценка переводит класс в measured (мера) или в
+/// assessed (меру не вводим); у нового класса с мерой — только во вторую из двух строк: cost_kind 'tokens' и число в
+/// cost_tokens либо cost_kind 'own-hand' и пустой cost_tokens. Ни одного ключа или оба — отказ, называющий оба;
+/// --tokens 0 и меньше — отказ с подсказкой --own-hand; шаг схемы 20261219-improve-cost-kind не применён — отказ с его
+/// именем (и с именем 20261213-improve-cost, если не применён и он) при любом ключе: шаг применяется до первой оценки
+/// после обновления инструментов. Все отказы — до записи, база не тронута. Ложное «своей рукой» служба не видит: она
+/// закрывает «забыл назвать», а не «назвал неверно».
 /// Мера «инструкция пакета» (план 16, этап 6) — --whose pack: получатель карточки обязан быть назван ключом --role и
 /// стоять в таблице ролей контура, иначе отказ до записи; после записи — строка «📮» о том, кто готовит заявку в пакет
 /// (ImproveBody.Pack.cs). У мер contour, plugin и role поведение и вывод прежние.
@@ -47,6 +52,15 @@ internal static partial class ImproveBody
     private const string EventsStep = "20261212-improve-events";
     private const string MeasuresStep = "20261213-improve-measures";
     private const string CostStep = "20261213-improve-cost";
+    private const string CostKindStep = "20261219-improve-cost-kind";
+
+    /// <summary>Вид цены разбора в столбце cost_kind журнала класса: число tokens помощников либо разбор своей рукой.</summary>
+    private const string CostKindTokens = "tokens";
+    private const string CostKindOwnHand = "own-hand";
+
+    /// <summary>Оба ключа слова о цене — одними словами в каждом отказе.</summary>
+    private const string CostKeysWords = "--tokens N (tokens помощников, целое от 1) либо --own-hand (разбор своей рукой, "
+                                         + "помощников не было)";
 
     /// <summary>Таблицы, без которых оценку писать некуда, и шаги схемы, которые их заводят.</summary>
     private static readonly (string Table, string Step)[] AssessTables =
@@ -61,7 +75,7 @@ internal static partial class ImproveBody
     private sealed record AssessArgs(
         bool Skip, string? Reason, string? Title, string? Layer, string? MeasureKind, string? Whose, string? Body,
         string? BodyFile, string? Role, string Priority, string? Check, string? Due, string? RefsChecker, string Python,
-        string? EnvRole, string? Track, long? Tokens);
+        string? EnvRole, string? Track, long? Tokens, bool OwnHand);
 
     // ───────────── слова для человека ─────────────
 
@@ -112,11 +126,13 @@ internal static partial class ImproveBody
             throw new BodyRequestException("в запросе нужен ключ «title» (строка) для --measure");
         var priority = Opt(r, "priority") ?? "normal";
         RequireChoice("priority", priority, Priorities);
-        // Цена разбора (этап 5): запрос прежнего клиента ключа tokens не несёт вовсе — это то же, что null
+        // Слово о цене разбора (этап 5, выпуск 19.12): запрос прежнего клиента ключей tokens и own_hand не несёт вовсе —
+        // это то же, что null и false. Назван ли ровно один, судит исполнение и отказывает словами (код 1), а не разбор
         var tokens = r.TryGetProperty("tokens", out _) ? OptInteger(r, "tokens") : null;
+        var ownHand = r.TryGetProperty("own_hand", out _) && Flag(r, "own_hand");
         var assess = new AssessArgs(skip, Opt(r, "reason"), title, Opt(r, "layer"), Opt(r, "measure_kind"), Opt(r, "whose"),
             Opt(r, "body"), Opt(r, "body_file"), Opt(r, "role"), priority, Opt(r, "check"), Opt(r, "due"),
-            Opt(r, "refs_checker"), Req(r, "python"), Opt(r, "env_role"), Opt(r, "track"), tokens);
+            Opt(r, "refs_checker"), Req(r, "python"), Opt(r, "env_role"), Opt(r, "track"), tokens, ownHand);
         return new Args(cmd, db, false, actor, null, null, key, null, null, null, null, null, null, false, null, 0, assess);
     }
 
@@ -129,6 +145,11 @@ internal static partial class ImproveBody
     private static bool HasCost(CardsConn conn) =>
         HasTable(conn, "improve_class_log")
         && conn.One("SELECT COUNT(*) FROM pragma_table_info('improve_class_log') WHERE name = 'cost_tokens'")![0] is 1L;
+
+    /// <summary>Шаг схемы вида цены разбора (выпуск 19.12) применён: у журнала класса есть столбец cost_kind.</summary>
+    private static bool HasCostKind(CardsConn conn) =>
+        HasTable(conn, "improve_class_log")
+        && conn.One("SELECT COUNT(*) FROM pragma_table_info('improve_class_log') WHERE name = 'cost_kind'")![0] is 1L;
 
     private static int Assess(BodyOutput io, Args a)
     {
@@ -147,16 +168,25 @@ internal static partial class ImproveBody
             throw new CardsExit(1);
         }
 
-        // Цена разбора (этап 5): ноль и меньше — не цена; ключ без шага схемы цены — отказ с именем шага. База не тронута
+        // Слово о цене разбора (этап 5, выпуск 19.12): ровно один из двух ключей, ноль и меньше — не цена, без шагов схемы
+        // цены слову некуда лечь — отказ с их именами. Всё до BEGIN: база не тронута
+        if (m.Tokens is not null && m.OwnHand)
+            throw CardsCommon.Die(io, $"⛔ {what} НЕ записана — названы оба ключа цены разбора, а нужен ровно один: "
+                                      + CostKeysWords);
+        if (m.Tokens is null && !m.OwnHand)
+            throw CardsCommon.Die(io, $"⛔ {what} НЕ записана — нет слова о цене разбора: назови ровно один ключ — "
+                                      + CostKeysWords);
         if (m.Tokens is long given && given <= 0)
-            throw CardsCommon.Die(io, $"⛔ {what} НЕ записана — --tokens {Number(given)}: цены нет — это отсутствие ключа, "
-                                      + "а не ноль; цена — целое от 1, не знаешь её — не называй ключ");
-        if (m.Tokens is not null && !HasCost(conn))
+            throw CardsCommon.Die(io, $"⛔ {what} НЕ записана — --tokens {Number(given)}: цена — целое от 1; помощников не "
+                                      + "было — назови --own-hand, а не ноль");
+        var costSteps = new (string Step, bool Applied)[] { (CostStep, HasCost(conn)), (CostKindStep, HasCostKind(conn)) };
+        var missingCostSteps = costSteps.Where(s => !s.Applied).Select(s => s.Step).ToList();
+        if (missingCostSteps.Count > 0)
         {
-            io.PrintErr($"⛔ {what} НЕ записана — ключ --tokens назван, а шаг схемы {CostStep} не применён: цене разбора "
-                        + "нет столбца в журнале класса.");
-            io.PrintErr("   применить шаг: python <КОНТУР>/.mezosync/scripts/migrations/<шаг>.py (порядок — документ выпуска); "
-                        + "база не тронута");
+            io.PrintErr($"⛔ {what} НЕ записана — шаг схемы {string.Join(" и ", missingCostSteps)} не применён: слову о цене "
+                        + "разбора нет столбца в журнале класса.");
+            io.PrintErr("   шаг применяется до первой оценки после обновления инструментов: python "
+                        + "<КОНТУР>/.mezosync/scripts/migrations/<шаг>.py (порядок — документ выпуска); база не тронута");
             throw new CardsExit(1);
         }
 
@@ -174,29 +204,31 @@ internal static partial class ImproveBody
     }
 
     /// <summary>
-    /// Строка журнала класса: из какого состояния в какое, кто, когда и тело, которое разбирает программа. cost — цена
-    /// разбора в tokens (этап 5): только у строки, которой оценка переводит класс; без цены столбец cost_tokens не
-    /// называется вовсе — так строка пишется и в базу без шага схемы цены.
+    /// Строка журнала класса: из какого состояния в какое, кто, когда и тело, которое разбирает программа. cost — слово о
+    /// цене разбора (этап 5, выпуск 19.12): только у строки, которой оценка переводит класс, — cost_kind и cost_tokens
+    /// (число у 'tokens', пусто у 'own-hand'). Без него столбцы цены не называются вовсе: так строку пишут и settle, и
+    /// add, которым до шагов схемы цены дела нет.
     /// </summary>
     private static void WriteClassLog(CardsConn conn, string key, string at, string actor, string? from, string to, string note,
-        long? cost = null)
+        AssessArgs? cost = null)
     {
-        if (cost is long tokens)
-            conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note, cost_tokens) "
-                         + "VALUES (?, ?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note, tokens);
+        if (cost is not null)
+            conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note, cost_tokens, "
+                         + "cost_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note, cost.Tokens,
+                CostKind(cost));
         else
             conn.Execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note) "
                          + "VALUES (?, ?, ?, ?, ?, ?)", key, at, actor, from, to, note);
     }
 
-    /// <summary>Строки вывода оценки о цене разбора: названа — число; не названа при применённом шаге — напоминание.</summary>
-    private static void PrintCost(BodyOutput io, long? tokens, bool costStep)
-    {
-        if (tokens is long given)
-            io.Print($"   цена разбора: {Number(given)} tokens");
-        else if (costStep)
-            io.Print("ℹ️ цена разбора не записана: знаешь её числом — называй при оценке ключом --tokens N");
-    }
+    /// <summary>Вид цены разбора для столбца cost_kind: --own-hand — «своей рукой», иначе — число tokens помощников.</summary>
+    private static string CostKind(AssessArgs m) => m.OwnHand ? CostKindOwnHand : CostKindTokens;
+
+    /// <summary>Строка вывода оценки о цене разбора: число tokens помощников либо «своей рукой».</summary>
+    private static void PrintCost(BodyOutput io, AssessArgs m) =>
+        io.Print(m.Tokens is long given
+            ? $"   цена разбора: {Number(given)} tokens помощников"
+            : "   цена разбора: своей рукой (помощников не было)");
 
     /// <summary>
     /// Открытая мера класса — номер её карточки и состояние карточки — или null (последняя по записи). Открыта — карточка
@@ -238,14 +270,13 @@ internal static partial class ImproveBody
             throw CardsCommon.Die(io, $"⛔ оценка НЕ записана — класс «{key}» уже оценён: состояние «{StateWords(state)}» "
                                       + $"({Show(state)}); первая оценка бывает одна, строка журнала не добавлена");
         conn.Execute(SetStateSql, "assessed", key);
-        // Тело разбирает программа: первым словом «skip:», дальше причина. Цена разбора — в этой же строке: ею оценка
-        // переводит класс в assessed
-        WriteClassLog(conn, key, now, actor, state, "assessed", $"skip: {reason}", m.Tokens);
-        var costStep = HasCost(conn);
+        // Тело разбирает программа: первым словом «skip:», дальше причина. Слово о цене разбора — в этой же строке: ею
+        // оценка переводит класс в assessed
+        WriteClassLog(conn, key, now, actor, state, "assessed", $"skip: {reason}", m);
         conn.Commit();
         io.Print($"✅ класс «{key}» оценён: меру не вводим · {StateWords(state)} → {StateWords("assessed")}");
         io.Print($"   причина: {reason}");
-        PrintCost(io, m.Tokens, costStep);
+        PrintCost(io, m);
         return 0;
     }
 
@@ -365,9 +396,8 @@ internal static partial class ImproveBody
             WriteClassLog(conn, key, now, actor, "new", "assessed", note);
             from = "assessed";
         }
-        // Цена разбора — только в строке, которой оценка переводит класс в measured (у нового класса — во второй)
-        WriteClassLog(conn, key, now, actor, from, "measured", note, m.Tokens);
-        var costStep = HasCost(conn);
+        // Слово о цене разбора — только в строке, которой оценка переводит класс в measured (у нового класса — во второй)
+        WriteClassLog(conn, key, now, actor, from, "measured", note, m);
         conn.Commit();
 
         io.Print($"✅ мера записана · класс «{key}»: {StateWords(state)} → {StateWords("measured")} · карточка-мера "
@@ -379,7 +409,7 @@ internal static partial class ImproveBody
         io.Print($"   ⚖️ принять меру может не хозяин карточки: backlog.py accept {cardNumber} --actor <ПРИЁМЩИК> "
                  + "--note \"что проверено\"");
         if (m.Whose == PackOwner) PrintPackMailbox(io, role, key);
-        PrintCost(io, m.Tokens, costStep);
+        PrintCost(io, m);
         return 0;
     }
 }

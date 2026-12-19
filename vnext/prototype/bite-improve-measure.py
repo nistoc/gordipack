@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """bite-improve-measure.py — приёмка первой оценки класса событий: «меру не вводим» или мера (план 16, этап 3; цена
-разбора --tokens — этап 5).
+разбора --tokens — этап 5; слово о цене обязательно, --tokens N либо --own-hand — выпуск 19.12).
 
     python vnext/prototype/bite-improve-measure.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-improve-measure.py --break <имя>    # случаи и одна нарочная поломка
@@ -10,15 +10,17 @@
 scripts/improve.py (подкоманда assess) с телом improve службы (vnext/service/GordiWall/ImproveBody.Assess.cs, строка
 меры в show — ImproveBody.cs) и отказ backlog.py add по метке, начинающейся на «improv» (BacklogWriteBody.Add.cs).
 База — своя, во временном каталоге mezo_stand: файл схемы пакета (самый свежий schema/mezosync_v*.sql) и шаги STEPS из
-scripts/schema_step_order.py. Четыре базы: «без таблиц событий» (до шага этапа 1, 20261212-improve-events), «без таблицы
-мер» (до шага этапа 3), «без цены» (до шага этапа 5, 20261213-improve-cost: столбец cost_tokens журнала класса) и
-полная. Цена разбора (этап 5): ключ --tokens у assess, строка «цена разбора» в выводе assess и в show (ImproveBody.cs);
-шаг цены испытывается здесь только как условие отказа — сам шаг применяется при постройке баз (ответил не кодом 0 —
-«НЕ ЗАПУСТИЛАСЬ»). Классы событий заводятся программой improve.py add (служба), карточки и строки мер для
-случая ⑦ и состояние карточки-меры в ⑭ — прямой записью в backlog и improve_measures (за прямую запись в
-improve_measures приёмка названа видом «стенд» в перечне vnext/tools/wall-writers.txt проверки guard-wall-writers.py);
-в improve_classes, improve_events и improve_class_log приёмка прямо не пишет. Испытуемое зовётся программами из КОПИЙ
-каталога scripts пакета. Живой базы приёмка не касается.
+scripts/schema_step_order.py. Пять баз: «без таблиц событий» (до шага этапа 1, 20261212-improve-events), «без таблицы
+мер» (до шага этапа 3), «без цены» (до шага этапа 5, 20261213-improve-cost: столбец cost_tokens журнала класса), «без
+вида цены» (до шага выпуска 19.12, 20261219-improve-cost-kind: столбец cost_kind) и полная. Слово о цене разбора (этап 5,
+выпуск 19.12): у assess ровно один из ключей --tokens N (tokens помощников) и --own-hand (своей рукой), строка «цена
+разбора» в выводе assess и в show (ImproveBody.cs). Шаг цены испытывается здесь только как условие отказа, шаг вида
+цены — ещё и своим CHECK (случай ㉗); оба применяются при постройке баз (ответил не кодом 0 — «НЕ ЗАПУСТИЛАСЬ»).
+Классы событий заводятся программой improve.py add (служба), карточки и строки мер для случая ⑦ и состояние
+карточки-меры в ⑭ — прямой записью в backlog и improve_measures (за прямую запись приёмка названа видом «стенд» в
+перечне vnext/tools/wall-writers.txt проверки guard-wall-writers.py); в improve_classes и improve_events приёмка прямо
+не пишет, в improve_class_log — только случай ㉗ (CHECK столбца cost_kind, без службы). Испытуемое зовётся программами
+из КОПИЙ каталога scripts пакета. Живой базы приёмка не касается.
 
 СЛОИ СЛУЖБЫ — как у bite-card-close-answer.py:
   настоящая ... сборка пакета для текущих исходников (mezo_wall.locate от scripts/improve.py пакета). Её нет — случаи
@@ -27,13 +29,14 @@ improve_measures приёмка названа видом «стенд» в пе
                 файл «body»: дописывает полученный запрос в журнал случая и выходит кодом 0. Так видно, звал ли клиент
                 службу вовсе (случай ⑪), — без сборки службы.
 
-Случаи (строка итога на каждый, всего 22). Оценивает роль ALPHA:
+Случаи (строка итога на каждый, всего 27). Оценивает роль ALPHA; случаи не о цене зовут оценку с ключом --own-hand
+(без слова о цене служба отказывает) и слова о цене не судят:
   ①  шаг схемы: применяется (таблица, указатель, строка журнала схемы); посаженная строка меры переживает повтор,
      повтор отвечает «уже сведено», код 0, файл базы байт в байт тот же; --dry-run базу не трогает      [без службы]
   ②  CHECK таблицы: прямая вставка каждого своего слоя, вида и чьей меры принята; чужой слой, чужой вид, чужая чья,
      повтор номера карточки, срок без часа — отказ базы                                                   [без службы]
   ③  база без таблиц этапа 1 и база без таблицы мер — отказ --skip и --measure кодом 1 с именем шага схемы, база та
-     же; тот же --skip после применения шага этапа 3 — принят
+     же; тот же --skip после применения шага этапа 3 и шагов STEPS за ним (исход, цена, вид цены) — принят
   ④  класса нет — отказ --skip и --measure кодом 1 со словами «класса «…» нет», база та же; класс есть — --skip принят
   ⑤  --skip с причиной «   » — отказ, база та же; с причиной «x» — состояние assessed, одна строка журнала «skip: x»
   ⑥  --skip по новому классу принят; повтор по оценённому — отказ «уже оценён», строк журнала не прибавилось, база та же
@@ -47,7 +50,8 @@ improve_measures приёмка названа видом «стенд» в пе
   ⑩  запрос к телу improve напрямую (минуя перечни клиента): чужой слой, чужой вид, чужая чья — код 1, слова «не из
      перечня» и перечень допустимых, база та же; свои значения — принято
   ⑪  клиент: чужое --layer, --kind, --whose, --skip вместе с --measure, --measure без --title — код 2, служба не
-     звалась; свои значения — запрос дошёл (подставная служба), с теми же слоем, видом и чьей          [без службы]
+     звалась; свои значения — запрос дошёл (подставная служба), с теми же слоем, видом и чьей и с own_hand; оба
+     ключа цены (--tokens 7 --own-hand) клиент не судит — оба уходят в запрос, судит служба (㉔)       [без службы]
   ⑫  вид text: с --due — отказ, с --check — отказ, база та же; без них — срок = час записи + 7 суток, критерий
      карточки «окно 7 суток без нового сбоя (failure или tool-gap) класса <ключ>» записан службой (так способ
      говорит то, что судит сверка этапа 4)
@@ -64,17 +68,30 @@ improve_measures приёмка названа видом «стенд» в пе
      тело «x» — принято
   ⑱  чья карточка-мера: без --role роль карточки и рука (created_by) — оценивающая ALPHA; с --role BETA — роль
      карточки BETA (и в выводе [BETA]), рука ALPHA
-  ⑲  цена у меры (этап 5): --measure --tokens 1000 по новому классу — сумма cost_tokens по журналу класса ровно 1000,
-     цена только у строки, переводящей класс в measured (строка new → assessed — без цены); в выводе «цена разбора:
-     1000 tokens»; show печатает «цена разбора: 1000 tokens · оценка …»
-  ⑳  граница цены: --tokens 0 — отказ кодом 1 словами «цены нет — это отсутствие ключа, а не ноль», база та же;
-     --tokens 1 — принято, цена 1 у строки measured
-  ㉑  цена у «меру не вводим»: --skip --tokens 300 — строка журнала «skip: проба» (→ assessed) несёт 300, других строк
-     с ценой нет; в выводе «цена разбора: 300 tokens»
-  ㉒  база без шага цены: --tokens 5 — отказ кодом 1 с именем шага 20261213-improve-cost, база та же; та же мера без
-     ключа — принята
+  ⑲  цена числом у меры (этап 5): --measure --tokens 1000 по новому классу — сумма cost_tokens по журналу класса ровно
+     1000, слово о цене только у строки, переводящей класс в measured (строка new → assessed — без него), вид
+     'tokens'; в выводе «цена разбора: 1000 tokens помощников»; show печатает ту же строку с «· оценка …»
+  ⑳  граница цены: --tokens 0 — отказ кодом 1 с подсказкой «назови --own-hand, а не ноль», база та же; --tokens 1 —
+     принято, цена 1 и вид 'tokens' у строки measured
+  ㉑  цена числом у «меру не вводим»: --skip --tokens 300 — строка журнала «skip: проба» (→ assessed) несёт 300 и вид
+     'tokens', других строк со словом о цене нет; в выводе «цена разбора: 300 tokens помощников»
+  ㉒  базы без шагов цены: без шага 20261213-improve-cost (а значит и без шага вида) — отказ кодом 1 с именами обоих
+     шагов и словами «до первой оценки», база та же; без одного шага 20261219-improve-cost-kind — отказ с его именем и
+     теми же словами, шаг цены не назван, база та же; после шага вида из копии scripts — --tokens 5 принят
+  ㉓  нет слова о цене: --measure и --skip без ключа цены — отказ кодом 1 словами «нет слова о цене разбора» с обоими
+     ключами (--tokens N и --own-hand), база та же; та же мера с --own-hand — принята
+  ㉔  оба ключа: --tokens 5 --own-hand — отказ службы кодом 1 словами «названы оба ключа цены разбора» с обоими ключами,
+     база та же; --tokens 5 один — принят, у строки measured цена 5 и вид 'tokens'
+  ㉕  своей рукой у меры: --measure --own-hand по новому классу — слово о цене только у строки measured: вид 'own-hand',
+     cost_tokens пуст; в выводе «цена разбора: своей рукой (помощников не было)»; show печатает ту же строку
+     с «· оценка …»
+  ㉖  своей рукой у «меру не вводим»: --skip --own-hand — строка «skip: проба» несёт вид 'own-hand' с пустой ценой,
+     других строк со словом о цене нет; в выводе строка «цена разбора: своей рукой (помощников не было)»
+  ㉗  CHECK столбца cost_kind: шаг вида из копии scripts на базе без него применён (столбец, строка журнала схемы);
+     прямая вставка в журнал класса 'tokens' с числом, 'own-hand' без числа и пустого вида без числа (строка до шага)
+     принята; 'own-hand' с числом, 'tokens' без числа, вид «» и вид «Tokens» — отказ базы (IntegrityError) [без службы]
 
-Нарочные поломки — каждая обязана провалить ровно названный случай:
+Нарочные поломки — каждая обязана провалить ровно названные случаи:
   служба (одна сборка копии исходников, переключатель — переменная среды BITE_IMPROVE_MEASURE_BREAK):
   tables-not-checked .... нет проверки таблиц этапа: отказ базы вместо слов                       → ③
   class-not-checked ..... класс не проверяется на существование                                    → ④
@@ -102,27 +119,40 @@ improve_measures приёмка названа видом «стенд» в пе
   body-not-checked ...... тело меры службой не проверяется (отказывает общий код карточки другими
                           словами)                                                                → ⑰
   role-ignored .......... --role не учитывается: карточка — оценивающей роли                     → ⑱
-  cost-both-rows ........ цена пишется и в строку new → assessed (сумма вдвое)                    → ⑲
-  show-no-cost .......... show не печатает цену разбора                                           → ⑲
-  tokens-zero-accepted .. --tokens 0 не отказывается словами (отказывает CHECK базы, код 70)       → ⑳
-  skip-cost-lost ........ у «меру не вводим» цена не пишется                                      → ㉑
-  cost-step-unchecked ... шаг цены не проверяется (отказ базы «нет столбца» вместо слов)          → ㉒
+  cost-both-rows ........ слово о цене пишется и в строку new → assessed                          → ⑲ ㉕
+  show-no-cost .......... show не печатает цену числом (строки «своей рукой» — печатает)          → ⑲
+  tokens-zero-accepted .. --tokens 0 не отказывается словами (отказывает CHECK базы, код 70)      → ⑳
+  skip-cost-lost ........ у «меру не вводим» слово о цене не пишется                              → ㉑ ㉖
+  cost-step-unchecked ... шаги цены не проверяются (отказ базы «нет столбца» вместо слов)         → ㉒
+  cost-word-optional .... без ключа цены оценка не отказывается словами (отказ CHECK базы)        → ㉓
+  both-keys-accepted .... оба ключа цены не отказываются словами (отказ CHECK базы)               → ㉔
+  own-hand-kind-lost .... у --own-hand вид цены не пишется: строка без слова о цене               → ㉕ ㉖
+  show-no-own-hand ...... show не печатает строки «своей рукой»                                   → ㉕
   копия scripts (служба — настоящая; шаг — без службы):
   step-no-already ....... шаг схемы: проверка «уже сведено» убрана                                → ①
   step-no-layer-check ... шаг схемы: CHECK слоя убран                                             → ②
+  kind-check-dropped .... шаг вида цены: CHECK столбца cost_kind убран                            → ㉗
   layer-any-value ....... improve.py: --layer не сверяется перечнем                               → ⑪
+  client-keys-exclusive . improve.py: оба ключа цены отказывает сам клиент (код 2)                → ⑪ ㉔
 ⚖️ ОТСТУПЛЕНИЯ — ради правила «поломка проваливает РОВНО свой случай»: ⑨ судит строки журнала, а не состояние класса
 (состояние судит ⑧: иначе state-not-updated провалила бы и ⑨); ⑫ судит способ проверки по критерию карточки, а не по
 строке backlog_tests (её судит ⑧: иначе no-tests-row провалила бы и ⑫); ⑭ не судит строки журнала; ⑲ не судит число
 строк журнала и состояние «из какого» (иначе new-one-row провалила бы и ⑲) — только сумму цены и в какое состояние
-переводит строка, несущая её; ⑳ не судит, какие ещё строки несут цену (иначе cost-both-rows провалила бы и ⑳), —
-только то, что цену 1 несёт строка measured.
+переводит строка, несущая её; ⑳ и ㉔ не судят, какие ещё строки несут слово о цене (иначе cost-both-rows провалила
+бы и их), — только то, что его несёт строка measured; ㉖ не судит show (строку «своей рукой» в show судит ㉕: иначе
+show-no-own-hand провалила бы и ㉖), а show-no-cost прячет только строки с числом (иначе провалила бы и ㉕); случаи не
+о цене слова о цене не судят. Два случая у четырёх поломок — по существу, а не по недосмотру: cost-both-rows (⑲ и ㉕
+оба судят, что слово о цене только у строки measured, — числом и своей рукой), skip-cost-lost (㉑ ㉖ — то же у «меру
+не вводим»), own-hand-kind-lost (㉕ ㉖ — вид 'own-hand' у меры и у «меру не вводим»), client-keys-exclusive (⑪ —
+запрос с обоими ключами до подставной службы, ㉔ — до слов отказа настоящей).
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-card-close-answer.py: все вложены в одну копию исходников
 (mezo_stand.build_broken_service), каждая действует, только когда BITE_IMPROVE_MEASURE_BREAK равна её имени; помощник
 переключателя вкладывается в оба класса (ImproveBody и BacklogWriteBody). Одна правка копии — без переключателя:
 у due-not-required срок в DueText уходит с подстановкой «?? "2999-01-01"» (с выключенным отказом компилятор с Nullable
 видит, что срок может быть пуст, и копия не собралась бы); без переменной срок там всегда есть, поведение то же.
+Замена own-hand-kind-lost меняет тип CostKind на string? (иначе с Nullable копия не собралась бы); без переменной
+значение то же.
 Без переменной копия обязана вести себя как чистая служба — это сверяет контрольный прогон всех случаев на ней
 («контроль», строкой без знака исхода).
 Образец поломки не нашёлся или нашёлся не один раз (образцы вкладываются по порядку, каждый ищется в уже правленом
@@ -131,15 +161,17 @@ improve_measures приёмка названа видом «стенд» в пе
 ТРЕТИЙ ИСХОД. Случаю, которому нужна настоящая служба, при её отсутствии — «⚪ … пропущен: не проверено: НЕ ИЗМЕРЕНО …»;
 поломкам службы — так же. Всё прочее прошло — итог «✅ ПРИНЯТА — пройдено N, не проверено M; код 2», пропуск объявлен
 mezo_stand.accepted_with_skips. Там, где служба собрана (CI), пропусков нет: код 0 — все случаи и все поломки; 1 — нет;
-2 — не смогла мерить или часть не проверена. Знаков «✅» в выводе при полном прохождении: 22 случая + 33 поломки
-(30 службы, 2 шага схемы, 1 клиента) + строка итога = 56; «🔴» — ни одного.
+2 — не смогла мерить или часть не проверена. Знаков «✅» в выводе при полном прохождении: 27 случаев + 39 поломок
+(34 службы, 3 шагов схемы, 2 клиента) + строка итога = 67; «🔴» — ни одного.
 
 СРЕДА ПРОГРАММ — своя, по образцу tests/conftest.clean_env: без MEZO_* вызывающего (кроме MEZO_KEEP_STANDS), без
 признаков сессии и без BITE_IMPROVE_MEASURE_BREAK вызывающего; домашняя и временная папки — внутри каталога случая,
 MEZO_STAND_MAX_AGE_H=0, MEZO_CONTAINER — каталог случая.
 
 ⚖️ ГРАНИЦЫ: две одновременные оценки одного класса, занятая база и отказ службы кодом 70 (кроме ⑩ под поломкой) здесь
-не проверяются; переходы verified и failed — не этот этап; подделку имени в --actor приёмка не судит.
+не проверяются; переходы verified и failed — не этот этап; подделку имени в --actor приёмка не судит. Верно ли
+названа цена, приёмка не судит, и служба этого не видит: ложное «своей рукой» проходит так же, как правдивое, —
+судится только то, что слово о цене названо, ровно одно и легло в журнал.
 """
 from __future__ import annotations
 
@@ -175,6 +207,11 @@ STEP = "20261213-improve-measures"          # испытуемый шаг: ба�
 STEP_FILE = f"migrations/{STEP}.py"
 STEP_OBJECTS = ("improve_measures", "improve_measures_class")
 COST_STEP = "20261213-improve-cost"         # шаг цены разбора (этап 5): база «без цены» — без него
+KIND_STEP = "20261219-improve-cost-kind"    # шаг вида цены (выпуск 19.12): база «без вида цены» — без него
+KIND_STEP_FILE = f"migrations/{KIND_STEP}.py"
+FIRST_ASSESS = "до первой оценки"           # слова отказа службы без шагов цены: когда шаг применять
+OWN_HAND = ("--own-hand",)                  # ключ цены у случаев не о цене: без слова о цене оценка отказывает
+OWN_HAND_LINE = "цена разбора: своей рукой (помощников не было)"
 SWITCH_ENV = "BITE_IMPROVE_MEASURE_BREAK"   # какая поломка копии службы включена
 DROP_ENV = {"CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "PYTHONSTARTUP", "CLAUDE_CODE_HOST_SESSION_ID",
             "CLAUDE_CODE_EXECPATH", SWITCH_ENV}
@@ -323,24 +360,41 @@ SERVICE_BREAKS = {
         ASSESS, "        var role = PyText.Strip(m.Role ?? \"\").Length > 0 ? m.Role! : a.Actor!;\n",
         "        var role = PyText.Strip(m.Role ?? \"\").Length > 0 && !BiteBroken(\"role-ignored\") ? m.Role! : a.Actor!;\n",
         {"⑱"}),
-    # этап 5: цена разбора (--tokens)
+    # этап 5 и выпуск 19.12: слово о цене разбора (--tokens N либо --own-hand)
     "cost-both-rows": (
         ASSESS, "            WriteClassLog(conn, key, now, actor, \"new\", \"assessed\", note);\n",
         "            WriteClassLog(conn, key, now, actor, \"new\", \"assessed\", note,\n"
-        "                BiteBroken(\"cost-both-rows\") ? m.Tokens : null);\n", {"⑲"}),
+        "                BiteBroken(\"cost-both-rows\") ? m : null);\n", {"⑲", "㉕"}),
+    # прячет только строки с числом: строку «своей рукой» в show судит своя поломка show-no-own-hand
     "show-no-cost": (
         IMPROVE_CS, "        foreach (var cost in costs)\n",
-        "        foreach (var cost in costs.Where(_ => !BiteBroken(\"show-no-cost\")))\n", {"⑲"}),
+        "        foreach (var cost in costs.Where(c => c[3] is null || !BiteBroken(\"show-no-cost\")))\n", {"⑲"}),
     "tokens-zero-accepted": (
         ASSESS, "        if (m.Tokens is long given && given <= 0)\n",
         "        if (m.Tokens is long given && given <= 0 && !BiteBroken(\"tokens-zero-accepted\"))\n", {"⑳"}),
     "skip-cost-lost": (
-        ASSESS, "        WriteClassLog(conn, key, now, actor, state, \"assessed\", $\"skip: {reason}\", m.Tokens);\n",
+        ASSESS, "        WriteClassLog(conn, key, now, actor, state, \"assessed\", $\"skip: {reason}\", m);\n",
         "        WriteClassLog(conn, key, now, actor, state, \"assessed\", $\"skip: {reason}\",\n"
-        "            BiteBroken(\"skip-cost-lost\") ? null : m.Tokens);\n", {"㉑"}),
+        "            BiteBroken(\"skip-cost-lost\") ? null : m);\n", {"㉑", "㉖"}),
     "cost-step-unchecked": (
-        ASSESS, "        if (m.Tokens is not null && !HasCost(conn))\n",
-        "        if (m.Tokens is not null && !HasCost(conn) && !BiteBroken(\"cost-step-unchecked\"))\n", {"㉒"}),
+        ASSESS, "        if (missingCostSteps.Count > 0)\n",
+        "        if (missingCostSteps.Count > 0 && !BiteBroken(\"cost-step-unchecked\"))\n", {"㉒"}),
+    "cost-word-optional": (
+        ASSESS, "        if (m.Tokens is null && !m.OwnHand)\n",
+        "        if (m.Tokens is null && !m.OwnHand && !BiteBroken(\"cost-word-optional\"))\n", {"㉓"}),
+    "both-keys-accepted": (
+        ASSESS, "        if (m.Tokens is not null && m.OwnHand)\n",
+        "        if (m.Tokens is not null && m.OwnHand && !BiteBroken(\"both-keys-accepted\"))\n", {"㉔"}),
+    "own-hand-kind-lost": (
+        ASSESS, "    private static string CostKind(AssessArgs m) => m.OwnHand ? CostKindOwnHand : CostKindTokens;\n",
+        "    private static string? CostKind(AssessArgs m) =>\n"
+        "        m.OwnHand ? (BiteBroken(\"own-hand-kind-lost\") ? null : CostKindOwnHand) : CostKindTokens;\n",
+        {"㉕", "㉖"}),
+    "show-no-own-hand": (
+        IMPROVE_CS,
+        "            var ownHandRows = HasCostKind(conn) ? $\" OR cost_kind = '{CostKindOwnHand}'\" : \"\";\n",
+        "            var ownHandRows = HasCostKind(conn) && !BiteBroken(\"show-no-own-hand\")\n"
+        "                ? $\" OR cost_kind = '{CostKindOwnHand}'\" : \"\";\n", {"㉕"}),
 }
 # Сопутствующие правки копии службы: без своего переключателя, поведение копии без переменной не меняют.
 # due-not-required: с выключенным отказом «нет срока» компилятор (Nullable, предупреждения — ошибки) видит, что срок
@@ -357,17 +411,27 @@ SCRIPT_BREAKS = {
     "step-no-layer-check": (
         STEP_FILE, "    layer      TEXT NOT NULL CHECK (layer IN ('containment','cause','detection','systemic')),\n",
         "    layer      TEXT NOT NULL,\n", {"②"}),
+    "kind-check-dropped": (
+        KIND_STEP_FILE,
+        "DEFINITION = (\"TEXT CHECK (cost_kind IS NULL OR (cost_kind = 'tokens' AND cost_tokens IS NOT NULL) \"\n"
+        "              \"OR (cost_kind = 'own-hand' AND cost_tokens IS NULL))\")\n",
+        "DEFINITION = \"TEXT\"  # нарочная поломка: CHECK вида цены убран\n", {"㉗"}),
     "layer-any-value": (
         CLIENT, "    ass.add_argument(\"--layer\", choices=LAYERS, help=LAYER_HELP)\n",
         "    ass.add_argument(\"--layer\", help=LAYER_HELP)  # нарочная поломка: значение не сверяется перечнем\n",
         {"⑪"}),
+    "client-keys-exclusive": (
+        CLIENT, "    if a.cmd == \"assess\" and a.measure:\n",
+        "    if a.cmd == \"assess\" and a.tokens is not None and a.own_hand:  # нарочная поломка: оба ключа судит клиент\n"
+        "        ass.error(\"--tokens и --own-hand вместе не принимаются\")\n"
+        "    if a.cmd == \"assess\" and a.measure:\n", {"⑪", "㉔"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(SCRIPT_BREAKS)
 
 CASE_NAMES = {
     "①": "шаг схемы: применяется; строка меры переживает повтор «уже сведено», файл тот же; --dry-run базу не трогает",
     "②": "CHECK таблицы: свои слой, вид и чья приняты; чужие, повтор карточки и срок без часа — отказ базы",
-    "③": "базы без таблиц этапа — отказ --skip и --measure с именем шага, база та же; после шага — принято",
+    "③": "базы без таблиц этапа — отказ --skip и --measure с именем шага, база та же; после шагов — принято",
     "④": "класса нет — отказ «класса «…» нет», база та же; класс есть — принято",
     "⑤": "причина «   » — отказ, база та же; «x» — assessed и одна строка журнала «skip: x»",
     "⑥": "--skip по новому принят; по оценённому — отказ, строк журнала не прибавилось",
@@ -375,7 +439,7 @@ CASE_NAMES = {
     "⑧": "мера из new: метка improve, backlog_tests, improve_measures, measured, две строки журнала одним часом",
     "⑨": "мера из assessed — одна строка журнала assessed → measured",
     "⑩": "запрос к телу напрямую: чужие слой, вид, чья — отказ словами с перечнем, база та же; свои — принято",
-    "⑪": "клиент: чужие значения и --skip с --measure — код 2, служба не звалась; свои — запрос дошёл",
+    "⑪": "клиент: чужие значения и --skip с --measure — код 2, служба не звалась; свои и оба ключа цены — запрос дошёл",
     "⑫": "вид text: --due и --check — отказ; без них срок + 7 суток и способ записан службой",
     "⑬": "вид check: без способа, способ из пробелов, без срока, срок в прошлом, «завтра», 31 февраля — отказ; "
          "через сутки и 28 февраля — принято",
@@ -384,10 +448,15 @@ CASE_NAMES = {
     "⑯": "show: без меры строки нет; с мерой — номер карточки и срок",
     "⑰": "тело меры из пробелов — отказ службы «тело карточки пусто», база та же; тело «x» — принято",
     "⑱": "без --role карточка-мера оценивающей роли; с --role BETA — роль BETA, рука ALPHA",
-    "⑲": "--tokens 1000 у меры: в журнале ровно 1000, только у строки assessed → measured; show печатает цену",
-    "⑳": "--tokens 0 — отказ «цены нет — это отсутствие ключа, а не ноль», база та же; --tokens 1 — принято",
-    "㉑": "--skip --tokens 300 — цена у строки «меру не вводим» (new → assessed)",
-    "㉒": "база без шага цены: --tokens — отказ с именем шага, база та же; без ключа — мера принята",
+    "⑲": "--tokens 1000 у меры: в журнале ровно 1000 и вид tokens, только у строки → measured; show печатает цену",
+    "⑳": "--tokens 0 — отказ с подсказкой --own-hand, база та же; --tokens 1 — принято",
+    "㉑": "--skip --tokens 300 — цена и вид tokens у строки «меру не вводим» (new → assessed)",
+    "㉒": "базы без шагов цены — отказ с их именами и «до первой оценки», база та же; после шага вида — принято",
+    "㉓": "без ключа цены --measure и --skip — отказ «нет слова о цене» с обоими ключами; с --own-hand — принято",
+    "㉔": "--tokens 5 --own-hand — отказ службы «названы оба ключа»; --tokens 5 один — принят, вид tokens",
+    "㉕": "--own-hand у меры: вид own-hand без числа только у строки → measured, строка вывода; show — «своей рукой»",
+    "㉖": "--skip --own-hand — вид own-hand без числа у строки «меру не вводим», строка вывода",
+    "㉗": "CHECK столбца cost_kind: число с tokens, own-hand без числа и пусто — приняты; прочее — отказ базы",
 }
 
 
@@ -526,7 +595,7 @@ def load_steps() -> list:
 
 
 class Stand:
-    """Общее для всех прогонов: четыре базы и подставное тело."""
+    """Общее для всех прогонов: пять баз и подставное тело."""
 
     def __init__(self, root: Path, real_exe: Path | None, real_why: str):
         self.root = root
@@ -536,24 +605,28 @@ class Stand:
         self.body.write_text(FAKE_BODY, encoding="utf-8")
         base = root / "base"
         self.dbs = {"pre1": base / "no-event-tables.db", "pre3": base / "no-measures.db",
-                    "pre-cost": base / "no-cost.db", "full": base / "full.db"}
+                    "pre-cost": base / "no-cost.db", "pre-kind": base / "no-cost-kind.db", "full": base / "full.db"}
 
     def build_bases(self) -> None:
-        """Файл схемы, затем шаги STEPS по порядку; копии снимаются перед шагом этапа 1, перед шагом этапа 3 и перед
-        шагом цены этапа 5 (база «без цены» дальше не ведётся: шагов после него на ней нет)."""
+        """Файл схемы, затем шаги STEPS по порядку; копии снимаются перед шагом этапа 1, перед шагом этапа 3, перед
+        шагом цены этапа 5 и перед шагом вида цены выпуска 19.12 (базы «без цены» и «без вида цены» дальше не ведутся:
+        шагов после снимка на них нет)."""
         schemas = sorted(SCHEMA_DIR.glob("mezosync_v*.sql"),
                          key=lambda p: int("".join(ch for ch in p.stem.split("_v")[-1] if ch.isdigit()) or 0))
         if not schemas:
             raise Refused(f"в {SCHEMA_DIR} нет ни одного mezosync_v*.sql — базу строить не из чего")
         steps = load_steps()
-        for need in (EVENTS_STEP, STEP, COST_STEP):
+        for need in (EVENTS_STEP, STEP, COST_STEP, KIND_STEP):
             if need not in steps:
                 raise Refused(f"шага {need} нет в STEPS scripts/schema_step_order.py — порядок шагов отстал от шага")
         at1, at3, at5 = steps.index(EVENTS_STEP), steps.index(STEP), steps.index(COST_STEP)
+        at6 = steps.index(KIND_STEP)
         if at3 < at1:
             raise Refused(f"шаг {STEP} стоит в STEPS раньше {EVENTS_STEP}")
         if at5 < at3:
             raise Refused(f"шаг {COST_STEP} стоит в STEPS раньше {STEP}")
+        if at6 < at5:
+            raise Refused(f"шаг {KIND_STEP} стоит в STEPS раньше {COST_STEP}")
         self.dbs["pre1"].parent.mkdir()
         con = sqlite3.connect(str(self.dbs["pre1"]))
         con.executescript(schemas[-1].read_text(encoding="utf-8"))
@@ -570,15 +643,22 @@ class Stand:
                 target = self.dbs["full"]
             if n == at5:
                 shutil.copyfile(target, self.dbs["pre-cost"])     # снимок; полная база идёт дальше
+            if n == at6:
+                shutil.copyfile(target, self.dbs["pre-kind"])     # снимок; полная база идёт дальше
             r = run_py(SCRIPTS / "migrations" / f"{step}.py", ["--db", target], env=env, cwd=self.root)
             if r.code != 0:
                 last = ((r.err or r.out).strip().splitlines() or ["—"])[-1]
                 raise Refused(f"шаг {step} пакета на своей базе ответил кодом {r.code}: {plain(last)[:200]}")
+
+        def log_columns(db: Path) -> set:
+            return {r[1] for r in read_rows(db, "PRAGMA table_info(improve_class_log)")}
+
         shapes = [(name, has_table(db, "improve_classes"), has_table(db, "improve_measures"),
-                   "cost_tokens" in {r[1] for r in read_rows(db, "PRAGMA table_info(improve_class_log)")})
+                   "cost_tokens" in log_columns(db), "cost_kind" in log_columns(db))
                   for name, db in self.dbs.items()]
-        if shapes != [("pre1", False, False, False), ("pre3", True, False, False), ("pre-cost", True, True, False),
-                      ("full", True, True, True)]:
+        if shapes != [("pre1", False, False, False, False), ("pre3", True, False, False, False),
+                      ("pre-cost", True, True, False, False), ("pre-kind", True, True, True, False),
+                      ("full", True, True, True, True)]:
             raise Refused(f"базы не разошлись по таблицам и столбцам этапов: {shapes}")
 
 
@@ -620,7 +700,7 @@ class Run:
         return d
 
     def base(self, tag: str, which: str = "full") -> tuple[Path, Path]:
-        """Каталог случая и база программы в нём (копия одной из трёх баз стенда)."""
+        """Каталог случая и база программы в нём (копия одной из баз стенда)."""
         self._n += 1
         where = self.root / f"{self._n:02d}-{tag}"
         (where / "copy").mkdir(parents=True)
@@ -655,17 +735,18 @@ def new_class(run: Run, where: Path, db: Path, key: str) -> None:
         raise RuntimeError(f"класс {key} не заведён: improve.py add код {r.code}{tail(r)}")
 
 
-def skip(run: Run, where: Path, db: Path, key: str, reason: str) -> Ran:
-    return run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", reason)
+def skip(run: Run, where: Path, db: Path, key: str, reason: str, cost: tuple = OWN_HAND) -> Ran:
+    """assess --skip; cost — ключи цены разбора как даны (по умолчанию --own-hand, пусто — ключа нет)."""
+    return run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", reason, *cost)
 
 
 # Чья мера по умолчанию — contour: у меры pack с этапа 6 обязателен --role (ImproveBody.Pack.cs, своя приёмка
 # bite-improve-pack.py), а случаи этой приёмки судят прочие проверки оценки и без получателя карточки
 def measure_args(key: str, *, kind: str = "check", layer: str = "cause", whose: str = "contour",
                  check: str | None = CHECK, due: str | None = None, title: str = "мера пробы", body: str = BODY,
-                 role: str | None = None) -> list:
+                 role: str | None = None, cost: tuple = OWN_HAND) -> list:
     """Аргументы assess --measure; check=None, due=None и role=None — ключа нет. Срок по умолчанию у check и tool —
-    через сутки."""
+    через сутки. cost — ключи цены разбора как даны, последними (по умолчанию --own-hand, пусто — ключа нет)."""
     args = ["assess", key, "--actor", ACTOR, "--measure", "--title", title, "--layer", layer, "--kind", kind,
             "--whose", whose, "--body", body]
     if role is not None:
@@ -676,7 +757,7 @@ def measure_args(key: str, *, kind: str = "check", layer: str = "cause", whose: 
         args += ["--due", due]
     elif kind != "text":
         args += ["--due", utc(days=1)]
-    return args
+    return args + list(cost)
 
 
 def drop_flag(args: list, flag: str) -> list:
@@ -695,6 +776,15 @@ def refused(r: Ran, db: Path, before: str, words: str) -> tuple:
     ok = r.code == 1 and same and words in r.err
     return ok, (f"код {r.code}, база {'та же' if same else 'ИЗМЕНИЛАСЬ'}, «{words}» {said(words in r.err)}"
                 + ("" if ok else tail(r)))
+
+
+def refused_all(r: Ran, db: Path, before: str, words: tuple) -> tuple:
+    """Отказ, как у refused, но в потоке ошибок обязаны быть ВСЕ слова words. → (годится ли, подробность)."""
+    same = fingerprint(db) == before
+    missing = [w for w in words if w not in r.err]
+    ok = r.code == 1 and same and not missing
+    return ok, (f"код {r.code}, база {'та же' if same else 'ИЗМЕНИЛАСЬ'}, слов {len(words) - len(missing)} из {len(words)}"
+                + (f" (нет: {', '.join(missing)})" if missing else "") + ("" if ok else tail(r)))
 
 
 # ═══ СЛУЧАИ: каждый → (True / False, подробность) ═══════════════════════════════════════════════════════════
@@ -779,12 +869,17 @@ def case_3(run: Run) -> tuple:
         ok &= good1 and good2
         notes.append(f"база {which}: --skip {d1}; --measure {d2}")
         if which == "pre3":
-            step = run_py(run.scripts("real") / STEP_FILE, ["--db", db], env=case_env(where, container=None), cwd=where)
+            # Шаг этапа 3 и все шаги STEPS за ним (исход, цена, вид цены): без шагов цены оценка отказывает (㉒)
+            steps = load_steps()
+            later = steps[steps.index(STEP):]
+            applied = [run_py(run.scripts("real") / "migrations" / f"{s}.py", ["--db", db],
+                              env=case_env(where, container=None), cwd=where) for s in later]
             r = skip(run, where, db, key, "проба")
-            good = step.code == 0 and r.code == 0 and class_state(db, key) == "assessed"
+            good = all(x.code == 0 for x in applied) and r.code == 0 and class_state(db, key) == "assessed"
             ok &= good
-            notes.append(f"после шага {STEP}: --skip код {r.code}, состояние {class_state(db, key)}"
-                         + ("" if good else tail(step) + tail(r)))
+            notes.append(f"после шагов {STEP} … {later[-1]} ({len(later)}): коды шагов {[x.code for x in applied]}, "
+                         f"--skip код {r.code}, состояние {class_state(db, key)}"
+                         + ("" if good else "".join(tail(x) for x in applied) + tail(r)))
     return ok, " · ".join(notes)
 
 
@@ -903,7 +998,8 @@ def assess_request(db: Path, key: str, **values) -> dict:
     request = {"cmd": "assess", "db": str(db), "actor": ACTOR, "class_key": key, "skip": False, "measure": True,
                "reason": None, "title": "мера пробы", "layer": "cause", "measure_kind": "check", "whose": "contour",
                "body": BODY, "body_file": None, "role": None, "priority": "normal", "check": CHECK,
-               "due": utc(days=1), "refs_checker": None, "python": sys.executable, "env_role": None, "track": None}
+               "due": utc(days=1), "refs_checker": None, "python": sys.executable, "env_role": None, "track": None,
+               "tokens": None, "own_hand": True}
     request.update(values)
     return request
 
@@ -957,10 +1053,21 @@ def case_11(run: Run) -> tuple:
     req = got[-1]["request"] if got else {}
     good = (r.code == 0 and len(got) == 1 and got[0]["argv"] == ["improve"]
             and (req.get("cmd"), req.get("layer"), req.get("measure_kind"), req.get("whose"), req.get("skip"),
-                 req.get("measure")) == ("assess", "systemic", "tool", "role", False, True))
+                 req.get("measure"), req.get("tokens"), req.get("own_hand"))
+            == ("assess", "systemic", "tool", "role", False, True, None, True))
     ok &= good
     notes.append(f"свои значения: код {r.code}, вызовов {len(got)}, слой/вид/чья в запросе "
-                 f"{req.get('layer')}/{req.get('measure_kind')}/{req.get('whose')}" + ("" if good else tail(r)))
+                 f"{req.get('layer')}/{req.get('measure_kind')}/{req.get('whose')}, own_hand {req.get('own_hand')}"
+                 + ("" if good else tail(r)))
+    # Оба ключа цены клиент не судит: уходят в запрос как даны, ровно ли один назван — решает служба (случай ㉔)
+    r = run.improve(where, db, *measure_args(key, cost=("--tokens", "7", "--own-hand")), kind="fake",
+                    MEASURE_FAKE_LOG=log)
+    got = calls()
+    req = got[-1]["request"] if len(got) == 2 else {}
+    good = r.code == 0 and len(got) == 2 and (req.get("tokens"), req.get("own_hand")) == (7, True)
+    ok &= good
+    notes.append(f"оба ключа цены: код {r.code}, вызовов {len(got)}, в запросе tokens {req.get('tokens')} и own_hand "
+                 f"{req.get('own_hand')}" + ("" if good else tail(r)))
     same = fingerprint(db) == before
     ok &= same
     notes.append(f"база {'та же' if same else 'ИЗМЕНИЛАСЬ'}")
@@ -1121,29 +1228,30 @@ def card_owner(db: Path, key: str) -> tuple:
 
 
 def costs_of(db: Path, key: str) -> list:
-    """Строки журнала класса по порядку записи: (в какое состояние, тело, цена разбора)."""
-    return read_rows(db, "SELECT to_state, note, cost_tokens FROM improve_class_log WHERE class_key = ? ORDER BY id", key)
+    """Строки журнала класса по порядку записи: (в какое состояние, тело, цена числом, вид цены)."""
+    return read_rows(db, "SELECT to_state, note, cost_tokens, cost_kind FROM improve_class_log WHERE class_key = ? "
+                         "ORDER BY id", key)
 
 
-def priced(rows: list) -> list:
-    """Строки журнала, несущие цену: [(в какое состояние, цена)]."""
-    return [(to, cost) for to, _note, cost in rows if cost is not None]
+def worded(rows: list) -> list:
+    """Строки журнала, несущие слово о цене разбора (число или вид): [(в какое состояние, цена числом, вид)]."""
+    return [(to, cost, kind) for to, _note, cost, kind in rows if cost is not None or kind is not None]
 
 
 def case_19(run: Run) -> tuple:
     where, db = run.base("cost-measure")
     key = "probe:cost"
     new_class(run, where, db, key)
-    r = run.improve(where, db, *measure_args(key), "--tokens", "1000")
-    carriers = priced(costs_of(db, key))
-    total = sum(cost for _to, cost in carriers)
-    said_cost = "цена разбора: 1000 tokens" in r.out
-    # Цена — только у строки, которой оценка переводит класс (assessed → measured); строка new → assessed — без неё
-    ok1 = r.code == 0 and total == 1000 and [to for to, _c in carriers] == ["measured"] and said_cost
+    r = measure(run, where, db, key, cost=("--tokens", "1000"))
+    carriers = worded(costs_of(db, key))
+    total = sum(cost or 0 for _to, cost, _kind in carriers)
+    said_cost = "цена разбора: 1000 tokens помощников" in r.out
+    # Слово о цене — только у строки, которой оценка переводит класс (→ measured); строка new → assessed — без него
+    ok1 = r.code == 0 and total == 1000 and carriers == [("measured", 1000, "tokens")] and said_cost
     rs = run.improve(where, db, "show", key)
-    shown = rs.code == 0 and "цена разбора: 1000 tokens · оценка " in rs.out
-    return ok1 and shown, (f"--tokens 1000: код {r.code}, сумма цены по журналу {total}, строки с ценой "
-                           f"{[to for to, _c in carriers]}, строка вывода {said(said_cost)} · show: цена {said(shown)}"
+    shown = rs.code == 0 and "цена разбора: 1000 tokens помощников · оценка " in rs.out
+    return ok1 and shown, (f"--tokens 1000: код {r.code}, сумма цены по журналу {total}, строки со словом о цене "
+                           f"{carriers}, строка вывода {said(said_cost)} · show: цена {said(shown)}"
                            + ("" if ok1 else tail(r)) + ("" if shown else tail(rs)))
 
 
@@ -1152,13 +1260,12 @@ def case_20(run: Run) -> tuple:
     key = "probe:cost-zero"
     new_class(run, where, db, key)
     before = fingerprint(db)
-    ok1, d1 = refused(run.improve(where, db, *measure_args(key), "--tokens", "0"), db, before,
-                      "цены нет — это отсутствие ключа, а не ноль")
-    r = run.improve(where, db, *measure_args(key), "--tokens", "1")
-    carriers = priced(costs_of(db, key))
-    # Судится только граница: цена 1 принята и записана строке measured. Какие ещё строки несут цену — предмет ⑲
-    ok2 = r.code == 0 and ("measured", 1) in carriers
-    return ok1 and ok2, (f"--tokens 0: {d1} · --tokens 1: код {r.code}, строки с ценой {carriers}"
+    ok1, d1 = refused(measure(run, where, db, key, cost=("--tokens", "0")), db, before, "назови --own-hand, а не ноль")
+    r = measure(run, where, db, key, cost=("--tokens", "1"))
+    carriers = worded(costs_of(db, key))
+    # Судится только граница: цена 1 принята и записана строке measured. Какие ещё строки несут слово о цене — предмет ⑲
+    ok2 = r.code == 0 and ("measured", 1, "tokens") in carriers
+    return ok1 and ok2, (f"--tokens 0: {d1} · --tokens 1: код {r.code}, строки со словом о цене {carriers}"
                          + ("" if ok2 else tail(r)))
 
 
@@ -1166,26 +1273,136 @@ def case_21(run: Run) -> tuple:
     where, db = run.base("cost-skip")
     key = "probe:cost-skip"
     new_class(run, where, db, key)
-    r = run.improve(where, db, "assess", key, "--actor", ACTOR, "--skip", "--reason", "проба", "--tokens", "300")
+    r = skip(run, where, db, key, "проба", cost=("--tokens", "300"))
     rows = costs_of(db, key)
-    assessed = [(note, cost) for to, note, cost in rows if to == "assessed"]
-    carriers = priced(rows)
-    said_cost = "цена разбора: 300 tokens" in r.out
-    ok = r.code == 0 and assessed == [("skip: проба", 300)] and carriers == [("assessed", 300)] and said_cost
-    return ok, (f"--skip --tokens 300: код {r.code}, строка «меру не вводим» {assessed}, строки с ценой {carriers}, "
-                f"строка вывода {said(said_cost)}" + ("" if ok else tail(r)))
+    assessed = [(note, cost, kind) for to, note, cost, kind in rows if to == "assessed"]
+    carriers = worded(rows)
+    said_cost = "цена разбора: 300 tokens помощников" in r.out
+    ok = (r.code == 0 and assessed == [("skip: проба", 300, "tokens")] and carriers == [("assessed", 300, "tokens")]
+          and said_cost)
+    return ok, (f"--skip --tokens 300: код {r.code}, строка «меру не вводим» {assessed}, строки со словом о цене "
+                f"{carriers}, строка вывода {said(said_cost)}" + ("" if ok else tail(r)))
 
 
 def case_22(run: Run) -> tuple:
-    where, db = run.base("cost-no-step", "pre-cost")
-    key = "probe:cost-no-step"
+    notes, ok = [], True
+    where, db = run.base("cost-no-steps", "pre-cost")
+    key = "probe:cost-no-steps"
     new_class(run, where, db, key)
     before = fingerprint(db)
-    ok1, d1 = refused(run.improve(where, db, *measure_args(key), "--tokens", "5"), db, before, COST_STEP)
-    r = measure(run, where, db, key)
-    ok2 = r.code == 0 and len(measures_of(db, key)) == 1
-    return ok1 and ok2, (f"--tokens без шага {COST_STEP}: {d1} · без ключа: код {r.code}, мер {len(measures_of(db, key))}"
+    good, detail = refused_all(measure(run, where, db, key), db, before, (COST_STEP, KIND_STEP, FIRST_ASSESS))
+    ok &= good
+    notes.append(f"без шагов {COST_STEP} и {KIND_STEP}: {detail}")
+    where2, db2 = run.base("cost-no-kind", "pre-kind")
+    key2 = "probe:cost-no-kind"
+    new_class(run, where2, db2, key2)
+    before = fingerprint(db2)
+    r = measure(run, where2, db2, key2, cost=("--tokens", "5"))
+    good, detail = refused_all(r, db2, before, (KIND_STEP, FIRST_ASSESS))
+    # Шаг цены на этой базе применён — назвать его значило бы гнать роль применять то, что уже есть
+    good &= COST_STEP not in r.err
+    ok &= good
+    notes.append(f"без шага {KIND_STEP}: {detail}, шаг цены назван {said(COST_STEP in r.err)}")
+    step = run_py(run.scripts("real") / KIND_STEP_FILE, ["--db", db2], env=case_env(where2, container=None), cwd=where2)
+    r = measure(run, where2, db2, key2, cost=("--tokens", "5"))
+    good = step.code == 0 and r.code == 0 and len(measures_of(db2, key2)) == 1
+    ok &= good
+    notes.append(f"после шага {KIND_STEP}: шаг код {step.code}, --tokens 5 код {r.code}, мер {len(measures_of(db2, key2))}"
+                 + ("" if good else tail(step) + tail(r)))
+    return ok, " · ".join(notes)
+
+
+def case_23(run: Run) -> tuple:
+    where, db = run.base("cost-no-word")
+    key = "probe:cost-no-word"
+    new_class(run, where, db, key)
+    words = ("нет слова о цене разбора", "--tokens N", "--own-hand")
+    before = fingerprint(db)
+    ok1, d1 = refused_all(measure(run, where, db, key, cost=()), db, before, words)
+    ok2, d2 = refused_all(skip(run, where, db, key, "проба", cost=()), db, before, words)
+    r = measure(run, where, db, key, cost=OWN_HAND)
+    ok3 = r.code == 0 and len(measures_of(db, key)) == 1
+    return ok1 and ok2 and ok3, (f"--measure без ключа цены: {d1} · --skip без ключа цены: {d2} · --measure --own-hand: "
+                                 f"код {r.code}, мер {len(measures_of(db, key))}" + ("" if ok3 else tail(r)))
+
+
+def case_24(run: Run) -> tuple:
+    where, db = run.base("cost-both-keys")
+    key = "probe:cost-both-keys"
+    new_class(run, where, db, key)
+    before = fingerprint(db)
+    ok1, d1 = refused_all(measure(run, where, db, key, cost=("--tokens", "5", "--own-hand")), db, before,
+                          ("названы оба ключа цены разбора", "--tokens N", "--own-hand"))
+    r = measure(run, where, db, key, cost=("--tokens", "5"))
+    carriers = worded(costs_of(db, key))
+    # Судится граница: один ключ принят и лёг строке measured. Какие ещё строки несут слово о цене — предмет ⑲
+    ok2 = r.code == 0 and ("measured", 5, "tokens") in carriers
+    return ok1 and ok2, (f"--tokens 5 --own-hand: {d1} · --tokens 5: код {r.code}, строки со словом о цене {carriers}"
                          + ("" if ok2 else tail(r)))
+
+
+def case_25(run: Run) -> tuple:
+    where, db = run.base("own-hand-measure")
+    key = "probe:own-hand"
+    new_class(run, where, db, key)
+    r = measure(run, where, db, key, cost=OWN_HAND)
+    carriers = worded(costs_of(db, key))
+    said_cost = OWN_HAND_LINE in r.out
+    # Своей рукой — вид 'own-hand' и пустое число, и тоже только у строки → measured
+    ok1 = r.code == 0 and carriers == [("measured", None, "own-hand")] and said_cost
+    rs = run.improve(where, db, "show", key)
+    shown = rs.code == 0 and f"{OWN_HAND_LINE} · оценка " in rs.out
+    return ok1 and shown, (f"--measure --own-hand: код {r.code}, строки со словом о цене {carriers}, строка вывода "
+                           f"{said(said_cost)} · show: «своей рукой» {said(shown)}"
+                           + ("" if ok1 else tail(r)) + ("" if shown else tail(rs)))
+
+
+def case_26(run: Run) -> tuple:
+    where, db = run.base("own-hand-skip")
+    key = "probe:own-hand-skip"
+    new_class(run, where, db, key)
+    r = skip(run, where, db, key, "проба", cost=OWN_HAND)
+    rows = costs_of(db, key)
+    assessed = [(note, cost, kind) for to, note, cost, kind in rows if to == "assessed"]
+    carriers = worded(rows)
+    said_cost = OWN_HAND_LINE in r.out
+    ok = (r.code == 0 and assessed == [("skip: проба", None, "own-hand")]
+          and carriers == [("assessed", None, "own-hand")] and said_cost)
+    return ok, (f"--skip --own-hand: код {r.code}, строка «меру не вводим» {assessed}, строки со словом о цене "
+                f"{carriers}, строка вывода {said(said_cost)}" + ("" if ok else tail(r)))
+
+
+def case_27(run: Run) -> tuple:
+    where, db = run.base("kind-check", "pre-kind")
+    r = run_py(run.scripts("step") / KIND_STEP_FILE, ["--db", db], env=case_env(where, container=None), cwd=where)
+    columns = {row[1] for row in read_rows(db, "PRAGMA table_info(improve_class_log)")}
+    journal = read_rows(db, "SELECT COUNT(*) FROM schema_migrations WHERE version = ?", KIND_STEP)[0][0]
+    if r.code != 0 or "cost_kind" not in columns or journal != 1:
+        return False, (f"шаг из копии на базе случая: код {r.code}, столбец cost_kind {said('cost_kind' in columns)}, "
+                       f"строк журнала схемы {journal}" + tail(r))
+    sql = ("INSERT INTO improve_class_log (class_key, actor_role, from_state, to_state, note, cost_tokens, cost_kind) "
+           "VALUES ('probe:kind-check', ?, 'new', 'assessed', 'проба', ?, ?)")
+    own = [("число с tokens", 5, "tokens"), ("own-hand без числа", None, "own-hand"), ("пусто без числа", None, None)]
+    foreign = [("own-hand с числом", 5, "own-hand"), ("tokens без числа", None, "tokens"), ("вид «»", None, ""),
+               ("вид «Tokens»", 5, "Tokens")]
+    taken = []
+    for label, cost, kind in own:
+        try:
+            write_rows(db, sql, ACTOR, cost, kind)
+            taken.append(label)
+        except sqlite3.Error as e:
+            return False, f"своё «{label}» — отказ базы: {e}"
+    passed_through = []
+    for label, cost, kind in foreign:
+        try:
+            write_rows(db, sql, ACTOR, cost, kind)
+            passed_through.append(label)
+        except sqlite3.IntegrityError:
+            pass
+    count = read_rows(db, "SELECT COUNT(*) FROM improve_class_log WHERE class_key = 'probe:kind-check'")[0][0]
+    ok = not passed_through and count == len(own)
+    return ok, (f"шаг из копии: код {r.code}, строк журнала схемы {journal} · своих принято {len(taken)} из {len(own)} "
+                f"({', '.join(taken)}) · чужих прошло мимо CHECK: {', '.join(passed_through) or 'ни одного'} · строк {count}")
 
 
 def case_18(run: Run) -> tuple:
@@ -1217,7 +1434,8 @@ PARTS = [
     Part("⑨", True, case_9), Part("⑩", True, case_10), Part("⑪", False, case_11), Part("⑫", True, case_12),
     Part("⑬", True, case_13), Part("⑭", True, case_14), Part("⑮", True, case_15), Part("⑯", True, case_16),
     Part("⑰", True, case_17), Part("⑱", True, case_18), Part("⑲", True, case_19), Part("⑳", True, case_20),
-    Part("㉑", True, case_21), Part("㉒", True, case_22),
+    Part("㉑", True, case_21), Part("㉒", True, case_22), Part("㉓", True, case_23), Part("㉔", True, case_24),
+    Part("㉕", True, case_25), Part("㉖", True, case_26), Part("㉗", False, case_27),
 ]
 
 
@@ -1282,13 +1500,14 @@ def find_real_service() -> tuple:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка первой оценки класса событий: «меру не вводим» или мера "
-                                             "(план 16, этап 3; цена разбора — этап 5)")
+                                             "(план 16, этап 3; цена разбора — этап 5; слово о цене обязательно — "
+                                             "выпуск 19.12)")
     ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES,
                     help="только одна нарочная поломка (без ключа — все случаи и все поломки)")
     a = ap.parse_args()
     names = [a.break_name] if a.break_name else BREAK_NAMES
-    print(f"⚖️ испытуется: шаг {STEP_FILE}, {CLIENT} и {BACKLOG} (копии из {SCRIPTS}), тело improve и add тела "
-          f"backlog-write службы ({SERVICE_DIR})")
+    print(f"⚖️ испытуется: шаги {STEP_FILE} и {KIND_STEP_FILE}, {CLIENT} и {BACKLOG} (копии из {SCRIPTS}), тело "
+          f"improve и add тела backlog-write службы ({SERVICE_DIR})")
     real_exe, real_why = find_real_service()
     print(f"   служба: {'настоящая — ' + str(real_exe) if real_exe else real_why + ' — случаи на ней НЕ ИЗМЕРЕНЫ'}")
 

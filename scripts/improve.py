@@ -31,8 +31,11 @@ failed, класс → «не удержала»; следующая мера �
             улучшения: …». Службы нет — строка «⛔ улучшения не проверялись: служба недоступна (код 69)», код 69.
   brief ... строка стартовой сводки role-brief.py: классов без оценки и мер без исхода с вышедшим сроком; при нулях
             не печатает ничего.
-  assess … --tokens N — цена разбора в tokens (целое от 1): пишется в строку журнала класса, которой оценка его
-            переводит; не знаешь цену — не называй ключ (ноль — не цена).
+  assess … слово о цене разбора — у обоих исходов ровно один из двух ключей (с выпуска 19.12 обязательно):
+            --tokens N — tokens помощников (subagent, workflow), целое от 1; --own-hand — разбор своей рукой,
+            помощников не было. Цена — это tokens помощников: работа своей рукой в цену не входит и не меряется,
+            и это не ноль. Слово пишется в строку журнала класса, которой оценка его переводит. Ни одного ключа или
+            оба — отказ службы; --tokens 0 — отказ (помощников не было — --own-hand).
 
 МЕРА «ИНСТРУКЦИЯ ПАКЕТА» (этап 6): --whose pack — менять нужно пакет. Такой мере получатель карточки обязателен:
   --role — редактор пакета контура, а где своего редактора нет — координатор; без --role и с ролью, которой нет в
@@ -57,9 +60,10 @@ mezo_wall.py. Служба не найдена — одна строка в stde
     improve.py add --actor <РОЛЬ> --kind near-miss --class <ключ> --text "что случилось"
     тот же вызов с --dry-run — показать, что запишется, ничего не записав
 📌 Оценить класс:
-    improve.py assess <ключ> --actor <РОЛЬ> --skip --reason "почему меру не вводим"
+    improve.py assess <ключ> --actor <РОЛЬ> --skip --reason "почему меру не вводим" --own-hand
     improve.py assess <ключ> --actor <РОЛЬ> --measure --title "заголовок" --layer cause --kind check --whose pack \\
-        --role <ПОЛУЧАТЕЛЬ> --body-file разбор.md --check "чем проверить, что мера держит" --due 2026-12-31
+        --role <ПОЛУЧАТЕЛЬ> --body-file разбор.md --check "чем проверить, что мера держит" --due 2026-12-31 \\
+        --tokens 41000
 📌 Собрать тело заявки в пакет (только чтение):
     improve.py pack-body --class <ключ> --out заявка.md
 📌 Сверить меры:
@@ -109,8 +113,9 @@ REQUEST_KEYS = ("dry_run", "actor", "kind", "source", "class_key", "text", "text
                 "priority", "check", "due", "refs_checker", "python", "env_role",
                 # assess --track и settle (этап 4)
                 "track", "apply",
-                # assess --tokens (этап 5)
-                "tokens")
+                # assess --tokens (этап 5) и --own-hand (выпуск 19.12): оба уходят как даны — ровно ли один назван,
+                # судит служба, а не разбор ключей
+                "tokens", "own_hand")
 # pack-body (этап 6) шлёт только class_key — он уже в перечне; --out остаётся у клиента: файл пишет он, не служба
 OUT_WRITTEN = "тело заявки записано: {path} · прочти целиком перед подачей: репозиторий пакета публичный"
 
@@ -216,9 +221,14 @@ def main() -> int:
     ass.add_argument("--track", metavar="НАБОР",
                      help="набор задач (пул) карточки-меры — как у backlog.py add --track: если в контуре один "
                           "активный набор, карточка вне него заводится замороженной")
+    # Слово о цене разбора — ровно один из двух ключей; пару служба судит сама (отказ называет оба), поэтому здесь
+    # ключи не взаимоисключающие и не обязательные: клиент тонкий
     ass.add_argument("--tokens", type=int, metavar="N",
-                     help="цена разбора класса в tokens, целое от 1 (у --skip и у --measure); не знаешь цену — "
-                          "не называй ключ: ноль — не цена")
+                     help="цена разбора: tokens помощников (subagent, workflow), целое от 1 (у --skip и у --measure); "
+                          "нужен ровно один из ключей --tokens и --own-hand")
+    ass.add_argument("--own-hand", dest="own_hand", action="store_true",
+                     help="разбор своей рукой, помощников не было: в цену он не входит и не меряется, и это не ноль "
+                          "(у --skip и у --measure); нужен ровно один из ключей --tokens и --own-hand")
 
     stl = sub.add_parser("settle", help="сверка мер: исход verified или failed (без --apply — только показ)")
     stl.add_argument("--db", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
@@ -264,6 +274,7 @@ def main() -> int:
                        title=a.title, layer=a.layer, measure_kind=a.measure_kind, whose=a.whose, body=a.body,
                        body_file=str(Path(a.body_file).resolve()) if a.body_file else None, role=a.role,
                        priority=a.priority, check=a.check, due=a.due, track=a.track, tokens=a.tokens,
+                       own_hand=a.own_hand,
                        refs_checker=str(refs_check.CHECKER) if refs_check is not None else None,
                        python=sys.executable, env_role=os.environ.get("MEZO_ROLE"))
     elif a.cmd == "settle":
