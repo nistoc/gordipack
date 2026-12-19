@@ -35,6 +35,9 @@ bite-tasks-by-track.py — приёмка карточки #491 (половин�
   ⑬ контроль: служба ничего не писала — стенд, который она открывала, не изменился
      (первая редакция судила ЖИВУЮ базу и краснела от честной работы коллег — карточка #483)
 
+Перед сборкой службы — замер памяти check_build_memory() (двойник scripts/mezo_wall.py рядом с приёмкой):
+памяти меньше порога или замер не удался — приёмка НЕ ЗАПУСТИЛАСЬ, код 2, сборка не начата.
+
 Запуск:
     python <КОНТУР>/vnext-tools/bite-tasks-by-track.py
 """
@@ -53,6 +56,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+# Двойник scripts/mezo_wall.py из каталога этой приёмки (побайтно одинаков с ним — guard-pack-pairs.py): из него
+# check_build_memory() перед сборкой службы. Грузится ДО того, как каталог инструментов контура встанет первым в
+# sys.path: там может стоять mezo_wall.py старше выпуска 18.12, без замера памяти.
+import mezo_wall  # noqa: E402
 
 SCRIPTS = mezo_paths.live_scripts()
 LIVE_DB = mezo_paths.live_db()
@@ -221,6 +228,19 @@ con.close()
 
 print(f"замеры по стенду A: задач {TOTAL} · без набора {UNTRACKED} · наборов в таблице {len(DECLARED)} · "
       f"крупнейший {BIG_TRACK} ({BY_TRACK[BIG_TRACK]}) · сирота {ORPHAN} · пустой заявленный {EMPTY_DECLARED}")
+
+# ── память перед сборкой: замер в этом процессе, пороги — из среды запустившего ───
+# Отказ замера — третий исход, как у несобравшейся службы ниже: сборка не начата, dotnet не запускался.
+if not hasattr(mezo_wall, "check_build_memory"):
+    print("[FAIL] замер памяти взять неоткуда: в mezo_wall.py рядом с приёмкой нет check_build_memory (модуль старше "
+          "выпуска 18.12) — приёмка НЕ ЗАПУСТИЛАСЬ, сборка не начата")
+    sys.exit(mezo_stand.finish(2))
+try:
+    print(mezo_wall.check_build_memory())
+except mezo_wall.WallError as e:
+    print(f"[FAIL] замер памяти перед сборкой службы отказал — приёмка НЕ ЗАПУСТИЛАСЬ "
+          f"(третий исход: не «прошла» и не «провалилась»): {e}")
+    sys.exit(mezo_stand.finish(2))
 
 # ── сборка ───────────────────────────────────────────────────────────────────
 build = subprocess.run(["dotnet", "build", "-v", "q", "--nologo"], cwd=str(PROJECT),

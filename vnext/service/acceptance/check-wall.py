@@ -100,7 +100,20 @@
 В разделе «Э3-П4» случай Ч7 разрешает рост слов только этим двум текстам договора и только дописыванием в конец; встречные в нём
 показывают, что дописывание в другом тексте и правка не в конец дают замечание.
 
-Исход: 0 — все машинные критерии прошли; 1 — хоть один провалился; 2 — проверять было нечем;
+ПАМЯТЬ ПЕРЕД СБОРКОЙ КОПИЙ СЛУЖБЫ. Разделы «Э3-П2» и «Э3-П4» собирают копии службы сами (e3p2_build: dotnet build мимо
+mezo_wall.py) — по одной на каждую нарочную поломку в коде службы, Л1–Л6 и ЛЧ1–ЛЧ3: в общем прогоне девять сборок. Перед
+КАЖДОЙ из них приёмка зовёт check_build_memory() из scripts/mezo_wall.py этого дерева (модуль грузится через
+spec_from_file_location, как в install_wall_into_copy) — в своём процессе и до чистой среды сборки: пороги
+MEZO_WALL_MIN_FREE_RAM_GB и MEZO_WALL_MIN_COMMIT_ROOM_GB читаются из среды того, кто запустил приёмку, а clean_env срезает
+все MEZO_*. Строка замера печатается с номером сборки и ложится первой строкой в вывод сборки. Отказ замера (памяти
+меньше порога, замер не удался, порог не число) или нечем мерить (нет scripts/mezo_wall.py, в нём нет
+check_build_memory) — исключение BuildMemoryRefusal: сборка не начата, dotnet не запускался, прогон останавливается на
+этой сборке, и main печатает «⛔ ПРИЁМКА НЕ ЗАПУСТИЛАСЬ» с номером сборки в серии прогона, поломкой, для которой она шла,
+и словами отказа целиком; код 2. Случаи, судившиеся до отказа, не печатаются и в исход не идут: отказ на любой из
+сборок — «не запустилась» всего прогона, а не «прошли N из девяти».
+
+Исход: 0 — все машинные критерии прошли; 1 — хоть один провалился; 2 — проверять было нечем или приёмка не запустилась
+(в том числе замер памяти перед сборкой копии службы отказал);
 3 — сборка старше исходников, судить её нельзя (пересобрать и запустить снова). С ключом --only-e3p1, --only-e3p2, --only-e3p4 или --only-e3p5 такая сборка
 судится как СТАРАЯ (прогон «до»): провал остаётся кодом 1, а проход отдаётся кодом 3, и итоговая строка называет сборку старой.
 """
@@ -137,6 +150,11 @@ CONTOUR_STAND = "atlas-stand"
 
 class LiveContourRefusal(Exception):
     """Приёмка отказалась звать на живом контуре вызов, который не измерен как не пишущий."""
+
+
+class BuildMemoryRefusal(Exception):
+    """Сборка копии службы не начата: замер памяти check_build_memory() отказал или мерить нечем. Исход всего прогона —
+    «не запустилась» (код 2): прогон останавливается на этой сборке, судившееся до неё в исход не идёт."""
 
 
 # На живом контуре приёмка вправе звать ТОЛЬКО измеренное как не пишущее (случай К8 меряет на копии стенда):
@@ -3404,8 +3422,67 @@ def e3p2_break_copy(work, tag, rel_file, anchor, replacement, head):
     return svc, ""
 
 
-def e3p2_build(svc, tag_dir):
-    """Сборка копии: dotnet build -m:1; сеть закрыта (прокси на глухой порт), предел времени. Отдаёт (код, путь к исполнимому, путь к выводу сборки)."""
+# Серия сборок копий службы за прогон: started — сколько сборок дошло до замера памяти (номер текущей), planned — сколько
+# их в серии при выбранных ключах (по поломке на сборку; поломка, которой судить нечем, сборки не просит, и тогда сборок
+# меньше). Отказ замера называет номер сборки в серии.
+BUILD_SERIES = {"started": 0, "planned": 0}
+BUILD_MEMORY_MODULE = "mezo_wall_for_build_memory"
+
+
+def planned_builds(args):
+    """Сколько сборок копий службы в серии этого прогона: Л1–Л6 раздела «Э3-П2» и ЛЧ1–ЛЧ3 раздела «Э3-П4»."""
+    if args.only_e3p2:
+        return len(E3P2_BREAKS)
+    if args.only_e3p4:
+        return len(E3P4_BREAKS)
+    if args.only_e3p1 or args.only_e3p5:
+        return 0
+    return len(E3P2_BREAKS) + len(E3P4_BREAKS)
+
+
+def build_memory_module():
+    """scripts/mezo_wall.py этого дерева — тем же способом, что в install_wall_into_copy (spec_from_file_location).
+    Нет файла или в нём нет check_build_memory — ValueError со словами: мерить память нечем."""
+    if BUILD_MEMORY_MODULE in sys.modules:
+        return sys.modules[BUILD_MEMORY_MODULE]
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.dirname(SERVICE)), "scripts", "mezo_wall.py")
+    if not os.path.exists(path):
+        raise ValueError("нет %s — замер памяти перед сборкой взять неоткуда" % path.replace("\\", "/"))
+    spec = importlib.util.spec_from_file_location(BUILD_MEMORY_MODULE, path)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    if not hasattr(wall, "check_build_memory"):
+        sys.modules.pop(spec.name, None)
+        raise ValueError("в %s нет check_build_memory — модуль старше выпуска 18.12" % path.replace("\\", "/"))
+    return wall
+
+
+def build_refusal_words(number, label, why):
+    """Слова отказа сборки копии службы: номер в серии, поломка, причина целиком, что с прогоном."""
+    return ("сборка копии службы №%d из %d в серии этого прогона (для нарочной поломки %s) не началась. Слова отказа: %s. "
+            "До неё сборок начато: %d. Прогон остановлен на этой сборке: случаи, судившиеся до неё, в исход не идут — "
+            "это не «прошло» и не «провалилось»" % (number, max(BUILD_SERIES["planned"], number), label, why, number - 1))
+
+
+def e3p2_build(svc, tag_dir, label):
+    """Сборка копии: dotnet build -m:1; сеть закрыта (прокси на глухой порт), предел времени. Отдаёт (код, путь к исполнимому, путь к выводу сборки).
+    Раньше dotnet — замер памяти check_build_memory() из scripts/mezo_wall.py, в этом процессе и до чистой среды: пороги
+    MEZO_WALL_MIN_FREE_RAM_GB и MEZO_WALL_MIN_COMMIT_ROOM_GB читаются из среды запустившего, clean_env их срезал бы.
+    Отказ замера или нечем мерить — BuildMemoryRefusal (номер сборки в серии, поломка label, слова отказа целиком)."""
+    BUILD_SERIES["started"] += 1
+    number = BUILD_SERIES["started"]
+    try:
+        wall = build_memory_module()
+    except (ValueError, OSError, ImportError, SyntaxError) as e:
+        raise BuildMemoryRefusal(build_refusal_words(
+            number, label, "мерить память нечем — %s; сборка не начата, dotnet не запускался" % e)) from e
+    try:
+        memory_line = wall.check_build_memory()
+    except wall.WallError as e:
+        raise BuildMemoryRefusal(build_refusal_words(number, label, str(e))) from e
+    print("   сборка копии службы №%d из %d (%s): %s" % (number, max(BUILD_SERIES["planned"], number), label, memory_line))
     env = clean_env({"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "",
                      "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"})
     for k in list(env):
@@ -3416,10 +3493,10 @@ def e3p2_build(svc, tag_dir):
     try:
         p = subprocess.run(["dotnet", "build", csproj, "-m:1", "--nologo", "-v:q", "-nodeReuse:false"], capture_output=True,
                            encoding="utf-8", errors="replace", env=env, timeout=E3P2_BUILD_LIMIT_S)
-        io.open(log, "w", encoding="utf-8").write((p.stdout or "") + (p.stderr or ""))
+        io.open(log, "w", encoding="utf-8").write(memory_line + "\n" + (p.stdout or "") + (p.stderr or ""))
         code = p.returncode
     except subprocess.TimeoutExpired:
-        io.open(log, "w", encoding="utf-8").write("предел времени сборки %d с" % E3P2_BUILD_LIMIT_S)
+        io.open(log, "w", encoding="utf-8").write(memory_line + "\n" + "предел времени сборки %d с" % E3P2_BUILD_LIMIT_S)
         code = -1
     exe = os.path.join(svc, "GordiWall", "bin", "Debug", "net10.0", "gordi-wall.exe")
     return code, exe, log
@@ -3480,7 +3557,7 @@ def cases_e3p2(args, work, manifest, contract_doc, carg, v6):
         if base_failed:
             v6.add("816-" + key, False, title, "СУДИТЬ НЕЧЕМ: на целой службе не прошли случаи %s — поломка не на чем видна" % ", ".join(base_failed))
             continue
-        code, exe, log = e3p2_build(svc, os.path.dirname(svc))
+        code, exe, log = e3p2_build(svc, os.path.dirname(svc), key)
         if code != 0 or not os.path.exists(exe):
             tail = io.open(log, encoding="utf-8", errors="replace").read().strip().splitlines()[-6:]
             v6.add("816-" + key, False, title, "сборка копии НЕ прошла (код %s): %s\nвывод сборки: %s" % (code, exe, " | ".join(x.strip()[:120] for x in tail)))
@@ -4026,7 +4103,7 @@ def cases_e3p4(args, work, manifest, contract_doc, carg, v7):
             if why:
                 v7.add("821-" + key, False, title, why)
                 continue
-        code, exe, log = e3p2_build(svc, os.path.dirname(svc))
+        code, exe, log = e3p2_build(svc, os.path.dirname(svc), key)
         if code != 0 or not os.path.exists(exe):
             tail = io.open(log, encoding="utf-8", errors="replace").read().strip().splitlines()[-6:]
             v7.add("821-" + key, False, title, "сборка копии НЕ прошла (код %s): %s\nвывод сборки: %s" % (code, exe, " | ".join(x.strip()[:120] for x in tail)))
@@ -4224,6 +4301,10 @@ def main():
     except LiveContourRefusal as e:
         print("⛔ ПРИЁМКА ОСТАНОВЛЕНА: %s" % e)
         return 2
+    except BuildMemoryRefusal as e:
+        # слова отказа замера печатаются целиком: числа, пороги и откуда порог взят — в них
+        print("⛔ ПРИЁМКА НЕ ЗАПУСТИЛАСЬ: %s" % e)
+        return 2
 
 
 def run_acceptance():
@@ -4245,6 +4326,7 @@ def run_acceptance():
                     help="судить ТОЛЬКО раздел «Э3-П5» (карточка 823: граница общего поля tooling_version названа словами в договоре и в справке; запись "
                          "установки, не принятая целиком); сборку старше исходников судит как СТАРУЮ (прогон «до»); без стенда раздел не работает")
     args = ap.parse_args()
+    BUILD_SERIES["planned"] = planned_builds(args)
 
     if not os.path.exists(args.exe):
         print("⛔ ПРОВЕРЯТЬ НЕЧЕМ: сборки нет — %s" % args.exe)
