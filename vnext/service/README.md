@@ -70,7 +70,7 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
 Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
-`set-registry.py`, `role-rights.py` и `improve.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status,
+`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status,
 comment, criterion, edit, accept (status при закрытии done и failed требует ответа `--events yes|none` о событиях по
 ходу работы; accept пишет «принято» не автора событием карточки — план 16, этап 2; add с меткой, начинающейся на «improv»,
 отказывает: карточку-меру заводит только improve assess — план 16, этап 3); у `track.py` тело `track`, у `set-registry.py` — `set-registry`, у `role-rights.py` — `role-rights`: grant, spend,
@@ -90,7 +90,10 @@ revoke, amend, list и пометка координатора coordinator; у `
 строки нет); статусы карточек служба не трогает; то же тело add молча зовёт помощник
 `mezo_improve.py`, когда одна из пяти программ — `db-q.py`, `read-messages.py`, `lease.py`, `update-tools.py`, `save-phoenix.py` —
 отказывает в названном месте; событие пишется, только когда программа работает с живой базой контура, работая с копией,
-не пишет никуда) **пишет** в базу контура, и это не обход:
+не пишет никуда; у `broadcast.py` — `feed-write`, подкоманда broadcast: объявление всем ролям строкой `messages` (теги на
+экран — как repr() у Python, в базу — как json.dumps; признак «печатаемый» — таблица `PrintableRanges` в `TextTables.cs`,
+снятая с Python); у `bridge-groups.py` — `bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы
+соседа) **пишет** в базу контура, и это не обход:
 функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (таблицы `rules` и `owner_words`), принадлежит коду
 службы и регистрируется в обоих режимах одним и тем же вызовом `RegisterWritesOnlyFunction`. Соединение без неё (обычный Python, сырой SQL)
 получает «no such function» и ничего не меняет. Это защита от случайной записи, не от умысла. Состояние отказа показывает поле
