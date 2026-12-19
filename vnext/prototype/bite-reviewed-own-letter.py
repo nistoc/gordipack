@@ -68,7 +68,12 @@ SCHEMA = """
     CREATE TABLE roles (role TEXT PRIMARY KEY, lifecycle TEXT);
     CREATE TABLE role_status (role TEXT PRIMARY KEY, status TEXT, updated_at TEXT);
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE bridge_reviewed (file_name TEXT NOT NULL, role TEXT NOT NULL,
+        note_id INTEGER REFERENCES messages(id), at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (file_name, role));
 """
+# bridge_reviewed — как в схеме контура (с v3): с выпуска 20.12 записку пишет служба, а она таблиц на ходу
+# не заводит; прежде эту таблицу при первой отметке создавал сам писатель.
 TITLES = {
     "①": "① отметка на наше письмо (первая строка называет наш контур) отклонена до записи",
     "①б": "①б то же — письмо вида «пишет РОЛЬ (<мы>)» и письмо с шапкой, где from — наш контур",

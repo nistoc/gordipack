@@ -23,7 +23,9 @@ r"""ПРИЁМКА шага схемы «архив ленты по возрас
      их теряет, JOIN messages_all — нет (это условие для инструмента переноса)   РАЗЛИЧАЮЩИЙ
 
 ПОРЧА (рядом с оригиналом, живой файл не тронут): у функции отнимают источник 'archive' —
-ожидание: красны ③ и ⑤ (ack унесённой — «нет»), ④ и ② целы.
+ожидание: проваливается ровно ③, ②, ④ и ⑤ целы. ⑤ эта порча больше не задевает: с выпуска 20.12 записку пишет служба
+(тело feed-write, подкоманда note), и унесённую записку для --ack и --resolves она ищет сама, тем же
+порядком таблиц, что функция; поломки этого поиска — в приёмке bite-feed-note.py.
     python <КОНТУР>/vnext-tools/bite-messages-archive.py --porcha no-archive
 
 ⛔ Живого контура не касается: всё — на копии базы во временном каталоге; write-message.py
@@ -44,6 +46,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_target  # noqa: E402 — испытуемое через общий выбор копии (карточка #682)
 import mezo_stand  # noqa: E402
+import mezo_wall  # noqa: E402 — адрес службы для копии скриптов (запись записки — в службе)
 
 SCRIPTS = pathlib.Path(mezo_target.scripts_root())
 LIVE = pathlib.Path(mezo_paths.live_db(__file__))
@@ -150,13 +153,19 @@ def main() -> int:
     # зовётся из копии, чтобы читал ту же (порченую или целую) функцию, что и приёмка.
     scripts_copy = stand / "scripts"
     shutil.copytree(SCRIPTS, scripts_copy, ignore=shutil.ignore_patterns("__pycache__"))
+    # Запись записки делает служба: копии скриптов кладётся адрес той же службы, которую находит испытуемый
+    # писатель; без него копия вне контура получила бы в случае ⑤ код 69.
+    try:
+        mezo_stand.point_client_to(scripts_copy, mezo_wall.locate(WRITER))
+    except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
+        pass    # службы у испытуемого нет или адрес не лёг: писатель сам откажет своим кодом и словами
     if a.porcha == "no-archive":
         p = scripts_copy / "mezo_refs.py"
         s = p.read_text(encoding="utf-8")
         assert 'ИСТОЧНИКИ = (("live", "messages"), ("archive", "messages_archive"), ("history", "messages_history"))' in s
         s = s.replace('("archive", "messages_archive"), ', "")
         p.write_text(s, encoding="utf-8")
-        print("💥 ПОРЧА no-archive: у функции отнят источник 'archive' (копия модуля). Ожидание: красны ③ ⑤, целы ② ④")
+        print("💥 ПОРЧА no-archive: у функции отнят источник 'archive' (копия модуля). Ожидание: проваливается ровно ③, целы ② ④ ⑤")
     sys.path.insert(0, str(scripts_copy))
     import mezo_refs  # noqa: E402  — из КОПИИ
 

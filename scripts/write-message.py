@@ -831,6 +831,121 @@ def reviewed_authorship(names, db_path):
     return own, folder_only, unchecked
 
 
+# ── ЗАПИСЬ ДЕЛАЕТ СЛУЖБА (тело feed-write, подкоманда note: vnext/service/GordiWall/FeedWriteBody.Note.cs) ─────
+# Скрипт проверяет, ставит подпись, собирает запрос и печатает; строку ленты и всё, что пишется тем же вызовом,
+# служба пишет одной транзакцией и отвечает одной строкой JSON. Исходов вызова три, и они не сливаются:
+#   · записано — код 0 и разборчивый ответ: печать по его фактам;
+#   · не записано — служба отказала до записи или откатила всё (её строка и её код: 1, 64, 70) либо её нет (69);
+#   · исход неизвестен — служба начала работу, а ответ не разобран (мусор, неизвестный код, обрыв): записка МОГЛА
+#     лечь. Код свой, чтобы его не прочли ни как «записано», ни как «не записано»: повтор вслепую дал бы вторую
+#     копию, а отказ от повтора — потерю. Повтор без --again ловит проверка дубля (код 3) — значит, он безопасен.
+UNKNOWN_OUTCOME_CODE = 6
+NO_SERVICE_CODE = 69
+DRY_FINISH_HEAD = "⟨ХОЛОСТОЙ ПРОГОН ЗАВЕРШЁН⟩"
+
+
+def _note_answer(out: str, request: dict):
+    """Ответ службы → словарь, если он сходится с запросом; иначе None (исход неизвестен).
+
+    Сходится — значит, одна строка JSON-объекта, и каждый факт, по которому печатает скрипт, назван и допустим:
+    номер записки (целое больше нуля) — когда записку просили; имена отмеченных писем — те же и тем же порядком;
+    адресатов записано столько, сколько названо; resolves, ack и status — из своих перечней; холостой ли прогон —
+    как просили; статус по --poll записан, когда его просили."""
+    lines = out.splitlines()
+    if len(lines) != 1:
+        return None
+    try:
+        answer = json.loads(lines[0])
+    except ValueError:
+        return None
+    if not isinstance(answer, dict) or answer.get("dry_run") is not bool(request["dry_run"]):
+        return None
+    note = request["note"]
+    if note is None:
+        if answer.get("id") is not None:
+            return None
+    else:
+        note_id = answer.get("id")
+        if type(note_id) is not int or note_id <= 0:
+            return None
+        if answer.get("reviewed") != note["reviewed"]:
+            return None
+        if answer.get("addressees") != len(note["to"]) + len(note["cc"]):
+            return None
+        if answer.get("resolves") not in (("set", "missing") if note["resolves"] else (None,)):
+            return None
+        if answer.get("ack") not in (("set", "already", "missing") if note["ack"] is not None else (None,)):
+            return None
+        status = answer.get("status")
+        if status not in (("set", "failed") if note["status_template"] is not None else (None,)):
+            return None
+        if status == "failed" and not isinstance(answer.get("status_reason"), str):
+            return None
+    if request["poll"] is not None and answer.get("poll") is not True:
+        return None
+    return answer
+
+
+def _write_by_service(request: dict) -> dict:
+    """Позвать службу и вернуть разобранный ответ. Не записано или исход неизвестен — слова и выход с кодом."""
+    lost = "записка НЕ записана" if request["note"] is not None else "статус роли НЕ записан"
+    dry = bool(request["dry_run"])
+    try:
+        import mezo_wall
+    except ImportError as e:
+        code, out, err = (NO_SERVICE_CODE, "",
+                          f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
+                          f"его кладёт обновление контура: update-tools.py --apply\n")
+    else:
+        code, out, err = mezo_wall.call_body(__file__, "feed-write", request)
+    # Строки холостого прогона служба печатает так же, как скрипт: скрипт свои уже напечатал (dryrun.connect выше
+    # и на выходе), и вторую пару человек увидел бы лишней. Прочее из потока ошибок службы показывается как есть.
+    err_lines = [line for line in err.splitlines()
+                 if not (dry and (line == dryrun.BANNER or line.startswith(DRY_FINISH_HEAD)))]
+
+    if code == 0:
+        answer = _note_answer(out, request)
+        if answer is not None:
+            for line in err_lines:
+                print(line, file=sys.stderr)
+            return answer
+    elif code == NO_SERVICE_CODE:
+        # Как у отклонённого --md ниже: канал не изобретать — сказать владельцу и остановиться
+        for line in err_lines:
+            print(line, file=sys.stderr)
+        print(f"⛔ {lost}; скажи владельцу живым словом и остановись: запись в ленту делает служба контура, "
+              f"а она не нашлась или не запустилась.", file=sys.stderr)
+        print("   👉 Канал НЕ изобретай. Служба ставится ДО инструментов: сначала её собирают и проверяют, потом "
+              "обновляют скрипты (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
+        sys.exit(NO_SERVICE_CODE)
+    elif code in (1, 64) or (code == 70 and err_lines and err_lines[0].startswith(lost)):
+        # Служба отказала до записи (1 — базы нет, 64 — запрос не принят) или откатила всё (70, её строка
+        # начинается словами о том, что не записано): в базе нет ничего от этого вызова
+        sys.stdout.write(out)
+        sys.stdout.flush()
+        for line in err_lines:
+            print(line, file=sys.stderr)
+        if code == 64:
+            print(f"⛔ {lost}: служба не приняла запрос. Если служба старше этого инструмента — сначала собери и "
+                  f"проверь службу его выпуска (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
+        sys.exit(code)
+
+    # Исход неизвестен: служба запускалась, а ответ не разобран — записка могла лечь
+    sys.stdout.flush()
+    if dry:
+        print("⛔ исход неизвестен — холостой прогон: живая база не менялась, но ответ службы не разобран; "
+              "настоящая отправка с той же службой дала бы тот же сбой.", file=sys.stderr)
+    elif request["note"] is not None:
+        print("⛔ исход неизвестен — посмотри ленту; повтор без --again поймает проверка дубля (код 3)",
+              file=sys.stderr)
+    else:
+        print("⛔ исход неизвестен — посмотри статус роли; повтор --poll безвреден: он перезаписывает ту же строку",
+              file=sys.stderr)
+    said = " · ".join(part for part in (out.strip()[:300], " ".join(err_lines)[:300]) if part)
+    print(f"   служба: код {code}; ответ: {said or 'пусто'}", file=sys.stderr)
+    sys.exit(UNKNOWN_OUTCOME_CODE)
+
+
 def main():
     # ⚰️ БЫЛО: «Записать сообщение в mezosync.db + md-канал». Заявка @RCC 2026-08-13 10:06 UTC,
     # первым же прогоном после воскрешения: печатная форма расходилась с тем, чему учит решето.
@@ -1172,6 +1287,7 @@ def main():
             sys.exit(3)
 
     msg_id = None
+    _note = None
     if has_note:
         # ── РУЧКА К МЕХАНИЗМАМ ПЕРЕВОДА (замер @PROTO #3089, правка COORD 2026-08-06).
         # Накат внёс три сосуда — адресат полем, треды, связь записки с задачей — и через
@@ -1198,16 +1314,10 @@ def main():
                   file=sys.stderr)
             print("   не увидит НИКТО. Личное — --to РОЛЬ; всем сразу — --to ВСЕ. Отправляю как есть.",
                   file=sys.stderr)
-        _columns = "INSERT INTO messages (writer_role, body_md, tags, priority, timestamp"
-        _values = (args.role, args.body, tags_json, args.priority, _now_utc)
-        if addressed:
-            _columns += ", addressed_by"
-            _values += (addressed,)
-        if _to_all:
-            _columns += ", broadcast"
-            _values += (1,)
-        cur = conn.execute(_columns + ") VALUES (" + ", ".join("?" * len(_values)) + ")", _values)
-        msg_id = cur.lastrowid
+        # Строку ленты пишет служба (см. _write_by_service): здесь собирается её запрос. Состав строки прежний —
+        # addressed_by и broadcast ставятся, только когда заданы; время строки — то же, что в подписи.
+        _note = {"body": args.body, "tags": tags_json, "priority": args.priority, "timestamp": _now_utc,
+                 "addressed_by": addressed, "broadcast": bool(_to_all)}
         # 🪤 УКУС ПОЙМАЛ ЗДЕСЬ ДВЕ ОШИБКИ, обе в первой версии этой же правки:
         # ① resolved ставился МОЕЙ ноте. Но отменяется не она, а ТА, НА КОТОРУЮ ОТВЕЧАЮТ:
         #    признак «это утверждение снято» нужен читателю СТАРОЙ ноты, а он до новой
@@ -1216,11 +1326,11 @@ def main():
         #    Не расширяю CHECK (правка живой базы — отдельное слово владельца): вид связи
         #    остаётся 'answer', а сам факт отмены несёт resolved у цели. Механизм честнее
         #    выдумывать не стал — тот, что есть, отвечает на вопрос «снято ли».
-        if args.resolves and args.reply_to:
-            # 🔴 Карточка #538 шаг ③: цель ответа может лежать в архиве по возрасту — UPDATE messages
-            #    менял бы там НОЛЬ строк молча. Ставим resolved ТАМ, ГДЕ ЗАПИСКА ЛЕЖИТ.
-            if mezo_refs.mark_resolved(conn, args.reply_to) is None:
-                print(f"⚠️ --resolves: записки #{args.reply_to} нет ни в ленте, ни в архиве — resolved НЕ проставлен", file=sys.stderr)
+        # 🔴 Цель ответа может лежать в архиве по возрасту — UPDATE messages
+        #    менял бы там НОЛЬ строк молча. Ставим resolved ТАМ, ГДЕ ЗАПИСКА ЛЕЖИТ: ищет служба тем же
+        #    порядком таблиц, что mezo_refs (лента · архив по возрасту · ретро-импорт).
+        _note["reply_to"] = args.reply_to or None
+        _note["resolves"] = bool(args.resolves and args.reply_to)
         # Связи пишутся ПОСЛЕ вставки: нужен собственный id.
         # 🪤 ТРЕТИЙ УКУС ЭТОЙ ЖЕ ПРАВКИ: я подставил в linked_by ИМЯ РОЛИ, прочитав колонку
         # как «кто связал». CHECK сказал иначе: linked_by IN ('field','backfill') — это СПОСОБ
@@ -1228,16 +1338,8 @@ def main():
         # за её смысл — тот же класс, что «имя файла не инвентарь» (@STUD) и «ReadOnlyDb.cs
         # проверен по тому, что делает, а не по названию» (мой же вывод четыре часа назад).
         # ⇒ Схему читать, а не угадывать по имени, даже когда имя выглядит однозначным.
-        if args.reply_to:
-            conn.execute(
-                "INSERT OR REPLACE INTO message_thread (message_id, reply_to, thread_id, kind,"
-                " linked_by) VALUES (?, ?, COALESCE((SELECT thread_id FROM message_thread"
-                " WHERE message_id = ?), ?), ?, ?)",
-                (msg_id, args.reply_to, args.reply_to, args.reply_to, "answer", "field"))
-        if args.task:
-            conn.execute(
-                "INSERT OR REPLACE INTO message_task (message_id, task_id, linked_by)"
-                " VALUES (?, ?, ?)", (msg_id, args.task, "field"))
+        # Связь с тредом (kind='answer', linked_by='field') и с задачей пишет служба тем же текстом запроса.
+        _note["task"] = args.task or None
         # ── АДРЕСАТЫ ИМЕНАМИ (слово владельца 2026-08-08 11:50 UTC) ──────────────
         # linked_by='field' — ОБЪЯВЛЕНО ручкой. Разбор прозы обязан помечаться 'backfill'
         # и живёт в отдельном ходе: смешать их значило бы выдать догадку за объявленное,
@@ -1245,25 +1347,11 @@ def main():
         # Имена уже разобраны и сверены со словарём ВЫШЕ, до вставки записки.
         # ⚰️ Здесь стоял свой разбор — `raw.split(",")`: он делил ТОЛЬКО по запятой,
         # и «--to "COORD ING"» ложилось ОДНОЙ строкой «COORD ING», невидимой обоим.
-        for kind, names_list in (("to", _to_names), ("cc", _cc_names)):
-            for name in names_list:
-                if not name:
-                    continue
-                try:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO message_addressee "
-                        "(message_id, role, kind, linked_by) VALUES (?, ?, ?, 'field')",
-                        (msg_id, name, kind))
-                except sqlite3.OperationalError as e:      # таблицы нет — старая база
-                    if dry:
-                        print(f"⚠️ адресат '{name}' НЕ СОХРАНЁН: {e}. Холостой прогон — записка "
-                              f"НЕ записана; при отправке отбор «только моё» её не увидел бы.",
-                              file=sys.stderr)
-                    else:
-                        print(f"⚠️ адресат '{name}' НЕ СОХРАНЁН: {e}. Записка записана, "
-                              f"но отбор «только моё» её не увидит — это НЕ «всё в порядке».",
-                              file=sys.stderr)
-                    break
+        # ⚖️ Таблицы message_addressee нет — сбой записи ЦЕЛИКОМ (служба откатывает всё, код 70), а не
+        #    «записка записана, адресат НЕ СОХРАНЁН»: записка без адресата, которого роль назвала, не
+        #    видна в отборе «только моё» — это не «всё в порядке». Таблица в схеме с v3.
+        _note["to"] = [name for name in (_to_names or []) if name]
+        _note["cc"] = [name for name in (_cc_names or []) if name]
         # ── ЖЕСТ РАЗБОРА ЗАПИСКИ МОСТА (карточка #117, замер @opssre 07.08 16:36 UTC) ──
         # Признак «записка моста лежит без ноты» гасился запросом
         #     SELECT MAX(timestamp) FROM messages WHERE body_md LIKE '%<имя файла>%'
@@ -1275,88 +1363,82 @@ def main():
         #    цитирующий; убери поиск по ленте — признак закричит об исторических пяти.
         # ⇒ Нужен ЖЕСТ. Он едет НА ноте, которую роль и так пишет: отдельную команду
         #    пришлось бы вспоминать, а невспомненный механизм мёртв (--task: 0 вызовов
-        #    за 1724 записки, parent_id: 0 из 84). Таблица заводится идемпотентно.
+        #    за 1724 записки, parent_id: 0 из 84). Таблицу bridge_reviewed служба на ходу не заводит:
+        #    она в схеме с v3, и её отсутствие — сбой записи, а не повод создать.
+        _note["reviewed"] = []
         if args.reviewed:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS bridge_reviewed ("
-                "  file_name TEXT NOT NULL,"
-                "  role      TEXT NOT NULL,"
-                "  note_id   INTEGER REFERENCES messages(id),"
-                "  at        TEXT NOT NULL DEFAULT (datetime('now')),"
-                "  PRIMARY KEY (file_name, role))")
             # args.reviewed — СПИСОК (накопление повтором флага); каждый элемент может
             # нести несколько имён через запятую — обе формы дают одни и те же жесты.
             for name in [n.strip() for piece in args.reviewed
                          for n in piece.split(",") if n.strip()]:
-                conn.execute(
-                    "INSERT OR REPLACE INTO bridge_reviewed (file_name, role, note_id, at)"
-                    " VALUES (?, ?, ?, datetime('now'))", (name, args.role, msg_id))
-                if dry:
-                    print(f"⚖️ разбор НЕ записан (холостой прогон): {name} — при отправке "
-                          f"лёг бы как прочитанный ролью {args.role}")
-                else:
-                    print(f"⚖️ разбор записан: {name} — прочёл {args.role}, нота #{msg_id}")
-            for _name, _box in _folder_only:
-                print(f"   ⚠️ {_name}: автор в письме не назван, нашим его делает только папка "
-                      f"{_box} — проверка моста разбора с него и так не спрашивает")
-            for _name, _why in _unchecked:
-                print(f"   ⚠️ {_name}: чьё это письмо, не проверено — {_why}")
-            print("   ⛔ жест говорит «я это прочёл», а не «здесь всё верно» —"
-                  " верность содержимого механизм не проверяет и не обещает")
+                _note["reviewed"].append(name)
+        _note["ack"] = args.ack
+        # ═══ 2.2 (28.08): СТАТУС РОЛИ — ТЕМ ЖЕ ВЫЗОВОМ. Отправка записки и есть событие
+        # «чем занята роль»; отдельная кнопка статуса мертва замером (PROTO 22 дня, TAXO 20).
+        # Только ЗАПИСЬ ноты: чтение ленты, --poll и --ack статус НЕ трогают — иначе он
+        # перестанет значить. Ошибка не вправе отменить уже записанную ноту — только слова.
+        # Заготовку статуса собирает скрипт, номер на место {id} ставит служба вторым шагом, после фиксации.
+        _title_lines = (args.body or "").strip().splitlines()
+        _note["status_template"] = ("записка #{id}: " + _title_lines[0][:120]) if _title_lines else None
 
-    if args.poll:
-        # Идемпотентно (migration-safety): одна строка на роль, перезапись — НЕ лента.
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS role_status ("
-            "  role       TEXT PRIMARY KEY,"
-            "  status     TEXT NOT NULL,"
-            "  updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
-        conn.execute(
-            "INSERT INTO role_status (role, status, updated_at) VALUES (?, ?, datetime('now')) "
-            "ON CONFLICT(role) DO UPDATE SET status=excluded.status, updated_at=datetime('now')",
-            (args.role, args.poll))
+    # --poll: одна строка на роль, перезапись — НЕ лента (пишет служба, можно и без записки).
+    # --ack: подтверждение объявления; номер служба ищет и в архиве по возрасту, как mezo_refs.
+    # Таблицу role_status служба на ходу не заводит: её нет — сбой записи, а не повод создать.
+    _request = {"cmd": "note", "db": str(db_path), "dry_run": bool(args.dry_run), "role": args.role,
+                "note": _note, "poll": args.poll or None}
+    # 🔒 Своё соединение скрипт закрывает ДО вызова и открывает заново ПОСЛЕ: незаконченное чтение держало бы
+    #    базу, и фиксация службы ждала бы его; новое соединение видит то, что служба записала. В холостом
+    #    прогоне у скрипта только копия в памяти — живой файл она не держит, она и остаётся.
+    if not args.dry_run:
+        conn.close()
+    _answer = _write_by_service(_request)
+    if not args.dry_run:
+        conn = sqlite3.connect(str(db_path), timeout=5)
+    msg_id = _answer.get("id")
+
+    if _answer.get("resolves") == "missing":
+        print(f"⚠️ --resolves: записки #{args.reply_to} нет ни в ленте, ни в архиве — resolved НЕ проставлен", file=sys.stderr)
+    if has_note and args.reviewed:
+        for name in _answer.get("reviewed") or []:
+            if dry:
+                print(f"⚖️ разбор НЕ записан (холостой прогон): {name} — при отправке "
+                      f"лёг бы как прочитанный ролью {args.role}")
+            else:
+                print(f"⚖️ разбор записан: {name} — прочёл {args.role}, нота #{msg_id}")
+        for _name, _box in _folder_only:
+            print(f"   ⚠️ {_name}: автор в письме не назван, нашим его делает только папка "
+                  f"{_box} — проверка моста разбора с него и так не спрашивает")
+        for _name, _why in _unchecked:
+            print(f"   ⚠️ {_name}: чьё это письмо, не проверено — {_why}")
+        print("   ⛔ жест говорит «я это прочёл», а не «здесь всё верно» —"
+              " верность содержимого механизм не проверяет и не обещает")
 
     if args.ack is not None:
-        exists = mezo_refs.exists(conn, args.ack)   # карточка #538 шаг ③: и в архиве по возрасту тоже
-        if not exists:
+        if _answer.get("ack") == "missing":
             print(f"⚠️ ACK #{args.ack}: такой ноты нет — ACK НЕ проставлен, "
                   + ("нота в холостом прогоне НЕ записана" if dry else "нота записана"),
                   file=sys.stderr)
             args.ack = None
-        elif conn.execute("SELECT 1 FROM broadcast_acks WHERE message_id=? AND role=?",
-                          (args.ack, args.role)).fetchone():
+        elif _answer.get("ack") == "already":
             print(f"[ack] #{args.ack}: уже был проставлен ранее — без изменений")
             args.ack = None
-        else:
-            conn.execute("INSERT INTO broadcast_acks (message_id, role, acked_at) "
-                         "VALUES (?, ?, datetime('now'))", (args.ack, args.role))
 
-    conn.commit()
     # Спящих считаем ДО закрытия соединения, печатаем ПЕРЕД «OK #NNNN»: правило чтения
     # вывода опирается на то, что подтверждение записи стои́т третьей строкой С КОНЦА,
     # и блок, вставленный ниже, сдвинул бы его молча — учащая поверхность отстала бы
     # от механизма в тот же час, когда механизм появился.
-    _sleeping = sleeping_addressees(conn, (_to_names or []) + (_cc_names or [])) if msg_id else []
+    # Пишущий из имён убран ДО вызова: записка самому себе не делает его «молчащим» ни в каком режиме —
+    # в холостом прогоне копия скрипта его свежей записки не видит (её пишет служба в своей копии).
+    _named = [r for r in (_to_names or []) + (_cc_names or []) if r != args.role]
+    _sleeping = sleeping_addressees(conn, _named) if msg_id else []
     _unreachable, _store_note = (unreachable_addressees(
         conn, (_to_names or []) + (_cc_names or []), args.role) if msg_id else ([], None))
-    # ═══ 2.2 (28.08): СТАТУС РОЛИ — ТЕМ ЖЕ ВЫЗОВОМ. Отправка записки и есть событие
-    # «чем занята роль»; отдельная кнопка статуса мертва замером (PROTO 22 дня, TAXO 20).
-    # Только ЗАПИСЬ ноты: чтение ленты, --poll и --ack статус НЕ трогают — иначе он
-    # перестанет значить. Ошибка не вправе отменить уже записанную ноту — только слова.
-    if msg_id is not None:
-        try:
-            _title_line = (args.body or "").strip().splitlines()[0][:120]
-            conn.execute(
-                "INSERT INTO role_status (role, status, updated_at) "
-                "VALUES (?, ?, datetime('now')) "
-                "ON CONFLICT(role) DO UPDATE SET status = excluded.status, "
-                "updated_at = excluded.updated_at",
-                (args.role.upper(), f"записка #{msg_id}: {_title_line}"))
-            conn.commit()
-        except Exception as _e:                        # noqa: BLE001
-            print(f"⚠️ статус роли НЕ обновлён ({type(_e).__name__}) — "
-                  + ("записка в холостом прогоне НЕ записана" if dry else "записка записана"),
-                  file=sys.stderr)
+    if msg_id is not None and _answer.get("status") != "set":
+        # Причина словами из ответа службы; заготовки нет только у записки без единой строки
+        _why = _answer.get("status_reason") if _answer.get("status") == "failed" else "у записки нет первой строки"
+        print(f"⚠️ статус роли НЕ обновлён ({_why}) — "
+              + ("записка в холостом прогоне НЕ записана" if dry else "записка записана"),
+              file=sys.stderr)
     conn.close()
 
     if _sleeping:
