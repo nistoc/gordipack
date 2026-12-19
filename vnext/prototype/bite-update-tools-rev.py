@@ -66,6 +66,21 @@ r"""bite-update-tools-rev.py — приёмка карточки #604 ②③: up
     обновлением» (та строка была бы ложью — обновление его не несёт); КОНТРОЛЬ нарочной
     поломкой — снято различение «источник несёт / не несёт», красит РОВНО ⑩г своей причиной
 
+ОДНА СБОРКА СЛУЖБЫ НА ПРОГОН. Контуров прогон заводит больше двадцати (make_contour), и каждый ставит
+службу. Готовой сборки в дереве пакета обычно нет, а положить её туда приёмка не может (пакет — только
+чтение), поэтому прежде каждый контур собирал службу заново. Теперь служба собирается ОДИН раз в начале
+прогона — `mezo_wall.py build --dest <стенд>/wall-ready`, — и каталог сборки получают только дочерние
+процессы приёмки, переменной MEZO_WALL_READY_BUILD в их среде (не в среде самой приёмки): установка берёт
+оттуда копию, пройдя ту же сверку, что у готовой сборки из дерева источника.
+  · в конце прогона печатаются три числа: сколько различных версий исходников службы ставил прогон ·
+    сколько раз дочерние инструменты собирали службу сами · сколько раз взяли готовую;
+  · самопроверка: контуров больше нуля, а готовую не взял ни один — исход «не запустилась» (код 2), а не
+    «прошло»: механизм не сработал, и прогон тихо собирал бы службу в каждом контуре. Судится сразу после
+    каждого контура — первый же контур без готовой сборки останавливает прогон, не дожидаясь двадцати сборок;
+  · счёт версий — по факту прогона, а не константа 1: `update-tools.py --rev <старая версия>` сегодня
+    службы не ставит (в старой версии исходников службы нет), а когда история уйдёт вперёд, старая версия
+    понесёт другие исходники службы — её сборка законна, готовой для неё нет, и счёт это покажет.
+
 ИСПЫТУЕТСЯ через mezo_target (живой контур или MEZO_SCRIPTS_ROOT — копия для укуса).
 ПАКЕТ — ЛОКАЛЬНАЯ КОПИЯ <ШАБЛОН>, ТОЛЬКО ЧТЕНИЕ: git log/show — команды на
 чтение; ③-1б кладёт файл-указатель `.git` РЯДОМ С СОБОЙ (не в пакете, см.
@@ -77,6 +92,7 @@ make_worktree_like_source) — пакет ни разу не открывает�
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -84,6 +100,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
@@ -315,11 +332,58 @@ def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
     db_dir = root / ".mezosync"
     r = subprocess.run([sys.executable, str(INIT), "--name", "bite604", "--path", str(db_dir),
                        "--roles", "COORD"], capture_output=True, text=True, timeout=300,
-                      encoding="utf-8", errors="replace", env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8"))
+                      encoding="utf-8", errors="replace",
+                      env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8", **READY_CHILD_ENV))
     if r.returncode != 0:
         sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: свежий контур не собрался:\n" + (r.stdout or "") + (r.stderr or ""))
+    out = (r.stdout or "") + (r.stderr or "")
+    tally(out)
+    WALL_COUNT["contours"] += 1
+    check_ready_used(f"после контура {root.name}", out)
     mezo_stand.copy_tool(under_test, db_dir / "scripts")   # испытуемый + соседи — ПОВЕРХ шаблонного
     return db_dir
+
+
+# ═══ ОДНА СБОРКА СЛУЖБЫ НА ПРОГОН (см. шапку) ═══
+# Модуль установки — тот, которым ставит службу init-group.py пакета: PACKAGE/scripts/mezo_wall.py.
+WALL_MODULE = PACKAGE / "scripts" / "mezo_wall.py"
+WALL_SERVICE = PACKAGE / "vnext" / "service"
+READY_ENV = "MEZO_WALL_READY_BUILD"
+READY_TAKEN = f"беру готовую из каталога {READY_ENV}"     # так установка говорит, что взяла готовую
+SELF_BUILT = "сборка: dotnet build"                       # так сборка из исходников объявляет запуск dotnet
+WALL_PLACED = re.compile(r"сборка ([0-9a-f]{16})(?: установлена| уже есть и цела)")
+READY_BUILD_LIMIT_S = 1800                                # сборка (до 900 с) и самопроверка (до 300 с) с запасом
+READY_CHILD_ENV: dict = {}       # переменная для среды ДОЧЕРНИХ процессов; пусто — служба в пакете не собирается
+WALL_COUNT = {"contours": 0, "taken": 0, "built": 0, "versions": set()}
+
+
+def not_launched(reason: str) -> None:
+    """Третий исход — «не запустилась», код 2: механизм не испытан, стенды остаются для осмотра."""
+    print(f"⚪ НЕ ЗАПУСТИЛАСЬ: {reason}")
+    print("   Это отказ мерить, а не находка: механизм не испытан, и «в порядке» о нём сказать нельзя.")
+    sys.exit(mezo_stand.finish(2))
+
+
+def tally(text: str) -> None:
+    """Счёт службы по выводу дочернего процесса: версии, которые он поставил, свои сборки и взятые готовые."""
+    WALL_COUNT["taken"] += text.count(READY_TAKEN)
+    WALL_COUNT["built"] += text.count(SELF_BUILT)
+    WALL_COUNT["versions"].update(WALL_PLACED.findall(text))
+
+
+def wall_lines(text: str) -> str:
+    """Строки установки службы из вывода — чтобы отказ называл, что установка сказала на самом деле."""
+    lines = [ln.strip() for ln in text.splitlines()]
+    said = [ln for ln in lines if ln.startswith(("сборка", "память перед сборкой")) or READY_ENV in ln]
+    return " | ".join(said[:6])[:900] or "строк установки службы в выводе нет"
+
+
+def check_ready_used(where: str, text: str = "") -> None:
+    """Самопроверка: контуры есть, а готовую сборку не взял ни один — механизм не сработал."""
+    if READY_CHILD_ENV and WALL_COUNT["contours"] > 0 and WALL_COUNT["taken"] == 0:
+        not_launched(f"{where}: контуров собрано {WALL_COUNT['contours']}, а готовую сборку из каталога "
+                     f"{READY_ENV} не взял ни один (собирали службу сами: {WALL_COUNT['built']} раз) — "
+                     f"служба собиралась бы в каждом контуре заново. Установка сказала: {wall_lines(text)}")
 
 
 # Среда для всего, что запускается на стенде, — общий помощник mezo_stand.stand_env (записка #5096):
@@ -331,10 +395,13 @@ def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
 
 
 def run(tool: pathlib.Path, *extra, timeout=180):
-    env = mezo_stand.stand_env(tool.resolve().parents[2], PYTHONIOENCODING="utf-8")   # …/<стенд>/.mezosync/scripts/<инструмент>
+    env = mezo_stand.stand_env(tool.resolve().parents[2], PYTHONIOENCODING="utf-8",   # …/<стенд>/.mezosync/scripts/<инструмент>
+                               **READY_CHILD_ENV)
     p = subprocess.run([sys.executable, str(tool), *extra], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", env=env, timeout=timeout)
-    return p.returncode, (p.stdout or "") + (p.stderr or "")
+    out = (p.stdout or "") + (p.stderr or "")
+    tally(out)
+    return p.returncode, out
 
 
 def meta_of(db: pathlib.Path) -> dict:
@@ -381,6 +448,47 @@ CHANGED_DATE = subprocess.run(["git", "-C", str(PACKAGE), "log", "-1", "--format
                               capture_output=True, text=True).stdout.strip()
 
 stand = mezo_stand.new("bite-604-rev-")
+
+# ═══ служба: собрать ОДИН раз в каталог стенда; дочерним процессам — переменная с этим каталогом
+if (WALL_SERVICE / "GordiWall" / "GordiWall.csproj").is_file():
+    _wall_spec = importlib.util.spec_from_file_location("bite_rev_mezo_wall", WALL_MODULE)
+    WALL = importlib.util.module_from_spec(_wall_spec)
+    _wall_spec.loader.exec_module(WALL)
+    if getattr(WALL, "READY_ENV", None) != READY_ENV:
+        not_launched(f"установка службы пакета ({WALL_MODULE}) не знает каталога готовых сборок {READY_ENV} — "
+                     f"контуры собирали бы службу каждый сам; модуль установки старше приёмки")
+    READY_DIR = stand / "wall-ready"
+    _ready_env = mezo_stand.stand_env(stand, PYTHONIOENCODING="utf-8")
+    _ready_env.pop(READY_ENV, None)          # своя сборка прогона — из исходников пакета, не из чужого каталога
+    _t_ready = time.monotonic()
+    try:
+        _rb = subprocess.run([sys.executable, str(WALL_MODULE), "build", "--source", str(WALL_SERVICE),
+                              "--dest", str(READY_DIR)], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", env=_ready_env, timeout=READY_BUILD_LIMIT_S, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        not_launched(f"служба для прогона не собралась за {READY_BUILD_LIMIT_S} с")
+    _rb_out = (_rb.stdout or "") + (_rb.stderr or "")
+    if _rb.returncode != 0:
+        not_launched(f"служба для прогона не собралась (код {_rb.returncode}): "
+                     + " | ".join(_rb_out.strip().splitlines()[-4:])[:900])
+    _want = WALL.source_digest(WALL_SERVICE)
+    try:
+        _ready_name = (READY_DIR / WALL.CURRENT_NAME).read_text(encoding="utf-8").strip()
+        WALL.verify_folder(READY_DIR / _ready_name, _want)
+    except (OSError, WALL.WallError) as e:
+        not_launched(f"сборка службы для прогона в {READY_DIR} негодна: {e}")
+    if _ready_name != _want[:WALL.DIGEST_SHORT]:
+        not_launched(f"сборка службы для прогона называет отпечаток {_ready_name}, а исходники пакета — "
+                     f"{_want[:WALL.DIGEST_SHORT]}")
+    _how = ("собрана из исходников" if SELF_BUILT in _rb_out
+            else "взята готовой из дерева пакета" if "беру готовую из дерева источника" in _rb_out
+            else "уже стояла")
+    print(f"служба для прогона: отпечаток {_ready_name} → {READY_DIR} ({_how}, {time.monotonic() - _t_ready:.0f} с); "
+          f"контурам — переменной {READY_ENV} в их среде")
+    READY_CHILD_ENV[READY_ENV] = str(READY_DIR)
+else:
+    print(f"служба для прогона: исходников службы в пакете нет ({WALL_SERVICE}) — собирать нечего, "
+          f"самопроверка готовой сборки не судится")
 
 # ═══ ② --rev берёт названную версию (не HEAD) + source в meta не меняется без слова
 t1 = stand / "t1"
@@ -1007,5 +1115,12 @@ case("контроль: meta живого контура не изменилас
         " — если это template_commit и template_files_sha, а в ленте на этот час объявлена установка "
         "инструментов, писал не стенд: повтори прогон"))
 
+print("---- служба: одна сборка на прогон ----")
+_versions = sorted(WALL_COUNT["versions"])
+print(f"служба: различных версий исходников ставил прогон — {len(_versions)} ({', '.join(_versions) or 'ни одной'}) · "
+      f"дочерние инструменты собирали службу сами — {WALL_COUNT['built']} раз · взяли готовую из каталога "
+      f"{READY_ENV} — {WALL_COUNT['taken']} раз · контуров собрано — {WALL_COUNT['contours']}")
+if FAIL == 0:
+    check_ready_used("в конце прогона")
 print(f"\n{'✅' if FAIL == 0 else '🔴'} ИТОГ: {OK} из {OK + FAIL}")
 sys.exit(mezo_stand.finish(0 if FAIL == 0 else 1))
