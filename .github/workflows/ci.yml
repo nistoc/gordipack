@@ -139,6 +139,11 @@ jobs:
       - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
         run: python pack/vnext/prototype/bite-db-ancestor.py
 
+      # Приговор общего прогона приёмок и его режим вне CI (bite-all.py --outside-ci) на подделках пакета.
+      # Ни контура, ни службы ей не нужно: подделки и копии bite-all.py она заводит во временной папке и убирает сама.
+      - name: Приёмка приговора общего прогона и режима вне CI (bite-all-verdict.py)
+        run: python pack/vnext/prototype/bite-all-verdict.py
+
       - name: Приёмка установки службы (bite-wall-install.py)
         run: python pack/vnext/prototype/bite-wall-install.py
 
