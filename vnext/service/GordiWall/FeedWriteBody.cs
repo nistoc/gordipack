@@ -1,0 +1,99 @@
+using System.Text.Json;
+
+namespace GordiWall;
+
+/// <summary>
+/// Тело «feed-write»: запись в общую ленту messages. Подкоманда broadcast — перенос с Python (scripts/broadcast.py):
+/// объявление всем ролям строкой ленты с тегом ALL (при призыве к действию ещё CTA и priority=high). Порядок проверок,
+/// запроса и печати — как у скрипта; тексты — дословно. Следующей подкомандой сюда переедет запись записки.
+/// Разбор командной строки, имя роли верхним регистром и путь базы (от расположения скрипта) считает тонкий клиент
+/// и присылает готовыми.
+/// Список тегов в базу — как json.dumps(список, ensure_ascii=False), на экран — как print() списка у Python
+/// (PyText.JsonDumpsList и PyText.ReprList; признак «печатаемый знак» — таблицей, снятой с Python).
+/// Там, где скрипт падал трассировкой Python (нет таблицы messages, файл не база, путь — каталог, база занята дольше
+/// пяти секунд), тело отвечает одной строкой причины в поток ошибок и кодом 70 (исключение уходит в Bodies.Run);
+/// незавершённая запись откатывается закрытием соединения.
+/// </summary>
+internal static class FeedWriteBody
+{
+    private static readonly string[] Commands = ["broadcast"];
+
+    /// <summary>Запрос INSERT — как у скрипта.</summary>
+    private const string InsertBroadcast = "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)";
+
+    // ───────────── запрос ─────────────
+
+    private sealed record Args(string Cmd, string Db, string Role, string Body, string Tags, bool Cta);
+
+    private static Args Parse(JsonElement r)
+    {
+        if (r.ValueKind != JsonValueKind.Object) throw new BodyRequestException("запрос должен быть объектом JSON");
+        var a = new Args(Req(r, "cmd"), Req(r, "db"), Req(r, "role"), Req(r, "body"), Req(r, "tags"), Flag(r, "cta"));
+        if (Array.IndexOf(Commands, a.Cmd) < 0)
+            throw new BodyRequestException($"ключ «cmd»: подкоманда «{a.Cmd}» не из перечня ({string.Join(", ", Commands)})");
+        return a;
+    }
+
+    private static string Req(JsonElement r, string key)
+    {
+        if (!r.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.String)
+            throw new BodyRequestException($"в запросе нужен ключ «{key}» (строка)");
+        return v.GetString()!;
+    }
+
+    private static bool Flag(JsonElement r, string key)
+    {
+        if (!r.TryGetProperty(key, out var v) || v.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new BodyRequestException($"в запросе нужен ключ «{key}» (true или false)");
+        return v.ValueKind == JsonValueKind.True;
+    }
+
+    // ───────────── исполнение ─────────────
+
+    /// <summary>Исполнить тело. Возвращает код выхода; весь вывод — в <paramref name="io"/>.</summary>
+    public static int Run(JsonElement request, BodyOutput io)
+    {
+        var a = Parse(request);
+        try
+        {
+            // Подкоманда пока одна, и Parse уже отказал всему, что не из перечня Commands
+            return Broadcast(io, a);
+        }
+        catch (CardsExit e)
+        {
+            return e.Code;
+        }
+    }
+
+    /// <summary>
+    /// broadcast: теги ALL, затем CTA при призыве, затем дополнительные через запятую — каждый со срезанными пробельными
+    /// знаками (str.strip), пустые и повторы пропускаются. Строка ленты, фиксация, номер строки — и две строки печати.
+    /// Базы нет — «ERR: БД не найдена: путь» в поток ошибок и код 1 (CardsCommon.Conn, текст как у скрипта).
+    /// </summary>
+    private static int Broadcast(BodyOutput io, Args a)
+    {
+        var tags = new List<string> { "ALL" };
+        if (a.Cta) tags.Add("CTA");
+        foreach (var piece in a.Tags.Split(','))
+        {
+            var t = PyText.Strip(piece);
+            if (t.Length > 0 && !tags.Contains(t)) tags.Add(t);
+        }
+        var priority = a.Cta ? "high" : "normal";
+
+        long id;
+        // writes: соединение несёт функцию, по которой триггеры таблиц узнают запись службы (так у всех пишущих тел)
+        using (var conn = CardsCommon.Conn(io, a.Db, dry: false, writes: true))
+        {
+            conn.Execute(InsertBroadcast, a.Role, a.Body, PyText.JsonDumpsList(tags), priority);
+            conn.Commit();
+            id = conn.LastRowId;
+        }
+
+        var kind = a.Cta ? "CTA (ждёт ACK)" : "FYI";
+        io.Print($"📣 BROADCAST #{id} [{a.Role}] {kind} tags={PyText.ReprList(tags)}");
+        if (a.Cta)
+            io.Print("   Роли увидят через read-broadcasts.py и ACK'нут; статус — read-broadcasts.py --status");
+        return 0;
+    }
+}

@@ -45,7 +45,7 @@ check	bite-backup-restore.py	файл=scripts/backup-db.py,weaken_self#1@vnext/p
 # не-прочитано: weaken#7 — образец f-строкой от переменной цикла над литералом (три ветки журнала)
 check	bite-backup-shrink.py	файл=scripts/backup-db.py	не-прочитано=1
 check	bite-birth-memory-version.py	файл=scripts/init-group.py
-check	bite-bridge-layouts.py	файл=BREAKS@scripts/sync_backoff.py,GROUPS_BREAKS@scripts/bridge-groups.py	поля=BREAKS:4,5;GROUPS_BREAKS:4,5
+check	bite-bridge-layouts.py	файл=BREAKS@scripts/sync_backoff.py,GROUPS_BREAKS@vnext/service/GordiWall/BridgeGroupsBody.cs	поля=BREAKS:4,5;GROUPS_BREAKS:4,5
 # мимо: main — правит текст письма-подделки (входные данные), не копию испытуемого
 check	bite-bridge-letter-fields.py	файл=patched#1@scripts/bridge_letter.py,patched#2@scripts/new-bridge-letter.py,scripts/guard-all.py	мимо=main
 # не-прочитано: main#3 — замена по шаблону (re.sub)
@@ -311,6 +311,7 @@ skip	bite-skill-sequence.py	образцов нет ни одного читае
 ci	bite-card-close-answer.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_client сверяют образцы всех поломок до сборки
 ci	bite-core-fixture.py	образцы всех трёх поломок сверяет сам прогон без ключа: образец стоит не ровно так, как ждёт поломка, — отказ «ПРИЁМКА НЕ СОСТОЯЛАСЬ»; у поломки случая ⑬ файл выбирается в прогоне (первая переведённая приёмка из списка ядра), назвать его в «файл=» нельзя
 ci	bite-db-ancestor.py	поломки (а)–(в) — константы ANCHOR_A–C, не реестр; broken() сверяет каждую на уровне модуля в каждом прогоне
+ci	bite-feed-broadcast.py	поломки службы вкладываются в одну копию, поломки печати знаков живут в помощниках SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
 ci	bite-improve-close.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки

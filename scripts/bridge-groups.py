@@ -15,19 +15,20 @@ bridge-groups.py — Устанавливает связь (cross_link) межд
     Базу соседа инструмент тогда не открывает; нужен только существующий каталог его контейнера —
     по нему обход писем ищет папки моста (sync_backoff.py). --bidirectional с ним не сочетается:
     это запись в чужую базу.
+
+ТЕЛО В СЛУЖБЕ. Разбор аргументов со справкой и полные пути (Path.resolve() считается от текущего каталога этого
+процесса) остались здесь; всё остальное — проверки путей, отказы, имена групп из таблицы meta, строки cross_links,
+печать — делает тело «bridge-groups» в службе (vnext/service/GordiWall/BridgeGroupsBody.cs). Отказы — как прежде:
+в stdout и кодом 2. Скрипт шлёт телу запрос и отдаёт ответ как есть; службу находит mezo_wall.py (файл wall-origin.txt
+рядом со скриптом · сборка в дереве пакета · каталог контура). Служба не найдена — одна строка в stderr и код 69.
+Где прежний скрипт падал трассировкой Python (нет таблицы meta или cross_links, путь — каталог или файл, который
+не база), служба отвечает одной строкой «тело bridge-groups: <причина>» и кодом 70; напечатанное и записанное до сбоя
+остаётся, как прежде.
 """
 
 import argparse
-import sqlite3
 import sys
 from pathlib import Path
-
-
-def get_group_name(db_path: str) -> str:
-    conn = sqlite3.connect(db_path)
-    row = conn.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
-    conn.close()
-    return row[0] if row else "unknown"
 
 
 def main():
@@ -44,51 +45,21 @@ def main():
     source_path = Path(args.source_db).resolve()
     target_path = Path(args.target_db).resolve()
 
-    if not source_path.exists():
-        print(f"❌ Не найдена source БД: {source_path}")
-        return 2
-    # Карточка #684: соседа onto нельзя было завести вовсе — инструмент читал имя группы из ЕГО базы,
-    # а открывать чужую базу запрещает правило no-scan-external-contours. Имя рукой — без чтения.
-    if args.target_group:
-        if args.bidirectional:
-            print("❌ --bidirectional с --target-group не сочетается: это запись в базу соседа")
-            return 2
-        if not target_path.parent.parent.is_dir():
-            print(f"❌ Нет каталога контейнера соседа: {target_path.parent.parent}")
-            return 2
-        target_name = args.target_group
-    else:
-        if not target_path.exists():
-            print(f"❌ Не найдена target БД: {target_path}")
-            return 2
-        target_name = get_group_name(str(target_path))
-
-    source_name = get_group_name(str(source_path))
-
-    # Добавляем ссылку в source → target
-    conn = sqlite3.connect(str(source_path))
-    conn.execute("""
-        INSERT OR REPLACE INTO cross_links (source_group, target_group, target_db_path, description)
-        VALUES (?, ?, ?, ?)
-    """, (source_name, target_name, str(target_path), args.description))
-    conn.commit()
-    conn.close()
-    print(f"✅ {source_name} → {target_name} (в {source_path})")
-
-    if args.bidirectional:
-        conn = sqlite3.connect(str(target_path))
-        conn.execute("""
-            INSERT OR REPLACE INTO cross_links (source_group, target_group, target_db_path, description)
-            VALUES (?, ?, ?, ?)
-        """, (target_name, source_name, str(source_path), args.description))
-        conn.commit()
-        conn.close()
-        print(f"✅ {target_name} → {source_name} (в {target_path})")
-
-    print(f"\n🔗 Связь установлена: {source_name} ↔ {target_name}")
-    return 0
+    # ── Тело исполняет служба (vnext/service/GordiWall): тело «bridge-groups». Пути уходят полными, а каталог контейнера
+    # соседа (родитель родителя пути цели) считает этот же Python: так строки путей в отказах, в печати и в cross_links
+    # остаются теми, что печатал и писал прежний скрипт.
+    request = {"source_db": str(source_path), "target_db": str(target_path),
+               "target_container": str(target_path.parent.parent), "description": args.description,
+               "bidirectional": args.bidirectional, "target_group": args.target_group}
+    try:
+        import mezo_wall
+    except ImportError as e:
+        sys.stderr.write(f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
+                         f"его кладёт обновление контура: update-tools.py --apply\n")
+        return 69
+    return mezo_wall.run_body(__file__, "bridge-groups", request)
 
 
 if __name__ == "__main__":
-    # Карточка #684: отказ «❌» прежде выходил кодом 0 — вызывающий скрипт принимал его за связь
+    # Отказ «❌» выходит кодом 2 (прежде выходил кодом 0 — вызывающий скрипт принимал его за связь); код даёт тело службы
     sys.exit(main())

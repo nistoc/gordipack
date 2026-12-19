@@ -24,6 +24,8 @@ internal static class Bodies
         ["set-registry"] = SetRegistryBody.Run,
         ["role-rights"] = RoleRightsBody.Run,
         ["improve"] = ImproveBody.Run,
+        ["feed-write"] = FeedWriteBody.Run,
+        ["bridge-groups"] = BridgeGroupsBody.Run,
         ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,
         ["text-op"] = TextOpBody,

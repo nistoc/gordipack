@@ -290,6 +290,92 @@ internal static class PyText
 
     /// <summary>sorted(строки): по кодовым точкам, устойчиво.</summary>
     public static List<string> Sorted(IEnumerable<string> items) => items.OrderBy(x => x, CodePointOrder).ToList();
+
+    // ───────────── печать значений: repr() строки и списка строк, json.dumps списка строк ─────────────
+
+    /// <summary>
+    /// str.isprintable() для одного знака Unicode — по таблице, снятой с самого Python (tools/gen-text-tables.py), а не по
+    /// разрядам Юникода .NET: версии Юникода у Python и у .NET расходятся. Версия Python таблицы — TextTables.PythonVersion.
+    /// </summary>
+    public static bool IsPrintable(int cp) => InRanges(TextTables.PrintableRanges, cp);
+
+    /// <summary>
+    /// repr(строка) у Python: одинарные кавычки, а двойные — когда в строке есть одинарная и нет двойной; обратная косая и
+    /// выбранная кавычка — с косой; \t, \n, \r — буквами; прочие знаки до U+0020 и U+007F — \xNN; знак вне ASCII как есть,
+    /// если он печатаемый (<see cref="IsPrintable"/>), иначе \xNN, \uNNNN или \UNNNNNNNN (строчные шестнадцатеричные цифры).
+    /// Пара суррогатов — один знак; одиночная половина пары непечатаемая и выходит как \uNNNN.
+    /// </summary>
+    public static string Repr(string s)
+    {
+        var sb = new StringBuilder(s.Length + 2);
+        AppendRepr(sb, s);
+        return sb.ToString();
+    }
+
+    /// <summary>repr(список строк) — так print() печатает список: «['ALL', 'CTA']», элементы через запятую с пробелом.</summary>
+    public static string ReprList(IReadOnlyList<string> items)
+    {
+        var sb = new StringBuilder("[");
+        for (var n = 0; n < items.Count; n++)
+        {
+            if (n > 0) sb.Append(", ");
+            AppendRepr(sb, items[n]);
+        }
+        return sb.Append(']').ToString();
+    }
+
+    private static void AppendRepr(StringBuilder sb, string s)
+    {
+        var quote = s.Contains('\'') && !s.Contains('"') ? '"' : '\'';
+        sb.Append(quote);
+        for (var i = 0; i < s.Length;)
+        {
+            var cp = CodePointAt(s, i, out var width);
+            if (cp == quote || cp == '\\') sb.Append('\\').Append((char)cp);
+            else if (cp == '\t') sb.Append("\\t");
+            else if (cp == '\n') sb.Append("\\n");
+            else if (cp == '\r') sb.Append("\\r");
+            else if (cp < 0x20 || cp == 0x7F) sb.Append("\\x").Append(cp.ToString("x2", CultureInfo.InvariantCulture));
+            else if (cp < 0x7F || IsPrintable(cp)) sb.Append(s, i, width);
+            else if (cp <= 0xFF) sb.Append("\\x").Append(cp.ToString("x2", CultureInfo.InvariantCulture));
+            else if (cp <= 0xFFFF) sb.Append("\\u").Append(cp.ToString("x4", CultureInfo.InvariantCulture));
+            else sb.Append("\\U").Append(cp.ToString("x8", CultureInfo.InvariantCulture));
+            i += width;
+        }
+        sb.Append(quote);
+    }
+
+    /// <summary>
+    /// json.dumps(список строк, ensure_ascii=False): «["a", "b"]», элементы через запятую с пробелом. С косой — кавычка и
+    /// обратная косая; \n, \r, \t, \b, \f — буквами; прочие знаки до U+0020 — \u00NN (строчные цифры). U+007F и всё вне ASCII —
+    /// как есть.
+    /// </summary>
+    public static string JsonDumpsList(IReadOnlyList<string> items)
+    {
+        var sb = new StringBuilder("[");
+        for (var n = 0; n < items.Count; n++)
+        {
+            if (n > 0) sb.Append(", ");
+            sb.Append('"');
+            foreach (var c in items[n])
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    default:
+                        if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        else sb.Append(c);
+                        break;
+                }
+            sb.Append('"');
+        }
+        return sb.Append(']').ToString();
+    }
 }
 
 /// <summary>

@@ -28,6 +28,8 @@ read-messages.py (чтение не двигает отметку прочита
 
 broadcast.py / read-broadcasts.py:
   · broadcast — обычная нота с тегом ALL (priority normal) либо ALL+CTA (priority high);
+    broadcast.py — тонкий клиент тела feed-write службы (подкоманда broadcast): службу он находит в контуре
+    circuit, как остальные тонкие клиенты; несуществующую --db отказывает сам клиент, кодом 1, тело не зовётся;
   · инбокс — чужие объявления без моего ACK; --ack ID… пишет broadcast_acks;
     --status — кто из ролей подтвердил CTA, снятые роли в круг ожидаемых не входят.
 """

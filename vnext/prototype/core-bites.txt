@@ -132,6 +132,12 @@
 #                Случаи не о цене у bite-improve-measure.py, bite-improve-close.py и bite-improve-pack.py зовут оценку
 #                с --own-hand; случай ⑥ bite-improve-close.py сам ставит шаги цены на базу «без исхода» (без них
 #                оценка отказывает). Число случаев и поломок у двух последних прежнее.
+#                выпуск 19.12, перенос ленты в службу (первый): добавлена bite-feed-broadcast.py (своя: базу строит сама
+#                из схемы и шагов пакета, программы зовёт из копий scripts; поломки службы — одной сборкой копии, каждая
+#                включается своей переменной среды). «Было» 0 46 0 — 20 строк случаев, 25 нарочных поломок (23 службы,
+#                2 клиента) и строка итога; строка «контроль» знака не несёт. Посчитано по устройству приёмки, прогоном
+#                со службой НЕ снято: у исполнителя службы не было (код 2, «ПРИНЯТА — пройдено 4, не проверено 41»).
+#                Число сверяется по журналу шага CI ветки.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -159,6 +165,7 @@ bite-dryrun-commit-paths.py              Г1     own  0 11 0
 bite-dryrun-tool-boundary.py             Г1     done  0 9 0
 bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
+bite-feed-broadcast.py                   Г1     own  0 46 0
 bite-find-owner-word.py                  Г1     own  0 49 0
 bite-find-phoenix-layouts.py             Г1     own  0 6 0
 bite-fresh-circuit.py                    Г2     own   0 45 1
