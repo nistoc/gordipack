@@ -7,8 +7,10 @@
 
 ЧТО СУДИТСЯ. Программа считает мерки пилота механизма улучшений по названной копии базы. Приёмка сама строит во
 временном каталоге mezo_stand маленькие базы с известным ответом: файл схемы пакета (самый свежий
-schema/mezosync_v*.sql) и четыре шага механизма из scripts/migrations — события, меры, исход и цена разбора
-(20261213-improve-cost). Строки в базах выдуманные. Служба не нужна: программа и приёмка — только Python и SQLite.
+schema/mezosync_v*.sql) и пять шагов механизма из scripts/migrations — события, меры, исход, цена разбора
+(20261213-improve-cost) и вид цены разбора (20261219-improve-cost-kind; час его строки в журнале схемы приёмка ставит
+на KIND_AT = 2026-10-01 00:00:00 — раньше всех строк журнала класса, кроме случая ㉗). Строки в базах выдуманные.
+Служба не нужна: программа и приёмка — только Python и SQLite.
 Программа зовётся в том же процессе (main с ключами, вывод перехвачен) — так прогон всех поломок укладывается в минуту;
 в случае ㉒ она же зовётся отдельным процессом, как её зовут люди и приёмка bite-improve-guard.py.
 
@@ -43,11 +45,12 @@ AS_OF = 2026-11-20 00:00:00, если случай не называет дру�
      мера вида check после — нет; текстовая мера другого класса — нет; справочная строка «мер с исходом failed»
   ⑫ М6: оценка нового класса с мерой и ценой 1000 лежит в журнале ДВУМЯ строками (цена — только во второй): один
      разбор, сумма 1000
-  ⑬ М6: «меру не вводим» без цены — не разбор; с ценой — разбор
-  ⑭ М6, неполная цена: цена у части разборов при сумме не больше 1 000 000 — «программой не считается (цена у 1
-     из 2)»; та же неполнота при сумме больше 1 000 000 — НЕ выполнен
-  ⑮ М6, полная цена: сумма ровно 1 000 000 — выполнен, 1 000 001 — НЕ выполнен; разборов нет — «программой не
-     считается (разборов нет)»
+  ⑬ М6: «меру не вводим» — разбор и без слова о цене (он «без слова о цене»), и с ценой 700 (он «цена числом»);
+     случай судит только счёт, не исход
+  ⑭ М6, слово о цене не у всех (K = 1): сумма не больше 1 000 000 — «программой не считается (слово о цене у 1 из
+     2)», строка М6 дословно; сумма больше 1 000 000 — НЕ выполнен
+  ⑮ М6, слово о цене у всех (K = 0): сумма ровно 1 000 000 — выполнен, 1 000 001 — НЕ выполнен; разборов нет —
+     «программой не считается (разборов нет)»
   ⑯ правило остановки: role 4 и tool 20 — сработало; role 5 и tool 20 — не сработало; role 4 и tool 19 — не сработало
   ⑰ края срока: событие на секунду раньше --since — вне срока, ровно в --since — в сроке; ровно в конце срока — в
      сроке, на секунду позже — вне
@@ -66,6 +69,12 @@ AS_OF = 2026-11-20 00:00:00, если случай не называет дру�
   ㉕ классы без живого решения: failed без следующей меры — в счёте, класс со следующей мерой — нет; «меру не
      вводим» и сбой после — в счёте, сбой до или near-miss после — нет; последняя мера с карточкой dropped — в
      счёте, dropped не у последней — нет
+  ㉖ М6, своей рукой: разбор с ценой 1000 и разбор --own-hand (cost_kind 'own-hand', цена пуста) — слово о цене у
+     обоих (K = 0), H = 1, сумма 1000, выполнен; строка М6 дословно
+  ㉗ М6, до меры: час шага вида цены — 2026-11-05 10:00:00; разбор с ценой на секунду раньше и разбор без слова о
+     цене раньше — в строке «до меры» (разборов 2 · с ценой числом 1), в N не входят; разбор с ценой ровно в час
+     шага — в счёте (N = 1); база без шага вида цены — все строки «до меры», разборов нет; строка «до меры» дословно
+     у обеих баз
 
 ⚖️ КАК РАЗВЕДЕНЫ СЛУЧАИ. У каждого случая — своя база (или свои базы), и случай читает только свои поля JSON. Поэтому
 поломка одного правила меняет только числа своего случая. Шапка ⓪ сверяет строку «разборы» и справочные строки не
@@ -100,10 +109,10 @@ AS_OF = 2026-11-20 00:00:00, если случай не называет дру�
   m5-any-kind ................. мера вида check после — тоже вторая текстовая              → ⑪
   failed-line-counts-all ...... «мер с исходом failed» считает любой исход                 → ⑪
   two-rows-two-reviews ........ первая строка оценки нового класса — отдельный разбор      → ⑫
-  skip-without-cost-counts .... «меру не вводим» без цены — разбор                         → ⑬
+  skip-needs-cost ............. «меру не вводим» без цены — не разбор (прежнее правило)    → ⑬
   skip-never-review ........... «меру не вводим» с ценой — не разбор                       → ⑬
-  incomplete-judged-by-sum .... неполная цена судится по сумме, как полная                 → ⑭
-  incomplete-big-not-counted .. неполная цена при сумме больше порога — «не считается»     → ⑭
+  incomplete-judged-by-sum .... разборы без слова о цене судятся по сумме, как полные      → ⑭
+  incomplete-big-not-counted .. без слова у части при сумме больше порога — «не считается» → ⑭
   cost-limit-strict ........... сумма ровно 1 000 000 — уже НЕ выполнен                    → ⑮
   stop-role-inclusive ......... role 5 ещё допускается                                     → ⑯
   stop-tool-strict ............ tool 20 уже мало                                           → ⑯
@@ -126,6 +135,11 @@ AS_OF = 2026-11-20 00:00:00, если случай не называет дру�
   skip-any-event-kind ......... после «меру не вводим» в счёт идёт любое событие           → ㉕
   skip-failures-any-time ...... сбой ДО оценки «меру не вводим» — тоже в счёт              → ㉕
   dropped-any-measure ......... dropped смотрится у первой меры класса, а не у последней   → ㉕
+  own-hand-is-silent .......... «своей рукой» считается разбором без слова о цене          → ㉖
+  before-kind-counted ......... строки раньше часа шага вида цены идут в счёт N            → ㉗
+  kind-hour-inclusive ......... строка ровно в час шага — ещё «до меры»                    → ㉗
+  no-step-counts-all .......... база без шага вида цены — все строки в счёте N             → ㉗
+  before-line-silent .......... строки «до меры» нет                                       → ㉗
 Образец не нашёлся или нашёлся не один раз — «НЕ ЗАПУСТИЛАСЬ», код 2.
 
 Итог — строкой; код 0 — все случаи пройдены и каждая поломка провалила ровно свой случай, 1 — нет, 2 — приёмка не
@@ -161,8 +175,12 @@ TOOL = HERE / "measure-improve-pilot.py"
 BASELINE = HERE / "measure-improve-baseline.py"        # подписи раскладки соседнего контура — у неё
 SCHEMA_DIR = PACK / "schema"
 MIGRATIONS = PACK / "scripts" / "migrations"
-STEPS = ("20261212-improve-events", "20261213-improve-measures", "20261213-improve-outcome", "20261213-improve-cost")
+STEPS = ("20261212-improve-events", "20261213-improve-measures", "20261213-improve-outcome", "20261213-improve-cost",
+         "20261219-improve-cost-kind")
 COST_STEP = "20261213-improve-cost"
+KIND_STEP = "20261219-improve-cost-kind"    # вид цены разбора (выпуск 19.12): строки раньше его часа — «до меры»
+KIND_AT = "2026-10-01 00:00:00"             # час шага вида цены в базах приёмки: раньше всех строк журнала класса
+BEFORE_KIND_AT = "2026-11-05 10:00:00"      # ㉗: час шага вида цены посреди срока пилота
 
 SINCE = "2026-11-01 00:00:00"
 END = "2026-11-15 00:00:00"
@@ -248,16 +266,17 @@ BREAKS = {
           '        if row["to"] == "measured" or (row["to"] == "assessed" and row["from"] == "new"\n'
           '                                       and not note.startswith(SKIP_NOTE)):\n            kind = "measure"\n')],
         {"⑫"}),
-    "skip-without-cost-counts": (
-        [('            if row["cost"] is None:\n                continue\n', "")], {"⑬"}),
+    "skip-needs-cost": (
+        [('            kind = "skip"\n', '            if row["cost"] is None:\n                continue\n'
+                                        '            kind = "skip"\n')], {"⑬"}),
     "skip-never-review": (
         [('        elif row["to"] == "assessed" and note.startswith(SKIP_NOTE):\n', "        elif False:\n")], {"⑬"}),
     "incomplete-judged-by-sum": (
-        [('    elif m < n:\n        verdict = NOT_OK if total > COST_LIMIT else not_counted(f"цена у {m} из {n}")\n', "")],
-        {"⑭"}),
+        [('    elif k > 0:\n        verdict = NOT_OK if total > COST_LIMIT else not_counted(f"слово о цене у {m + h} из '
+          '{n}")\n', "")], {"⑭"}),
     "incomplete-big-not-counted": (
-        [('NOT_OK if total > COST_LIMIT else not_counted(f"цена у {m} из {n}")', 'not_counted(f"цена у {m} из {n}")')],
-        {"⑭"}),
+        [('NOT_OK if total > COST_LIMIT else not_counted(f"слово о цене у {m + h} из {n}")',
+          'not_counted(f"слово о цене у {m + h} из {n}")')], {"⑭"}),
     "cost-limit-strict": (
         [("    elif total <= COST_LIMIT:\n", "    elif total < COST_LIMIT:\n")], {"⑮"}),
     "stop-role-inclusive": (
@@ -313,6 +332,20 @@ BREAKS = {
         [('\n                   and e["at"] > skip_at[key] for e in', " for e in")], {"㉕"}),
     "dropped-any-measure": (
         [('        last_measure[m["class"]] = m', '        last_measure.setdefault(m["class"], m)  #')], {"㉕"}),
+    "own-hand-is-silent": (
+        [('    h = sum(1 for r in reviews if r["cost"] is None and r["cost_kind"] == OWN_HAND)\n', "    h = 0\n")],
+        {"㉖"}),
+    "before-kind-counted": (
+        [('        if kind_at is None or row["at"] < kind_at:\n', "        if kind_at is None:\n")], {"㉗"}),
+    "kind-hour-inclusive": (
+        [('        if kind_at is None or row["at"] < kind_at:\n',
+          '        if kind_at is None or row["at"] <= kind_at:\n')], {"㉗"}),
+    "no-step-counts-all": (
+        [('        if kind_at is None or row["at"] < kind_at:\n',
+          '        if kind_at is not None and row["at"] < kind_at:\n')], {"㉗"}),
+    "before-line-silent": (
+        [("    say(f\"       до меры: разборов {early['reviews']} · с ценой числом {early['with_cost']} — "
+          "{before_words}\")\n", "    pass\n")], {"㉗"}),
 }
 
 
@@ -326,6 +359,8 @@ class Seed:
 
     def __init__(self, con: sqlite3.Connection):
         self.con = con
+        # столбец вида цены (шаг 20261219-improve-cost-kind) есть не у всех заготовок: у «без вида цены» его нет
+        self.kind_column = "cost_kind" in {row[1] for row in con.execute("PRAGMA table_info(improve_class_log)")}
 
     def card(self, cid: int, status: str = "open", *, updated: str = SINCE, created: str = SINCE,
              method: str | None = "способ пробы") -> None:
@@ -343,9 +378,18 @@ class Seed:
         self.con.execute("INSERT INTO improve_classes (class_key, state, events_count, first_at, last_at, created_by) "
                          "VALUES (?, ?, 1, ?, ?, ?)", (key, state, first_at, first_at, OWNER))
 
-    def log(self, key: str, at: str, frm: str | None, to: str, note: str = "проба", cost: int | None = None) -> None:
+    def log(self, key: str, at: str, frm: str | None, to: str, note: str = "проба", cost: int | None = None,
+            kind: str | None = None) -> None:
+        """Строка журнала класса. Вид цены — как его пишет служба: при цене числом — 'tokens', иначе — названный
+        (own-hand) или пусто; у базы без столбца вида он не пишется вовсе."""
+        if not self.kind_column:
+            self.con.execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note, "
+                             "cost_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)", (key, at, OWNER, frm, to, note, cost))
+            return
+        kind = "tokens" if cost is not None else kind
         self.con.execute("INSERT INTO improve_class_log (class_key, at, actor_role, from_state, to_state, note, "
-                         "cost_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)", (key, at, OWNER, frm, to, note, cost))
+                         "cost_tokens, cost_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (key, at, OWNER, frm, to, note, cost, kind))
 
     def measure(self, cid: int, key: str, created: str, *, kind: str = "check", owner: str = "pack",
                 due: str = "2026-12-31 00:00:00", outcome: str | None = None, outcome_at: str | None = None) -> None:
@@ -576,12 +620,13 @@ def sc_m6_skip(s: Seed) -> None:
     s.log("probe:s6-paid", hm(4, 10), "new", "assessed", "skip: меру не вводим", 700)
 
 
-def m6_pair(s: Seed, first: int | None, second: int | None) -> None:
-    """Два класса, оценённых «меру не вводим» до срока и с мерой в сроке: цены второй оценки — first и second."""
-    for n, (key, cost) in enumerate((("probe:p6-1", first), ("probe:p6-2", second))):
+def m6_pair(s: Seed, first: int | None, second: int | None, second_kind: str | None = None) -> None:
+    """Два класса, оценённых «меру не вводим» до срока и с мерой в сроке: цены второй оценки — first и second;
+    second_kind — вид цены второго при пустой цене (own-hand) или пусто — слова о цене нет."""
+    for n, (key, cost, kind) in enumerate((("probe:p6-1", first, None), ("probe:p6-2", second, second_kind))):
         s.cls(key, hm(20, month=10), "measured")
         s.log(key, hm(25, 10 + n, month=10), "new", "assessed", "skip: пока нечего вводить", 100)
-        s.log(key, hm(3 + n, 10), "assessed", "measured", f"measure: card {131 + n}", cost)
+        s.log(key, hm(3 + n, 10), "assessed", "measured", f"measure: card {131 + n}", cost, kind)
 
 
 def sc_m6_part_small(s: Seed) -> None:
@@ -598,6 +643,28 @@ def sc_m6_full_limit(s: Seed) -> None:
 
 def sc_m6_full_over(s: Seed) -> None:
     m6_pair(s, 600_000, 400_001)
+
+
+def sc_m6_own(s: Seed) -> None:
+    m6_pair(s, 1000, None, "own-hand")
+
+
+def sc_m6_before(s: Seed) -> None:
+    """㉗: шаг вида цены применён посреди срока пилота; строки раньше его часа — «до меры». Строки — только
+    assessed → measured: ни первой строки нового класса, ни «меру не вводим» здесь нет, поломки ⑫ и ⑬ сюда не
+    дотягиваются."""
+    s.con.execute("UPDATE schema_migrations SET applied_at = ? WHERE version = ?", (BEFORE_KIND_AT, KIND_STEP))
+    for key in ("probe:b6-free", "probe:b6-paid", "probe:b6-at"):
+        s.cls(key, hm(2), "measured")
+    s.log("probe:b6-free", hm(4, 10), "assessed", "measured", "measure: card 141")                # до меры, без слова
+    s.log("probe:b6-paid", "2026-11-05 09:59:59", "assessed", "measured", "measure: card 142", 300)  # на секунду раньше
+    s.log("probe:b6-at", BEFORE_KIND_AT, "assessed", "measured", "measure: card 143", 400)       # ровно в час шага
+
+
+def sc_m6_no_kind(s: Seed) -> None:
+    """㉗: база без шага вида цены — разбор с ценой в сроке, но вся строка «до меры»."""
+    s.cls("probe:nk6", hm(2), "measured")
+    s.log("probe:nk6", hm(3, 10), "assessed", "measured", "measure: card 151", 500)
 
 
 def sc_empty(s: Seed) -> None:
@@ -697,13 +764,15 @@ SCENARIOS = {
     "m2-cuts": sc_m2_cuts, "m3-select": sc_m3_select, "m3-ten": sc_m3_ten, "m3-more": sc_m3_more,
     "m3-plus": sc_m3_plus, "m4": sc_m4, "m5": sc_m5, "m6-two-rows": sc_m6_two_rows, "m6-skip": sc_m6_skip,
     "m6-part-small": sc_m6_part_small, "m6-part-big": sc_m6_part_big, "m6-full-limit": sc_m6_full_limit,
-    "m6-full-over": sc_m6_full_over, "empty": sc_empty, "stop-4-20": sc_stop_4_20, "stop-5-20": sc_stop_5_20,
+    "m6-full-over": sc_m6_full_over, "m6-own": sc_m6_own, "m6-before": sc_m6_before, "empty": sc_empty,
+    "stop-4-20": sc_stop_4_20, "stop-5-20": sc_stop_5_20,
     "stop-4-19": sc_stop_4_19, "edges": sc_edges, "early": sc_early, "ref-due": sc_ref_due, "ref-new": sc_ref_new,
     "no-live": sc_no_live,
 }
 
 STD = ["--since", SINCE, "--as-of", AS_OF]
-# прогон → (база, ключи после --db); база None — без --db; "no-cost" — база без шага цены; "missing" — файла нет
+# прогон → (база, ключи после --db); база None — без --db; "no-cost" — база без шага цены; "no-kind" — база без шага
+# вида цены; "missing" — файла нет
 RUNS = {
     "header": ("header", ["--since", SINCE]),
     "repeat-1": ("header", ["--since", SINCE, "--as-of", HEADER_AS_OF]),
@@ -717,7 +786,8 @@ RUNS = {
     "m3-plus": ("m3-plus", STD), "m4": ("m4", STD), "m5": ("m5", STD),
     "m6-two-rows": ("m6-two-rows", STD), "m6-skip": ("m6-skip", STD), "m6-part-small": ("m6-part-small", STD),
     "m6-part-big": ("m6-part-big", STD), "m6-full-limit": ("m6-full-limit", STD),
-    "m6-full-over": ("m6-full-over", STD), "m6-none": ("empty", STD),
+    "m6-full-over": ("m6-full-over", STD), "m6-none": ("empty", STD), "m6-own": ("m6-own", STD),
+    "m6-before": ("m6-before", STD), "m6-no-kind": ("no-kind", STD),
     "stop-4-20": ("stop-4-20", STD), "stop-5-20": ("stop-5-20", STD), "stop-4-19": ("stop-4-19", STD),
     "edges": ("edges", STD), "early": ("early", ["--since", SINCE, "--as-of", EARLY_AS_OF]),
     "ref-due": ("ref-due", STD), "ref-new": ("ref-new", STD), "no-live": ("no-live", STD),
@@ -746,10 +816,11 @@ def latest_schema() -> Path:
     return found[-1]
 
 
-def build_templates(folder: Path, stand: Path) -> tuple[Path, Path]:
-    """Две заготовки: схема пакета и четыре шага механизма (full) и та же без шага цены (no-cost)."""
+def build_templates(folder: Path, stand: Path) -> tuple[Path, Path, Path]:
+    """Три заготовки: схема пакета и пять шагов механизма (full; час шага вида цены — KIND_AT), та же без шага цены
+    (no-cost) и та же без шага вида цены (no-kind)."""
     folder.mkdir(parents=True)
-    full, no_cost = folder / "full.db", folder / "no-cost.db"
+    full, no_cost, no_kind = folder / "full.db", folder / "no-cost.db", folder / "no-kind.db"
     con = sqlite3.connect(str(full))
     try:
         con.executescript(latest_schema().read_text(encoding="utf-8"))
@@ -762,6 +833,8 @@ def build_templates(folder: Path, stand: Path) -> tuple[Path, Path]:
             raise Refused(f"нет шага схемы {script.relative_to(PACK).as_posix()}")
         if step == COST_STEP:
             no_cost.write_bytes(full.read_bytes())
+        if step == KIND_STEP:
+            no_kind.write_bytes(full.read_bytes())
         r = subprocess.run([sys.executable, str(script), "--db", str(full)], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120,
                            env=mezo_stand.stand_env(stand, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1"))
@@ -771,15 +844,22 @@ def build_templates(folder: Path, stand: Path) -> tuple[Path, Path]:
     con = sqlite3.connect(str(full))
     try:
         have = {row[1] for row in con.execute("PRAGMA table_info(improve_class_log)")}
+        # шаг записал себя часом прогона приёмки; в базах случаев его час — KIND_AT, раньше всех строк журнала класса
+        moved = con.execute("UPDATE schema_migrations SET applied_at = ? WHERE version = ?",
+                            (KIND_AT, KIND_STEP)).rowcount
+        con.commit()
     finally:
         con.close()
     if "cost_tokens" not in have:
         raise Refused("после шагов у improve_class_log нет столбца cost_tokens — шаг цены не применился")
-    return full, no_cost
+    if "cost_kind" not in have or moved != 1:
+        raise Refused(f"после шагов у improve_class_log нет столбца cost_kind или строки шага {KIND_STEP} в журнале "
+                      "схемы — шаг вида цены не применился")
+    return full, no_cost, no_kind
 
 
 def build_dbs(folder: Path, stand: Path) -> dict:
-    full, no_cost = build_templates(folder / "templates", stand)
+    full, no_cost, no_kind = build_templates(folder / "templates", stand)
     dbs = {}
     fixtures = folder / "fixtures"
     fixtures.mkdir()
@@ -802,6 +882,15 @@ def build_dbs(folder: Path, stand: Path) -> dict:
     finally:
         con.close()
     dbs["no-cost"] = nc
+    nk = fixtures / "no-kind.db"
+    nk.write_bytes(no_kind.read_bytes())
+    con = sqlite3.connect(str(nk))
+    try:
+        sc_m6_no_kind(Seed(con))
+        con.commit()
+    finally:
+        con.close()
+    dbs["no-kind"] = nk
     dbs["missing"] = fixtures / "missing.db"
     return dbs
 
@@ -924,8 +1013,9 @@ def case_header(rs: dict, dbs: dict) -> tuple:
     events_ok = layout.get("events") == KNOWN_LAYOUT_EVENTS
     mech_ok = layout.get("mechanisms") == KNOWN_LAYOUT_MECHANISMS
     m6 = dig(d, "metrics", "M6") or {}
-    reviews_want = {k: m6.get(k) for k in ("with_measure", "skip_with_cost", "with_cost", "tokens")}
+    reviews_want = {k: m6.get(k) for k in ("with_measure", "skip", "with_cost", "own_hand", "without_word", "tokens")}
     reviews_want["total"] = m6.get("reviews")
+    reviews_want["before_kind"] = dig(m6, "before_kind", "reviews")
     reviews_ok = layout.get("reviews") == reviews_want and m6.get("reviews") is not None
     ok &= events_ok and mech_ok and reviews_ok
     notes.append(f"события: {words(layout.get('events'), KNOWN_LAYOUT_EVENTS)} · меры: "
@@ -1078,42 +1168,78 @@ def case_m5(rs: dict) -> tuple:
 
 def m6_of(run: Ran) -> dict:
     m6 = dig(run.data, "metrics", "M6") or {}
-    return {k: m6.get(k) for k in ("reviews", "with_cost", "without_cost", "tokens", "verdict")}
+    return {k: m6.get(k) for k in ("reviews", "with_cost", "own_hand", "without_word", "tokens", "verdict")}
+
+
+def m6_want(n: int, m: int, h: int, k: int, t: int, verdict: str | None) -> dict:
+    return {"reviews": n, "with_cost": m, "own_hand": h, "without_word": k, "tokens": t, "verdict": verdict}
+
+
+def m6_line(n: int, m: int, h: int, k: int, t: int, verdict: str) -> str:
+    return (f"  М6 цена разборов · разборов {n} · цена числом {m} · своей рукой {h} · без слова о цене {k} · сумма {t} "
+            f"tokens помощников · не больше 1 000 000 tokens · {verdict}")
 
 
 def case_m6_two_rows(rs: dict) -> tuple:
     got = m6_of(rs["m6-two-rows"])
-    want = {"reviews": 1, "with_cost": 1, "without_cost": 0, "tokens": 1000, "verdict": OK}
+    want = m6_want(1, 1, 0, 0, 1000, OK)
     return got == want, f"оценка нового класса с мерой — две строки журнала: {words(got, want)}"
 
 
 def case_m6_skip(rs: dict) -> tuple:
+    # только счёт: исход у разбора без слова — «не считается», его судит ⑭, а не этот случай
     got = m6_of(rs["m6-skip"])
-    got["skip_with_cost"] = dig(rs["m6-skip"].data, "metrics", "M6", "skip_with_cost")
-    want = {"reviews": 1, "with_cost": 1, "without_cost": 0, "tokens": 700, "verdict": OK, "skip_with_cost": 1}
-    return got == want, f"«меру не вводим» без цены и с ценой 700: {words(got, want)}"
+    got.pop("verdict")
+    got["skip"] = dig(rs["m6-skip"].data, "metrics", "M6", "skip")
+    want = m6_want(2, 1, 0, 1, 700, None)
+    want.pop("verdict")
+    want["skip"] = 2
+    return got == want, f"«меру не вводим» без слова о цене и с ценой 700: {words(got, want)}"
 
 
 def case_m6_partial(rs: dict) -> tuple:
-    want = {"m6-part-small": {"reviews": 2, "with_cost": 1, "without_cost": 1, "tokens": 1000,
-                              "verdict": "программой не считается (цена у 1 из 2)"},
-            "m6-part-big": {"reviews": 2, "with_cost": 1, "without_cost": 1, "tokens": 1_000_001, "verdict": NOT_OK}}
+    want = {"m6-part-small": m6_want(2, 1, 0, 1, 1000, "программой не считается (слово о цене у 1 из 2)"),
+            "m6-part-big": m6_want(2, 1, 0, 1, 1_000_001, NOT_OK)}
     got = {run: m6_of(rs[run]) for run in want}
-    line = ("  М6 цена разборов · разборов 2 · с ценой 1 · без цены 1 · сумма 1000 tokens · не больше 1 000 000 tokens "
-            "· программой не считается (цена у 1 из 2)")
-    line_ok = has_line(rs["m6-part-small"].text, line)
+    line_ok = has_line(rs["m6-part-small"].text,
+                       m6_line(2, 1, 0, 1, 1000, "программой не считается (слово о цене у 1 из 2)"))
     notes = [f"{run}: {words(got[run], want[run])}" for run in want]
     notes.append(f"строка М6 {'дословно' if line_ok else 'НЕ та'}")
     return got == want and line_ok, " · ".join(notes)
 
 
 def case_m6_full(rs: dict) -> tuple:
-    want = {"m6-full-limit": {"reviews": 2, "with_cost": 2, "without_cost": 0, "tokens": 1_000_000, "verdict": OK},
-            "m6-full-over": {"reviews": 2, "with_cost": 2, "without_cost": 0, "tokens": 1_000_001, "verdict": NOT_OK},
-            "m6-none": {"reviews": 0, "with_cost": 0, "without_cost": 0, "tokens": 0,
-                        "verdict": "программой не считается (разборов нет)"}}
+    want = {"m6-full-limit": m6_want(2, 2, 0, 0, 1_000_000, OK),
+            "m6-full-over": m6_want(2, 2, 0, 0, 1_000_001, NOT_OK),
+            "m6-none": m6_want(0, 0, 0, 0, 0, "программой не считается (разборов нет)")}
     got = {run: m6_of(rs[run]) for run in want}
     return got == want, " · ".join(f"{run}: {words(got[run], want[run])}" for run in want)
+
+
+def case_m6_own(rs: dict) -> tuple:
+    got = m6_of(rs["m6-own"])
+    want = m6_want(2, 1, 1, 0, 1000, OK)
+    line_ok = has_line(rs["m6-own"].text, m6_line(2, 1, 1, 0, 1000, OK))
+    return got == want and line_ok, (f"разбор с ценой 1000 и разбор своей рукой: {words(got, want)} · строка М6 "
+                                     f"{'дословно' if line_ok else 'НЕ та'}")
+
+
+def case_m6_before(rs: dict) -> tuple:
+    def pick(run):
+        m6 = dig(rs[run].data, "metrics", "M6") or {}
+        return {**m6_of(rs[run]), "before_kind": m6.get("before_kind"), "kind_step_at": m6.get("kind_step_at")}
+    want = {"m6-before": {**m6_want(1, 1, 0, 0, 400, OK), "before_kind": {"reviews": 2, "with_cost": 1},
+                          "kind_step_at": BEFORE_KIND_AT},
+            "m6-no-kind": {**m6_want(0, 0, 0, 0, 0, "программой не считается (разборов нет)"),
+                           "before_kind": {"reviews": 1, "with_cost": 1}, "kind_step_at": None}}
+    got = {run: pick(run) for run in want}
+    lines = {"m6-before": (f"       до меры: разборов 2 · с ценой числом 1 — строки раньше шага {KIND_STEP} "
+                           f"({BEFORE_KIND_AT} UTC), в счёт выше не входят"),
+             "m6-no-kind": f"       до меры: разборов 1 · с ценой числом 1 — шаг {KIND_STEP} не применён: все строки до меры"}
+    lines_ok = {run: has_line(rs[run].text, line) for run, line in lines.items()}
+    notes = [f"{run}: {words(got[run], want[run])}" for run in want]
+    notes.append("строка «до меры» " + ", ".join(f"{run} {'дословно' if ok else 'НЕ та'}" for run, ok in lines_ok.items()))
+    return got == want and all(lines_ok.values()), " · ".join(notes)
 
 
 def case_stop(rs: dict) -> tuple:
@@ -1219,9 +1345,9 @@ CASE_NAMES = {
     "⑩": "М4: способ из одних пробелов — способа нет; справочная строка — то же число",
     "⑪": "М5: текстовая мера после исхода failed текстовой — в счёте, до исхода, другой вид, другой класс — нет",
     "⑫": "М6: оценка нового класса с мерой — две строки журнала, один разбор, сумма 1000",
-    "⑬": "М6: «меру не вводим» без цены — не разбор, с ценой — разбор",
-    "⑭": "М6: цена у части разборов — не считается, а при сумме больше 1 000 000 — НЕ выполнен",
-    "⑮": "М6: сумма ровно 1 000 000 — выполнен, 1 000 001 — НЕ выполнен; разборов нет — не считается",
+    "⑬": "М6: «меру не вводим» — разбор и без слова о цене, и с ценой",
+    "⑭": "М6: слово о цене не у всех — не считается, а при сумме больше 1 000 000 — НЕ выполнен",
+    "⑮": "М6: слово у всех, сумма ровно 1 000 000 — выполнен, 1 000 001 — НЕ выполнен; разборов нет — не считается",
     "⑯": "правило остановки: 4 и 20 — сработало; 5 и 20, 4 и 19 — не сработало",
     "⑰": "края срока: секунда до --since — вне, ровно --since — в сроке; ровно конец — в сроке, секунда после — вне",
     "⑱": "срок не вышел: строка «исход предварительный», конец срока — час замера; при вышедшем сроке строки нет",
@@ -1232,6 +1358,8 @@ CASE_NAMES = {
     "㉓": "повторный прогон — тот же файл --out байт в байт",
     "㉔": "базы не изменились (отпечаток до и после); копия WAL с -wal и -shm — байт в байт, числа те же",
     "㉕": "классы без живого решения: failed без следующей меры, сбой после «меру не вводим», dropped у последней меры",
+    "㉖": "М6: разбор своей рукой — слово о цене есть (H), не число; K = 0 — выполнен",
+    "㉗": "М6: строки раньше часа шага вида цены — «до меры», ровно в час — в счёте; без шага — все «до меры»",
 }
 
 
@@ -1262,7 +1390,7 @@ def judge(tool: Path, mod, work: Path, dbs: dict, stand: Path) -> dict:
         "⑳": case_ref_new(rs), "㉑": case_refusals(rs), "㉒": case_exit_codes(rs, spawned), "㉓": case_repeat(rs),
         "㉔": case_untouched(before, after, (listing_before, listing_after),
                             (twin_before, twin_after, load(twin_out)), rs),
-        "㉕": case_no_live(rs),
+        "㉕": case_no_live(rs), "㉖": case_m6_own(rs), "㉗": case_m6_before(rs),
     }
 
 
