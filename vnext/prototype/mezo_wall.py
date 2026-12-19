@@ -42,6 +42,16 @@ Windows), и правка его одного обязана давать дру
 перечень писателей SANCTIONED_WRITERS, guard_state / enable_guard / disable_guard / register_writer. Включает отказ шаг схемы
 scripts/migrations/20261203-wall-write-guard.py, состояние судит guard-wall.py. Защита от случайной записи, не от умысла.
 
+ПАМЯТЬ ПЕРЕД СБОРКОЙ (check_build_memory — первой строкой сборки из исходников, раньше любого вызова dotnet):
+    меряются свободная физическая память и запас выделения памяти (Windows — GlobalMemoryStatusEx: ullAvailPhys и
+    ullAvailPageFile; Linux — MemAvailable из /proc/meminfo, запас выделения на Linux не судится; другая система —
+    не измерено). Пороги — потребность самой сборки, а не запас какой-либо машины: 1 ГБ и 2 ГБ; контур меняет их
+    переменными MEZO_WALL_MIN_FREE_RAM_GB и MEZO_WALL_MIN_COMMIT_ROOM_GB. Значение 0 выключает ту проверку, чья это
+    переменная, и строка сборки говорит об этом; не число — отказ с именем переменной. Памяти меньше порога или
+    замер не удался — WallError с числами, порогами и тем, откуда порог взят; dotnet не запускается вовсе.
+    Подмена замера для приёмки: MEZO_WALL_TEST_SYSTEM (windows · linux · other), MEZO_WALL_TEST_FREE_RAM_GB и
+    MEZO_WALL_TEST_COMMIT_ROOM_GB (число ГБ; не число — «не измерено»); строка и отказ называют подмену.
+
 КОПИЯ. Файл лежит в двух местах пакета побайтно одинаковым: scripts/mezo_wall.py и vnext/prototype/mezo_wall.py
 (как mezo_paths.py); равенство держит vnext/tools/guard-pack-pairs.py.
 """
@@ -255,9 +265,152 @@ def _copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, dirs_exist_ok=True)
 
 
+# ───────────────────────────── память перед сборкой ─────────────────────────────
+
+MIN_FREE_RAM_ENV = "MEZO_WALL_MIN_FREE_RAM_GB"          # порог свободной физической памяти, ГБ; 0 — не судить
+MIN_COMMIT_ROOM_ENV = "MEZO_WALL_MIN_COMMIT_ROOM_GB"    # порог запаса выделения памяти, ГБ; 0 — не судить
+DEFAULT_MIN_FREE_RAM_GB = 1.0       # потребность сборки, а не запас машины: два пика одной сборки (пик около 0,4 ГБ)
+DEFAULT_MIN_COMMIT_ROOM_GB = 2.0    # четыре пика: с пустым кэшем пакетов сборка берёт больше
+TEST_SYSTEM_ENV = "MEZO_WALL_TEST_SYSTEM"               # приёмка: windows · linux · other вместо системы машины
+TEST_FREE_RAM_ENV = "MEZO_WALL_TEST_FREE_RAM_GB"        # приёмка: свободная память, ГБ, вместо замера системы
+TEST_COMMIT_ROOM_ENV = "MEZO_WALL_TEST_COMMIT_ROOM_GB"  # приёмка: запас выделения, ГБ, вместо замера системы
+
+
+def _memory_threshold(name: str, default: float) -> tuple[float, str]:
+    """Порог из переменной name, ГБ → (порог, откуда он взят). Переменной нет или она пуста — умолчание пакета.
+    Не число, отрицательное, бесконечность — WallError с именем переменной: умолчание взамен опечатки в настройке
+    осталось бы незамеченным."""
+    given = os.environ.get(name, "").strip()
+    if not given:
+        return default, "умолчание пакета"
+    try:
+        value = float(given.replace(",", "."))
+    except ValueError:
+        value = float("nan")
+    if not 0 <= value < float("inf"):
+        raise WallError(f"порог памяти {name}={given!r} не годится: нужно число ГБ от 0 (0 выключает эту проверку); "
+                        f"сборка службы не начата, dotnet не запускался")
+    return value, f"переменная {name}"
+
+
+def _memory_substitute(name: str) -> tuple | None:
+    """Подмена замера приёмкой: переменной нет — None; число ГБ — замер вида «число»; иное — «не измерено»."""
+    forced = os.environ.get(name, "").strip()
+    if not forced:
+        return None
+    try:
+        value = float(forced.replace(",", "."))
+    except ValueError:
+        value = float("nan")
+    if not 0 <= value < float("inf"):
+        return "не измерено", None, f"подмена приёмки {name}={forced!r}"
+    return "число", value, f"подмена приёмки {name}"
+
+
+def _windows_memory_gb() -> tuple[float, float]:
+    """(свободная физическая память, запас выделения памяти) в ГБ — GlobalMemoryStatusEx: ullAvailPhys и
+    ullAvailPageFile. Сбой — OSError."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryStatus(ctypes.Structure):     # MEMORYSTATUSEX
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MemoryStatus)]
+    kernel.GlobalMemoryStatusEx.restype = wintypes.BOOL
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(MemoryStatus)
+    if not kernel.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise OSError(f"GlobalMemoryStatusEx отказал (код {ctypes.get_last_error()})")
+    return status.ullAvailPhys / 1024 ** 3, status.ullAvailPageFile / 1024 ** 3
+
+
+def _linux_free_ram_gb() -> float:
+    """Свободная память, ГБ, — строка MemAvailable из /proc/meminfo (в кБ). Строки нет или она не читается —
+    OSError."""
+    with open("/proc/meminfo", encoding="ascii", errors="replace") as f:
+        for line in f:
+            name, _, rest = line.partition(":")
+            if name.strip() != "MemAvailable":
+                continue
+            parts = rest.split()
+            if not parts or not parts[0].isdigit():
+                raise OSError(f"строка MemAvailable в /proc/meminfo не читается: {line.strip()!r}")
+            return int(parts[0]) / 1024 ** 2
+    raise OSError("в /proc/meminfo нет строки MemAvailable")
+
+
+def _memory_readings() -> tuple[tuple, tuple]:
+    """Два замера — свободная физическая память и запас выделения памяти. Каждый — (вид, число ГБ или None,
+    пояснение); вид: «число» · «не измерено» · «не судится». Система — этой машины либо названная приёмкой
+    (MEZO_WALL_TEST_SYSTEM); числа приёмка подменяет своими переменными, и пояснение называет подмену."""
+    system = os.environ.get(TEST_SYSTEM_ENV, "").strip().lower()
+    if not system:
+        system = "windows" if os.name == "nt" else "linux" if sys.platform.startswith("linux") else "other"
+    fake_free, fake_room = _memory_substitute(TEST_FREE_RAM_ENV), _memory_substitute(TEST_COMMIT_ROOM_ENV)
+    if system == "windows":
+        free = room = None
+        if fake_free is None or fake_room is None:
+            try:
+                free_gb, room_gb = _windows_memory_gb()
+                free, room = ("число", free_gb, ""), ("число", room_gb, "")
+            except (OSError, AttributeError, ValueError, ImportError) as e:
+                free = room = ("не измерено", None, f"{type(e).__name__}: {e}")
+        return fake_free or free, fake_room or room
+    if system == "linux":
+        free = fake_free
+        if free is None:
+            try:
+                free = ("число", _linux_free_ram_gb(), "")
+            except (OSError, ValueError) as e:
+                free = ("не измерено", None, f"{type(e).__name__}: {e}")
+        return free, ("не судится", None, "на Linux не судится")
+    unknown = ("не измерено", None, "для этой системы замера нет")
+    return fake_free or unknown, fake_room or unknown
+
+
+def check_build_memory() -> str:
+    """Хватит ли памяти на сборку службы → строка для журнала сборки. Зовётся раньше любого вызова dotnet.
+    Памяти меньше порога либо замер не удался — WallError с числами, порогами и тем, откуда порог взят.
+    Порог 0 выключает ту проверку, чья это переменная, и строка говорит об этом."""
+    free_min, free_from = _memory_threshold(MIN_FREE_RAM_ENV, DEFAULT_MIN_FREE_RAM_GB)
+    room_min, room_from = _memory_threshold(MIN_COMMIT_ROOM_ENV, DEFAULT_MIN_COMMIT_ROOM_GB)
+    free, room = _memory_readings()
+    said, short = [], False
+    for have, lack, title, (kind, value, note), limit, source, env in (
+            ("свободно", "свободная память не измерена", "свободной памяти", free, free_min, free_from,
+             MIN_FREE_RAM_ENV),
+            ("запас выделения", "запас выделения не измерен", "запаса выделения", room, room_min, room_from,
+             MIN_COMMIT_ROOM_ENV)):
+        if limit == 0:
+            said.append(f"проверка {title} выключена настройкой ({env}=0)")
+        elif kind == "не судится":
+            said.append(f"{have} {note}")
+        elif kind == "не измерено":
+            said.append(f"⛔ {lack} ({note}), порог {limit:g} ГБ ({source})")
+            short = True
+        else:
+            low = value < limit
+            said.append(f"{'⛔ ' if low else ''}{have} {value:.2f} ГБ при пороге {limit:g} ГБ ({source})"
+                        + (f" — {note}" if note else ""))
+            short = short or low
+    if short:
+        raise WallError("сборка службы не начата, dotnet не запускался — памяти мало или она не измерена: "
+                        + " · ".join(said) + f". Пороги задают переменные {MIN_FREE_RAM_ENV} и "
+                        f"{MIN_COMMIT_ROOM_ENV}, ГБ; 0 выключает проверку")
+    return "память перед сборкой: " + " · ".join(said)
+
+
 def _build_from_sources(service_dir: Path, commit: str | None, out_dir: Path, log) -> str:
     """Собрать службу во временном каталоге и выложить файлы сборки в out_dir. Возвращает версию SDK.
-    В дереве источника не собирает: исходники копируются, сборка идёт в копии."""
+    В дереве источника не собирает: исходники копируются, сборка идёт в копии. Раньше любого вызова dotnet —
+    проверка памяти (check_build_memory): не хватает или не измерена — WallError, dotnet не запускается."""
+    memory_line = check_build_memory()
     dotnet, sdk = find_dotnet_sdk()
     tmp = Path(tempfile.mkdtemp(prefix="gordi-wall-src-")).resolve()
     try:
@@ -270,6 +423,7 @@ def _build_from_sources(service_dir: Path, commit: str | None, out_dir: Path, lo
                                          encoding="utf-8", newline="\n")
         if commit:
             (tmp / "build-stamp.txt").write_text(commit + "\n", encoding="utf-8", newline="\n")
+        log(memory_line)
         log(f"сборка: dotnet build (SDK {sdk}), копия исходников во временном каталоге")
         try:
             done = subprocess.run([dotnet, "build", "GordiWall.csproj", "-c", "Release", "-m:1", "--nologo", "-v:q",
