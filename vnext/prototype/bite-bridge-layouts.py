@@ -33,6 +33,19 @@ r"""bite-bridge-layouts.py — приёмка карточки #684: письм�
   Р④ имя соседа читается из его базы      → ⑤ проваливается
   Р⑤ отказ выходит кодом 0                → ⑥ и ⑦ проваливаются
 
+СЛУЖБА. bridge-groups.py — тонкий клиент: проверки, отказы и запись делает тело «bridge-groups» службы
+(vnext/service/GordiWall/BridgeGroupsBody.cs). Случаи ⑤–⑦ зовут клиента из каталога mezo_target, и он находит службу
+сам (mezo_wall.locate: wall-origin.txt рядом с ним · сборка в дереве пакета · каталог контура). Службы нет —
+⑤–⑦ и поломки Р④ Р⑤ печатают «⚪ … пропущен: не проверено: НЕ ИЗМЕРЕНО — …», а всё прочее прошло — итог «ПРИНЯТО —
+пройдено N, не проверено M; код 2» (пропуск объявлен mezo_stand.accepted_with_skips). Приёмка службу не собирает,
+кроме копии с поломками ниже.
+Поломки Р④ и Р⑤ живут в КОПИИ исходников службы: обе вкладываются в одну копию BridgeGroupsBody.cs вместе с помощником
+BiteBroken (SWITCH_HELPER), копию собирает mezo_stand.build_broken_service — сборка одна; клиенту из копии каталога
+испытуемого её подставляет mezo_stand.point_client_to. Каждая поломка включается своим значением переменной среды
+BITE_BRIDGE_GROUPS_BREAK (клиент передаёт среду службе). Без переменной копия обязана пройти ⑤–⑦, как чистая служба, —
+это сверяет контрольный прогон; не прошла — провал приёмки. Образец поломки службы не нашёлся или нашёлся не один раз —
+«НЕ ЗАПУСТИЛАСЬ», код 2 (проверяется до прогона, и без службы тоже); копия с поломками не собралась — так же.
+
 ⛔ Живую базу приёмка не открывает: база стенда создаётся с нуля.
 """
 from __future__ import annotations
@@ -48,9 +61,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand  # noqa: E402
 import mezo_target  # noqa: E402
+import mezo_wall  # noqa: E402 — двойник scripts/mezo_wall.py: поиск службы испытуемого клиента
 
 CASES = 0
 OK = True
+SKIPS: list = []
+
+SERVICE_DIR = Path(__file__).resolve().parent.parent / "service" / "GordiWall"
+GROUPS_FILE = "BridgeGroupsBody.cs"
+SWITCH_ENV = "BITE_BRIDGE_GROUPS_BREAK"   # какая поломка копии службы включена
 
 
 class NotRun(Exception):
@@ -63,6 +82,13 @@ def case(title, verdict, detail):
     OK &= bool(verdict)
     print(f"{'✅' if verdict else '🔴'} {title}")
     print(f"   {detail}")
+
+
+def skipped(title, why):
+    """Случай, который мерить не на чем: третий исход, не «прошёл» и не «провалился»."""
+    SKIPS.append(title.split()[0])
+    print(f"⚪ {title}")
+    print(f"   пропущен: не проверено: НЕ ИЗМЕРЕНО — {why}")
 
 
 def weakened(src: Path, dest_dir: Path, anchor: str, replacement: str) -> Path:
@@ -157,17 +183,22 @@ def verdicts(out: str) -> dict:
     }
 
 
-def groups_verdicts(tool: Path, root: Path, tag: str) -> dict:
-    """bridge-groups.py --target-group: сосед заводится без открытия его базы (⑤–⑦)."""
+def groups_verdicts(tool: Path, root: Path, tag: str, switch: str | None = None) -> dict:
+    """bridge-groups.py --target-group: сосед заводится без открытия его базы (⑤–⑦). switch — значение
+    BITE_BRIDGE_GROUPS_BREAK для копии службы с поломками; без него переменная вызывающего снимается."""
     db = stand(root, tag, neighbours=False)
     neigh = root / f"{tag}-neigh"
     neigh_db = neigh / ".mezosync" / "mezosync.db"
     neigh.mkdir(parents=True)
+    env = mezo_stand.stand_env(root / tag, PYTHONIOENCODING="utf-8")
+    env.pop(SWITCH_ENV, None)
+    if switch:
+        env[SWITCH_ENV] = switch
 
     def go(*extra):
         r = subprocess.run([sys.executable, str(tool), "--source-db", str(db), "--target-db", str(neigh_db),
                             *extra], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           env=mezo_stand.stand_env(root / tag, PYTHONIOENCODING="utf-8"), timeout=120)
+                           env=env, timeout=120)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
 
     def rows():
@@ -179,11 +210,12 @@ def groups_verdicts(tool: Path, root: Path, tag: str) -> dict:
     c6, o6 = go("--target-group", "onto", "--bidirectional")
     rows6 = rows()
     c7, o7 = go()
-    c5, _ = go("--target-group", "onto", "--description", "проба")
+    c5, o5 = go("--target-group", "onto", "--description", "проба")
     rows5 = rows()
+    said5 = "" if c5 == 0 else f"; вывод: {o5.strip()[-200:]}"
     return {
         "⑤": (c5 == 0 and rows5 == ["onto"] and not neigh_db.exists(),
-              f"код {c5}; соседи в cross_links: {rows5}; файл базы соседа появился: {neigh_db.exists()}"),
+              f"код {c5}; соседи в cross_links: {rows5}; файл базы соседа появился: {neigh_db.exists()}{said5}"),
         "⑥": (c6 == 2 and "не сочетается" in o6 and rows6 == [],
               f"код {c6}; отказ словами: {'не сочетается' in o6}; соседей записано: {len(rows6)}"),
         "⑦": (c7 == 2 and "Не найдена target БД" in o7,
@@ -197,12 +229,33 @@ GROUPS_TITLES = {
     "⑦": "⑦ без имени рукой и без базы соседа — отказ кодом 2, а не 0",
 }
 
+# Помощник копии службы: какая поломка включена. Вкладывается в копию BridgeGroupsBody.cs перед Exists.
+SWITCH_ANCHOR = "    /// <summary>Path.exists() у Python: есть файл или каталог с таким путём.</summary>\n"
+SWITCH_HELPER = (
+    GROUPS_FILE, SWITCH_ANCHOR,
+    "    /// <summary>Нарочная поломка приёмки bite-bridge-layouts.py: включена переменной среды.</summary>\n"
+    "    private static bool BiteBroken(string name) =>\n"
+    "        Environment.GetEnvironmentVariable(\"BITE_BRIDGE_GROUPS_BREAK\") == name;\n"
+    "\n" + SWITCH_ANCHOR)
+
+# Поломки тела bridge-groups: (метка, что, случаи, образец в BridgeGroupsBody.cs, замена, значение переключателя).
+# Все вкладываются в ОДНУ копию исходников; каждая действует, только когда BITE_BRIDGE_GROUPS_BREAK равна её значению.
 GROUPS_BREAKS = [
     ("Р④", "имя соседа читается из его базы", ("⑤",),
-     "        target_name = args.target_group\n",
-     "        target_name = get_group_name(str(target_path))\n"),
+     "            targetName = a.TargetGroup;\n",
+     "            targetName = BiteBroken(\"target-name-from-base\") ? GroupName(a.TargetDb) : a.TargetGroup;\n",
+     "target-name-from-base"),
     ("Р⑤", "отказ выходит кодом 0", ("⑥", "⑦"),
-     "    sys.exit(main())\n", "    main()\n"),
+     "    public static int Run(JsonElement request, BodyOutput io)\n    {\n",
+     "    public static int Run(JsonElement request, BodyOutput io)\n"
+     "    {\n"
+     "        var code = RunChecked(request, io);\n"
+     "        return code == 2 && BiteBroken(\"refusal-exit-zero\") ? 0 : code;\n"
+     "    }\n"
+     "\n"
+     "    private static int RunChecked(JsonElement request, BodyOutput io)\n"
+     "    {\n",
+     "refusal-exit-zero"),
 ]
 
 BREAKS = [
@@ -214,6 +267,27 @@ BREAKS = [
     ("Р③", "перечня соседей в строке нет", ("②",),
      "{bridge_word} ({looked_word})", "{bridge_word}"),
 ]
+
+
+def service_edits() -> list:
+    """Правки копии исходников службы: помощник и обе поломки. Образец не один раз — «НЕ ЗАПУСТИЛАСЬ»."""
+    path = SERVICE_DIR / GROUPS_FILE
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n") if path.is_file() else ""
+    edits = [SWITCH_HELPER] + [(GROUPS_FILE, anchor, repl) for _t, _w, _c, anchor, repl, _s in GROUPS_BREAKS]
+    for _name, anchor, _repl in edits:
+        found = text.count(anchor)
+        if found != 1:
+            raise NotRun(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку службы некуда вложить — образец найден {found} раз в"
+                         f" {GROUPS_FILE}: {anchor.strip().splitlines()[0][:70]!r}")
+    return edits
+
+
+def real_service(tool: Path) -> tuple:
+    """Служба, которую найдёт сам клиент: (путь, "") или (None, причина)."""
+    try:
+        return Path(mezo_wall.locate(tool)), ""
+    except mezo_wall.WallError as e:
+        return None, f"настоящей службы нет: {e}"
 
 
 def main() -> int:
@@ -233,9 +307,16 @@ def main() -> int:
              "соседей в cross_links нет" in head, head.strip())
         bg = mezo_target.script("bridge-groups.py")
         print(f"⚖️ испытуется: {bg}")
-        gv = groups_verdicts(bg, root, "groups")
-        for key, title in GROUPS_TITLES.items():
-            case(title, *gv[key])
+        edits = service_edits()
+        exe, why = real_service(bg)
+        print(f"   служба: {'настоящая — ' + str(exe) if exe else why + ' — случаи на ней НЕ ИЗМЕРЕНЫ'}")
+        if exe is None:
+            for title in GROUPS_TITLES.values():
+                skipped(title, why)
+        else:
+            gv = groups_verdicts(bg, root, "groups")
+            for key, title in GROUPS_TITLES.items():
+                case(title, *gv[key])
         if not OK:
             # поломки меряют чувствительность случаев на ИСПРАВНОМ обходе; испытуемый, не прошедший
             # их сам (например, прежний обход одного устройства), — «НЕ ПРИНЯТО», а не «не запустилась»
@@ -248,16 +329,39 @@ def main() -> int:
             fell = [k for k, (ok, _) in bv.items() if not ok]
             case(f"{tag} {what} — проваливаются ровно {', '.join(target)}",
                  fell == list(target), f"провалились: {', '.join(fell) or 'ничего'} · {bv[target[0]][1]}")
-        for tag, what, target, anchor, repl in GROUPS_BREAKS:
-            broken = weakened(bg, root / f"break-{tag}", anchor, repl)
-            bv = groups_verdicts(broken, root, f"g{tag[-1]}")
-            fell = [k for k, (ok, _) in bv.items() if not ok]
-            case(f"{tag} {what} — проваливаются ровно {', '.join(target)}",
-                 fell == list(target), f"провалились: {', '.join(fell) or 'ничего'} · {bv[target[0]][1]}")
+        if exe is None:
+            for tag, what, target, *_rest in GROUPS_BREAKS:
+                skipped(f"{tag} {what} — проваливаются ровно {', '.join(target)}", why)
+        else:
+            # одна сборка копии службы со всеми поломками; клиент — копия испытуемого, служба ему подставлена
+            try:
+                broken_exe = mezo_stand.build_broken_service(bg, edits, root / "broken-service")
+                client = mezo_stand.copy_tool(bg, root / "broken-client")
+                mezo_stand.point_client_to(client.parent, broken_exe)
+            except mezo_stand.BrokenServiceRefused as e:
+                raise NotRun(f"⛔ НЕ ЗАПУСТИЛАСЬ: копия службы с нарочными поломками не построена: {e}."
+                             " Это не «поймана» и не «прошла».") from e
+            cv = groups_verdicts(client, root, "gc")
+            fell = [k for k, (ok, _) in cv.items() if not ok]
+            if fell:
+                case("контроль: копия службы с поломками без переключателя проходит ⑤–⑦, как чистая служба",
+                     False, f"провалились: {', '.join(fell)} · {cv[fell[0]][1]}")
+            else:
+                print("   контроль: копия службы с поломками без переключателя прошла ⑤–⑦, как чистая служба")
+            for tag, what, target, _anchor, _repl, switch in GROUPS_BREAKS:
+                bv = groups_verdicts(client, root, f"g{tag[-1]}", switch=switch)
+                fell = [k for k, (ok, _) in bv.items() if not ok]
+                case(f"{tag} {what} — проваливаются ровно {', '.join(target)}",
+                     fell == list(target), f"провалились: {', '.join(fell) or 'ничего'} · {bv[target[0]][1]}")
     except NotRun as exc:
         print(exc)
         return 2
     print()
+    if OK and SKIPS:
+        print(f"✅ ПИСЬМА СОСЕДЕЙ ДВУХ УСТРОЙСТВ — ПРИНЯТО — пройдено {CASES}, не проверено {len(SKIPS)}; код 2")
+        print(f"⚪ не проверено {len(SKIPS)}: {' · '.join(SKIPS)}")
+        mezo_stand.accepted_with_skips()
+        return 2
     print(f"{'✅' if OK else '🔴'} ПИСЬМА СОСЕДЕЙ ДВУХ УСТРОЙСТВ — {'ПРИНЯТО' if OK else 'НЕ ПРИНЯТО'} — случаев {CASES}")
     return 0 if OK else 1
 

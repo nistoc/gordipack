@@ -13,11 +13,17 @@ Broadcast — это обычное сообщение в общей ленте 
 
     # с дополнительными тегами
     python <КОНТУР>/.mezosync/scripts/broadcast.py --role STUD --body "..." --tags "release,ui"
+
+ТЕЛО В СЛУЖБЕ. Разбор аргументов со справкой, имя роли верхним регистром и путь базы (от расположения скрипта) остались
+здесь; всё остальное — список тегов, строка ленты, печать — делает тело «feed-write», подкоманда broadcast, в службе
+(vnext/service/GordiWall/FeedWriteBody.cs). Скрипт шлёт ему запрос и отдаёт ответ как есть; службу находит mezo_wall.py
+(файл wall-origin.txt рядом со скриптом · сборка в дереве пакета · каталог контура). Служба не найдена — одна строка
+в stderr и код 69. Где прежний скрипт падал трассировкой Python (нет таблицы messages, --db указывает на каталог или
+на файл, который не база, база занята дольше пяти секунд), служба отвечает одной строкой «тело feed-write: <причина>»
+и кодом 70.
 """
 
 import argparse
-import json
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -41,36 +47,19 @@ def main():
     args.role = args.role.strip().upper()
     args.db = str(resolve_db(args.db, __file__))   # R15a: от расположения скрипта
 
-    db_path = Path(args.db)
-    if not db_path.exists():
-        print(f"ERR: БД не найдена: {db_path}", file=sys.stderr)
-        sys.exit(1)
-
-    tags = ["ALL"]
-    if args.cta:
-        tags.append("CTA")
-    for t in args.tags.split(","):
-        t = t.strip()
-        if t and t not in tags:
-            tags.append(t)
-
-    priority = "high" if args.cta else "normal"
-
-    conn = sqlite3.connect(str(db_path), timeout=5)
-    conn.execute("PRAGMA busy_timeout=5000")
-    cur = conn.execute(
-        "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)",
-        (args.role, args.body, json.dumps(tags, ensure_ascii=False), priority),
-    )
-    conn.commit()
-    msg_id = cur.lastrowid
-    conn.close()
-
-    kind = "CTA (ждёт ACK)" if args.cta else "FYI"
-    print(f"📣 BROADCAST #{msg_id} [{args.role}] {kind} tags={tags}")
-    if args.cta:
-        print(f"   Роли увидят через read-broadcasts.py и ACK'нут; статус — read-broadcasts.py --status")
+    # ── Тело исполняет служба (vnext/service/GordiWall): тело «feed-write», подкоманда broadcast. Здесь остались разбор
+    # аргументов, имя роли и путь базы — они зависят от этого процесса. Путь — тем же видом, каким прежний скрипт
+    # печатал отказ «БД не найдена» и открывал базу: str(Path(args.db)).
+    request = {"cmd": "broadcast", "db": str(Path(args.db)), "role": args.role, "body": args.body,
+               "tags": args.tags, "cta": args.cta}
+    try:
+        import mezo_wall
+    except ImportError as e:
+        sys.stderr.write(f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
+                         f"его кладёт обновление контура: update-tools.py --apply\n")
+        return 69
+    return mezo_wall.run_body(__file__, "feed-write", request)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
