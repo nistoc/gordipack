@@ -87,6 +87,13 @@ r"""bite-update-tools-rev.py — приёмка карточки #604 ②③: up
     отказе стоят слова «НАРОЧНАЯ ПОЛОМКА … ПОЙМАНА». Дошёл
     прогон с поломкой до конца — поломка не поймана, код 1. В пакете с готовой сборкой в дереве поломка
     «не измерена» (код 2 до первого контура): контур взял бы сборку из дерева и ничего не собрал;
+  · третья самопроверка — замер памяти своей сборки: сборка прогона из исходников обязана напечатать строку
+    «память перед сборкой: …» раньше, чем объявит запуск dotnet; приёмка печатает эту строку под строкой
+    «служба для прогона». Сборка была, а строки перед ней нет — «не запустилась» (код 2): служба собрана без
+    замера. Сборки не было (служба взята готовой из дерева пакета) — строки не ждём. Нарочная поломка —
+    переменная среды BITE_REV_HIDE_OWN_MEMORY_LINE=1: приёмка скрывает строки замера от самой себя и обязана
+    отказаться до первого контура со словами «НАРОЧНАЯ ПОЛОМКА … ПОЙМАНА»; отказа нет — поломка не поймана,
+    код 1; сборки из исходников не было — поломка «не измерена», код 2;
   · счёт версий — по факту прогона, а не константа 1: `update-tools.py --rev <старая версия>` сегодня
     службы не ставит (в старой версии исходников службы нет), а когда история уйдёт вперёд, старая версия
     понесёт другие исходники службы — её сборка законна, готовой для неё нет, и счёт это покажет.
@@ -368,6 +375,9 @@ READY_CHILD_ENV: dict = {}       # переменная для среды ДОЧ
 WALL_COUNT = {"contours": 0, "taken": 0, "built": 0, "own": 0, "versions": set()}
 NO_READY_ENV = "BITE_REV_NO_READY_FOR_CONTOUR"   # нарочная поломка: номер контура, которому готовую сборку не дают
 NO_READY_CONTOUR = 0                # номер из NO_READY_ENV; читается после заведения стенда (no_ready_contour)
+MEMORY_SAID = "память перед сборкой:"                     # так сборка из исходников называет замер памяти
+HIDE_MEMORY_ENV = "BITE_REV_HIDE_OWN_MEMORY_LINE"   # нарочная поломка: строки замера своей сборки скрыты от приёмки
+HIDE_OWN_MEMORY = False             # включена ли она; читается после заведения стенда (hide_own_memory_line)
 
 
 def not_launched(reason: str) -> None:
@@ -430,6 +440,42 @@ def no_ready_contour() -> int:
     if not given.isdigit() or int(given) < 1:
         not_launched(f"{NO_READY_ENV}={given!r}: нужен номер контура — целое от 1")
     return int(given)
+
+
+def hide_own_memory_line() -> bool:
+    """Включена ли нарочная поломка BITE_REV_HIDE_OWN_MEMORY_LINE: переменной нет — нет, значение 1 — да."""
+    given = os.environ.get(HIDE_MEMORY_ENV, "").strip()
+    if given not in ("", "1"):
+        not_launched(f"{HIDE_MEMORY_ENV}={given!r}: поломку включает только значение 1")
+    return given == "1"
+
+
+def own_build_memory(out: str, how: str, hidden: bool) -> str:
+    """Третья самопроверка. Возвращает строку замера памяти своей сборки прогона — ту, что стоит в выводе сборки
+    раньше объявления запуска dotnet; сборки из исходников не было — пустую: мерить было нечего. Сборка была, а
+    строки замера перед ней нет — «не запустилась»: служба собрана без замера памяти.
+    hidden — нарочная поломка: строки замера из вывода убраны. Сборки не было — поломка не измерена; сборка
+    была — отказ называет поломку пойманной; отказа нет — поломка не поймана, код 1."""
+    if hidden:
+        print(f"нарочная поломка {HIDE_MEMORY_ENV}=1: строки замера памяти своей сборки от приёмки скрыты")
+        if SELF_BUILT not in out:
+            not_launched(f"нарочная поломка {HIDE_MEMORY_ENV} НЕ ИЗМЕРЕНА: сборка прогона {how} — из исходников "
+                         f"служба не собиралась, скрывать нечего. Нужен пакет без готовой сборки этого "
+                         f"отпечатка в дереве")
+        out = "\n".join(ln for ln in out.splitlines() if not ln.strip().startswith(MEMORY_SAID))
+    built_at = out.find(SELF_BUILT)
+    if built_at < 0:
+        return ""
+    said = [ln.strip() for ln in out[:built_at].splitlines() if ln.strip().startswith(MEMORY_SAID)]
+    if not said:
+        not_launched(f"служба для прогона собрана из исходников, а строки замера памяти («{MEMORY_SAID} …») раньше "
+                     f"объявления запуска dotnet в выводе сборки нет — сборка без замера. Сборка сказала: "
+                     f"{wall_lines(out)}"
+                     + (f" НАРОЧНАЯ ПОЛОМКА {HIDE_MEMORY_ENV}=1 ПОЙМАНА этой самопроверкой." if hidden else ""))
+    if hidden:
+        print(f"⛔ НАРОЧНАЯ ПОЛОМКА {HIDE_MEMORY_ENV}=1 НЕ ПОЙМАНА: строки замера скрыты, а сборка без замера принята")
+        sys.exit(mezo_stand.finish(1))
+    return said[-1]
 
 
 def contour_env() -> dict:
@@ -507,6 +553,7 @@ stand = mezo_stand.new("bite-604-rev-")
 
 # ═══ служба: собрать ОДИН раз в каталог стенда; дочерним процессам — переменная с этим каталогом
 NO_READY_CONTOUR = no_ready_contour()
+HIDE_OWN_MEMORY = hide_own_memory_line()
 if (WALL_SERVICE / "GordiWall" / "GordiWall.csproj").is_file():
     _wall_spec = importlib.util.spec_from_file_location("bite_rev_mezo_wall", WALL_MODULE)
     WALL = importlib.util.module_from_spec(_wall_spec)
@@ -540,8 +587,11 @@ if (WALL_SERVICE / "GordiWall" / "GordiWall.csproj").is_file():
     _how = ("собрана из исходников" if SELF_BUILT in _rb_out
             else "взята готовой из дерева пакета" if "беру готовую из дерева источника" in _rb_out
             else "уже стояла")
+    _memory = own_build_memory(_rb_out, _how, HIDE_OWN_MEMORY)
     print(f"служба для прогона: отпечаток {_ready_name} → {READY_DIR} ({_how}, {time.monotonic() - _t_ready:.0f} с); "
           f"контурам — переменной {READY_ENV} в их среде")
+    if _memory:
+        print(f"   {_memory}")
     READY_CHILD_ENV[READY_ENV] = str(READY_DIR)
     WALL_COUNT["own"] = 1 if SELF_BUILT in _rb_out else 0
     WALL_COUNT["versions"].add(_ready_name)
@@ -554,6 +604,8 @@ else:
           f"самопроверка готовой сборки не судится")
     if NO_READY_CONTOUR:
         not_launched(f"нарочная поломка {NO_READY_ENV} НЕ ИЗМЕРЕНА: исходников службы в пакете нет")
+    if HIDE_OWN_MEMORY:
+        not_launched(f"нарочная поломка {HIDE_MEMORY_ENV} НЕ ИЗМЕРЕНА: исходников службы в пакете нет")
 
 # ═══ ② --rev берёт названную версию (не HEAD) + source в meta не меняется без слова
 t1 = stand / "t1"
