@@ -78,6 +78,7 @@ RESTORE_VERIFY_MISSING = not RESTORE_VERIFY.exists()
 LIVE_DB = mezo_paths.live_db(__file__)                                     # ТОЛЬКО чтение
 
 CASES = DIFFER = BAD = 0
+SKIPPED = []             # случаи, не поставленные на этой системе (сейчас — только П5 вне Windows)
 SANDBOX_ROOT = None      # корень песочницы этого прогона — выставляется в main()
 RUN_LOG = []             # каждый вызов run_tool(): dict(db, out, script, flags, refused, reason)
 
@@ -1162,6 +1163,14 @@ def case_p4(d: pathlib.Path, out_dir: pathlib.Path, stand, counts, virtual_sql, 
 # ── П5: соединение с _verify.db не закрыто до unlink ────────────────────
 
 def case_p5(d: pathlib.Path, out_dir: pathlib.Path):
+    if sys.platform != "win32":
+        # Поломка держится на запрете Windows: файл, у которого открыто соединение, не удаляется, и
+        # _verify.db остаётся на диске. Вне Windows такой файл удаляется — поломку так не построить,
+        # случай не ставится (как ⑱ ⑲ ㉙ в bite-scratch-folders.py).
+        SKIPPED.append("П5")
+        print("⚪ П5 не закрытое соединение → _verify.db остаётся на диске")
+        print("   не поставлен: вне Windows файл с открытым соединением удаляется — поломку так не построить")
+        return
     weak = weaken(
         d,
         '    finally:\n        v.close()\n        verify_db.unlink(missing_ok=True)',
@@ -1415,8 +1424,10 @@ def main() -> int:
     print()
     ok = BAD == 0 and CASES > 0
     print(f"{'✅ ПРИЁМКА ПРИНЯТА' if ok else '🔴 НЕ ПРИНЯТО'} — случаев {CASES},"
-          f" различающих {DIFFER}, неудачных {BAD}")
-    return 0 if ok else 1
+          f" различающих {DIFFER}, неудачных {BAD}"
+          + (f" · не проверено {len(SKIPPED)} ({' '.join(SKIPPED)})" if SKIPPED else ""))
+    # принята, но часть не поставлена — код 2, как у приёмок с пропуском (bite-all читает «ПРИНЯТ… не проверено N»)
+    return (2 if SKIPPED else 0) if ok else 1
 
 
 if __name__ == "__main__":

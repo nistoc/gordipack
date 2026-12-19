@@ -52,6 +52,11 @@ jobs:
           python scripts/mezo_wall.py build
           python scripts/mezo_wall.py check
 
+      # pytest — как в ci.yml: приёмка bite-stand-sweep-notice.py (случай ③) запускает тест пакета через него.
+      - name: pytest для приёмок, которые зовут тесты пакета
+        working-directory: pack
+        run: python -m pip install -r tests/requirements.txt
+
       - name: Свежий контур из пакета (init-group.py)
         run: >-
           python pack/scripts/init-group.py --name ci
