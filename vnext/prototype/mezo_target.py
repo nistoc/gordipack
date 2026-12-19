@@ -20,6 +20,17 @@ import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
 
+REFUSAL_EXIT = 2   # отказ запуска: код 1 оставлен провалу приёмки, по коду их различает общий прогон
+
+
+def _refuse(reason: str):
+    """Третий исход: причина — в поток ошибок, код выхода — отказ, а не провал.
+
+    sys.exit с текстом печатал ту же причину, но выходил кодом 1, и прогон, судящий по коду,
+    называл не запустившуюся приёмку проваленной."""
+    print(reason, file=sys.stderr)
+    sys.exit(REFUSAL_EXIT)
+
 # ⚰️ Здесь стояло LIVE_SCRIPTS = mezo_paths.live_scripts() — строка УРОВНЯ МОДУЛЯ. Снято
 # 2026-11-13 по карточке #682: она зовёт поиск живого контура на ИМПОРТЕ, то есть прежде, чем
 # кто-либо прочитает MEZO_SCRIPTS_ROOT. Следствия, оба измерены:
@@ -85,7 +96,7 @@ def scripts_root() -> Path:
         return Path(root)
     live = _live_scripts()
     if live is None:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: испытуемый каталог не назван (MEZO_SCRIPTS_ROOT пуст),"
+        _refuse("⛔ НЕ ЗАПУСТИЛАСЬ: испытуемый каталог не назван (MEZO_SCRIPTS_ROOT пуст),"
                  " а живого контура отсюда не видно. Код 2 — отказ, а не провал.")
     return live
 
@@ -100,7 +111,7 @@ def _check_not_live(p: Path, what: str) -> None:
         p.resolve().relative_to(live.resolve())
     except ValueError:
         return
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {what} взят(о) ИЗ ЖИВОГО КОНТУРА ({p}).\n"
+    _refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {what} взят(о) ИЗ ЖИВОГО КОНТУРА ({p}).\n"
              "   Прогон запрещён явно (MEZO_FORBID_LIVE=1): иначе испытуемой копией\n"
              "   молча оказывается оригинал, и зелёный ответ не значит ничего.")
 
@@ -110,7 +121,7 @@ def script(name: str) -> Path:
     p = scripts_root() / name
     _check_not_live(p, f"механизм {name}")
     if not p.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в испытуемом каталоге нет {name}\n"
+        _refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в испытуемом каталоге нет {name}\n"
                  f"   каталог: {scripts_root()}\n"
                  "   Это НЕ «сломано» и НЕ «в порядке» — испытывать нечего.")
     return p
@@ -139,7 +150,7 @@ def migration(name: str) -> Path:
     p = scripts_root() / "migrations" / name
     _check_not_live(p, f"шаг схемы {name}")
     if not p.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с испытуемым каталогом нет шага схемы {name}\n"
+        _refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с испытуемым каталогом нет шага схемы {name}\n"
                  f"   искал: {p}\n"
                  "   Раньше он молча брался из живого контура — и прогон «по шаблону»\n"
                  "   на деле проверял живой.")
