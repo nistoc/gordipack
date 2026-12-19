@@ -77,6 +77,16 @@ r"""bite-update-tools-rev.py — приёмка карточки #604 ②③: up
   · самопроверка: контуров больше нуля, а готовую не взял ни один — исход «не запустилась» (код 2), а не
     «прошло»: механизм не сработал, и прогон тихо собирал бы службу в каждом контуре. Судится сразу после
     каждого контура — первый же контур без готовой сборки останавливает прогон, не дожидаясь двадцати сборок;
+  · вторая самопроверка — число сборок: всего за прогон (своя сборка прогона и сборки дочерних инструментов)
+    служба собрана не больше раз, чем различных версий её исходников прогон ставил; больше — «не запустилась»
+    (код 2): какой-то контур собрал службу сам, хотя готовая была. Судится после каждого контура и каждого
+    запуска инструмента стенда;
+  · нарочная поломка обеих самопроверок — переменная среды BITE_REV_NO_READY_FOR_CONTOUR=N: контур №N каталога
+    готовых сборок не получает и собирает службу сам. N=1 ловит первая самопроверка (готовую не взял ни один),
+    N=2 и больше — вторая (сборок больше, чем версий); в обоих случаях код 2 сразу после этого контура, и в
+    отказе стоят слова «НАРОЧНАЯ ПОЛОМКА … ПОЙМАНА». Дошёл
+    прогон с поломкой до конца — поломка не поймана, код 1. В пакете с готовой сборкой в дереве поломка
+    «не измерена» (код 2 до первого контура): контур взял бы сборку из дерева и ничего не собрал;
   · счёт версий — по факту прогона, а не константа 1: `update-tools.py --rev <старая версия>` сегодня
     службы не ставит (в старой версии исходников службы нет), а когда история уйдёт вперёд, старая версия
     понесёт другие исходники службы — её сборка законна, готовой для неё нет, и счёт это покажет.
@@ -333,13 +343,14 @@ def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
     r = subprocess.run([sys.executable, str(INIT), "--name", "bite604", "--path", str(db_dir),
                        "--roles", "COORD"], capture_output=True, text=True, timeout=300,
                       encoding="utf-8", errors="replace",
-                      env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8", **READY_CHILD_ENV))
+                      env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8", **contour_env()))
     if r.returncode != 0:
         sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: свежий контур не собрался:\n" + (r.stdout or "") + (r.stderr or ""))
     out = (r.stdout or "") + (r.stderr or "")
     tally(out)
     WALL_COUNT["contours"] += 1
     check_ready_used(f"после контура {root.name}", out)
+    check_build_count(f"после контура {root.name}", out)
     mezo_stand.copy_tool(under_test, db_dir / "scripts")   # испытуемый + соседи — ПОВЕРХ шаблонного
     return db_dir
 
@@ -354,7 +365,9 @@ SELF_BUILT = "сборка: dotnet build"                       # так сбо�
 WALL_PLACED = re.compile(r"сборка ([0-9a-f]{16})(?: установлена| уже есть и цела)")
 READY_BUILD_LIMIT_S = 1800                                # сборка (до 900 с) и самопроверка (до 300 с) с запасом
 READY_CHILD_ENV: dict = {}       # переменная для среды ДОЧЕРНИХ процессов; пусто — служба в пакете не собирается
-WALL_COUNT = {"contours": 0, "taken": 0, "built": 0, "versions": set()}
+WALL_COUNT = {"contours": 0, "taken": 0, "built": 0, "own": 0, "versions": set()}
+NO_READY_ENV = "BITE_REV_NO_READY_FOR_CONTOUR"   # нарочная поломка: номер контура, которому готовую сборку не дают
+NO_READY_CONTOUR = 0                # номер из NO_READY_ENV; читается после заведения стенда (no_ready_contour)
 
 
 def not_launched(reason: str) -> None:
@@ -383,7 +396,49 @@ def check_ready_used(where: str, text: str = "") -> None:
     if READY_CHILD_ENV and WALL_COUNT["contours"] > 0 and WALL_COUNT["taken"] == 0:
         not_launched(f"{where}: контуров собрано {WALL_COUNT['contours']}, а готовую сборку из каталога "
                      f"{READY_ENV} не взял ни один (собирали службу сами: {WALL_COUNT['built']} раз) — "
-                     f"служба собиралась бы в каждом контуре заново. Установка сказала: {wall_lines(text)}")
+                     f"служба собиралась бы в каждом контуре заново. Установка сказала: {wall_lines(text)}"
+                     + caught_note())
+
+
+def check_build_count(where: str, text: str = "") -> None:
+    """Самопроверка: за прогон служба собрана не больше раз, чем различных версий её исходников он ставил.
+    Сборки считаются все — своя сборка прогона и сборки дочерних инструментов; версии тоже все — версия готовой
+    сборки прогона и те, что поставили дочерние инструменты."""
+    if not READY_CHILD_ENV:
+        return
+    builds, versions = WALL_COUNT["own"] + WALL_COUNT["built"], len(WALL_COUNT["versions"])
+    if builds > versions:
+        not_launched(f"{where}: сборок службы за прогон — {builds} (сам прогон — {WALL_COUNT['own']}, дочерние "
+                     f"инструменты — {WALL_COUNT['built']}), а различных версий её исходников — {versions}: лишняя "
+                     f"сборка — кто-то собрал службу сам, хотя готовая сборка этой версии была. "
+                     f"Установка сказала: {wall_lines(text)}" + caught_note())
+
+
+def caught_note() -> str:
+    """Слова в отказе самопроверки при включённой нарочной поломке, когда её контур уже собран: поломка поймана.
+    Без поломки и до её контура — пусто."""
+    if NO_READY_CONTOUR and WALL_COUNT["contours"] >= NO_READY_CONTOUR:
+        return f" НАРОЧНАЯ ПОЛОМКА {NO_READY_ENV}={NO_READY_CONTOUR} ПОЙМАНА этой самопроверкой."
+    return ""
+
+
+def no_ready_contour() -> int:
+    """Номер контура нарочной поломки из переменной BITE_REV_NO_READY_FOR_CONTOUR; переменной нет — 0."""
+    given = os.environ.get(NO_READY_ENV, "").strip()
+    if not given:
+        return 0
+    if not given.isdigit() or int(given) < 1:
+        not_launched(f"{NO_READY_ENV}={given!r}: нужен номер контура — целое от 1")
+    return int(given)
+
+
+def contour_env() -> dict:
+    """Переменные для init-group очередного контура: каталог готовых сборок получают все, кроме контура нарочной
+    поломки — ему переменная ставится пустой, и установка каталога не смотрит."""
+    if NO_READY_CONTOUR and WALL_COUNT["contours"] + 1 == NO_READY_CONTOUR:
+        print(f"нарочная поломка {NO_READY_ENV}={NO_READY_CONTOUR}: контур №{NO_READY_CONTOUR} каталога готовых сборок не получает")
+        return {READY_ENV: ""}
+    return READY_CHILD_ENV
 
 
 # Среда для всего, что запускается на стенде, — общий помощник mezo_stand.stand_env (записка #5096):
@@ -401,6 +456,7 @@ def run(tool: pathlib.Path, *extra, timeout=180):
                        encoding="utf-8", errors="replace", env=env, timeout=timeout)
     out = (p.stdout or "") + (p.stderr or "")
     tally(out)
+    check_build_count(f"после запуска {tool.name}", out)
     return p.returncode, out
 
 
@@ -450,6 +506,7 @@ CHANGED_DATE = subprocess.run(["git", "-C", str(PACKAGE), "log", "-1", "--format
 stand = mezo_stand.new("bite-604-rev-")
 
 # ═══ служба: собрать ОДИН раз в каталог стенда; дочерним процессам — переменная с этим каталогом
+NO_READY_CONTOUR = no_ready_contour()
 if (WALL_SERVICE / "GordiWall" / "GordiWall.csproj").is_file():
     _wall_spec = importlib.util.spec_from_file_location("bite_rev_mezo_wall", WALL_MODULE)
     WALL = importlib.util.module_from_spec(_wall_spec)
@@ -486,9 +543,17 @@ if (WALL_SERVICE / "GordiWall" / "GordiWall.csproj").is_file():
     print(f"служба для прогона: отпечаток {_ready_name} → {READY_DIR} ({_how}, {time.monotonic() - _t_ready:.0f} с); "
           f"контурам — переменной {READY_ENV} в их среде")
     READY_CHILD_ENV[READY_ENV] = str(READY_DIR)
+    WALL_COUNT["own"] = 1 if SELF_BUILT in _rb_out else 0
+    WALL_COUNT["versions"].add(_ready_name)
+    if NO_READY_CONTOUR and not WALL_COUNT["own"]:
+        not_launched(f"нарочная поломка {NO_READY_ENV} НЕ ИЗМЕРЕНА: сборка прогона {_how} — контур без каталога "
+                     f"готовых сборок возьмёт готовую из дерева пакета и службу не соберёт, лишнюю сборку "
+                     f"показать нечем. Нужен пакет без готовой сборки этого отпечатка в дереве")
 else:
     print(f"служба для прогона: исходников службы в пакете нет ({WALL_SERVICE}) — собирать нечего, "
           f"самопроверка готовой сборки не судится")
+    if NO_READY_CONTOUR:
+        not_launched(f"нарочная поломка {NO_READY_ENV} НЕ ИЗМЕРЕНА: исходников службы в пакете нет")
 
 # ═══ ② --rev берёт названную версию (не HEAD) + source в meta не меняется без слова
 t1 = stand / "t1"
@@ -1119,8 +1184,14 @@ print("---- служба: одна сборка на прогон ----")
 _versions = sorted(WALL_COUNT["versions"])
 print(f"служба: различных версий исходников ставил прогон — {len(_versions)} ({', '.join(_versions) or 'ни одной'}) · "
       f"дочерние инструменты собирали службу сами — {WALL_COUNT['built']} раз · взяли готовую из каталога "
-      f"{READY_ENV} — {WALL_COUNT['taken']} раз · контуров собрано — {WALL_COUNT['contours']}")
+      f"{READY_ENV} — {WALL_COUNT['taken']} раз · контуров собрано — {WALL_COUNT['contours']} · сам прогон собрал "
+      f"службу — {WALL_COUNT['own']} раз")
 if FAIL == 0:
     check_ready_used("в конце прогона")
+    check_build_count("в конце прогона")
+    if NO_READY_CONTOUR:
+        print(f"⛔ НАРОЧНАЯ ПОЛОМКА {NO_READY_ENV}={NO_READY_CONTOUR} НЕ ПОЙМАНА: прогон дошёл до конца — контуров собрано "
+              f"{WALL_COUNT['contours']}, а лишней сборки ни одна самопроверка не увидела")
+        sys.exit(mezo_stand.finish(1))
 print(f"\n{'✅' if FAIL == 0 else '🔴'} ИТОГ: {OK} из {OK + FAIL}")
 sys.exit(mezo_stand.finish(0 if FAIL == 0 else 1))

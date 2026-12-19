@@ -54,6 +54,7 @@ check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
+check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py
 # раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
 check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main:3
 check	bite-coordination-scope.py	файл=scripts/guard-all.py
