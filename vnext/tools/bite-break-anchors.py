@@ -31,6 +31,10 @@ vnext/tools/break-anchors.tsv одной строкой состояния. Пр
   ci-present · ci-absent             ci при запуске в строке run: ci.yml (проходит) и без него (отказ; имя — только в name:)
   twin-bare · twin-pinned            файл в двух местах без уточнения (отказ) и с «файл=» (проходит)
   scripts-copy                       копия в scripts/ и в другом месте — берётся scripts/<имя> (проходит)
+  dot-dir-copy · plain-dir-copy      копия файла в каталоге с точкой в начале имени, в корне и в глубине, — не пакет
+                                     (проходит); та же копия в каталоге без точки — отказ остаётся
+  own-dot-dirs                       файл в своём каталоге пакета с точкой (.github, .githooks, .claude-plugin)
+                                     находится по имени (проходит)
   two-states                         две строки состояния — отказ
   rotten-missing · rotten-found · rotten-nobreak · rotten-nodate · rotten-expired
                                      образца нет (проходит, число напечатано) · снова находится (отказ) · поломки нет
@@ -235,7 +239,12 @@ BREAKS = {
                      {"empty"}, "пустой образец считается как обычный"),
     "twin-first": (GUARD_NAME, [("        if len(found) == 1:\n            return found, None",
                                  "        if found:\n            return sorted(found)[:1], None")],
-                   {"twin-bare"}, "файл в двух местах — берётся первый"),
+                   {"twin-bare", "plain-dir-copy"}, "файл в двух местах — берётся первый"),
+    "dot-dirs-walked": (GUARD_NAME, [(" and (not d.startswith(\".\") or d in PACK_DOT_DIRS)]", "]")],
+                        {"dot-dir-copy"}, "каталоги с точкой в начале имени снова идут в указатель имён"),
+    "own-dot-dirs-dropped": (GUARD_NAME, [("(not d.startswith(\".\") or d in PACK_DOT_DIRS)",
+                                           "not d.startswith(\".\")")],
+                             {"own-dot-dirs"}, "свои каталоги пакета с точкой отброшены вместе с чужими"),
     "scripts-ignored": (GUARD_NAME, [('        if (self.pack / "scripts" / tail).is_file():', "        if False:")],
                         {"scripts-copy"}, "копия scripts/<имя> не предпочитается"),
     "expired-fails": (GUARD_NAME, [('                late = r["until"] is not None and r["until"] < today',
@@ -653,6 +662,14 @@ FAILS_SRC = bite({"b1": ("helm.py", [(ONCE, NEW)], {"c1"})}) + 'BREAK_FAILS = {"
 UNREAD_ONE = "check\tbite-helm.py\tне-прочитано=1\n"
 TWIN_REC = {"b1": ("twin.py", [(ONCE, NEW)], {"c1"})}
 TWINS = {"vnext/a/twin.py": "X = 0\n", "vnext/b/twin.py": HELM}
+# копия файла вне пакета (каталог с точкой — в корне и в глубине) и та же копия в каталоге без точки
+SPARE_REC = {"b1": ("spare.py", [(ONCE, NEW)], {"c1"})}
+DOT_COPIES = {"vnext/b/spare.py": HELM, ".scratch/spare.py": "X = 0\n", "vnext/.cache/deep/spare.py": "X = 0\n"}
+PLAIN_COPIES = {"vnext/b/spare.py": HELM, "scratch/spare.py": "X = 0\n"}
+# по одному файлу в каждом своём каталоге пакета с точкой: имя находится без «файл=»
+OWN_DOT_REC = {"b1": ("gh.py", [(ONCE, NEW)], {"c1"}), "b2": ("hook.py", [(ONCE, NEW)], {"c1"}),
+               "b3": ("plug.py", [(ONCE, NEW)], {"c1"})}
+OWN_DOT = {".github/gh.py": HELM, ".githooks/hook.py": HELM, "plugins/kit/.claude-plugin/plug.py": HELM}
 NONE_REC = {"b1": ("helm.py", [(ONCE, NEW)], {"c1"}), "b2": (None, None, {"c2"})}
 OMEGA_NONE = '"""Подделка приёмки: ключ --break ИМЯ."""\nBREAK_FAILS = {"o1": ["c1"]}\n'
 
@@ -1168,6 +1185,12 @@ CASES = [
      spec(TWIN_REC, table="check\tbite-helm.py\tфайл=vnext/b/twin.py\n", extra=TWINS), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
     ("scripts-copy", "копия в scripts/ и в vnext/prototype/ — берётся scripts/<имя>",
      spec(extra={"vnext/prototype/helm.py": "X = 0\n"}), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
+    ("dot-dir-copy", "копия файла в каталоге с точкой, в корне и в глубине, — не пакет, проходит",
+     spec(SPARE_REC, extra=DOT_COPIES), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
+    ("plain-dir-copy", "та же копия в каталоге без точки — отказ остаётся", spec(SPARE_REC, extra=PLAIN_COPIES), 1,
+     ["в 2 местах", "уточни путь"]),
+    ("own-dot-dirs", "файл в своём каталоге пакета с точкой находится по имени — проходит",
+     spec(OWN_DOT_REC, extra=OWN_DOT), 0, ["ОБРАЗЦЫ СОШЛИСЬ"]),
     ("two-states", "две строки состояния — отказ", spec(table=CHECK + "skip\tbite-helm.py\tпричина\n"), 1,
      ["две строки состояния"]),
     ("rotten-missing", "rotten: образца нет — проходит, число напечатано", spec(GONE_REC, table=rot()), 0,
