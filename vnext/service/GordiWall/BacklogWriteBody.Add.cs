@@ -282,9 +282,11 @@ internal static partial class BacklogWriteBody
                 io.PrintErr($"⛔ карточка НЕ заведена «{title}» — метка «{measureTag}»: карточку-меру класса событий заводит "
                             + "только оценка класса, вместе со способом проверки и сроком.");
                 io.PrintErr($"   improve.py assess <КЛАСС> --measure --actor {hand} --title \"{title}\" --layer <слой> "
-                            + "--kind <вид> --whose <чья> --body-file <файл>");
+                            + "--kind <вид> --whose <чья> --body-file <файл> <цена>");
                 io.PrintErr("   слой: containment · cause · detection · systemic; вид: text · check · tool (у check и tool "
                             + "ещё --check \"<способ проверки>\" --due <ГГГГ-ММ-ДД>); чья: pack · contour · plugin · role");
+                io.PrintErr("   цена: --tokens <N> (tokens помощников, целое от 1) либо --own-hand (разбор своей "
+                            + "рукой, помощников не было) — ровно один ключ");
                 io.PrintErr("   классы, ждущие оценки: improve.py list --state new");
                 throw new CardsExit(1);
             }

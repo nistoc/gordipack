@@ -52,12 +52,19 @@ datetime() SQLite — тем же разбором, что у службы; зн
      Все меры базы, без срока пилота. Порог 0.
   М5 вторая текстовая мера после не удержавшей текстовой: мера вида text, записанная СТРОГО позже часа исхода
      (outcome_at) меры вида text того же класса с исходом failed. Все меры базы, без срока пилота. Порог 0.
-  М6 цена разборов. Разбор — строка журнала класса в срок пилота, переводящая класс в measured (оценка с мерой);
-     оценка «меру не вводим» (строка в assessed с телом «skip: …») — разбор, только если у неё записана цена
-     (cost_tokens). Строка new → assessed, которую оценка с мерой пишет новому классу первой, разбором не считается:
-     цену несёт вторая строка (ImproveBody.Assess.cs). Строка «разборов N · с ценой M · без цены K · сумма T tokens».
-     Исход: N = 0 — не считается; M < N — не считается (цена у M из N), но при T больше 1 000 000 — НЕ выполнен;
-     M = N — выполнен при T не больше 1 000 000, иначе НЕ выполнен.
+  М6 цена разборов (выпуск 19.12). Цена разбора — tokens помощников (subagent, workflow); разбор своей рукой в цену не
+     входит и не меряется, и это не ноль. Разбор — КАЖДАЯ строка журнала класса в срок пилота, переводящая класс в
+     measured (оценка с мерой) или в assessed с телом «skip: …» (оценка «меру не вводим»), с ценой или без. Строка
+     new → assessed с телом «measure: card N», которую оценка с мерой пишет новому классу первой, разбором не
+     считается: слово о цене несёт вторая строка (ImproveBody.Assess.cs). Слово о цене у разбора: число в cost_tokens —
+     «цена числом»; cost_kind 'own-hand' при пустом cost_tokens — «своей рукой»; ни того, ни другого — «без слова о
+     цене». Строки раньше часа применения шага 20261219-improve-cost-kind (applied_at его строки в schema_migrations;
+     строка ровно в этот час — уже после) — отдельной строкой «до меры: разборов B · с ценой числом Bm»: тогда слово о
+     цене было необязательным, в счёт N, M, H, K они не входят. Шага в журнале схемы нет (или его час не разобрать) —
+     все строки «до меры». Строка «разборов N · цена числом M · своей рукой H · без слова о цене K · сумма T tokens
+     помощников». Исход: N = 0 — не считается; K > 0 — не считается (слово о цене у M + H из N), но при T больше
+     1 000 000 — НЕ выполнен; K = 0 — выполнен при T не больше 1 000 000, иначе НЕ выполнен. Ложное «своей рукой»
+     программа не видит: она судит, названо ли слово, а не верно ли.
   М7 накладные — программой не считается: их судит приёмка bite-improve-guard.py.
   Правило остановки — события срока по источнику (source): role · tool · owner · contour; «сработало», если role
      меньше 5 и tool не меньше 20, иначе «не сработало».
@@ -112,6 +119,8 @@ MEASURE_KINDS = ("text", "check", "tool")
 OWNERS = ("pack", "contour", "plugin", "role")
 CLOSING_STATUSES = ("done", "failed")
 SKIP_NOTE = "skip:"           # тело строки журнала у оценки «меру не вводим» (ImproveBody.Assess.cs)
+OWN_HAND = "own-hand"         # cost_kind разбора своей рукой (шаг 20261219-improve-cost-kind)
+KIND_STEP = "20261219-improve-cost-kind"   # с часа этого шага слово о цене обязательно; строки раньше — «до меры»
 
 OK = "выполнен"
 NOT_OK = "НЕ выполнен"
@@ -217,6 +226,16 @@ def check_columns(conn: sqlite3.Connection) -> None:
         raise Refusal("в базе нет того, по чему считать: " + "; ".join(missing))
 
 
+def kind_step_at(conn: sqlite3.Connection) -> dt.datetime | None:
+    """Час применения шага вида цены разбора по журналу схемы; шага нет (или час не разобрать) — None: тогда все
+    строки журнала класса — «до меры»."""
+    journal = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+    if journal.fetchone() is None:
+        return None
+    row = conn.execute("SELECT datetime(applied_at) FROM schema_migrations WHERE version = ?", (KIND_STEP,)).fetchone()
+    return moment_of(row[0]) if row else None
+
+
 def pick_as_of(conn: sqlite3.Connection, given: str | None) -> tuple[dt.datetime, str]:
     if given is not None:
         return key_time("--as-of", given), "argument"
@@ -257,10 +276,14 @@ def read_data(conn: sqlite3.Connection) -> dict:
               for eid, at, actor, kind, source, key, card in conn.execute(
                   "SELECT id, datetime(at), actor_role, kind, source, class_key, backlog_id FROM improve_events "
                   "ORDER BY id")]
-    log = [{"id": lid, "class": key, "at": moment_of(at), "from": frm, "to": to, "note": note, "cost": cost}
-           for lid, key, at, frm, to, note, cost in conn.execute(
-               "SELECT id, class_key, datetime(at), from_state, to_state, note, cost_tokens FROM improve_class_log "
-               "ORDER BY id")]
+    # cost_kind — столбец шага вида цены (выпуск 19.12): его нет — вида нет ни у одной строки
+    have = {row[1] for row in conn.execute('PRAGMA table_info("improve_class_log")')}
+    kind_column = "cost_kind" if "cost_kind" in have else "NULL"
+    log = [{"id": lid, "class": key, "at": moment_of(at), "from": frm, "to": to, "note": note, "cost": cost,
+            "cost_kind": kind}
+           for lid, key, at, frm, to, note, cost, kind in conn.execute(
+               "SELECT id, class_key, datetime(at), from_state, to_state, note, cost_tokens, " + kind_column
+               + " FROM improve_class_log ORDER BY id")]
     measures = [{"id": mid, "card": card, "class": key, "kind": kind, "owner": owner, "check_due": moment_of(due),
                  "created_at": moment_of(created), "outcome": outcome, "outcome_at": moment_of(outcome_at),
                  "card_status": status}
@@ -294,9 +317,10 @@ def neighbour_layout(data: dict, span: Span, reviews: dict) -> dict:
         outcomes[m["outcome"] if m["outcome"] in ("verified", "failed") else "none"] += 1
     return {"events": {"total": len(events), "by_kind": count_by(events, "kind", EVENT_KINDS),
                        "by_source": count_by(events, "source", SOURCES)},
-            "reviews": {"total": reviews["reviews"], "with_measure": reviews["with_measure"],
-                        "skip_with_cost": reviews["skip_with_cost"], "with_cost": reviews["with_cost"],
-                        "tokens": reviews["tokens"]},
+            "reviews": {"total": reviews["reviews"], "with_measure": reviews["with_measure"], "skip": reviews["skip"],
+                        "with_cost": reviews["with_cost"], "own_hand": reviews["own_hand"],
+                        "without_word": reviews["without_word"], "tokens": reviews["tokens"],
+                        "before_kind": reviews["before_kind"]["reviews"]},
             "mechanisms": {"total": len(measures), "by_kind": count_by(measures, "kind", MEASURE_KINDS),
                            "by_owner": count_by(measures, "owner", OWNERS), "by_outcome": outcomes}}
 
@@ -470,8 +494,8 @@ def second_text_measures(data: dict) -> list[int]:
 
 
 # ═══ М6 ════════════════════════════════════════════════════════════════════════════════════════════════════
-def measure_m6(data: dict, span: Span) -> dict:
-    reviews = []
+def measure_m6(data: dict, span: Span, kind_at: dt.datetime | None) -> dict:
+    reviews, before = [], []
     for row in data["log"]:
         if not span.holds(row["at"]):
             continue
@@ -479,26 +503,34 @@ def measure_m6(data: dict, span: Span) -> dict:
         if row["to"] == "measured":
             kind = "measure"
         elif row["to"] == "assessed" and note.startswith(SKIP_NOTE):
-            if row["cost"] is None:
-                continue
             kind = "skip"
         else:
             continue
-        reviews.append({"log_id": row["id"], "class": row["class"], "kind": kind, "cost": row["cost"]})
+        item = {"log_id": row["id"], "class": row["class"], "kind": kind, "cost": row["cost"],
+                "cost_kind": row["cost_kind"]}
+        # раньше часа шага вида цены слово о цене было необязательным — такие строки идут отдельной строкой
+        if kind_at is None or row["at"] < kind_at:
+            before.append(item)
+        else:
+            reviews.append(item)
     n = len(reviews)
     m = sum(1 for r in reviews if r["cost"] is not None)
+    h = sum(1 for r in reviews if r["cost"] is None and r["cost_kind"] == OWN_HAND)
+    k = n - m - h
     total = sum(r["cost"] for r in reviews if r["cost"] is not None)
     if n == 0:
         verdict = not_counted("разборов нет")
-    elif m < n:
-        verdict = NOT_OK if total > COST_LIMIT else not_counted(f"цена у {m} из {n}")
+    elif k > 0:
+        verdict = NOT_OK if total > COST_LIMIT else not_counted(f"слово о цене у {m + h} из {n}")
     elif total <= COST_LIMIT:
         verdict = OK
     else:
         verdict = NOT_OK
-    return {"reviews": n, "with_cost": m, "without_cost": n - m, "tokens": total,
+    return {"reviews": n, "with_cost": m, "own_hand": h, "without_word": k, "tokens": total,
             "with_measure": sum(1 for r in reviews if r["kind"] == "measure"),
-            "skip_with_cost": sum(1 for r in reviews if r["kind"] == "skip"), "rows": reviews, "verdict": verdict}
+            "skip": sum(1 for r in reviews if r["kind"] == "skip"),
+            "before_kind": {"reviews": len(before), "with_cost": sum(1 for r in before if r["cost"] is not None)},
+            "kind_step_at": show(kind_at), "rows": reviews, "before_rows": before, "verdict": verdict}
 
 
 # ═══ ПРАВИЛО ОСТАНОВКИ ═════════════════════════════════════════════════════════════════════════════════════
@@ -575,8 +607,9 @@ def print_layout(layout: dict) -> None:
     texts = {
         "события по видам": (f"событий {ev['total']}: {joined(ev['by_kind'])}; по источнику (source): "
                              f"{joined(ev['by_source'])}"),
-        "разборы": (f"разборов {rv['total']} (оценок с мерой {rv['with_measure']} · «меру не вводим» с ценой "
-                    f"{rv['skip_with_cost']}) · с ценой {rv['with_cost']} · сумма {rv['tokens']} tokens"),
+        "разборы": (f"разборов {rv['total']} (оценок с мерой {rv['with_measure']} · «меру не вводим» {rv['skip']}) · "
+                    f"цена числом {rv['with_cost']} · своей рукой {rv['own_hand']} · без слова о цене "
+                    f"{rv['without_word']} · сумма {rv['tokens']} tokens помощников · до меры {rv['before_kind']}"),
         "новые механизмы": (f"мер {mech['total']}: по виду {joined(mech['by_kind'])}; по хозяину инструкции "
                             f"{joined(mech['by_owner'])}; по исходу verified {mech['by_outcome']['verified']} · "
                             f"failed {mech['by_outcome']['failed']} · без исхода {mech['by_outcome']['none']}"),
@@ -613,8 +646,13 @@ def print_metrics(r: dict) -> None:
     say(f"  М5 вторая текстовая мера после не удержавшей текстовой · {m5['value']} · 0 · {m5['verdict']}"
         + (f" — карточки {cards_words(m5['cards'])}" if m5["cards"] else ""))
     m6 = r["M6"]
-    say(f"  М6 цена разборов · разборов {m6['reviews']} · с ценой {m6['with_cost']} · без цены {m6['without_cost']} · "
-        f"сумма {m6['tokens']} tokens · не больше 1 000 000 tokens · {m6['verdict']}")
+    say(f"  М6 цена разборов · разборов {m6['reviews']} · цена числом {m6['with_cost']} · своей рукой "
+        f"{m6['own_hand']} · без слова о цене {m6['without_word']} · сумма {m6['tokens']} tokens помощников · "
+        f"не больше 1 000 000 tokens · {m6['verdict']}")
+    early = m6["before_kind"]
+    before_words = (f"строки раньше шага {KIND_STEP} ({m6['kind_step_at']} UTC), в счёт выше не входят"
+                    if m6["kind_step_at"] else f"шаг {KIND_STEP} не применён: все строки до меры")
+    say(f"       до меры: разборов {early['reviews']} · с ценой числом {early['with_cost']} — {before_words}")
     say(f"  М7 накладные · — · — · {r['M7']['verdict']}")
     stop = r["stop"]
     say(f"  правило остановки · {joined(stop['by_source'])} · role меньше {STOP_ROLE_BELOW} и tool не меньше "
@@ -662,7 +700,7 @@ def main(argv=None) -> int:
             left_new = left_new_at(data)
             methodless = measures_without_method(conn)
             second_text = second_text_measures(data)
-            m6 = measure_m6(data, span)
+            m6 = measure_m6(data, span, kind_step_at(conn))
             metrics = {
                 "M1": measure_m1(data, span, as_of),
                 "M2": measure_m2(data, left_new, since, a.days, as_of),

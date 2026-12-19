@@ -521,9 +521,10 @@ class Run:
 # ═══ ПОМОЩНИКИ СЛУЧАЕВ ══════════════════════════════════════════════════════════════════════════════════════
 def measure_args(key: str, whose: str, *, role: str | None = None, title: str = TITLE, body: str = BODY,
                  check: str = CHECK, due: str | None = None) -> list:
-    """Аргументы assess --measure вида check, слой cause; role=None — ключа --role нет."""
+    """Аргументы assess --measure вида check, слой cause; role=None — ключа --role нет. Слово о цене разбора —
+    --own-hand: без него оценка отказывает (выпуск 19.12), а цену эта приёмка не судит."""
     args = ["assess", key, "--actor", ACTOR, "--measure", "--title", title, "--layer", "cause", "--kind", "check",
-            "--whose", whose, "--body", body, "--check", check, "--due", due or utc(days=2)]
+            "--whose", whose, "--body", body, "--check", check, "--due", due or utc(days=2), "--own-hand"]
     if role is not None:
         args += ["--role", role]
     return args
