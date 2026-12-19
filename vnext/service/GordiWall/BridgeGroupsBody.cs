@@ -115,13 +115,21 @@ internal static class BridgeGroupsBody
 
     /// <summary>
     /// get_group_name у скрипта: первая строка ответа — её значение как есть (текст, целое или NULL; f-строка печатает NULL
-    /// словом None), строки нет — «unknown». Значение REAL или BLOB слой Sqlite.cs не читает — отказ кодом 70.
+    /// словом None), строки нет — «unknown». Значение REAL или BLOB слой Sqlite.cs не читает — отказ кодом 70, в строке отказа назван путь базы.
     /// </summary>
     private static object? GroupName(string db)
     {
         using var conn = Connect(db);
-        var rows = conn.Query(SelectGroupName);
-        return rows.Count > 0 ? rows[0][0] : "unknown";
+        try
+        {
+            var rows = conn.Query(SelectGroupName);
+            return rows.Count > 0 ? rows[0][0] : "unknown";
+        }
+        catch (SqliteUnsupportedTypeException e)
+        {
+            // Имя группы не текст и не целое. Без пути базы из отказа не видно, чья ячейка испорчена — соседа или источника
+            throw new InvalidOperationException($"{e.Message} — имя группы в базе {db}", e);
+        }
     }
 
     /// <summary>
