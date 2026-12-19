@@ -49,17 +49,42 @@ bite-bridge-own-letters.py — её провал случая ⑤ на ново�
         долгой приёмкой под этим именем и «--timeout 1» печатает «не запустилась — потолок времени», код 2
     ㉒  ОБРАТНЫЙ ХОД: прежнее правило (один потолок на всех) — общий потолок ниже замера без нагрузки (998 с)
 
+═══ РЕЖИМ ВНЕ CI (--outside-ci): настоящий набор по ПОДДЕЛКЕ пакета (--pack), день прогона назван (--today)
+    Н1–Н6    исход строго по коду: код 1 с провалом случаев и падение на импорте — мертва; код 2 с выводом — отказ
+             среды с причиной; код 2 без вывода и код 3 — мертва; «принята … пропущено» с кодом 2 — тоже отказ
+    Н7–Н12   перечень известных: «известна» и «известный отказ» в срок · срок вчера не действует · день срока
+             действует · строка у прошедшей и строка не того вида — «строка устарела»
+    Н13–Н18  кто в наборе: имена из одной строки run:, блока «|» и значения «>-» — нет; имя в комментарии YAML и в
+             строке-комментарии блока — да; три каталога; одноимённые — путём, шаг и строка перечня с путём
+             называют одну из двух
+    Н19–Н20  восемь чисел итога, код 1 и файл итога при провале
+    Н21–Н27  правила перечня: срок через 45 суток принят, через 46 — отказ начинать; приёмки нет в наборе; вид не из
+             двух слов; путь машины в причине (двоеточие времени и путь пакета — не путь машины); файл итога при
+             отказе начинать
+    Н28–Н35  код набора: отказ без строки — 2; известные код не поднимают — 0; устаревшая строка — 1; бюджет:
+             меньше запаса — не дошли, чуть больше — дошли; свой потолок долгой приёмки больше остатка — не дошла,
+             меньше — прошла; предел времени — «не уложилась»
+    Н36–Н38  --outside-ci с --only — отказ; нет .github/workflows — отказ; ключи режима в обычном режиме — отказ
+    Н39      мёртвая без строки при отказе без строки и без устаревших строк — код 1: мёртвая сильнее отказа
+    Каждая нарочная поломка OUTSIDE_CI_BREAKS — копия bite-all.py с правкой одного правила — обязана провалить ровно
+    свои случаи (ключ --break гоняет одну). Случаи ①–㉒ обычного режима гоняются без правки своих ожиданий.
+
 ═══ ГРАНИЦА
 Судится функция приговора verdict() из самого bite-all.py (берётся из исходника, не
 переписана здесь). Какие приметы вообще считать признаком незапуска — приёмка не судит.
 Приёмки в подложенном каталоге — заглушки с заданным кодом и текстом, а не настоящие: что настоящая
 bite-launcher-forms печатает именно так, видно из её строк 1165–1184, а не из этого прогона.
+Режим вне CI судится по подделке пакета: что настоящие workflows пакета называют приёмки именно в строках run:, а не
+иначе (составной action, скрипт), этот прогон не проверяет. Прогон по настоящим каталогам пакета здесь не делается.
 """
+import argparse
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -84,9 +109,21 @@ def load_runner():
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="приёмка приговора общего прогона bite-all.py и его режима вне CI")
+    ap.add_argument("--break", dest="break_name", choices=sorted(OUTSIDE_CI_BREAKS),
+                    help="только одна нарочная поломка режима вне CI (без ключа — все случаи и все поломки)")
+    a = ap.parse_args()
     if not RUNNER.exists():
         print(f"⚪ не проверено: рядом нет bite-all.py ({RUNNER})")
         return 2
+    if a.break_name:
+        got = outside_ci_cases(a.break_name)
+        if got is None:
+            return 2
+        _failed, caught, total = got
+        print(f"\n{'✅ ПРИНЯТО' if caught == total else '🔴 НЕ ПРИНЯТО'} — нарочная поломка «{a.break_name}» "
+              f"{'провалила ровно свои случаи' if caught == total else 'провалила не ровно свои случаи'}")
+        return 0 if caught == total else 1
     runner = load_runner()
     case_text = ("🔴 ③ встречный случай: найдено 0 из 5\n"
                  "   n1 «права на отправку кода» код 2 → не найдено (ждали «08.08»)\n")
@@ -120,12 +157,18 @@ def main() -> int:
 
     exit_code_and_skip_cases(runner)
     ceiling_cases(runner)
+    got = outside_ci_cases(None)
+    if got is None:
+        return 2
+    _outside_failed, caught, total = got
 
     failed = [n for n, ok, _ in results if not ok]
+    ok = not failed and caught == total
     print("")
-    print(f"{'🔴 НЕ ПРИНЯТО' if failed else '✅ ПРИГОВОР ОБЩЕГО ПРОГОНА — ПРИНЯТО'} — случаев {len(results)},"
-          f" встречных 11, обратный ход 4")
-    return 1 if failed else 0
+    print(f"{'✅ ПРИГОВОР ОБЩЕГО ПРОГОНА — ПРИНЯТО' if ok else '🔴 НЕ ПРИНЯТО'} — случаев {len(results)},"
+          f" встречных 11, обратный ход 4; из них режима вне CI {len(OUTSIDE_CASE_NAMES)} · нарочных поломок"
+          f" режима вне CI провалили ровно свои случаи {caught} из {total}")
+    return 0 if ok else 1
 
 
 # ═══ КАРТОЧКИ #759 И #760: код выхода набора, --verbose, «принята с пропуском» ═══
@@ -312,6 +355,484 @@ def ceiling_cases(runner) -> None:
                 runner.NORMAL_TIMEOUT < MEASURED_IDLE,
                 f"общий потолок {runner.NORMAL_TIMEOUT} с против {MEASURED_IDLE} с замера: под прежним правилом приёмка "
                 f"не запускалась бы никогда; разница двух правил и есть починка")
+
+
+# ═══ РЕЖИМ ВНЕ CI: --outside-ci ═══
+# Настоящий bite-all.py гоняется по ПОДДЕЛКЕ пакета (--pack): каталоги scripts/, vnext/prototype/, vnext/tools/ с
+# приёмками-заглушками, .github/workflows со своими шагами run: и свой перечень известных. Службы и контура подделке
+# не нужно: испытуемый каталог — копия, «лежащая контуром» (непустой файл базы рядом), как у run_set выше.
+TODAY = "2026-12-19"      # день прогона для сроков перечня — назван ключом --today, от часов машины случаи не зависят
+P = "vnext/prototype/"
+OUT_PASS = 'print("✅ ① случай")\n'
+OUT_FAIL = 'import sys\nprint("🔴 ① случай провален")\nsys.exit(1)\n'
+OUT_IMPORT = "import mezo_no_such_module_here\n"            # падение на импорте: трасса, код 1
+OUT_REFUSE = 'import sys\nprint("⛔ НЕ ЗАПУСТИЛАСЬ: нужна служба — её здесь нет")\nsys.exit(2)\n'
+OUT_SILENT2 = "import sys\nsys.exit(2)\n"
+OUT_CODE3 = 'import sys\nprint("✅ ① случай")\nsys.exit(3)\n'
+OUT_SLOW = 'import time\ntime.sleep(30)\nprint("✅ ① случай")\n'
+EMPTY_WORKFLOW = ("on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n"
+                  "      - run: echo в шагах приёмок нет\n")
+# Шаги подделки: одна строка run:, блок «|» с комментарием внутри, свёрнутое значение «>-» и имя в комментарии YAML.
+# Блок называет scripts/bite-ci-twin.py путём — одноимённый файл vnext/prototype/ шагом не назван.
+S1_WORKFLOW = """name: подделка
+on: push
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    steps:
+      # шаг снят, имя осталось в комментарии: python pack/vnext/prototype/bite-yaml-comment.py
+      - name: одна строка
+        run: python pack/vnext/prototype/bite-ci-single.py
+      - name: блок
+        run: |
+          python pack/vnext/tools/bite-ci-block.py
+          # python pack/vnext/prototype/bite-block-comment.py
+          python pack/scripts/bite-ci-twin.py
+      - name: свёрнутое значение
+        run: >-
+          python pack/vnext/prototype/bite-ci-folded.py
+          --key x
+"""
+S1_BITES = {
+    "scripts/bite-s-pass.py": OUT_PASS, "scripts/bite-twin.py": OUT_FAIL, "scripts/bite-ci-twin.py": OUT_FAIL,
+    P + "bite-block-comment.py": OUT_PASS, P + "bite-ci-twin.py": OUT_PASS, P + "bite-ci-single.py": OUT_FAIL,
+    P + "bite-ci-folded.py": OUT_FAIL, P + "bite-yaml-comment.py": OUT_PASS,
+    P + "bite-k-dayof.py": OUT_FAIL, P + "bite-k-dead.py": OUT_FAIL, P + "bite-k-expired.py": OUT_FAIL,
+    P + "bite-k-mismatch.py": OUT_FAIL, P + "bite-k-mismatch2.py": OUT_REFUSE, P + "bite-k-refuse.py": OUT_REFUSE,
+    P + "bite-k-stale.py": OUT_PASS, P + "bite-twin.py": OUT_FAIL,
+    P + "bite-p-code3.py": OUT_CODE3, P + "bite-p-fail.py": OUT_FAIL, P + "bite-p-import.py": OUT_IMPORT,
+    P + "bite-p-pass.py": OUT_PASS, P + "bite-p-refuse.py": OUT_REFUSE, P + "bite-p-silent2.py": OUT_SILENT2,
+    P + "bite-p-skip2.py": SKIP_CODE2_BITE,
+    "vnext/tools/bite-t-pass.py": OUT_PASS, "vnext/tools/bite-ci-block.py": OUT_FAIL,
+}
+# причины без двоеточий и путей: случай Н22 судит двоеточие отдельно
+S1_KNOWN = [("мертва", P + "bite-k-dayof.py", "до 2026-12-19", "срок кончается в день прогона"),
+            ("мертва", P + "bite-k-dead.py", "до 2026-12-31", "чинится"),
+            ("мертва", P + "bite-k-expired.py", "до 2026-12-18", "срок вышел вчера"),
+            ("отказ", P + "bite-k-mismatch.py", "до 2026-12-31", "вид не совпал с исходом"),
+            ("мертва", P + "bite-k-mismatch2.py", "до 2026-12-31", "вид не совпал с исходом"),
+            ("отказ", P + "bite-k-refuse.py", "до 2026-12-31", "нужна служба"),
+            ("мертва", P + "bite-k-stale.py", "до 2026-12-31", "уже починена"),
+            ("мертва", P + "bite-twin.py", "до 2026-12-31", "одноимённая в scripts строкой не покрыта")]
+LABELS = ("прошли", "мёртвых (без строки)", "известных мёртвых", "известных отказов", "отказов без строки",
+          "не уложились", "не дошли", "устаревших строк перечня")
+S1_COUNTS = (7, 7, 3, 1, 3, 0, 0, 3)
+ROW_MARKS = ("✅", "🔴", "⚪", "⚠️", "⏱", "⏸")
+
+
+def known_text(rows) -> str:
+    return "# вид\tприёмка\tсрок\tпричина\n" + "".join("\t".join(r) + "\n" for r in rows)
+
+
+def one_row(kind, rel, until, reason):
+    return known_text([(kind, rel, until, reason)])
+
+
+# сценарий: (приёмки, шаги CI или None — каталога workflows нет, перечень или None, ключи, режим вне CI)
+A = {P + "bite-a.py": OUT_PASS}
+SCENARIOS = {
+    "S1": (S1_BITES, S1_WORKFLOW, known_text(S1_KNOWN), ("--timeout", "60"), True),
+    "S2": ({**A, P + "bite-r.py": OUT_REFUSE}, EMPTY_WORKFLOW, None, ("--timeout", "60"), True),
+    "S3": ({**A, P + "bite-kd.py": OUT_FAIL, P + "bite-kr.py": OUT_REFUSE}, EMPTY_WORKFLOW,
+           known_text([("мертва", P + "bite-kd.py", "до 2026-12-31", "чинится"),
+                       ("отказ", P + "bite-kr.py", "до 2026-12-31", "нужна служба")]), ("--timeout", "60"), True),
+    "S4a": (A, EMPTY_WORKFLOW, one_row("мертва", P + "bite-nobody.py", "до 2026-12-31", "чинится"),
+            ("--timeout", "60"), True),
+    "S4c": (A, EMPTY_WORKFLOW, one_row("мертва", P + "bite-a.py", "до 2027-02-03", "чинится"), ("--timeout", "60"), True),
+    "S4d": (A, EMPTY_WORKFLOW, one_row("сломана", P + "bite-a.py", "до 2026-12-31", "чинится"), ("--timeout", "60"), True),
+    "S4e": (A, EMPTY_WORKFLOW, one_row("мертва", P + "bite-a.py", "до 2026-12-31", "вывод в C:\\work\\out.txt"),
+            ("--timeout", "60"), True),
+    "S4f": (A, EMPTY_WORKFLOW, one_row("мертва", P + "bite-a.py", "до 2026-12-31", "вывод в /home/runner/out.txt"),
+            ("--timeout", "60"), True),
+    "S4h": (A, EMPTY_WORKFLOW, one_row("мертва", P + "bite-a.py", "до 2026-12-31", "вывод в /Users/x/out.txt"),
+            ("--timeout", "60"), True),
+    "S5": ({**A, P + "bite-ks.py": OUT_PASS}, EMPTY_WORKFLOW,
+           one_row("мертва", P + "bite-ks.py", "до 2026-12-31", "уже починена"), ("--timeout", "60"), True),
+    "S6": ({**A, P + "bite-b.py": OUT_PASS}, EMPTY_WORKFLOW, None, ("--timeout", "60", "--budget-minutes", "9.9"), True),
+    "S7": ({**A, P + "bite-b.py": OUT_PASS}, EMPTY_WORKFLOW, None, ("--timeout", "60", "--budget-minutes", "10.5"),
+           True),
+    # без --timeout: у bite-guard-verify-line.py свой потолок 3600 с (LONG_BITES), у прочих — общий
+    "S8": ({**A, P + LONG_NAME: OUT_PASS, P + "bite-z.py": OUT_PASS}, EMPTY_WORKFLOW, None,
+           ("--budget-minutes", "30"), True),
+    "S9": ({**A, P + LONG_NAME: OUT_PASS}, EMPTY_WORKFLOW, None, ("--budget-minutes", "61"), True),
+    "S11": ({P + "bite-slow.py": OUT_SLOW}, EMPTY_WORKFLOW, None, ("--timeout", "1"), True),
+    "S12": ({P + "bite-h.py": OUT_FAIL}, EMPTY_WORKFLOW, one_row("мертва", P + "bite-h.py", "до 2027-02-02", "чинится"),
+            ("--timeout", "60"), True),
+    "S12b": ({P + "bite-g.py": OUT_FAIL}, EMPTY_WORKFLOW,
+             one_row("мертва", P + "bite-g.py", "до 2026-12-31", "разбор в 10:30 UTC, см. vnext/prototype/bite-g.py"),
+             ("--timeout", "60"), True),
+    "S13": (A, EMPTY_WORKFLOW, None, ("--timeout", "60", "--only", "bite-a"), True),
+    "S14": (A, None, None, ("--timeout", "60"), True),
+    "S15": (A, EMPTY_WORKFLOW, None, ("--timeout", "60"), False),
+    "S16": ({**A, P + "bite-d.py": OUT_FAIL, P + "bite-r.py": OUT_REFUSE}, EMPTY_WORKFLOW, None, ("--timeout", "60"),
+            True),
+}
+
+OUTSIDE_CASE_NAMES = {
+    "Н1": "приёмка с проваленными случаями (код 1) — мертва и названа, код набора 1",
+    "Н2": "падение на импорте (трасса, код 1) — мертва, а не отказ",
+    "Н3": "код 2 со словами «принята … пропущено» — отказ среды: приметы текста в этом режиме не действуют",
+    "Н4": "код 2 с выводом — отказ среды с причиной (последняя непустая строка), не мертва",
+    "Н5": "код 2 без вывода — мертва",
+    "Н6": "код 3 — мертва",
+    "Н7": "строка «мертва», приёмка не проходит, срок не вышел — «известна, срок до …»",
+    "Н8": "строка «отказ», приёмка отказывается, срок не вышел — «известный отказ»",
+    "Н9": "срок строки вчера — строка не действует: мертва, и это сказано",
+    "Н10": "срок строки — день прогона: строка ещё действует",
+    "Н11": "строка у прошедшей приёмки — «строка устарела»",
+    "Н12": "вид строки не совпал с исходом (в обе стороны) — «строка устарела», исход как без строки",
+    "Н13": "приёмки из шагов run: (одна строка, блок «|», значение «>-») в набор не входят",
+    "Н14": "имя в комментарии YAML вне шага run: — приёмка идёт",
+    "Н15": "имя в строке-комментарии внутри блока run: — приёмка идёт",
+    "Н16": "шаг называет scripts/bite-ci-twin.py путём — одноимённая из vnext/prototype/ идёт, из scripts/ — нет",
+    "Н17": "приёмки трёх каталогов идут и названы путём от корня пакета",
+    "Н18": "одноимённые bite-twin.py: строка перечня с путём покрывает одну, другая мертва без строки",
+    "Н19": "восемь чисел итога и код набора 1",
+    "Н20": "файл итога при провале: код 1, те же восемь чисел, строки непрошедших, прогон окончен",
+    "Н21": "срок ровно через 45 суток — строка принята",
+    "Н22": "причина с двоеточием времени и путём пакета — не путь машины, строка принята",
+    "Н23": "приёмки из строки перечня нет в наборе — отказ начинать, код 2",
+    "Н24": "срок через 46 суток — отказ начинать, код 2",
+    "Н25": "вид строки не из двух слов — отказ начинать, код 2",
+    "Н26": "путь машины в причине (диск с двоеточием, /home/, /Users/) — отказ начинать, код 2",
+    "Н27": "файл итога при отказе начинать: отказ, причина, код 2",
+    "Н28": "отказ без строки перечня — «отказов без строки: 1», код 2",
+    "Н29": "известная мёртвая и известный отказ код не поднимают — код 0",
+    "Н30": "устаревшая строка — код 1",
+    "Н31": "бюджет меньше запаса — «не дошли: 2», код 2",
+    "Н32": "бюджет чуть больше запаса — все дошли, код 0",
+    "Н33": "свой потолок долгой приёмки больше остатка бюджета — она не дошла, следующая прошла, код 2",
+    "Н34": "свой потолок долгой приёмки меньше остатка бюджета — она прошла, код 0",
+    "Н35": "предел времени исчерпан — «не уложилась», код 2",
+    "Н36": "--outside-ci вместе с --only — отказ начинать, код 2",
+    "Н37": "нет каталога .github/workflows — отказ начинать, код 2",
+    "Н38": "ключи режима без --outside-ci — обычный режим отказывается, код 2",
+    "Н39": "мёртвая без строки и без устаревших строк — код 1, и он сильнее отказа без строки",
+}
+
+# Нарочные поломки копии bite-all.py: имя → ([(образец, замена), …], {случаи, которые она обязана провалить — ровно
+# они}). Ключ --break гоняет одну. Образец обязан встретиться в bite-all.py ровно один раз.
+OUTSIDE_CI_BREAKS = {
+    "code0-dead": ([('    if code == 0:\n        return "passed", "прошла"\n',
+                     '    if code == 0 and False:\n        return "passed", "прошла"\n')],
+                   {"Н11", "Н14", "Н15", "Н16", "Н17", "Н19", "Н28", "Н29", "Н30", "Н32", "Н33", "Н34", "Н39"}),
+    "code1-refusal": ([('        return "dead", f"код {code}"\n', '        return "refused", f"код {code}"\n')],
+                      {"Н1", "Н2", "Н6", "Н7", "Н9", "Н10", "Н12", "Н18", "Н19", "Н21", "Н22", "Н29", "Н39"}),
+    "code2-silent-refused": ([('        return "dead", "код 2 без вывода"\n',
+                               '        return "refused", "код 2 без вывода"\n')], {"Н5", "Н19"}),
+    "code2-said-dead": ([('    return "refused", said[-1]\n', '    return "dead", said[-1]\n')],
+                        {"Н3", "Н4", "Н8", "Н12", "Н19", "Н28", "Н29", "Н39"}),
+    "text-signs-count": ([('    if code != 2:\n        return "dead", f"код {code}"\n',
+                           '    if code != 2 and CANT_START_RE.search(out.lower()) and not CASE_LINE_RE.search(out):\n'
+                           '        return "refused", "не запустилась"\n'
+                           '    if code != 2:\n        return "dead", f"код {code}"\n')], {"Н2", "Н19"}),
+    "skip-counted": ([('    if code == 0:\n        return "passed", "прошла"\n',
+                       '    if code == 0 or skip_count(code, out):\n        return "passed", "прошла"\n')],
+                     {"Н3", "Н19"}),
+    "code3-passes": ([('    if code == 0:\n        return "passed", "прошла"\n',
+                       '    if code in (0, 3):\n        return "passed", "прошла"\n')], {"Н6", "Н19"}),
+    "run-line-ignored": ([("            got.append(m.group(3))\n", "            pass\n")], {"Н13", "Н19"}),
+    "run-block-ignored": ([('        if m.group(3).strip()[:1] in ("|", ">"):\n', "        if False:\n")],
+                          {"Н13", "Н16", "Н19"}),
+    "comment-lines-counted": ([("SHELL_COMMENT_RE = re.compile(", 'SHELL_COMMENT_RE = re.compile(r"(?!x)x") or re.compile(')],
+                              {"Н15", "Н19"}),
+    "whole-workflow-read": ([("        for line in workflow_run_lines(path):\n",
+                              '        for line in open(path, encoding="utf-8").read().splitlines():\n')],
+                            {"Н14", "Н15", "Н19"}),
+    "ci-by-basename": ([('        if "/" not in token:\n            if token == base:\n',
+                         '        if True:\n            if token.rsplit("/", 1)[-1] == base:\n')], {"Н16", "Н19"}),
+    "ci-exact-path-only": ([('        elif token == rel or token.endswith("/" + rel) or rel.endswith("/" + token):\n',
+                             "        elif token == rel:\n")], {"Н13", "Н16", "Н19"}),
+    "one-folder": ([('OUTSIDE_CI_DIRS = ("scripts", "vnext/prototype", "vnext/tools")\n',
+                     'OUTSIDE_CI_DIRS = ("vnext/prototype",)\n')], {"Н17", "Н18", "Н19"}),
+    "list-not-applied": ([("        entry = known.get(rel)\n", "        entry = known.get(name)\n")],
+                         {"Н7", "Н8", "Н9", "Н10", "Н11", "Н12", "Н18", "Н19", "Н21", "Н22", "Н29", "Н30"}),
+    "list-by-basename": ([("        entry = known.get(rel)\n",
+                           "        entry = known.get(rel) or next((v for k, v in known.items() "
+                           'if k.rsplit("/", 1)[-1] == name), None)\n')], {"Н18", "Н19"}),
+    "expired-still-holds": ([("    if until < today:\n", "    if until < today and False:\n")], {"Н9", "Н19"}),
+    "deadline-day-expired": ([("    if until < today:\n", "    if until <= today:\n")], {"Н10", "Н19"}),
+    "horizon-45-refused": ([("        elif (until - today).days > KNOWN_HORIZON_DAYS:\n",
+                             "        elif (until - today).days >= KNOWN_HORIZON_DAYS:\n")], {"Н21"}),
+    "horizon-46-accepted": ([("        elif (until - today).days > KNOWN_HORIZON_DAYS:\n",
+                              "        elif (until - today).days > KNOWN_HORIZON_DAYS + 1:\n")], {"Н24"}),
+    "known-name-refused": ([("        if rel not in members:\n", "        if True:\n")],
+                           {"Н1", "Н2", "Н3", "Н4", "Н5", "Н6", "Н7", "Н8", "Н9", "Н10", "Н11", "Н12", "Н13", "Н14",
+                            "Н15", "Н16", "Н17", "Н18", "Н19", "Н20", "Н21", "Н22", "Н29", "Н30"}),
+    "unknown-name-accepted": ([("        if rel not in members:\n", "        if False:\n")], {"Н23", "Н27"}),
+    "kind-any-word": ([("        if kind not in KNOWN_KINDS:\n", "        if False:\n")], {"Н25"}),
+    "kind-refusal-word-refused": ([('KNOWN_KINDS = ("мертва", "отказ")\n', 'KNOWN_KINDS = ("мертва",)\n')],
+                                  {"Н1", "Н2", "Н3", "Н4", "Н5", "Н6", "Н7", "Н8", "Н9", "Н10", "Н11", "Н12", "Н13",
+                                   "Н14", "Н15", "Н16", "Н17", "Н18", "Н19", "Н20", "Н29"}),
+    "machine-path-accepted": ([("MACHINE_PATH_RE = re.compile(", 'MACHINE_PATH_RE = re.compile(r"(?!x)x") or re.compile(')],
+                              {"Н26"}),
+    "any-colon-is-path": ([('MACHINE_PATH_RE = re.compile(r"', 'MACHINE_PATH_RE = re.compile(r":|')], {"Н22"}),
+    "stale-passing-ignored": ([('        return "passed", f"строка устарела: в перечне «{kind}», а приёмка прошла", True\n',
+                                '        return "passed", "", False\n')], {"Н11", "Н19", "Н30"}),
+    "dead-line-never-holds": ([('        if kind == "мертва":\n', "        if False:\n")],
+                              {"Н7", "Н10", "Н18", "Н19", "Н21", "Н22", "Н29"}),
+    "refusal-line-never-holds": ([('    if kind == "отказ":\n', "    if False:\n")], {"Н8", "Н19", "Н29"}),
+    "any-kind-covers": ([('        if kind == "мертва":\n', "        if True:\n"),
+                         ('    if kind == "отказ":\n', "    if True:\n")], {"Н12", "Н19"}),
+    "dead-no-code": ([('    if counts["dead"] or counts["stale"]:\n', '    if counts["stale"]:\n')], {"Н39"}),
+    "stale-no-code": ([('    if counts["dead"] or counts["stale"]:\n', '    if counts["dead"]:\n')], {"Н30"}),
+    "known-dead-raises": ([('    if counts["dead"] or counts["stale"]:\n',
+                            '    if counts["dead"] or counts["stale"] or counts["known_dead"]:\n')], {"Н29"}),
+    "known-refusal-raises": ([('    if counts["refused"] or counts["timeout"] or counts["not_reached"]:\n',
+                               '    if counts["refused"] or counts["timeout"] or counts["not_reached"] '
+                               'or counts["known_refused"]:\n')], {"Н29"}),
+    "refusal-no-code": ([('    if counts["refused"] or counts["timeout"] or counts["not_reached"]:\n',
+                          '    if counts["timeout"] or counts["not_reached"]:\n')], {"Н28"}),
+    "timeout-no-code": ([('    if counts["refused"] or counts["timeout"] or counts["not_reached"]:\n',
+                          '    if counts["refused"] or counts["not_reached"]:\n')], {"Н35"}),
+    "not-reached-no-code": ([('    if counts["refused"] or counts["timeout"] or counts["not_reached"]:\n',
+                              '    if counts["refused"] or counts["timeout"]:\n')], {"Н31", "Н33"}),
+    "timeout-is-dead": ([('            outcome, word = "timeout", f"предел {limit} с"\n',
+                          '            outcome, word = "dead", f"предел {limit} с"\n')], {"Н35"}),
+    "no-reserve": ([("BUDGET_RESERVE_SECONDS = 600\n", "BUDGET_RESERVE_SECONDS = 0\n")], {"Н31"}),
+    "reserve-too-big": ([("BUDGET_RESERVE_SECONDS = 600\n", "BUDGET_RESERVE_SECONDS = 660\n")], {"Н32"}),
+    "own-ceiling-ignored": ([("            need = max(BUDGET_RESERVE_SECONDS, limit)\n",
+                              "            need = BUDGET_RESERVE_SECONDS\n")], {"Н33"}),
+    "own-ceiling-doubled": ([("            need = max(BUDGET_RESERVE_SECONDS, limit)\n",
+                              "            need = max(BUDGET_RESERVE_SECONDS, limit * 2)\n")], {"Н34"}),
+    "summary-not-written-at-end": ([("    if not run.write(code):\n", "    if not True:\n")], {"Н20"}),
+    "summary-not-written-on-refusal": ([('    run.write(2, why="отказ начинать: ни одна приёмка не запускалась")\n',
+                                         "    pass\n")], {"Н27"}),
+    "only-with-outside-ci": ([("    if clash:\n", "    if False:\n")], {"Н36"}),
+    "no-workflows-accepted": ([("    if named is None:\n", "    if named is None:\n        named = (set(), [])\n    if False:\n")],
+                              {"Н37"}),
+    "new-keys-in-normal-mode": ([("    if args.pack is not None or args.budget_minutes is not None or args.summary_file "
+                                  "or args.today:\n", "    if False:\n")], {"Н38"}),
+}
+
+
+class Refused(Exception):
+    """Поломку вложить некуда — мерить нечем (код 2)."""
+
+
+def broken_copy(name: str, folder: Path) -> Path:
+    text = RUNNER.read_text(encoding="utf-8")
+    for anchor, replacement in OUTSIDE_CI_BREAKS[name][0]:
+        n = text.count(anchor)
+        if n != 1:
+            raise Refused(f"поломку «{name}» вложить некуда: образец встретился в bite-all.py {n} раз, а нужно ровно 1 — "
+                          f"{anchor[:80]!r}")
+        text = text.replace(anchor, replacement)
+    folder.mkdir(parents=True, exist_ok=True)
+    copy = folder / RUNNER.name
+    copy.write_text(text, encoding="utf-8", newline="\n")
+    return copy
+
+
+def build_pack(root: Path, bites: dict, workflow, known) -> Path:
+    """Подделка пакета: три каталога приёмок, шаги CI (None — каталога .github/workflows нет) и перечень."""
+    pack = root / "pack"
+    for folder in ("scripts", "vnext/prototype", "vnext/tools"):
+        (pack / folder).mkdir(parents=True, exist_ok=True)
+    for rel, body in bites.items():
+        (pack / rel).write_text(body, encoding="utf-8")
+    if workflow is not None:
+        (pack / ".github" / "workflows").mkdir(parents=True)
+        (pack / ".github" / "workflows" / "ci.yml").write_text(workflow, encoding="utf-8")
+    if known is not None:
+        (pack / "vnext" / "prototype" / "known-dead-bites.tsv").write_text(known, encoding="utf-8")
+    return pack
+
+
+def run_scenario(runner_path: Path, scenario: str, packs: dict, stand: Path, out_dir: Path):
+    """Один прогон копии набора по подделке: (код, вывод, текст файла итога или None)."""
+    _bites, _workflow, _known, keys, outside = SCENARIOS[scenario]
+    own_temp = out_dir / f"temp-{scenario}"
+    own_temp.mkdir(parents=True, exist_ok=True)
+    summary = out_dir / f"summary-{scenario}.txt"
+    target = stand / ".mezosync" / "scripts"
+    if outside:
+        argv = ["--outside-ci", "--pack", str(packs[scenario]), "--today", TODAY]
+    else:
+        empty = out_dir / f"empty-{scenario}"
+        empty.mkdir(parents=True, exist_ok=True)
+        argv = ["--dir", str(empty)]   # обычный режим — только по пустому каталогу: настоящие приёмки не идут никогда
+    import mezo_stand   # лежит рядом с приёмкой
+    # копия набора лежит во временном каталоге — модули пакета берутся отсюда (PYTHONPATH)
+    env = mezo_stand.stand_env(stand, PYTHONIOENCODING="utf-8", TEMP=str(own_temp), TMP=str(own_temp),
+                               TMPDIR=str(own_temp), PYTHONPATH=str(HERE))
+    r = subprocess.run([sys.executable, str(runner_path), *argv, "--target", str(target), "--summary-file", str(summary),
+                        *keys], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(HERE),
+                       env=env)
+    text = summary.read_text(encoding="utf-8") if summary.is_file() else None
+    return r.returncode, (r.stdout or "") + (r.stderr or ""), text
+
+
+def outside_line(out: str, rel: str) -> str:
+    """Строка приёмки rel в выводе режима вне CI: «<знак>  <путь> — …»."""
+    m = re.search(r"^\S+\s+" + re.escape(rel) + r" — .*$", out, re.MULTILINE)
+    return m.group(0) if m else ""
+
+
+def counts_of(out: str):
+    """Восемь чисел итога из вывода (None — строки нет)."""
+    got = []
+    for label in LABELS:
+        m = re.search(r"^" + re.escape(label) + r": (\d+)$", out, re.MULTILINE)
+        got.append(int(m.group(1)) if m else None)
+    return tuple(got)
+
+
+def row_lines(out: str) -> list:
+    """Строки непрошедших приёмок и строк перечня с пометкой из вывода."""
+    return [l for l in out.splitlines() if l.startswith(ROW_MARKS) and " — " in l and not l.startswith("✅  ")]
+
+
+def judge_outside(runs: dict) -> dict:
+    """Случаи режима вне CI по прогонам сценариев: {случай: (прошёл, подробность)}."""
+    res = {}
+    code1, out1, file1 = runs["S1"]
+    ran = bool(outside_line(out1, P + "bite-p-pass.py"))
+
+    def says(rel, *words, out=out1):
+        line = outside_line(out, rel)
+        return bool(line) and all(w in line for w in words), line or f"строки {rel} нет"
+
+    def put(case, ok_detail):
+        res[case] = ok_detail
+
+    ok, line = says(P + "bite-p-fail.py", "🔴", "МЕРТВА: код 1")
+    put("Н1", (ok and code1 == 1, f"код набора {code1}; {line}"))
+    put("Н2", says(P + "bite-p-import.py", "🔴", "МЕРТВА: код 1"))
+    put("Н3", says(P + "bite-p-skip2.py", "ОТКАЗ СРЕДЫ: ⚪ не проверено 2"))
+    put("Н4", says(P + "bite-p-refuse.py", "ОТКАЗ СРЕДЫ: ⛔ НЕ ЗАПУСТИЛАСЬ: нужна служба — её здесь нет"))
+    put("Н5", says(P + "bite-p-silent2.py", "🔴", "МЕРТВА: код 2 без вывода"))
+    put("Н6", says(P + "bite-p-code3.py", "🔴", "МЕРТВА: код 3"))
+    put("Н7", says(P + "bite-k-dead.py", "⚪", "известна, срок до 2026-12-31: код 1 · чинится"))
+    put("Н8", says(P + "bite-k-refuse.py", "⚪", "известный отказ, срок до 2026-12-31"))
+    put("Н9", says(P + "bite-k-expired.py", "🔴", "МЕРТВА: код 1", "срок строки перечня до 2026-12-18 вышел"))
+    put("Н10", says(P + "bite-k-dayof.py", "⚪", "известна, срок до 2026-12-19"))
+    put("Н11", says(P + "bite-k-stale.py", "✅", "прошла", "строка устарела"))
+    ok_a, line_a = says(P + "bite-k-mismatch.py", "🔴", "МЕРТВА", "строка устарела")
+    ok_b, line_b = says(P + "bite-k-mismatch2.py", "⚠️", "ОТКАЗ СРЕДЫ", "строка устарела")
+    put("Н12", (ok_a and ok_b, f"{line_a} | {line_b}"))
+    named = [P + "bite-ci-single.py", "vnext/tools/bite-ci-block.py", P + "bite-ci-folded.py"]
+    seen = [rel for rel in named if outside_line(out1, rel)]
+    put("Н13", (ran and not seen, f"набор шёл: {ran}; из названных шагами напечатаны: {seen or 'никто'}"))
+    put("Н14", says(P + "bite-yaml-comment.py", "✅", "прошла"))
+    put("Н15", says(P + "bite-block-comment.py", "✅", "прошла"))
+    ok, line = says(P + "bite-ci-twin.py", "✅", "прошла")
+    other = outside_line(out1, "scripts/bite-ci-twin.py")
+    put("Н16", (ok and not other, f"{line} | scripts/bite-ci-twin.py: {other or 'строки нет'}"))
+    three = [says(rel, "✅", "прошла") for rel in ("scripts/bite-s-pass.py", P + "bite-p-pass.py",
+                                                    "vnext/tools/bite-t-pass.py")]
+    put("Н17", (all(ok for ok, _l in three), " | ".join(l for _ok, l in three)))
+    ok_a, line_a = says("scripts/bite-twin.py", "🔴", "МЕРТВА: код 1")
+    ok_b, line_b = says(P + "bite-twin.py", "⚪", "известна, срок до 2026-12-31")
+    put("Н18", (ok_a and ok_b, f"{line_a} | {line_b}"))
+    got = counts_of(out1)
+    put("Н19", (got == S1_COUNTS and code1 == 1, f"код {code1}; числа {got}, ждали {S1_COUNTS}"))
+    file_rows = row_lines(file1 or "")
+    put("Н20", (file1 is not None and "код набора: 1 — " in file1 and counts_of(file1) == got
+                and "ПРОГОН НЕ ОКОНЧЕН" not in file1 and P + "bite-p-fail.py" in file1
+                and all(row in file_rows for row in row_lines(out1)),
+                "файла нет" if file1 is None else
+                f"код в файле: {'1' if 'код набора: 1 — ' in file1 else 'не 1'}; числа файла {counts_of(file1)}, "
+                f"вывода {got}; строк непрошедших в файле {len(file_rows)}, в выводе {len(row_lines(out1))}"))
+
+    code, out, _f = runs["S12"]
+    put("Н21", says(P + "bite-h.py", "⚪", "известна, срок до 2027-02-02", out=out))
+    code, out, _f = runs["S12b"]
+    put("Н22", says(P + "bite-g.py", "⚪", "известна, срок до 2026-12-31", out=out))
+
+    def refused(scenario, *words):
+        code, out, _f = runs[scenario]
+        ok = code == 2 and "НАБОР ВНЕ CI НЕ НАЧАТ" in out and all(w in out for w in words)
+        return ok, f"{scenario}: код {code}; {line_of(out, 'строка') or line_of(out, '⛔') or out.strip()[-160:]}"
+
+    put("Н23", refused("S4a", "bite-nobody.py", "нет в наборе"))
+    put("Н24", refused("S4c", "дальше 45 суток"))
+    put("Н25", refused("S4d", "вид «сломана»"))
+    three = [refused(s, "путь машины") for s in ("S4e", "S4f", "S4h")]
+    put("Н26", (all(ok for ok, _d in three), " | ".join(d for _ok, d in three)))
+    _code, _out, file4 = runs["S4a"]
+    put("Н27", (file4 is not None and "НАБОР ВНЕ CI НЕ НАЧАТ" in file4 and "bite-nobody.py" in file4
+                and "код набора: 2 — " in file4, "файла нет" if file4 is None else file4.strip().splitlines()[-1]))
+
+    def summed(scenario, want_code, **want):
+        code, out, _f = runs[scenario]
+        got = dict(zip(LABELS, counts_of(out)))
+        ok = code == want_code and all(got[label] == n for label, n in want.items())
+        return ok, f"{scenario}: код {code}, ждали {want_code}; " + " · ".join(f"{k}: {got[k]}" for k in want)
+
+    put("Н28", summed("S2", 2, **{"отказов без строки": 1, "прошли": 1}))
+    put("Н29", summed("S3", 0, **{"известных мёртвых": 1, "известных отказов": 1, "прошли": 1}))
+    put("Н30", summed("S5", 1, **{"устаревших строк перечня": 1, "прошли": 2}))
+    ok, detail = summed("S6", 2, **{"не дошли": 2, "прошли": 0})
+    put("Н31", (ok and "НЕ ДОШЛА" in outside_line(runs["S6"][1], P + "bite-a.py"), detail))
+    put("Н32", summed("S7", 0, **{"не дошли": 0, "прошли": 2}))
+    ok, detail = summed("S8", 2, **{"не дошли": 1, "прошли": 2})
+    long_line = outside_line(runs["S8"][1], P + LONG_NAME)
+    put("Н33", (ok and "НЕ ДОШЛА" in long_line and "прошла" in outside_line(runs["S8"][1], P + "bite-z.py"),
+                f"{detail}; {long_line}"))
+    put("Н34", summed("S9", 0, **{"не дошли": 0, "прошли": 2}))
+    ok, detail = summed("S11", 2, **{"не уложились": 1, "мёртвых (без строки)": 0})
+    put("Н35", (ok and "НЕ УЛОЖИЛАСЬ: предел 1 с" in outside_line(runs["S11"][1], P + "bite-slow.py"), detail))
+    put("Н36", refused("S13", "не сочетаются с --outside-ci"))
+    put("Н37", refused("S14", "нет каталога .github/workflows"))
+    code, out, _f = runs["S15"]
+    put("Н38", (code == 2 and "только вместе с --outside-ci" in out and "НЕ ЗАПУСТИЛСЯ НАБОР" in out,
+                f"код {code}; {line_of(out, '⛔') or out.strip()[-160:]}"))
+    put("Н39", summed("S16", 1, **{"мёртвых (без строки)": 1, "отказов без строки": 1, "устаревших строк перечня": 0}))
+    return res
+
+
+def case_key(case: str) -> int:
+    return int(case[1:])
+
+
+def outside_ci_cases(break_name) -> tuple:
+    """Случаи режима вне CI на чистом наборе и нарочные поломки: (провалено случаев, поломок ровно в цель, поломок)."""
+    breaks = [break_name] if break_name else sorted(OUTSIDE_CI_BREAKS)
+    with tempfile.TemporaryDirectory(prefix="bite-all-outside-") as tmp:
+        root = Path(tmp)
+        stand = root / "stand"
+        (stand / ".mezosync" / "scripts").mkdir(parents=True)
+        (stand / ".mezosync" / "mezosync.db").write_bytes(b"x")   # копия «лежит контуром»: раскладка не нужна
+        packs = {name: build_pack(root / "packs" / name, bites, workflow, known)
+                 for name, (bites, workflow, known, _keys, _outside) in SCENARIOS.items()}
+        try:
+            variants = {name: broken_copy(name, root / "breaks" / name) for name in breaks}
+        except Refused as e:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {e}. Это не «провал» и не «принята».")
+            return None
+        if not break_name:
+            variants = {"": RUNNER, **variants}
+        jobs = [(v, s) for v in variants for s in SCENARIOS]
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
+            done = list(pool.map(lambda job: run_scenario(variants[job[0]], job[1], packs, stand,
+                                                          root / "runs" / (job[0] or "clean")), jobs))
+        runs = {}
+        for (variant, scenario), result in zip(jobs, done):
+            runs.setdefault(variant, {})[scenario] = result
+
+    failed = 0
+    if not break_name:
+        print("\n═══ режим вне CI (--outside-ci) — подделка пакета, чистый bite-all.py")
+        clean = judge_outside(runs[""])
+        for case in sorted(clean, key=case_key):
+            ok, detail = clean[case]
+            record_case(f"{case} {OUTSIDE_CASE_NAMES[case]}", ok, detail)
+            failed += not ok
+        print()
+    caught = 0
+    for name in breaks:
+        expected = OUTSIDE_CI_BREAKS[name][1]
+        res = judge_outside(runs[name])
+        red = {case for case, (ok, _d) in res.items() if not ok}
+        exact = red == expected
+        caught += exact
+        print(f"{'✅' if exact else '🔴'} нарочная поломка «{name}»: провалились "
+              f"{' '.join(sorted(red, key=case_key)) or 'никто'} · ждали ровно {' '.join(sorted(expected, key=case_key))}")
+        if not exact:
+            for case in sorted(red ^ expected, key=case_key):
+                print(f"   {case} {res.get(case, (False, 'такого случая у приёмки нет'))[1]}")
+    return failed, caught, len(breaks)
 
 
 if __name__ == "__main__":

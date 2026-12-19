@@ -37,6 +37,7 @@ check	bite-addressee-dictionary.py	файл=main#1@vnext/prototype/migrate-addre
 check	bite-addressee-repeat.py	файл=scripts/write-message.py
 check	bite-addressee.py	файл=vnext/prototype/schema_vnext.sql,M3-флаг-протёк-в-index@vnext/prototype/feed.py
 check	bite-aia-e3-findings.py	файл=weakened#1@scripts/set-rule.py,weakened#2@vnext/prototype/guard-printed-forms.py,weakened#3@scripts/export-rules.py,weakened#4@scripts/update-tools.py
+check	bite-all-verdict.py	файл=vnext/prototype/bite-all.py
 check	bite-archive-move-look.py	файл=scripts/read-phoenix.py,модуль#1@vnext/prototype/memory-archive.py
 check	bite-archive-move-records.py	файл=vnext/prototype/memory-archive.py
 check	bite-backlog-reviewer.py

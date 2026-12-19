@@ -23,8 +23,14 @@
 
 --set core — не все приёмки, а набор ядра по списку core-bites.txt: строка на приёмку с числами
 прогона против чисел «было» из списка (этап Э6, карточка #680; разбор — у CORE_LIST ниже).
+
+--outside-ci — приёмки вне CI: все bite-*.py каталогов scripts/, vnext/prototype/, vnext/tools/ пакета, кроме
+названных в шагах run: файлов .github/workflows. Исход — строго по коду выхода; известные непроходящие — в перечне
+vnext/prototype/known-dead-bites.tsv со сроком; свой бюджет времени (--budget-minutes) и файл итога (--summary-file).
+Разбор — у OUTSIDE_CI_DIRS ниже. Обычный режим этим ключом не меняется ни в одном исходе.
 """
 import argparse
+import datetime
 import os
 import re
 import subprocess
@@ -465,6 +471,434 @@ def run_core_set(entries, where: str, env: dict, timeout: int, verbose: bool, na
     return 1 if diverged else (2 if stuck else 0)
 
 
+# ═══ РЕЖИМ «ПРИЁМКИ ВНЕ CI»: --outside-ci ═══
+# 🪤 ПОВОД. В CI идёт малая часть приёмок пакета; остальные никто не запускает, и непроходящая приёмка лежит
+# незамеченной: дважды находили приёмку, которая давно не проходила. ⇒ Режим гонит каждый bite-*.py каталогов
+# OUTSIDE_CI_DIRS, кроме названных в шагах run: файлов .github/workflows, и судит СТРОГО ПО КОДУ ВЫХОДА:
+#   0 — прошла · 2 с непустым выводом — отказ среды, причина — последняя непустая строка вывода ·
+#   2 без вывода и любой другой код — мертва · предел времени исчерпан — «не уложилась».
+# Приметы по тексту вывода (CANT_START, строки случаев, «принята, пропущено N») здесь не действуют: приёмка, упавшая на
+# импорте с кодом 1, — мертва, а не «не запустилась»; принятая с пропуском и кодом 2 — отказ.
+# Известные непроходящие — перечень KNOWN_LIST со сроком: разбор — read_known_list, действие строки — judge_known.
+# Итог — восемь чисел SUMMARY_ROWS и код: 1 — есть мёртвые без строки или устаревшие строки перечня; иначе 2 — есть
+# отказы без строки, не уложившиеся или не дошедшие; иначе 0.
+# ⚖️ Обычный режим (без ключа) этим не меняется ни в одном исходе: main() уходит в run_outside_ci до его первого шага.
+# ⚖️ Граница: шаг CI, названный не в строке run: (составной action, скрипт, который зовёт приёмку сам), режим не видит —
+# такая приёмка пойдёт и здесь; в многострочном значении run: без «|» и «>» читается только первая строка.
+PACK_ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
+OUTSIDE_CI_DIRS = ("scripts", "vnext/prototype", "vnext/tools")
+KNOWN_LIST = "vnext/prototype/known-dead-bites.tsv"
+KNOWN_KINDS = ("мертва", "отказ")
+KNOWN_HORIZON_DAYS = 45
+UNTIL_RE = re.compile(r"^до (\d{4}-\d{2}-\d{2})$")
+# путь машины в причине строки перечня: буква диска с двоеточием и косой чертой, домашние каталоги Linux и macOS
+MACHINE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]|/home/|/Users/")
+# --budget-minutes: новая приёмка не запускается, когда до конца бюджета меньше этого запаса или меньше её
+# собственного предела времени — так набор не выходит за бюджет и успевает написать итог
+BUDGET_RESERVE_SECONDS = 600
+WORKFLOW_RUN_RE = re.compile(r"^(\s*)(-\s+)?run:\s*(.*)$")
+BITE_TOKEN_RE = re.compile(r"(?<![\w.\-/\\])(?:[\w.\-]+[/\\])*bite-[\w.\-]*\.py(?![\w\-])")
+# начало комментария в строке команды: «#» в начале строки или после пробела (в YAML и в оболочке одинаково)
+SHELL_COMMENT_RE = re.compile(r"(?:^|\s)#")
+SUMMARY_ROWS = (("passed", "прошли"), ("dead", "мёртвых (без строки)"), ("known_dead", "известных мёртвых"),
+                ("known_refused", "известных отказов"), ("refused", "отказов без строки"),
+                ("timeout", "не уложились"), ("not_reached", "не дошли"), ("stale", "устаревших строк перечня"))
+OUTSIDE_MARKS = {"passed": "✅", "dead": "🔴", "known_dead": "⚪", "known_refused": "⚪", "refused": "⚠️",
+                 "timeout": "⏱", "not_reached": "⏸"}
+OUTSIDE_CODE_WORDS = {
+    0: "все прошли или известны по перечню со сроком",
+    1: "есть мёртвые без строки перечня или устаревшие строки перечня",
+    2: "мёртвых без строки и устаревших строк нет, но есть отказы без строки, не уложившиеся или не дошедшие: "
+       "это НЕ «всё прошло»",
+}
+
+
+def pack_bites(pack: str) -> list:
+    """Все bite-*.py каталогов OUTSIDE_CI_DIRS — путём от корня пакета через «/», по каталогам и по имени.
+    Сам набор (vnext/prototype/<этот файл>) в счёт не входит: себя он не зовёт."""
+    own = "vnext/prototype/" + os.path.basename(__file__)
+    found = []
+    for folder in OUTSIDE_CI_DIRS:
+        full = os.path.join(pack, *folder.split("/"))
+        if not os.path.isdir(full):
+            continue
+        for name in sorted(os.listdir(full)):
+            rel = f"{folder}/{name}"
+            if (name.startswith("bite-") and name.endswith(".py") and rel != own
+                    and os.path.isfile(os.path.join(full, name))):
+                found.append(rel)
+    return found
+
+
+def workflow_run_lines(path: str) -> list:
+    """Строки команд из шагов run: одного файла workflow. Значение «|» или «>» (с любым знаком после них) — блок:
+    берутся все следующие строки глубже ключа run: и пустые между ними. Строка-комментарий и хвост строки после
+    « #» в счёт не идут."""
+    with open(path, encoding="utf-8-sig") as fh:
+        lines = fh.read().splitlines()
+    got, i = [], 0
+    while i < len(lines):
+        m = WORKFLOW_RUN_RE.match(lines[i])
+        i += 1
+        if not m:
+            continue
+        key_col = len(m.group(1)) + len(m.group(2) or "")
+        if m.group(3).strip()[:1] in ("|", ">"):
+            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > key_col):
+                got.append(lines[i])
+                i += 1
+        else:
+            got.append(m.group(3))
+    kept = []
+    for line in got:
+        cut = SHELL_COMMENT_RE.search(line)
+        kept.append(line[:cut.start()] if cut else line)
+    return kept
+
+
+def ci_named(pack: str):
+    """Имена приёмок из шагов run: файлов <пакет>/.github/workflows/*.yml и *.yaml: (имена, файлы workflow).
+    None — каталога workflows нет."""
+    folder = os.path.join(pack, ".github", "workflows")
+    if not os.path.isdir(folder):
+        return None
+    files = sorted(f for f in os.listdir(folder) if f.endswith((".yml", ".yaml")))
+    tokens = set()
+    for name in files:
+        path = os.path.join(folder, name)
+        for line in workflow_run_lines(path):
+            tokens.update("/".join(t.split("\\")) for t in BITE_TOKEN_RE.findall(line))
+    return tokens, files
+
+
+def named_in_ci(rel: str, tokens) -> bool:
+    """Назван ли файл rel (путь от корня пакета) в шагах CI. Имя с каталогом сличается концом пути:
+    «pack/scripts/bite-x.py» называет scripts/bite-x.py и не называет vnext/prototype/bite-x.py.
+    Имя без каталога называет все одноимённые файлы — какой из них зовёт шаг, по одному имени не узнать."""
+    base = rel.rsplit("/", 1)[-1]
+    for token in tokens:
+        if "/" not in token:
+            if token == base:
+                return True
+        elif token == rel or token.endswith("/" + rel) or rel.endswith("/" + token):
+            return True
+    return False
+
+
+def read_known_list(path: str, members, today):
+    """Перечень известных непроходящих: ({приёмка: (вид, срок, причина)}, [ошибки строками]).
+
+    Строка — четыре поля через табуляцию: вид (мертва | отказ) · приёмка путём от корня пакета · «до ГГГГ-ММ-ДД» ·
+    причина. Файла нет — перечень пуст. Ошибка любой строки — отказ начинать: перечень, который читается не целиком,
+    закрывал бы приёмки молча. Ошибки: не четыре поля · вид не из двух слов · приёмки нет в наборе · приёмка названа
+    второй раз · срок не той формы · срок дальше KNOWN_HORIZON_DAYS суток от дня прогона · причина пуста · в причине
+    путь машины. Срок в прошлом — не ошибка: строка читается и не действует (judge_known)."""
+    if not os.path.isfile(path):
+        return {}, []
+    with open(path, encoding="utf-8-sig") as fh:
+        rows = fh.read().splitlines()
+    entries, errors, seen = {}, [], set()
+    for n, raw in enumerate(rows, 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        parts = [p.strip() for p in raw.split("\t")]
+        if len(parts) != 4:
+            errors.append(f"строка {n}: полей {len(parts)}, а нужно четыре через табуляцию — "
+                          "вид · приёмка · срок · причина")
+            continue
+        kind, rel, until_word, reason = parts
+        bad = []
+        if kind not in KNOWN_KINDS:
+            bad.append(f"вид «{kind}» — допустимы только {' и '.join(KNOWN_KINDS)}")
+        if rel not in members:
+            bad.append(f"приёмки {rel} нет в наборе вне CI (имя — путь от корня пакета; приёмки из шагов CI "
+                       "в набор не входят)")
+        elif rel in seen:
+            bad.append(f"приёмка {rel} названа в перечне второй раз")
+        seen.add(rel)
+        until = None
+        m = UNTIL_RE.match(until_word)
+        if m:
+            try:
+                until = datetime.date.fromisoformat(m.group(1))
+            except ValueError:
+                until = None
+        if until is None:
+            bad.append(f"срок «{until_word}» — нужен вид «до ГГГГ-ММ-ДД» с настоящей датой")
+        elif (until - today).days > KNOWN_HORIZON_DAYS:
+            bad.append(f"срок до {until} дальше {KNOWN_HORIZON_DAYS} суток от дня прогона {today}: строка "
+                       "закрывала бы приёмку без пересмотра")
+        hit = MACHINE_PATH_RE.search(reason)
+        if not reason:
+            bad.append("причина пуста")
+        elif hit:
+            bad.append(f"в причине путь машины («{hit.group(0)}…»): пакет публичный, путей машин в нём не бывает")
+        if bad:
+            errors.extend(f"строка {n}: {b}" for b in bad)
+        else:
+            entries[rel] = (kind, until, reason)
+    return entries, errors
+
+
+def outside_ci_outcome(code: int, out: str):
+    """Исход приёмки в режиме вне CI — строго по коду выхода: (исход, слово). Текст вывода нужен только коду 2:
+    есть непустая строка — отказ среды с этой причиной, нет — мертва."""
+    if code == 0:
+        return "passed", "прошла"
+    if code != 2:
+        return "dead", f"код {code}"
+    said = [line.strip() for line in out.splitlines() if line.strip()]
+    if not said:
+        return "dead", "код 2 без вывода"
+    return "refused", said[-1]
+
+
+def judge_known(outcome: str, entry, today):
+    """Действие строки перечня на исход: (число итога, пометка о строке или "", устарела ли строка).
+
+    Срок не вышел (день срока — ещё в силе): «мертва» у мёртвой — известная мёртвая, «отказ» у отказавшей —
+    известный отказ; у прошедшей и при несовпавшем виде строка устарела, а исход считается как без строки.
+    Срок вышел — строка не действует, исход как без строки, и это сказано. «Не уложилась» и «не дошла» — исход
+    неизвестен: строка не судится ни в ту, ни в другую сторону."""
+    if entry is None:
+        return outcome, "", False
+    kind, until, _reason = entry
+    if outcome in ("timeout", "not_reached"):
+        return outcome, f"строка перечня «{kind}» до {until} не судится: исход неизвестен", False
+    if until < today:
+        return outcome, (f"срок строки перечня до {until} вышел — строка не действует, исход считается "
+                         "как без строки"), False
+    if outcome == "passed":
+        return "passed", f"строка устарела: в перечне «{kind}», а приёмка прошла", True
+    if outcome == "dead":
+        if kind == "мертва":
+            return "known_dead", "", False
+        return "dead", f"строка устарела: в перечне «{kind}», а приёмка мертва", True
+    if kind == "отказ":
+        return "known_refused", "", False
+    return "refused", f"строка устарела: в перечне «{kind}», а приёмка отказалась (код 2 с причиной)", True
+
+
+def outside_ci_code(counts: dict) -> int:
+    """Код набора вне CI по числам итога."""
+    if counts["dead"] or counts["stale"]:
+        return 1
+    if counts["refused"] or counts["timeout"] or counts["not_reached"]:
+        return 2
+    return 0
+
+
+class OutsideCiRun:
+    """Прогон вне CI: числа итога, строки непрошедших и файл итога (--summary-file).
+
+    Файл пишется при любом исходе: при отказе начинать, после каждой приёмки (строкой «прогон не окончен» — если
+    задание CI снимут по пределу времени, итог до этой приёмки останется) и в конце. Пишется рядом и переименовывается:
+    упавшая запись не оставит вместо итога пустой файл."""
+
+    def __init__(self, summary_file, today):
+        self.summary_file = summary_file
+        self.today = today
+        self.counts = {key: 0 for key, _label in SUMMARY_ROWS}
+        self.head = []
+        self.notes = []
+        self.refusal = []
+        self.total = 0
+
+    def summary_lines(self, code, done, why):
+        lines = [f"ПРИЁМКИ ВНЕ CI — день прогона {self.today or 'не назван'} (UTC)"] + self.head
+        if self.refusal:
+            lines.append("⛔ НАБОР ВНЕ CI НЕ НАЧАТ — отказ, код 2:")
+            lines += [f"   {r}" for r in self.refusal]
+        elif code is None:
+            lines.append(f"⏳ ПРОГОН НЕ ОКОНЧЕН: приёмок пройдено {done} из {self.total}; файл переписывается после "
+                         "каждой — если прогон снят, итог дальше этой строки не дошёл")
+        lines += [f"{label}: {self.counts[key]}" for key, label in SUMMARY_ROWS]
+        if code is not None:
+            lines.append(f"код набора: {code} — {why or OUTSIDE_CODE_WORDS[code]}")
+        if self.notes:
+            lines.append("непрошедшие и строки перечня с пометкой — по строке на приёмку:")
+            lines += self.notes
+        return lines
+
+    def write(self, code=None, done=0, why=None) -> bool:
+        """Записать файл итога; нет ключа — нечего писать. False — записать не удалось (сказано строкой)."""
+        if not self.summary_file:
+            return True
+        path = os.path.abspath(self.summary_file)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".part", "w", encoding="utf-8") as fh:
+                fh.write("\n".join(self.summary_lines(code, done, why)) + "\n")
+            os.replace(path + ".part", path)
+            return True
+        except OSError as e:
+            print(f"⚠️ файл итога не записан ({path}): {e}")
+            return False
+
+
+def refuse_outside_ci(run: OutsideCiRun, reasons, not_reached: int = 0) -> int:
+    """Отказ начинать набор вне CI: код 2, причины строками — и в вывод, и в файл итога.
+    not_reached — сколько приёмок набора так и не запускалось (набор ещё не собран — 0)."""
+    print("⛔ НАБОР ВНЕ CI НЕ НАЧАТ — отказ, код 2:")
+    for r in reasons:
+        print(f"   {r}")
+    print("   Проверять нечего. Это НЕ «всё прошло».")
+    run.refusal = list(reasons)
+    run.counts["not_reached"] = not_reached
+    for key, label in SUMMARY_ROWS:
+        print(f"{label}: {run.counts[key]}")
+    print("код набора: 2 — отказ начинать: ни одна приёмка не запускалась")
+    run.write(2, why="отказ начинать: ни одна приёмка не запускалась")
+    return 2
+
+
+def record_outside(run: OutsideCiRun, rel: str, outcome: str, word: str, entry, today) -> str:
+    """Строка приёмки в выводе и в итоге; → число итога, в которое она легла."""
+    bucket, note, stale = judge_known(outcome, entry, today)
+    run.counts[bucket] += 1
+    run.counts["stale"] += stale
+    if bucket == "known_dead":
+        text = f"известна, срок до {entry[1]}: {word} · {entry[2]}"
+    elif bucket == "known_refused":
+        text = f"известный отказ, срок до {entry[1]}: {word} · {entry[2]}"
+    else:
+        text = {"passed": "прошла", "dead": f"МЕРТВА: {word}", "refused": f"ОТКАЗ СРЕДЫ: {word}",
+                "timeout": f"НЕ УЛОЖИЛАСЬ: {word}", "not_reached": f"НЕ ДОШЛА: {word}"}[bucket]
+    line = f"{OUTSIDE_MARKS[bucket]}  {rel} — {text}" + (f" · {note}" if note else "")
+    print(line)
+    if bucket != "passed" or note:
+        run.notes.append(line)
+    return bucket
+
+
+def run_outside_ci(args) -> int:
+    """Режим «приёмки вне CI» (--outside-ci). Код — outside_ci_code; отказ начинать — 2."""
+    started = time.monotonic()
+    run = OutsideCiRun(args.summary_file, None)
+    if args.today:
+        try:
+            today = datetime.date.fromisoformat(args.today)
+        except ValueError:
+            return refuse_outside_ci(run, [f"--today «{args.today}» — нужен день вида ГГГГ-ММ-ДД"])
+    else:
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+    run.today = today
+    clash = [key for key, given in (("--set", args.set), ("--only", args.only), ("--dir", args.dir is not None))
+             if given]
+    if clash:
+        return refuse_outside_ci(run, [f"ключи {', '.join(clash)} не сочетаются с --outside-ci: набор вне CI "
+                                       "собирается сам — из каталогов пакета за вычетом шагов CI"])
+    pack = os.path.abspath(args.pack or PACK_ROOT)
+    run.head.append(f"пакет: {pack}")
+    if not any(os.path.isdir(os.path.join(pack, *f.split("/"))) for f in OUTSIDE_CI_DIRS):
+        return refuse_outside_ci(run, [f"в {pack} нет ни одного из каталогов {', '.join(OUTSIDE_CI_DIRS)}"])
+    named = ci_named(pack)
+    if named is None:
+        return refuse_outside_ci(run, [f"в {pack} нет каталога .github/workflows: приёмки CI отличить не по чему, "
+                                       "а без этого набор погнал бы и их"])
+    tokens, workflows = named
+    every = pack_bites(pack)
+    in_ci = [rel for rel in every if named_in_ci(rel, tokens)]
+    members = [rel for rel in every if rel not in in_ci]
+    run.total = len(members)
+    run.head.append(f"набор: {len(members)} из {len(every)} файлов bite-*.py в "
+                    f"{', '.join(f + '/' for f in OUTSIDE_CI_DIRS)}; названы в шагах run: "
+                    f"({', '.join(workflows) or 'файлов workflow нет'}) и в набор не входят: {len(in_ci)}")
+    if not members:
+        return refuse_outside_ci(run, ["набор пуст: приёмок вне шагов CI нет — проверять нечего"])
+    list_path = os.path.join(pack, *KNOWN_LIST.split("/"))
+    known, errors = read_known_list(list_path, set(members), today)
+    run.head.append(f"перечень известных: {KNOWN_LIST} — "
+                    + (f"строк {len(known)}" if os.path.isfile(list_path) else "файла нет, перечень пуст"))
+    if errors:
+        return refuse_outside_ci(run, [f"перечень {KNOWN_LIST}, {e}" for e in errors], len(members))
+    try:
+        target = resolve_target(args.target)
+    except SystemExit as e:
+        return refuse_outside_ci(run, [str(e.code)], len(members))
+    if not os.path.isdir(target):
+        return refuse_outside_ci(run, [f"испытуемого каталога нет — {target}"], len(members))
+    live_dir = live_scripts_str()
+    live = bool(live_dir) and os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(live_dir))
+    banner = f"{'⚡ ЖИВОЙ КОНТУР' if live else '📦 КОПИЯ'}: {target}"
+    stand, laid = None, []
+    if not live and not own_contour(target):
+        try:
+            stand, target, laid = lay_out_contour(target)
+        except Exception as e:  # noqa: BLE001 — нечем мерить: отказ, а не «мертва» у каждой приёмки
+            return refuse_outside_ci(run, [f"копию {target} не удалось разложить контуром — {type(e).__name__}: {e}"],
+                                     len(members))
+    timeout = args.timeout or NORMAL_TIMEOUT
+    named_timeout = bool(args.timeout)
+    budget = args.budget_minutes
+    deadline = None if budget is None else started + budget * 60
+    print("=" * 78)
+    print(f"ПРИЁМКИ ВНЕ CI: {len(members)} из {len(every)} файлов bite-*.py пакета {pack}")
+    print(f"названы в шагах run: ({', '.join(workflows) or 'файлов workflow нет'}) и в набор не входят: {len(in_ci)}"
+          + (f" — {', '.join(in_ci)}" if in_ci else ""))
+    print(run.head[-1])
+    print(f"день прогона: {today} (UTC) · исход — строго по коду выхода: 0 — прошла · 2 с выводом — отказ среды · "
+          "2 без вывода и любой другой код — мертва")
+    if deadline is None:
+        print(f"бюджет набора не задан; предел одной приёмки — {timeout} с")
+    else:
+        print(f"бюджет набора: {budget:g} мин — новая приёмка не запускается, когда до конца бюджета меньше "
+              f"{BUDGET_RESERVE_SECONDS // 60} мин или меньше её предела времени")
+    print(f"ИСПЫТУЕМЫЕ МЕХАНИЗМЫ — {banner}")
+    if stand:
+        print(f"🧱 копия не лежит контуром — разложена во временном каталоге {stand}:")
+        for w in laid:
+            print(f"   · {w}")
+    if not live:
+        print("⛔ заём из живого контура ЗАПРЕЩЁН на этот прогон (MEZO_FORBID_LIVE=1)")
+    print("=" * 78)
+
+    env = env_for(target, laid_out=bool(stand))
+    env["PYTHONIOENCODING"] = "utf-8"   # вывод приёмки — в utf-8 и на Windows: иначе печать знака роняла бы её кодом 1
+    run.write(None, done=0)
+    for done, rel in enumerate(members):
+        name = rel.rsplit("/", 1)[-1]
+        limit = ceiling_for(name, timeout, named_timeout)
+        entry = known.get(rel)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            need = max(BUDGET_RESERVE_SECONDS, limit)
+            if left < need:
+                record_outside(run, rel, "not_reached", f"до конца бюджета {max(left, 0) / 60:.1f} мин, а запуск "
+                               f"требует не меньше {need / 60:.1f} мин", entry, today)
+                continue
+        try:
+            r = subprocess.run([sys.executable, os.path.join(pack, *rel.split("/"))],  # env: caller — среду строит env_for выше: цель, запрет займа, MEZO_CONTAINER снята у не-живой цели
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=limit, env=env, cwd=pack)
+            out = (r.stdout or "") + (r.stderr or "")
+            outcome, word = outside_ci_outcome(r.returncode, out)
+        except subprocess.TimeoutExpired:
+            out = f"предел {limit} с исчерпан"
+            outcome, word = "timeout", f"предел {limit} с"
+        bucket = record_outside(run, rel, outcome, word, entry, today)
+        if args.verbose or bucket == "dead":
+            print_tail(out, full=args.verbose)
+        if bucket != "passed":
+            save_failure("__".join(rel.split("/")), out)
+        run.write(None, done=done + 1)
+
+    code = outside_ci_code(run.counts)
+    print("-" * 78)
+    for key, label in SUMMARY_ROWS:
+        print(f"{label}: {run.counts[key]}")
+    print(f"код набора: {code} — {OUTSIDE_CODE_WORDS[code]}")
+    print(f"ИСПЫТАНО — {banner}")
+    if not live:
+        print("⚖️ И про живой контур этот прогон не говорит ничего.")
+    finish_stand(stand, keep=code != 0)
+    if not run.write(code):
+        if code == 0:
+            print("⛔ код выхода 2: файла итога нет, а его обещал ключ --summary-file")
+            code = 2
+    return code
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="прогнать все приёмки рядом с этим файлом. Код выхода: 0 — всё прошло; 1 — есть сломанные; "
@@ -481,15 +915,40 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true",
                     help="печатать вывод каждой приёмки целиком; без ключа печатаются последние шесть "
                          "непустых строк вывода сломанных приёмок")
-    ap.add_argument("--dir", default=HERE,
+    ap.add_argument("--dir", default=None,
                     help="каталог с приёмками (по умолчанию — рядом с этим файлом). "
                          "Нужен, чтобы САМ запускатель можно было проверить на подложенных случаях")
     ap.add_argument("--target", default="live", metavar="live|template|ПУТЬ",
                     help="какую копию МЕХАНИЗМОВ испытывать (по умолчанию живой контур). "
                          "Для не-живой копии автоматически запрещается заём из живого")
+    ap.add_argument("--outside-ci", action="store_true",
+                    help="приёмки вне CI: все bite-*.py каталогов scripts/, vnext/prototype/, vnext/tools/ пакета, "
+                         "кроме названных в шагах run: файлов .github/workflows; исход строго по коду выхода "
+                         "(0 — прошла · 2 с выводом — отказ среды · 2 без вывода и любой другой — мертва); "
+                         f"известные непроходящие — в {KNOWN_LIST}. Код: 1 — есть мёртвые без строки перечня или "
+                         "устаревшие строки; иначе 2 — есть отказы без строки, не уложившиеся или не дошедшие; "
+                         "иначе 0. Не сочетается с --set, --only и --dir")
+    ap.add_argument("--pack", default=None,
+                    help="с --outside-ci: корень пакета (по умолчанию — два каталога выше этого файла)")
+    ap.add_argument("--budget-minutes", type=float, default=None,
+                    help="с --outside-ci: бюджет набора, мин; новая приёмка не запускается, когда до конца бюджета "
+                         f"меньше {BUDGET_RESERVE_SECONDS // 60} мин или меньше её предела времени, — она «не дошла», "
+                         "и код набора не ниже 2")
+    ap.add_argument("--summary-file", default=None,
+                    help="с --outside-ci: файл итога — те же строки и числа и строка на каждую непрошедшую; пишется "
+                         "при любом исходе, и при отказе начинать")
+    ap.add_argument("--today", default=None,
+                    help="с --outside-ci: день прогона ГГГГ-ММ-ДД для сроков перечня (по умолчанию — сегодня по UTC)")
     args = ap.parse_args()
+    if args.outside_ci:
+        return run_outside_ci(args)
+    if args.pack is not None or args.budget_minutes is not None or args.summary_file or args.today:
+        print("⛔ НЕ ЗАПУСТИЛСЯ НАБОР: ключи --pack, --budget-minutes, --summary-file и --today действуют только "
+              "вместе с --outside-ci; без него идёт обычный режим, и эти ключи он не принимает.\n"
+              "   Проверять нечего. Это НЕ «всё прошло».")
+        return 2
 
-    where = os.path.abspath(args.dir)
+    where = os.path.abspath(HERE if args.dir is None else args.dir)
     target = resolve_target(args.target)
     timeout = args.timeout or (CORE_TIMEOUT if args.set else NORMAL_TIMEOUT)
     named = bool(args.timeout)

@@ -1,0 +1,83 @@
+# Приёмки вне CI: раз в неделю и по кнопке — все bite-*.py каталогов scripts/, vnext/prototype/, vnext/tools/,
+# кроме названных в шагах run: файлов .github/workflows (они и так идут в ci.yml). Запускатель —
+# vnext/prototype/bite-all.py --outside-ci: исход приёмки строго по коду выхода, известные непроходящие — в перечне
+# vnext/prototype/known-dead-bites.tsv со сроком, итог — восемь чисел и код набора.
+# Код набора: 1 — есть мёртвые без строки перечня или устаревшие строки; 2 — есть отказы среды без строки,
+# не уложившиеся или не дошедшие; 0 — все прошли или известны по перечню. Код не 0 — запуск провален.
+# ⚖️ ГРАНИЦА: провал запуска по расписанию никого не будит — его надо прочитать нарочно: вкладка Actions →
+# «Приёмки вне CI» → последний запуск → артефакт bites-outside-ci-summary (файл итога пишется при любом исходе).
+name: Приёмки вне CI
+
+on:
+  schedule:
+    # понедельник, 03:17 UTC: не в начале часа, когда очередь расписаний GitHub самая длинная
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bites:
+    name: Приёмки вне CI (Python 3.14)
+    runs-on: ubuntu-latest
+    # 180 минут на задание; набору — бюджет 170 минут (--budget-minutes): новая приёмка не запускается, когда до
+    # конца бюджета меньше 10 минут или меньше её предела времени, — она «не дошла», и код набора не ниже 2.
+    # Остаток — на установку Python и dotnet, сборку службы, сборку контура и выгрузку итога.
+    timeout-minutes: 180
+    steps:
+      # Как в ci.yml: клон в pack/, контур рядом, в $GITHUB_WORKSPACE/.mezosync — приёмки находят его, поднимаясь
+      # от себя вверх до .mezosync/mezosync.db.
+      - uses: actions/checkout@v6
+        with:
+          path: pack
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      # Служба собирается один раз: сборка контура в приёмках берёт готовую сборку по отпечатку исходников.
+      - name: Служба GordiWall — сборка из исходников и самопроверка
+        working-directory: pack
+        run: |
+          python -c "import sqlite3; print('SQLite у Python:', sqlite3.sqlite_version)"
+          python scripts/mezo_wall.py build
+          python scripts/mezo_wall.py check
+
+      - name: Свежий контур из пакета (init-group.py)
+        run: >-
+          python pack/scripts/init-group.py --name ci
+          --path "$GITHUB_WORKSPACE/.mezosync"
+          --domain data-platform --roles coord core stud taxo
+
+      - name: Все приёмки вне шагов CI (bite-all.py --outside-ci)
+        run: >-
+          python pack/vnext/prototype/bite-all.py --outside-ci
+          --budget-minutes 170
+          --summary-file "$RUNNER_TEMP/bites-outside-ci/summary.txt"
+
+      # При любом исходе, и при провале: файл итога пишется и при отказе начинать, и после каждой приёмки.
+      - name: Файл итога — в артефакт
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: bites-outside-ci-summary
+          path: ${{ runner.temp }}/bites-outside-ci/summary.txt
+          if-no-files-found: error
+
+      # Полный вывод каждой непрошедшей приёмки набор сохраняет во временном каталоге (bite-all-failures).
+      - name: Полный вывод непрошедших приёмок — в артефакт
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: bites-outside-ci-failures
+          path: /tmp/bite-all-failures/
+          if-no-files-found: ignore
