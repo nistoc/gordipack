@@ -180,7 +180,6 @@ nonlocal, def и class того же имени, присваивание с п�
 import contextlib
 import importlib.util
 import io
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -189,6 +188,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 PACK = HERE.parent.parent
+sys.path.insert(0, str(PACK / "vnext" / "prototype"))
+import mezo_stand  # noqa: E402 — уборка временного каталога, которая называет, чего убрать не смогла
 GUARD_NAME = "guard-break-anchors.py"
 TOOL = PACK / "vnext" / "tools" / GUARD_NAME
 FILL = 'out["unread"].append((name, "site", "функция по признаку 3 без замены текста и вызова помощника"))'
@@ -1589,7 +1590,7 @@ def main() -> int:
                 print(f"{'✅' if exact else '🔴'} {name} ({what}) проваливает ровно: {', '.join(sorted(cases))}"
                       + ("" if exact else f"\n   а провалились: {', '.join(sorted(fell)) or 'ни одного'}"))
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)        # только свой каталог из tempfile.mkdtemp
+        mezo_stand.remove_tree(tmp)        # только свой каталог из tempfile.mkdtemp; не убрался — скажет
     total = len(CASES) + 1
     ok = failed == 0 and unchecked == 0
     word = ("✅ ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ ПРИНЯТА" if ok else "🔴 ПРИЁМКА ПРОВЕРКИ ОБРАЗЦОВ НЕ ПРИНЯТА" if failed

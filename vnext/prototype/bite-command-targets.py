@@ -17,6 +17,7 @@ import mezo_paths  # пути машины ВЫВОДЯТСЯ, не впечат
 import mezo_target  # noqa: E402 — испытуемое через общий выбор копии (карточка #682)
 import mezo_stand  # копия живой базы — ТОЛЬКО через snapshot_db (карточка #505/#659)
 
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -28,9 +29,20 @@ GUARD = mezo_target.script("guard-command-targets.py")
 LIVE_DB = mezo_paths.live_db()
 
 CASES = []
+SKIPPED = []
+# ②③④ строят мёртвую цель абсолютным путём от корня контура. Признак узнаёт только путь с буквой диска
+# (PATH_RE), а вне Windows этот путь её не несёт — признак его не видит, и случаи там не поставить.
+# Распознавание путей POSIX в признаке замерено по всем *.md, *.py, *.ps1, *.json пакета и не принято:
+# все новые совпадения оказались не вызовами команд, а хвостами «…/x.py» и склейками строк.
+NOT_SET_OFF_WINDOWS = ("②", "③", "④")
 
 
 def case(name, ok, detail=""):
+    if os.name != "nt" and name.startswith(NOT_SET_OFF_WINDOWS):
+        SKIPPED.append(name.split()[0])
+        print(f"⚪ {name}\n   не поставлен: вне Windows путь от корня контура без буквы диска — "
+              f"признак узнаёт только путь с ней")
+        return
     CASES.append((name, ok, detail))
     print(("✅ " if ok else "🔴 ") + name + (f"\n   {detail}" if detail else ""))
 
@@ -151,6 +163,11 @@ def main():
     if bad:
         print(f"🔴 ПРОВЕРКА НЕ ПРИНЯТА — не держатся: {', '.join(bad)}")
         return 1
+    if SKIPPED:
+        # принята с пропуском — код 2, как у прочих приёмок с непоставленными случаями
+        print(f"✅ ПРОВЕРКА ПРИНЯТА — случаев {len(CASES)}, не проверено {len(SKIPPED)} "
+              f"({' '.join(SKIPPED)}): на этой системе не поставить")
+        return 2
     print(f"✅ ПРОВЕРКА ПРИНЯТА — случаев {len(CASES)}, из них различающих 5")
     return 0
 

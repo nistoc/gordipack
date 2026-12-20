@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import shutil
@@ -97,6 +98,34 @@ def run(argv, role=None):
     return (r.stdout or "") + (r.stderr or ""), r.returncode
 
 
+NO_SERVICE = 69   # код тонкого клиента «службу не нашёл» (mezo_wall.NO_SERVICE_CODE)
+
+
+def give_service(source_scripts, scripts):
+    """Каталогу скриптов стенда — адрес службы испытуемого места (образец — bite-launcher-forms.py).
+
+    backlog.py — тонкий клиент службы: службу он ищет от своего каталога, а в копии каталога не находит её
+    ни по признаку контура, ни по скопированному wall-origin.txt (тот написан для чужого каталога). Без
+    адреса каждый его вызов отвечает кодом 69, и случаи сравнивали два одинаковых отказа.
+    → None — адрес подставлен и клиент находит именно эту службу (или у испытуемого места нет
+    mezo_wall.py: выпуск до службы, тонких клиентов нет); иначе — причина отказа мерить."""
+    wall_py = Path(source_scripts) / "mezo_wall.py"
+    if not wall_py.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        exe = wall.locate(wall_py)
+        wall.write_origin(scripts, exe)
+        wall.client_sees(scripts, exe)
+    except wall.WallError as e:
+        return (f"стенду не подставить адрес службы испытуемого места {source_scripts}: {e}\n"
+                f"   без службы тонкий клиент backlog.py отвечает только кодом {NO_SERVICE} — мерить им нечего")
+    return None
+
+
 def main() -> int:
     d = mezo_stand.new("bite-door-")
     # Стенд — НАСТОЯЩАЯ раскладка контура: .mezosync/scripts рядом с .mezosync/mezosync.db.
@@ -104,6 +133,12 @@ def main() -> int:
     container = d / ".mezosync"
     scripts = container / "scripts"
     shutil.copytree(LIVE_SCRIPTS, scripts)
+    refusal = give_service(LIVE_SCRIPTS, scripts)
+    if refusal:
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {refusal}")
+        print("   Это ОТКАЗ мерить, а не провал: код 2.")
+        mezo_stand.release(d)
+        return 2
     db = container / "mezosync.db"
     mezo_stand.snapshot_db(LIVE_DB, db)
     DOOR = str(scripts / "gordi.py")
@@ -140,7 +175,8 @@ def main() -> int:
     for name, args in probes:
         o1, c1 = run([str(scripts / f"{name}.py"), *args])
         o2, c2 = run([DOOR, name, *args])
-        equal = _strip_noise(o1) == _strip_noise(o2) and c1 == c2
+        # код 69 с обеих сторон — два одинаковых отказа «службу не нашёл», а не сравнение работы
+        equal = _strip_noise(o1) == _strip_noise(o2) and c1 == c2 and c1 != NO_SERVICE
         same &= equal
         report.append(f"{name}:{'=' if equal else '≠'}({c1}/{c2})")
     ok &= case("① вспомогательный запуск и прямой вызов дают одно и то же на трёх инструментах",
@@ -153,8 +189,9 @@ def main() -> int:
     o2, c2 = run([DOOR, "backlog", "--db", str(db), "status", "999999", "done",
                   "--actor", "PROTO", "--note", "нет такой карточки"])
     ok &= case("② отказ инструмента доезжает кодом, а не глохнет в нём",
-               c1 == c2 and c1 != 0,
-               f"прямой {c1}, через него {c2} — запуск, «улучшающий» код, скрыл бы отказ",
+               c1 == c2 and c1 not in (0, NO_SERVICE),
+               f"прямой {c1}, через него {c2} — запуск, «улучшающий» код, скрыл бы отказ; "
+               f"код {NO_SERVICE} — отказ «службу не нашёл», а не отказ инструмента",
                differ=True)
 
     # ── ③ СПИСОК — ЗАМЕРОМ КАТАЛОГА ──────────────────────────────────────────

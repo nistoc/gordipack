@@ -63,7 +63,6 @@ import argparse
 import contextlib
 import importlib.util
 import io
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,6 +70,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "prototype"))
+import mezo_stand  # noqa: E402 — уборка временного каталога, которая называет, чего убрать не смогла
 GUARD_NAME = "guard-dotnet-builds.py"
 TOOL = HERE / GUARD_NAME
 HELM = "vnext/prototype/helm.py"
@@ -458,7 +459,7 @@ def main(argv=None) -> int:
         if a.keep:
             print(f"временный каталог оставлен: {tmp.as_posix()}")
         else:
-            shutil.rmtree(tmp, ignore_errors=True)    # только свой каталог из tempfile.mkdtemp
+            mezo_stand.remove_tree(tmp)    # только свой каталог из tempfile.mkdtemp; не убрался — скажет
     total = len(CASES) + 1
     ok = failed == 0 and unchecked == 0
     word = ("✅ ПРИЁМКА ПРОВЕРКИ СБОРОК dotnet ПРИНЯТА" if ok else "❌ ПРИЁМКА ПРОВЕРКИ СБОРОК dotnet НЕ ПРИНЯТА" if failed

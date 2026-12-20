@@ -107,6 +107,14 @@ def real(path) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+def finished_pid() -> int:
+    """Номер процесса, который точно завершился: короткий потомок, дождались его конца. Прежде в метке образца
+    стоял pid=1, а на Linux процесс 1 жив всегда — образец судился «идёт прогон» и в уборку не шёл."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
 def make_old_stand(tmp: Path, hours: float = 72.0, name: str = OLD_NAME) -> Path:
     """Старый стенд-образец: каталог с файлом, меткой «провал» и датой давностью hours часов."""
     d = tmp / name
@@ -115,8 +123,12 @@ def make_old_stand(tmp: Path, hours: float = 72.0, name: str = OLD_NAME) -> Path
     when = time.time() - hours * HOUR
     (d / MARKER).write_text(
         f"script=C:/elsewhere/bite-x.py\nargs=[]\nroot=\nkind=failed\nstand={real(d)}\n"
-        f"reason=прогон провалился\nat=2026-10-10T00:00:00Z\nat_ts={when!r}\npid=1\n", encoding="utf-8")
-    os.utime(d, (when, when))
+        f"reason=прогон провалился\nat=2026-10-10T00:00:00Z\nat_ts={when!r}\npid={finished_pid()}\n",
+        encoding="utf-8")
+    # Старят и файлы внутри: с 07.12 уборка по сроку судит стенд признаками, и правка моложе часа внутри
+    # (только что записанные файл и метка) держала образец «нужным» — ②б не проходил ни на одной системе.
+    for inner in (d / "data.txt", d / MARKER, d):
+        os.utime(inner, (when, when))
     return d
 
 
@@ -414,10 +426,19 @@ def main() -> int:
     if expect:
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА: ждём провала РОВНО {' '.join(expect)} (записано до прогона)\n", flush=True)
     sweep_cases(tool)
-    skipped_pytest = a.no_test or not (PACK / "tests" / "test_tools.py").is_file()
+    tests_here = (PACK / "tests" / "test_tools.py").is_file()
+    # ③ запускает тест через «python -m pytest» тем же python: не импортируется pytest — тест запустить нечем,
+    # и провал ③ судил бы установку машины, а не чистку среды в conftest
+    pytest_missing = (not a.no_test and tests_here
+                      and subprocess.run([sys.executable, "-c", "import pytest"],
+                                         capture_output=True).returncode != 0)
+    skipped_pytest = a.no_test or not tests_here or pytest_missing
     if skipped_pytest:
-        why = "ключ --no-test" if a.no_test else f"тестов пакета рядом нет ({PACK / 'tests'})"
-        case("③", "тест пакета при истёкшей отметке и старом стенде", None, f"не проверялся: {why}")
+        why = ("не проверялся: ключ --no-test" if a.no_test
+               else f"не проверялся: тестов пакета рядом нет ({PACK / 'tests'})" if not tests_here
+               else f"не поставлен: pytest не импортируется этим python ({sys.executable}) — тест пакета "
+                    f"запустить нечем")
+        case("③", "тест пакета при истёкшей отметке и старом стенде", None, why)
         mezo_stand.accepted_with_skips()
     else:
         test_case(conftest)

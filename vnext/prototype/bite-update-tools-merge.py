@@ -400,6 +400,11 @@ def make_light_circuit(name: str, seed: dict[str, bytes], fingerprints: dict[str
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     mezo_stand.copy_tool(TARGET, scripts)          # испытуемая копия + mezo_paths/mezo_stand
+    # Адрес службы, который copy_tool пишет от места испытуемого (wall-origin.txt), лёгкому контуру не нужен:
+    # у настоящего контура такого файла нет, его службу ставит сам --apply в <контур>/.mezosync/wall. С чужим
+    # адресом --apply ставил службу и отказывал проверкой «клиент найдёт другую» (код 1, случай контроля
+    # ниже). Там, где служба испытуемого не найдена, copy_tool файла не пишет — строка ничего не меняет.
+    (scripts / "wall-origin.txt").unlink(missing_ok=True)
     if RFP_TOOL_PATH.exists() and not (scripts / "rules-from-pack.py").exists():
         shutil.copy2(RFP_TOOL_PATH, scripts / "rules-from-pack.py")
     for rel, content in seed.items():
@@ -798,6 +803,11 @@ rc_g2, out_g2 = run(scripts_g, "--source", str(PACKAGE), "--db", str(db_g), "--a
 live_g_after = (scripts_g / "merge-G.py").read_bytes()
 case("контроль: --apply берёт версию пакета как раньше (новый код не задел старый путь)",
     rc_g2 == 0 and live_g_after == PACK_G_NOW, f"код {rc_g2}")
+if not (rc_g2 == 0 and live_g_after == PACK_G_NOW):
+    # причина провала по одному коду не видна — печатаем хвост вывода --apply (от него зависит и meta-г)
+    TAIL_G2 = out_g2.strip().splitlines()[-15:]
+    print("   хвост вывода --apply (до 15 последних строк):")
+    print("\n".join("   │ " + line for line in TAIL_G2) if TAIL_G2 else "   │ (вывода нет)")
 
 
 # ═══ ⑤ НАРОЧНАЯ ПОЛОМКА №1 (в памяти карточки #609): опора = версия пакета СЕЙЧАС вместо
@@ -1251,6 +1261,12 @@ case("meta-г ВСТРЕЧНЫЙ: свои метки в meta контуров �
      f"видов меток {len(kinds)}, найдено на стенде {len(kinds) - len(lost_kinds)} "
      f"(контуров стенда {len(CIRCUIT_DBS)})"
      + (f" · НЕ НАЙДЕНЫ: {', '.join(lost_kinds)}" if lost_kinds else ""))
+if lost_kinds:
+    # метку «своя версия пакета» (meta.template_commit) пишет только полный --apply — это случай контроля
+    # с merge-G.py выше; его вывод — первое, что смотреть
+    TAIL_G2 = out_g2.strip().splitlines()[-15:]
+    print(f"   --apply случая контроля: код {rc_g2}; хвост вывода (до 15 последних строк):")
+    print("\n".join("   │ " + line for line in TAIL_G2) if TAIL_G2 else "   │ (вывода нет)")
 
 if BREAK:
     confirmed = len(FAILED) == 1 and FAILED[0].startswith(BREAKS[BREAK] + " ")
