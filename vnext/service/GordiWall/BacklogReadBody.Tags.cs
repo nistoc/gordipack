@@ -18,10 +18,10 @@ internal static partial class BacklogReadBody
     private readonly record struct TagItem(string Text, string? OtherType);
 
     /// <summary>Текст поля не разбирается как JSON (у Python — json.decoder.JSONDecodeError).</summary>
-    private sealed class JsonTextError : Exception;
+    internal sealed class JsonTextError : Exception;
 
     /// <summary>Словарь Python из JSON: ключи в порядке первого появления, значение — от последнего повтора ключа.</summary>
-    private sealed class PyDict
+    internal sealed class PyDict
     {
         public readonly List<string> Keys = new();
         public readonly Dictionary<string, object?> Values = new(StringComparer.Ordinal);
@@ -81,8 +81,10 @@ internal static partial class BacklogReadBody
     /// Разбор текста JSON по правилам json.loads Python: пробелы — только пробел, табуляция, перевод строки и возврат каретки;
     /// сверх стандарта принимаются NaN, Infinity и -Infinity; число с дробной частью или порядком — float, иначе int любой длины;
     /// в строке запрещены управляющие знаки, одиночная половина суррогатной пары в \u допустима; хвост после значения — ошибка.
+    /// Тем же разбором тело feed-read судит теги записки (FeedReadBody.HasTag): поэтому разборщик, его ошибка и словарь —
+    /// internal, а не private.
     /// </summary>
-    private sealed class PyJsonReader(string s)
+    internal sealed class PyJsonReader(string s)
     {
         // Глубже Python сам падает RecursionError на глубине, зависящей от машины; здесь предел — защита стека службы
         private const int MaxDepth = 400;

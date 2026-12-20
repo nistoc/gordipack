@@ -25,6 +25,7 @@ internal static class Bodies
         ["role-rights"] = RoleRightsBody.Run,
         ["improve"] = ImproveBody.Run,
         ["feed-write"] = FeedWriteBody.Run,
+        ["feed-read"] = FeedReadBody.Run,
         ["bridge-groups"] = BridgeGroupsBody.Run,
         ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,

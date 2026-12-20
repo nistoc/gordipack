@@ -33,8 +33,16 @@ read-broadcasts.py жили ДВА разных предиката: инбокс
      печатается «неоткуда узнать»                                          РАЗЛИЧАЮЩИЙ
 
 НАРОЧНЫЕ ПОЛОМКИ (--porcha):
-  predicate    — is_ackable() откатить к одному is_broadcast() (беда AIA целиком назад)
-  roles-scope  — круг «--status» вернуть БЕЗ исключения снятых ролей
+  predicate    — IsAckable откатить к одному IsBroadcast (беда AIA целиком назад) ⇒ проваливаются ① ②
+  roles-scope  — круг «--status» вернуть БЕЗ исключения снятых ролей ⇒ проваливается ⑤
+
+ТОНКИЙ КЛИЕНТ. read-broadcasts.py перенесён в службу: показ и --status исполняет тело feed-read
+(vnext/service/GordiWall/FeedReadBody.cs), --ack — тело feed-write, подкоманда broadcast-ack (FeedWriteBody.Ack.cs).
+Случаи и их ожидания прежние: клиент печатает то же, что печатал скрипт. Службу стенду даёт mezo_stand.give_service —
+так же, как другим приёмкам тонких клиентов; поломки ломают копию исходников службы (mezo_stand.build_broken_service),
+и клиент стенда получает адрес поломанной сборки (mezo_stand.point_client_to). Службы нет или поломка не построилась —
+отказ кодом 2 (mezo_stand.refuse): мерить нечем. У испытуемого места без mezo_wall.py (выпуск до службы) клиент
+прежний, на Python, и поломки ему не подходят — тоже отказ.
 
 ⛔ Живой базы не касается: собственный временной стенд, база SQLite строится приёмкой.
 """
@@ -70,22 +78,23 @@ def case(title, ok, detail="", differ=False):
     return ok
 
 
+# Поломка — (файл в исходниках службы, образец, замена); образец стоит в файле ровно один раз.
 BREAKS = {
     # 🩸 порча AIA 02 (карточка #644, предложение 02): is_ackable откатывается к
     #    одному is_broadcast — ровно беда AIA целиком (CTA без ALL снова не подтверждаем).
-    "predicate": ("    return is_broadcast(tags_json) or is_cta(tags_json)",
-                  "    return is_broadcast(tags_json)"),
+    #    Предикат общий у показа и подтверждения: подтверждение зовёт FeedReadBody.IsAckable.
+    "predicate": ("FeedReadBody.cs",
+                  "    internal static bool IsAckable(object? tags) => IsBroadcast(tags) || IsCta(tags);\n",
+                  "    internal static bool IsAckable(object? tags) => IsBroadcast(tags);\n"),
     # 🩸 порча: круг «--status» возвращён БЕЗ исключения снятых ролей.
-    "roles-scope": ("        closed = {r[0].upper() for r in conn.execute(\n"
-                     "            \"SELECT role FROM roles WHERE lifecycle='closed'\")}\n"
-                     "        roles = roles_all - closed\n",
-                     "        closed = set()\n"
-                     "        roles = roles_all\n"),
+    "roles-scope": ("FeedReadBody.cs",
+                    "            roles = new HashSet<string>(rolesAll.Where(x => !closed.Contains(x)), StringComparer.Ordinal);\n",
+                    "            roles = rolesAll;\n"),
 }
 
 
 def build_stand(tool_dir: Path) -> Path:
-    """Копия read-broadcasts.py + сосед mezo_paths.py в отдельном каталоге стенда."""
+    """Копия read-broadcasts.py + соседи mezo_paths.py и mezo_wall.py (поиск службы) в отдельном каталоге стенда."""
     tool_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(LIVE_TOOL, tool_dir / "read-broadcasts.py")
     mezo_paths = HERE / "mezo_paths.py"
@@ -93,7 +102,30 @@ def build_stand(tool_dir: Path) -> Path:
     local_time = mezo_target.script("local_time.py")
     if local_time.exists():
         shutil.copy2(local_time, tool_dir / "local_time.py")
+    wall = LIVE_TOOL.parent / "mezo_wall.py"
+    if wall.is_file():
+        shutil.copy2(wall, tool_dir / "mezo_wall.py")
     return tool_dir / "read-broadcasts.py"
+
+
+def serve_stand(tool: Path, stand: Path, porcha) -> None:
+    """Клиенту стенда — служба испытуемого места или, при поломке, поломанная копия её исходников.
+    Не вышло — отказ кодом 2: без службы тонкий клиент отвечает только кодом 69, и случаям мерить нечего."""
+    if not (LIVE_TOOL.parent / "mezo_wall.py").is_file():
+        if porcha:
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: у испытуемого места нет mezo_wall.py — клиент прежний, на Python, "
+                              f"а поломка «{porcha}» ломает службу: {LIVE_TOOL.parent}")
+        return
+    if not porcha:
+        refusal = mezo_stand.give_service(LIVE_TOOL.parent, tool.parent)
+        if refusal:
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {refusal}")
+        return
+    try:
+        exe = mezo_stand.build_broken_service(LIVE_TOOL, [BREAKS[porcha]], stand / "broken")
+        mezo_stand.point_client_to(tool.parent, exe)
+    except mezo_stand.BrokenServiceRefused as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{porcha}» не построить: {e}")
 
 
 def make_db(path: Path, *, with_roles=True):
@@ -146,12 +178,8 @@ def main() -> int:
     stand = Path(tempfile.mkdtemp(prefix="bite-read-broadcasts-"))
     try:
         tool = build_stand(stand / "tool")
+        serve_stand(tool, stand, a.porcha)
         if a.porcha:
-            old, new = BREAKS[a.porcha]
-            text = tool.read_text(encoding="utf-8")
-            if old not in text:
-                sys.exit(f"⛔ порчу «{a.porcha}» НЕ УДАЛОСЬ навести: образец не найден в коде")
-            tool.write_text(text.replace(old, new, 1), encoding="utf-8")
             print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.porcha}» ВЗВЕДЕНА\n")
 
         # ── ①②: CTA БЕЗ ALL ──────────────────────────────────────────────

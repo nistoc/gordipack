@@ -132,9 +132,7 @@ check	bite-memory-section-refs.py	файл=vnext/prototype/guard-memory-section-
 check	bite-memory-volume.py	файл=scripts/guard-all.py
 check	bite-messages-archive.py	файл=scripts/mezo_refs.py
 # не-прочитано: main#3 — источник цикла: индекс не номером кортежа или списка
-# раз: main#4 — «messages_all» стоит в read-broadcasts.py трижды: каждый из трёх запросов читателя идёт через вид с архивом; случай ⑥ заменяет все три — читатель целиком слеп к архиву
-# раз: main#5 — «FROM messages_all» — те же три запроса; случай ⑥б заменяет только первый (счёт 1) — мимо вида уходит ровно один запрос; какой из трёх, проверка не судит — это доказывает прогон приёмки
-check	bite-messages-fold.py	файл=scripts/messages-fold.py,main#4@scripts/read-broadcasts.py,main#5@scripts/read-broadcasts.py	не-прочитано=1	раз=main#4:3,main#5:3
+check	bite-messages-fold.py	файл=scripts/messages-fold.py,main#4@scripts/read-broadcasts.py	не-прочитано=1
 # мимо: norm — свёртка пробелов и комментариев SQL перед сравнением определений (вывод)
 check	bite-migration.py	файл=vnext/prototype/migrate-live.py	мимо=norm
 check	bite-milestone-step-set.py	файл=scripts/schema_journal.py,sandbox#3@scripts/migrations/20260810-milestone-v4.py
@@ -170,7 +168,7 @@ check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms
 check	bite-r15a.py	файл=scripts/mezo_paths.py
 check	bite-r16.py	файл=scripts/read-messages.py
 check	bite-read-batches-columns.py	файл=scripts/migrations/20261118-read-batches-columns.py,scripts/migrations/20260809-batch-race-lock.py
-check	bite-read-broadcasts.py	файл=scripts/read-broadcasts.py
+check	bite-read-broadcasts.py	файл=vnext/service/GordiWall/FeedReadBody.cs
 check	bite-read-debt-visible.py	файл=scripts/guard-all.py
 # мимо: BREAK — имя выбранной поломки (None или ключ BREAKS), не реестр
 # не-прочитано: десять записей с тройкой на месте «migration» (шаг схемы 20261031-read-mark-at-save, путь собирает приёмка) — слово места, а не имя файла: Ч4 их не читает
@@ -315,6 +313,7 @@ ci	bite-core-fixture.py	образцы всех трёх поломок свер
 ci	bite-db-ancestor.py	поломки (а)–(в) — константы ANCHOR_A–C, не реестр; broken() сверяет каждую на уровне модуля в каждом прогоне
 ci	bite-feed-broadcast.py	поломки службы вкладываются в одну копию, поломки печати знаков живут в помощниках SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
 ci	bite-feed-note.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
+ci	bite-feed-read-broadcasts.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
 ci	bite-improve-close.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
