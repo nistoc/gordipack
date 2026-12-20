@@ -78,8 +78,11 @@ import mezo_target  # noqa: E402
 import mezo_stand  # noqa: E402
 
 if not hasattr(mezo_stand, "stand_env"):
-    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда) — "
-                      "приёмка работает только на стенде; возьми помощник из той же версии пакета. Код 2 — отказ.")
+    # у mezo_stand старше этой приёмки может не быть и refuse: отказ — кодом 2 своей рукой
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда) — "
+          "приёмка работает только на стенде; возьми помощник из той же версии пакета. Код 2 — отказ.",
+          file=sys.stderr)
+    sys.exit(2)
 
 ROOT = mezo_target.scripts_root()
 UPDATE_TOOLS = mezo_target.script("update-tools.py")

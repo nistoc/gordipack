@@ -160,6 +160,10 @@
 #                Тем же выпуском bite-feed-note.py 0 30 0 → 0 32 0 — 15 строк случаев и 16 поломок: случай ⑮
 #                (служба ответила кодом 70 без своей строки отказа — исход неизвестен) и поломка клиента
 #                any-70-refused; тот же случай ㉖ и та же поломка — в bite-feed-read-broadcasts.py.
+#                выпуск 20.12, холостой прогон записи с одной копией базы: bite-feed-note.py 0 32 0 → 0 34 0 —
+#                16 строк случаев и 17 поломок: случай ⑯ (копия скрипта закрыта до вызова службы, проверки
+#                после него читают живой файл) и поломка клиента dry-copy-kept. Посчитано по устройству
+#                приёмки; число сверяется по журналу шага CI ветки.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -188,7 +192,7 @@ bite-dryrun-tool-boundary.py             Г1     done  0 9 0
 bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
-bite-feed-note.py                        Г1     own  0 32 0
+bite-feed-note.py                        Г1     own  0 34 0
 bite-feed-read-broadcasts.py             Г1     own  0 56 0
 bite-find-owner-word.py                  Г1     own  0 49 0
 bite-find-phoenix-layouts.py             Г1     own  0 6 0

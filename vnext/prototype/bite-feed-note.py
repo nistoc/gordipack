@@ -19,14 +19,15 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
 Кроме настоящей службы, у клиента бывают ещё два вида:
   подставная ... рядом с копией scripts лежит wall-origin.txt, называющий интерпретатор Python; в каталоге случая —
                  файл «body»: пишет строку ленты по запросу и отвечает мусором вместо JSON (случай ⑩) либо
-                 тем, что задано переменной FEED_FAKE_REPLY, — код 70 со строкой отказа и без неё (случай ⑮);
+                 тем, что задано переменной FEED_FAKE_REPLY, — код 70 со строкой отказа и без неё (случай ⑮),
+                 ответ холостого прогона вместе со строкой, записанной в живой файл базы (случай ⑯);
   никакая ...... wall-origin.txt называет файл службы, которого нет: поиск службы отказывает (случай ⑪).
 
 ПОСЕВ. Роли ALPHA (пишет), BETA, GAMMA — живые, с отметкой прочтения; у ALPHA отметка прочтения старая, а своих записок
 нет: для признака «адресат не подавал признаков жизни» она спит. В ленте — корень треда (BETA) и ответ на него (GAMMA)
 со строкой message_thread; в архиве по возрасту (messages_archive) — объявление под номером ARCHIVED_ID.
 
-Случаи (строка итога на каждый, всего 15). Пишет роль ALPHA:
+Случаи (строка итога на каждый, всего 16). Пишет роль ALPHA:
   ①  записка с --to BETA --cc GAMMA --tags — код 0; одна строка ленты (автор, приоритет, addressed_by=field, время строки
      = время подписи); адресаты to/cc в message_addressee; статус роли вторым шагом — «записка #N: первая строка»;
      скрипт напечатал число адресатов и «OK #N» с тегами строки
@@ -53,6 +54,9 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
      записана», а строку ленты она записала — исход неизвестен: код 6, слова «исход неизвестен — посмотри ленту»,
      строка «служба: код 70», записка в базе одна, повтор без --again — код 3. Первая строка — «записка НЕ
      записана: …», строки ленты нет — отказ: код 70, строка службы как есть, записок не прибавилось
+  ⑯  холостой прогон на подставной службе: свою копию базы в памяти скрипт закрывает до вызова службы, а проверки
+     адресатов после вызова читают живой файл. Адресат молчит — предупреждение «не подавал признаков жизни» есть;
+     служба во время вызова записала в живой файл строку от имени адресата — предупреждения нет
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названные случаи:
   addressee-kind-swapped ..... служба: адресат «to» пишется как «cc» и наоборот                     → ①
@@ -71,6 +75,7 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   dry-lines-twice ............ write-message.py: строки холостого прогона службы не отсеяны           → ⑫
   self-not-excluded .......... write-message.py: пишущий не исключён из проверки молчащих адресатов   → ⑬
   any-70-refused ............. write-message.py: любой код 70 принят за отказ службы                  → ⑮
+  dry-copy-kept .............. write-message.py: холостой прогон держит свою копию базы и после вызова → ⑯
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-feed-broadcast.py: копию исходников с поломками собирает
 mezo_stand.build_broken_service, копии клиента её подставляет mezo_stand.point_client_to. Все поломки службы вложены в
@@ -145,7 +150,8 @@ FAKE_BODY = '''# -*- coding: utf-8 -*-
 """Подставное тело службы приёмки bite-feed-note.py: `python body <имя тела> --request <файл>`.
 Дописывает запрос в журнал FEED_FAKE_LOG, пишет строку ленты так, как её написала бы служба, и отвечает мусором вместо
 одной строки JSON: исход для клиента неизвестен, а записка в базе есть. Задана переменная
-FEED_FAKE_REPLY (JSON: code, out, err и write — писать ли строку ленты, без поля — да) — отвечает ею."""
+FEED_FAKE_REPLY (JSON: code, out, err, write — писать ли строку ленты, без поля — да, и sql — команды для живого
+файла базы, исполняются до ответа) — отвечает ею."""
 import json
 import os
 import sqlite3
@@ -164,6 +170,11 @@ if note is not None and not request.get("dry_run") and (reply is None or reply.g
     con = sqlite3.connect(request["db"])
     con.execute("INSERT INTO messages (writer_role, body_md, tags, priority, timestamp) VALUES (?, ?, ?, ?, ?)",
                 (request["role"], note["body"], note["tags"], note["priority"], note["timestamp"]))
+    con.commit()
+    con.close()
+for statement in (reply or {}).get("sql", []):
+    con = sqlite3.connect(request["db"])
+    con.execute(statement)
     con.commit()
     con.close()
 if reply is not None:
@@ -258,6 +269,12 @@ CLIENT_BREAKS = {
     "any-70-refused": (
         "    elif code in (1, 64) or (code == 70 and err_lines and err_lines[0].startswith(lost)):\n",
         "    elif code in (1, 64) or code == 70:  # нарочная поломка: любой код 70 принят за отказ службы\n", {"⑮"}),
+    "dry-copy-kept": (
+        "    conn.close()\n    _answer = _write_by_service(_request)\n"
+        "    conn = _reader_after_service(db_path, bool(args.dry_run))\n",
+        "    if not args.dry_run:  # нарочная поломка: холостой прогон держит свою копию базы и после вызова службы\n"
+        "        conn.close()\n    _answer = _write_by_service(_request)\n"
+        "    if not args.dry_run:\n        conn = _reader_after_service(db_path, False)\n", {"⑯"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -277,6 +294,7 @@ CASE_NAMES = {
     "⑬": "записка самому себе — пишущий не назван молчащим ни в обычной отправке, ни в холостом прогоне",
     "⑭": "сбой второго шага — код 0, записка легла, причина словами, а не именем типа",
     "⑮": "код 70 без строки отказа службы — исход неизвестен, код 6; со строкой отказа — код 70 как есть",
+    "⑯": "холостой прогон: копия базы закрыта до вызова службы — проверки адресатов после него читают живой файл",
 }
 
 
@@ -745,6 +763,41 @@ def case_code_70(run: Run) -> tuple:
     }, f"коды {r1.code}, {r2.code} и {r3.code}, записок {len(new_rows(db, before))}")
 
 
+SLEEPING_HEAD = "АДРЕСАТ НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ"
+
+
+def case_dry_copy_closed(run: Run) -> tuple:
+    """Холостой прогон не держит свою копию базы во время вызова службы: копия закрыта до вызова, а проверки
+    адресатов после него читают живой файл. Видно это по строке, которую подставная служба пишет в живой файл от
+    имени адресата во время вызова: молчавший до вызова адресат после него не молчит."""
+    where, db = run.base("dry-copy")
+    con = sqlite3.connect(db)
+    con.execute("DELETE FROM read_cursors WHERE reader_role = ?", (PEER,))
+    con.execute("UPDATE messages SET timestamp = '2000-01-01 00:00:00' WHERE writer_role = ?", (PEER,))
+    con.commit()
+    con.close()
+    before = last_id(db)
+    answer = json.dumps({"dry_run": True, "id": next_id(db), "reviewed": [], "addressees": 1, "resolves": None,
+                         "ack": None, "status": "set"}, ensure_ascii=False) + "\n"
+    wake = ("INSERT INTO messages (writer_role, body_md, tags, priority, timestamp) "
+            f"VALUES ('{PEER}', 'проба: адресат подал признак жизни', '[]', 'normal', datetime('now'))")
+    quiet = json.dumps({"code": 0, "out": answer, "err": "", "write": False}, ensure_ascii=False)
+    woke = json.dumps({"code": 0, "out": answer, "err": "", "write": False, "sql": [wake]}, ensure_ascii=False)
+    r1 = run.write(where, db, "--body", "проба: холостой прогон, адресат молчит", "--to", PEER, "--dry-run",
+                   kind="garbage", FEED_FAKE_REPLY=quiet)
+    r2 = run.write(where, db, "--body", "проба: холостой прогон, адресат подал признак жизни", "--to", PEER,
+                   "--dry-run", kind="garbage", FEED_FAKE_REPLY=woke)
+    both = Ran(r2.code, r1.out + r2.out, r1.err + r2.err)
+    finals = [sum(line.startswith(DRY_FINISH_HEAD) for line in (r.out + r.err).splitlines()) for r in (r1, r2)]
+    return judged(both, {
+        "оба кода 0": r1.code == 0 and r2.code == 0,
+        "адресат молчит — предупреждение есть": SLEEPING_HEAD in r1.out + r1.err,
+        "служба записала строку адресата в живой файл — предупреждения нет": SLEEPING_HEAD not in r2.out + r2.err,
+        "в живом файле одна новая строка — её записала служба": len(new_rows(db, before)) == 1,
+        "строка завершения холостого прогона — по одной в каждом вызове": finals == [1, 1],
+    }, f"коды {r1.code} и {r2.code}, новых строк в живом файле {len(new_rows(db, before))}, строк завершения {finals}")
+
+
 def case_no_service(run: Run) -> tuple:
     where, db = run.base("no-service")
     before = (last_id(db), len(status_of(db, ROLE)))
@@ -824,7 +877,8 @@ PARTS = [Part("①", True, case_note), Part("②", True, case_resolves_archive),
          Part("④", True, case_resolves_missing), Part("⑤", True, case_task), Part("⑥", True, case_reviewed),
          Part("⑦", True, case_poll), Part("⑧", True, case_ack), Part("⑨", True, case_one_transaction),
          Part("⑩", False, case_unknown), Part("⑪", False, case_no_service), Part("⑫", True, case_dry),
-         Part("⑬", True, case_self), Part("⑭", True, case_status_failure), Part("⑮", False, case_code_70)]
+         Part("⑬", True, case_self), Part("⑭", True, case_status_failure), Part("⑮", False, case_code_70),
+         Part("⑯", False, case_dry_copy_closed)]
 
 
 def run_part(part: Part, run: Run) -> tuple:
@@ -970,10 +1024,10 @@ def main() -> int:
         print(f"🔴 НЕ ПРИНЯТА — ИТОГ: случаев пройдено {passed} из {cases_total}"
               + (f", провалено {len(failed)} ({' '.join(failed)})" if failed else "")
               + (f" · контроль копии с поломками провалил {' '.join(control_failed)}" if control_failed else "")
-              + f" · нарочных поломок провалили ровно свой случай {caught} из {len(names)}")
+              + f" · нарочных поломок провалили ровно свои случаи {caught} из {len(names)}")
         return mezo_stand.finish(1)
-    print(f"✅ ПРИНЯТА — ИТОГ: случаев пройдено {passed} из {cases_total} · нарочных поломок провалили ровно свой "
-          f"случай {caught} из {len(names)}")
+    print(f"✅ ПРИНЯТА — ИТОГ: случаев пройдено {passed} из {cases_total} · нарочных поломок провалили ровно свои "
+          f"случаи {caught} из {len(names)}")
     return mezo_stand.finish(0)
 
 
