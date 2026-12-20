@@ -47,6 +47,7 @@ mezo_stand.stand_env. Полный вывод каждого запуска — 
 """
 import argparse
 import hashlib
+import inspect
 import os
 import re
 import shutil
@@ -428,7 +429,14 @@ def main() -> int:
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: свой срок контура у {PROBE_OWN} не поставлен", file=sys.stderr)
         sys.exit(2)
-    tool = mezo_stand.copy_tool(TARGET, old_c / ".mezosync" / "scripts")
+    # Контур old_c собран init-group.py из копии пакета и ставит свою службу; испытуемый зовёт её клиентом
+    # set-rule.py. Адрес службы, найденной от исходного места испытуемого, такому контуру не пишется
+    # (service_address=False): иначе клиент контура найдёт чужую службу. mezo_stand взят из испытуемого
+    # каталога — в его выпуске ключа может не быть, тогда вызов прежний.
+    if "service_address" in inspect.signature(mezo_stand.copy_tool).parameters:
+        tool = mezo_stand.copy_tool(TARGET, old_c / ".mezosync" / "scripts", service_address=False)
+    else:
+        tool = mezo_stand.copy_tool(TARGET, old_c / ".mezosync" / "scripts")
     if brk and brk[0] == "tool":
         text = tool.read_text(encoding="utf-8")
         old, new = brk[1]

@@ -79,6 +79,16 @@ jobs:
           python vnext/tools/guard-refusal-exit.py
           python vnext/tools/bite-refusal-exit.py
 
+      # Стенд, который ставит свою службу, не получает адрес чужой: mezo_stand.copy_tool с service_address=False не
+      # пишет wall-origin.txt, с умолчанием пишет как прежде. Случай А приёмки bite-update-tools-rev.py (ключ
+      # --origin-case) идёт на подставных службах и ловит возврат прежнего вызова на любой машине. Ни службы, ни
+      # dotnet, ни контура не нужно; нарочные поломки — в копиях mezo_stand.py и bite-update-tools-rev.py в стенде.
+      - name: Стенд со своей службой не получает чужой адрес службы (bite-copy-tool-origin.py)
+        working-directory: pack
+        env:
+          MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/scripts
+        run: python vnext/prototype/bite-copy-tool-origin.py
+
       # check-wall.py перед каждой сборкой копии службы меряет память; отказ замера перед сборкой №N кончает весь прогон
       # исходом «не запустилась» с кодом 2: сборок начато N−1, исхода случаев, судившихся до отказа, нет. Ни контура, ни
       # службы, ни dotnet не нужно: сборку, замер и случаи разделов приёмка подменяет в своём процессе, стенд заводит и
