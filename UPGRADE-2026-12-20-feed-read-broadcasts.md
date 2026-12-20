@@ -326,8 +326,8 @@ bite-feed-read-broadcasts.py без службы ........... код 2 до ст�
                                                      образцы поломок: 25 правок службы и 6 правок клиента —
                                                      каждый найден ровно один раз
 bite-read-broadcasts.py без службы ................ код 2 («⛔ НЕ ЗАПУСТИЛАСЬ: стенду не подставить адрес службы …»)
-guard-break-anchors.py ............................ код 0 · приёмок 175 · check 149 · ci 11 · rotten 0 ·
-                                                     образцов сверено 1214
+guard-break-anchors.py ............................ код 0 · приёмок 176 · check 150 · ci 11 · rotten 0 ·
+                                                     образцов сверено 1219 (дерево после слияния с main)
 guard-refusal-exit · guard-dotnet-builds ·
 guard-donor-literals · guard-wall-writers ·
 guard-pack-pairs ................................... код 0 у каждой
