@@ -50,6 +50,12 @@ A < B и своём проверочном читателе, дочитавше�
 read-broadcasts.py — случай своего автора. Живой был другим: подтверждение шло через вид, а входящие
 и «ждём» — мимо, и условие ① засчитывало файл по одному слову; после шага 02.10 записки #4 и #49
 ушли из входящих восьми ролей. ⑥б портит ОДИН запрос и отдельно кладёт «FROM messages» в комментарий.
+━━ ⑥ и ⑥б у тонкого клиента ━━ read-broadcasts.py перенесён в службу: показ и «ждём» читает тело feed-read через
+вид, а в самом клиенте запросов к базе нет. Условие ① судит его по вызову тела (примета в messages-fold.py — вызов
+run_body или call_body с именем тела). ⑥ портит в копии имя тела («feed-read» → «feed-none»): клиент больше не зовёт
+тело, которое видит архив, — отказ. ⑥б дописывает в копию ОДНУ строковую постоянную с прямым запросом к живой
+таблице: строгий разбор каждого запроса остался и у тонкого клиента — отказ «мимо вида»; слово в комментарии
+по-прежнему не в счёт.
 Почему у «мерки-с-источником» краснеют ② и ⑦ (уточнено после первого прогона — честно, вслух):
 ```
 ② обратимость ....... перенос откатывается сам, проверять обратимость не на чем
@@ -365,12 +371,12 @@ def main() -> int:
              not affected_live,
              f"унесённых, на которые ссылается свежее: {len(affected_live)}", differ=True)
 
-        # ── ⑥ читатель, не видящий архив ⇒ отказ
+        # ── ⑥ читатель, не видящий архив ⇒ отказ: копия тонкого клиента не зовёт тело feed-read
         call_tool(tool, db, "--unfold", "--apply")
         blind_copy = stand / "read-broadcasts.py"
         saved_text = blind_copy.read_text(encoding="utf-8") if blind_copy.is_file() else None
         if saved_text is not None:
-            blind_copy.write_text(saved_text.replace("messages_all", "messages"), encoding="utf-8")
+            blind_copy.write_text(saved_text.replace('"feed-read"', '"feed-none"'), encoding="utf-8")
         code6, output6 = call_tool(tool, db, "--apply")
         if saved_text is not None:
             blind_copy.write_text(saved_text, encoding="utf-8")
@@ -379,11 +385,12 @@ def main() -> int:
              f"код {code6} · отказ назван условием: {'да' if 'условие ①' in output6 else 'НЕТ'}",
              differ=True)
 
-        # ── ⑥б ОДИН запрос мимо вида ⇒ отказ; «FROM messages» в комментарии ⇒ не отказ
+        # ── ⑥б ОДИН запрос мимо вида ⇒ отказ; «FROM messages» в комментарии ⇒ не отказ. Запросов в тонком клиенте
+        # нет — прямой запрос дописывается в копию одной строковой постоянной
         partial_ok = control_ok = False
         detail6b = "копии read-broadcasts.py в стенде нет — проверить нечем"
-        if saved_text is not None and "FROM messages_all" in saved_text:
-            blind_copy.write_text(saved_text.replace("FROM messages_all", "FROM messages", 1),
+        if saved_text is not None:
+            blind_copy.write_text(saved_text + '\nLIVE_PEEK = "SELECT id FROM messages ORDER BY id"\n',
                                   encoding="utf-8")
             archive6b = len(archive_ids_of(db))
             code6b, output6b = call_tool(tool, db, "--apply")

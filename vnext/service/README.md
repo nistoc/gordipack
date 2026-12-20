@@ -70,7 +70,7 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
 Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
-`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status,
+`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status,
 comment, criterion, edit, accept (status при закрытии done и failed требует ответа `--events yes|none` о событиях по
 ходу работы; accept пишет «принято» не автора событием карточки — план 16, этап 2; add с меткой, начинающейся на «improv»,
 отказывает: карточку-меру заводит только improve assess — план 16, этап 3); у `track.py` тело `track`, у `set-registry.py` — `set-registry`, у `role-rights.py` — `role-rights`: grant, spend,
@@ -95,7 +95,11 @@ revoke, amend, list и пометка координатора coordinator; у `
 снятая с Python); у `write-message.py` — то же `feed-write`, подкоманда note: записка одной транзакцией (строка `messages`,
 отметка resolved у цели ответа там, где цель лежит, связи `message_thread` и `message_task`, адресаты `message_addressee`,
 отметки `bridge_reviewed`, статус роли по `--poll`, подтверждение `broadcast_acks`), после фиксации — статус роли по
-записке; ответ — одна строка JSON, проверки до записи и печать остались в скрипте; у `bridge-groups.py` —
+записке; ответ — одна строка JSON, проверки до записи и печать остались в скрипте; у `read-broadcasts.py` два тела:
+`feed-read` — broadcasts (объявления роли) и broadcast-status (кто подтвердил призыв и кого ждём), лента — через вид
+`messages_all`, а записи одна: при первом обращении — таблица `broadcast_acks`, и `feed-write`, подкоманда broadcast-ack:
+строки `broadcast_acks` одной транзакцией с фиксацией после всех номеров; печатает все строки служба, в скрипте остались
+разбор ключей, имя роли и путь базы; у `bridge-groups.py` —
 `bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы соседа) **пишет** в базу контура, и это
 не обход:
 функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (таблицы `rules` и `owner_words`), принадлежит коду

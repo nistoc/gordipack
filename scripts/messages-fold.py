@@ -59,8 +59,10 @@ COORD по нему — четыре условия, все исполнены �
                           кто держит. Сегодня у закрытых EYE и GRF строк отметки нет
 новая роль .............. заведённая с отметкой 0, она останавливает перенос, пока не дочитает
 неподтверждённые ........ объявления (метка ALL) правило «не прочитано» не держит: подтверждение
-объявления                необязательно. Их держит читатель — read-broadcasts.py берёт входящие
-                          и «ждём» через messages_all (тем же ходом), а условие ① это проверяет
+объявления                необязательно. Их держит читатель — read-broadcasts.py, тонкий клиент
+                          службы: входящие и «ждём» берёт тело feed-read через messages_all, а
+                          условие ① проверяет, что клиент зовёт это тело и сам живую таблицу
+                          не читает ни одним запросом
 самопроверка ............ считает по каждой роли ИЗ ТЕХ ЖЕ отметок, что и отбор: ловит поломку
                           отбора, но не порчу самих отметок. Отметок нет вовсе — печатается
                           «не проверено», а не «0»
@@ -92,12 +94,22 @@ FIELDS = "id, writer_role, timestamp, body_md, tags, priority, resolved, broadca
 REF_PATTERN = re.compile(r"#(\d{2,6})")
 UNREAD = "не прочитано"
 
+class BodyCall(str):
+    """Примета «файл зовёт тело службы с этим именем» (mezo_wall.run_body или call_body). Тонкий клиент сам базу
+    не читает — читает тело службы, и судится вызов тела, а не слово в тексте файла."""
+
+
 # Инструменты, которым ОБЯЗАНО быть всё равно, где лежит записка: они разрешают номер
 # или читают всю историю. Пока хоть один читает мимо вида и мимо функции — переноса нет.
-# Третье поле — судить ли КАЖДЫЙ запрос файла: у read-broadcasts.py весь показ — история,
-# у write-message.py живая таблица законна (он в неё пишет), там достаточно функции разрешения.
+# Второе поле — примета: слово в тексте файла или вызов тела службы (BodyCall). read-broadcasts.py
+# стал тонким клиентом: показ и «ждём» читает тело feed-read через вид (FeedReadBody.cs), а слова
+# «messages_all» в клиенте больше нет. У write-message.py то же место (примета mezo_refs) придёт
+# такой же заменой, когда его проверки уйдут в службу.
+# Третье поле — судить ли КАЖДЫЙ запрос файла: у read-broadcasts.py весь показ — история (и прямой
+# запрос, вернувшийся в клиент мимо тела, — тот же отказ), у write-message.py живая таблица законна
+# (он в неё пишет), там достаточно функции разрешения.
 NUMBER_READERS = (
-    ("read-broadcasts.py", "messages_all", True),
+    ("read-broadcasts.py", BodyCall("feed-read"), True),
     ("write-message.py", "mezo_refs", False),
     ("check-dangling-refs.py", None, False),      # свой разбор, проверяется отдельно
 )
@@ -194,6 +206,22 @@ def direct_queries(text: str) -> list:
                    and DIRECT_QUERY.search(node.value)})
 
 
+def body_calls(text: str) -> set:
+    """Имена тел службы, которые файл зовёт: вызов run_body или call_body (как имя или атрибут), второй аргумент —
+    постоянная строка. Комментарии и строки текста не в счёт — разбор дерева, а не поиск по тексту."""
+    import ast
+    names = set()
+    for node in ast.walk(ast.parse(text)):
+        if not (isinstance(node, ast.Call) and len(node.args) >= 2):
+            continue
+        func = node.func
+        called = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+        name = node.args[1]
+        if called in ("run_body", "call_body") and isinstance(name, ast.Constant) and isinstance(name.value, str):
+            names.add(name.value)
+    return names
+
+
 def check_readers() -> list:
     """Условие ①: живые инструменты, разрешающие номер, читают через вид или через функцию.
 
@@ -212,7 +240,10 @@ def check_readers() -> list:
             problems.append(f"{name}: файла нет — проверить нечем")
             continue
         text = open(path, encoding="utf-8", errors="replace").read()
-        if marker not in text:
+        if isinstance(marker, BodyCall) and marker not in body_calls(text):
+            problems.append(f"{name}: не зовёт тело службы «{marker}» — читает мимо тела, которое видит "
+                            f"архив; после переноса показ потеряет унесённое МОЛЧА")
+        elif not isinstance(marker, BodyCall) and marker not in text:
             problems.append(f"{name}: не видит архив (нет «{marker}») — после переноса "
                             f"перестанет находить старые номера МОЛЧА")
         elif strict and (lines := direct_queries(text)):
