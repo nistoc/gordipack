@@ -18,9 +18,9 @@ r"""bite-feed-read-broadcasts.py — приёмка переноса показ�
 (mezo_stand.refuse); прочие случаи без настоящей службы не гоняются. Подставная служба — wall-origin.txt рядом с копией
 scripts называет интерпретатор Python, а в каталоге случая лежит файл «body»: он дописывает полученный запрос в журнал
 случая и отвечает тем, что задано переменной FEED_FAKE_REPLY (иначе ничего и код 0). На ней судится то, что клиент
-делает сам: разбор неразобранного ответа (⑱) и отказ до службы (⑳ ㉑).
+делает сам: разбор неразобранного ответа (⑱ ㉖) и отказ до службы (⑳ ㉑).
 
-Случаи (строка итога на каждый, всего 25). Читатель — HELM:
+Случаи (строка итога на каждый, всего 26). Читатель — HELM:
   ①  входящие, --role « helm »: объявление (ALL) — FYI; призыв с ALL и призыв без ALL — 🔔CTA; свои (автор «helm»),
      уже подтверждённые ролью, без тегов и со строчным ["all"] не показаны; подтверждение ДРУГОЙ роли не скрывает;
      строка с командой подтверждения — путь клиента до знака, роль HELM, номера призывов
@@ -52,6 +52,9 @@ scripts называет интерпретатор Python, а в каталог
   ㉓  час на ЭТОЙ машине (пояс как есть) — каждая метка как у scripts/local_time.py в той же среде
   ㉔  час в поясе UTC (как в CI)
   ㉕  час в поясе +01:00 (переменная TZ)
+  ㉖  подставная служба ответила на подтверждение кодом 70. Первая строка её потока ошибок не «тело feed-write:»
+     или поток ошибок пуст — исход неизвестен: код 6, две строки, во второй «служба: код 70». Первая строка —
+     «тело feed-write: …» — отказ: код 70, вывод и строка службы как есть
 Метки часа ㉓–㉕: полдень, дробные секунды, разделитель T, пара по обе стороны местной полуночи (её час UTC находит
 scripts/local_time.py в среде случая), пара по обе стороны полуночи UTC, пустая метка («—») и метка не дата. Ожидание
 каждой метки — вывод scripts/local_time.py в той же среде, через обёртку прежнего скрипта (метка до минут).
@@ -83,11 +86,12 @@ scripts/local_time.py в среде случая), пара по обе стор
   hour-shifted ......... показ часа сдвинут на 60 минут (ловится в любом поясе)                  → ㉓ ㉔ ㉕
   client-path-bare ..... клиент шлёт службе имя файла, а не полный путь                          → ①
   role-not-uppercased .. клиент не поднимает имя роли в верхний регистр                          → ①
-  unknown-as-written ... неразобранный ответ подтверждения принят за записанный                  → ⑱
+  unknown-as-written ... неразобранный ответ подтверждения принят за записанный                  → ⑱ ㉖
   no-service-unknown ... «службы нет» у подтверждения прочитан как «исход неизвестен»            → ⑲
   missing-db-passed .... несуществующая база не отказывает в клиенте                            → ⑳
   parse-exit-1 ......... отказ разбора ключей выходит кодом 1, а не 2                            → ㉑
-Последние шесть — правки копии read-broadcasts.py; остальные — копии исходников службы.
+  any-70-refused ....... любой код 70 принят за отказ службы, и без её строки отказа             → ㉖
+Последние семь — правки копии read-broadcasts.py; остальные — копии исходников службы.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ. Копию исходников с поломками собирает mezo_stand.build_broken_service, копии клиента её
 подставляет mezo_stand.point_client_to. Все поломки службы вложены в одну копию, и каждая включается своим значением
@@ -181,9 +185,11 @@ NO_ROLE_ACK = "ERR: --ack требует --role\n"
 OVERFLOW_LINE = "тело feed-write: OverflowError: Python int too large to convert to SQLite INTEGER\n"
 NO_SERVICE_START = "служба не найдена или не запустилась: "
 MISSING_START = "ERR: БД не найдена: "
-UNKNOWN_LINES = ("⛔ исход неизвестен — посмотри подтверждения: read-broadcasts.py --role HELM --all "
-                 "(подтверждённые помечены «уже ACK»); повтор --ack безвреден: второй строки он не пишет\n"
-                 "   служба: код 0; ответ: мусор\n")
+UNKNOWN_HEAD = ("⛔ исход неизвестен — посмотри подтверждения: read-broadcasts.py --role HELM --all "
+                "(подтверждённые помечены «уже ACK»); повтор --ack безвреден: второй строки он не пишет\n")
+UNKNOWN_LINES = UNKNOWN_HEAD + "   служба: код 0; ответ: мусор\n"
+REFUSAL_70 = "тело feed-write: database is locked\n"   # строка отказа службы: от вызова в базе ничего нет
+FOREIGN_70 = "сбой вне тела: ответ оборван\n"           # код 70 без строки отказа: что легло в базу, неизвестно
 HELP_PARTS = ("Читать/подтверждать broadcast-объявления", "--db DB", "--role ROLE", "--ack ID [ID ...]", "--status",
               "--all")
 BAD_ID_PART = "argument --ack: invalid int value: 'abc'"
@@ -382,7 +388,7 @@ CLIENT_BREAKS = {
         "        args.role = args.role.strip()  # нарочная поломка: регистр роли не поднят\n", {"①"}),
     "unknown-as-written": (
         "    if recorded or refused:\n",
-        "    if True:  # нарочная поломка: неразобранный ответ принят за записанный\n", {"⑱"}),
+        "    if True:  # нарочная поломка: неразобранный ответ принят за записанный\n", {"⑱", "㉖"}),
     "no-service-unknown": (
         "    refused = (code in (1, 64, NO_SERVICE_CODE)\n",
         "    refused = (code in (1, 64)\n", {"⑲"}),
@@ -395,6 +401,9 @@ CLIENT_BREAKS = {
         "        args = p.parse_args()\n"
         "    except SystemExit as e:  # нарочная поломка: отказ разбора кодом 1\n"
         "        raise SystemExit(1 if e.code == 2 else e.code) from None\n", {"㉑"}),
+    "any-70-refused": (
+        "               or (code == 70 and err_lines and err_lines[0].startswith(\"тело feed-write:\")))\n",
+        "               or code == 70)  # нарочная поломка: любой код 70 принят за отказ службы\n", {"㉖"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -424,6 +433,7 @@ CASE_NAMES = {
     "㉓": "час на этой машине — как у scripts/local_time.py",
     "㉔": "час в поясе UTC — как у scripts/local_time.py",
     "㉕": "час в поясе +01:00 — как у scripts/local_time.py",
+    "㉖": "код 70 без строки отказа службы — исход неизвестен, код 6; со строкой отказа — код 70 как есть",
 }
 
 HOURS_MARK = re.compile(r" UTC \([^()\n]*местное\)")
@@ -968,6 +978,24 @@ def case_unknown(run: Run) -> tuple:
                               + ("" if asked else f" ({plain(json.dumps(request, ensure_ascii=False))[:240]})"))
 
 
+def case_code_70(run: Run) -> tuple:
+    """Код 70 — отказ, только когда первая строка потока ошибок службы — её строка отказа; иначе исход неизвестен."""
+    where, db = run.base("code-70")
+    acked = ack_line(1801) + "\n"
+    unknown = UNKNOWN_HEAD + "   служба: код 70; ответ: "
+    replies = (("чужая первая строка", acked, FOREIGN_70, 6, "", unknown + f"{acked.strip()} · {FOREIGN_70.strip()}\n"),
+               ("поток ошибок пуст", "", "", 6, "", unknown + "пусто\n"),
+               ("строка отказа службы", acked, REFUSAL_70, 70, acked, REFUSAL_70))
+    parts, ok = [], True
+    for label, out, err, code, want_out, want_err in replies:
+        reply = json.dumps({"code": 70, "out": out, "err": err}, ensure_ascii=False)
+        r = run.client(where, "--db", db, "--role", READER, "--ack", 1801, kind="fake", FEED_FAKE_REPLY=reply)
+        good, detail = verdict(r, want_out, code=code, err=want_err)
+        ok = ok and good
+        parts.append(f"{label} — {detail}")
+    return ok, " · ".join(parts)
+
+
 MODES = (("показ", ("--role", READER)), ("состояние", ("--status",)), ("подтверждение", ("--role", READER, "--ack", 1901)))
 
 
@@ -1062,6 +1090,7 @@ PARTS = [Part("①", True, case_inbox), Part("②", True, case_archive), Part("�
          Part("⑯", True, case_ack_skip), Part("⑰", True, case_ack_overflow), Part("⑱", False, case_unknown),
          Part("⑲", False, case_no_service), Part("⑳", False, case_missing_db), Part("㉑", False, case_parse),
          Part("㉒", True, case_no_role)] + [Part(c, True, hour_case(c)) for c in HOUR_ZONES]
+PARTS.append(Part("㉖", False, case_code_70))   # после случаев часа: номера прежних случаев не сдвинуты
 
 
 def run_part(part: Part, run: Run) -> tuple:

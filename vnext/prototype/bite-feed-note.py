@@ -18,14 +18,15 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
 а «принята» с пропусками здесь была бы ложью — каждый случай пишет через службу. Приёмка службу НЕ собирает.
 Кроме настоящей службы, у клиента бывают ещё два вида:
   подставная ... рядом с копией scripts лежит wall-origin.txt, называющий интерпретатор Python; в каталоге случая —
-                 файл «body»: пишет строку ленты по запросу и отвечает мусором вместо JSON (случай ⑩);
+                 файл «body»: пишет строку ленты по запросу и отвечает мусором вместо JSON (случай ⑩) либо
+                 тем, что задано переменной FEED_FAKE_REPLY, — код 70 со строкой отказа и без неё (случай ⑮);
   никакая ...... wall-origin.txt называет файл службы, которого нет: поиск службы отказывает (случай ⑪).
 
 ПОСЕВ. Роли ALPHA (пишет), BETA, GAMMA — живые, с отметкой прочтения; у ALPHA отметка прочтения старая, а своих записок
 нет: для признака «адресат не подавал признаков жизни» она спит. В ленте — корень треда (BETA) и ответ на него (GAMMA)
 со строкой message_thread; в архиве по возрасту (messages_archive) — объявление под номером ARCHIVED_ID.
 
-Случаи (строка итога на каждый, всего 14). Пишет роль ALPHA:
+Случаи (строка итога на каждый, всего 15). Пишет роль ALPHA:
   ①  записка с --to BETA --cc GAMMA --tags — код 0; одна строка ленты (автор, приоритет, addressed_by=field, время строки
      = время подписи); адресаты to/cc в message_addressee; статус роли вторым шагом — «записка #N: первая строка»;
      скрипт напечатал число адресатов и «OK #N» с тегами строки
@@ -48,8 +49,12 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   ⑬  записка самому себе (--to ALPHA), обычная отправка и холостой прогон — пишущий ни разу не назван молчащим адресатом
   ⑭  сбой второго шага (триггер базы отказывает статусу «записка #…») — код 0, записка легла, статуса нет, предупреждение
      «статус роли НЕ обновлён (<причина словами>) — записка записана», имени типа исключения в выводе нет
+  ⑮  подставная служба ответила кодом 70. Первая строка её потока ошибок не начинается словами «записка НЕ
+     записана», а строку ленты она записала — исход неизвестен: код 6, слова «исход неизвестен — посмотри ленту»,
+     строка «служба: код 70», записка в базе одна, повтор без --again — код 3. Первая строка — «записка НЕ
+     записана: …», строки ленты нет — отказ: код 70, строка службы как есть, записок не прибавилось
 
-Нарочные поломки (BREAKS) — каждая обязана провалить ровно названный случай:
+Нарочные поломки (BREAKS) — каждая обязана провалить ровно названные случаи:
   addressee-kind-swapped ..... служба: адресат «to» пишется как «cc» и наоборот                     → ①
   resolves-live-only ......... служба: цель --resolves ищется только в живой ленте                   → ②
   thread-no-coalesce ......... служба: тред ответа — сама цель, тред цели не читается                 → ③
@@ -61,10 +66,11 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   partial-commit ............. служба: при сбое записанное фиксируется, а не откатывается            → ⑨
   dry-writes-live ............ служба: холостой прогон пишет в живой файл                             → ⑫
   status-failure-fatal ....... служба: сбой второго шага отменяет ответ (код 70)                      → ⑭
-  unknown-read-as-failure .... write-message.py: исход неизвестен назван отказом (код 1)              → ⑩
+  unknown-read-as-failure .... write-message.py: исход неизвестен назван отказом (код 1)              → ⑩ ⑮
   no-service-code-1 .......... write-message.py: службы нет — код 1 вместо 69                         → ⑪
   dry-lines-twice ............ write-message.py: строки холостого прогона службы не отсеяны           → ⑫
   self-not-excluded .......... write-message.py: пишущий не исключён из проверки молчащих адресатов   → ⑬
+  any-70-refused ............. write-message.py: любой код 70 принят за отказ службы                  → ⑮
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-feed-broadcast.py: копию исходников с поломками собирает
 mezo_stand.build_broken_service, копии клиента её подставляет mezo_stand.point_client_to. Все поломки службы вложены в
@@ -127,6 +133,8 @@ LETTERS = ("letter-a.md", "letter-b.md")
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
 LOST = "записка НЕ записана"
 UNKNOWN_LINE = "исход неизвестен — посмотри ленту; повтор без --again поймает проверка дубля (код 3)"
+FOREIGN_70 = "сбой вне тела: ответ оборван"   # код 70 без строки отказа: легла ли записка, неизвестно
+REFUSAL_70 = LOST + ": база занята"            # строка отказа службы: от вызова в базе ничего нет
 NO_SERVICE_WORDS = "записка НЕ записана; скажи владельцу живым словом"
 SLEEP_HEAD = "АДРЕСАТ НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ"
 DRY_HEAD = "⟨ХОЛОСТОЙ ПРОГОН⟩ база НЕ изменится"
@@ -136,7 +144,8 @@ STATUS_REFUSAL = "нарочный отказ статуса"
 FAKE_BODY = '''# -*- coding: utf-8 -*-
 """Подставное тело службы приёмки bite-feed-note.py: `python body <имя тела> --request <файл>`.
 Дописывает запрос в журнал FEED_FAKE_LOG, пишет строку ленты так, как её написала бы служба, и отвечает мусором вместо
-одной строки JSON: исход для клиента неизвестен, а записка в базе есть."""
+одной строки JSON: исход для клиента неизвестен, а записка в базе есть. Задана переменная
+FEED_FAKE_REPLY (JSON: code, out, err и write — писать ли строку ленты, без поля — да) — отвечает ею."""
 import json
 import os
 import sqlite3
@@ -149,13 +158,18 @@ log = os.environ.get("FEED_FAKE_LOG")
 if log:
     with open(log, "a", encoding="utf-8") as out:
         out.write(json.dumps({"argv": args[:1], "request": request}, ensure_ascii=False) + "\\n")
+reply = json.loads(os.environ.get("FEED_FAKE_REPLY") or "null")
 note = request.get("note")
-if note is not None and not request.get("dry_run"):
+if note is not None and not request.get("dry_run") and (reply is None or reply.get("write", True)):
     con = sqlite3.connect(request["db"])
     con.execute("INSERT INTO messages (writer_role, body_md, tags, priority, timestamp) VALUES (?, ?, ?, ?, ?)",
                 (request["role"], note["body"], note["tags"], note["priority"], note["timestamp"]))
     con.commit()
     con.close()
+if reply is not None:
+    sys.stdout.buffer.write(reply.get("out", "").encode("utf-8"))
+    sys.stderr.buffer.write(reply.get("err", "").encode("utf-8"))
+    sys.exit(reply["code"])
 print('{"id": ')
 sys.exit(0)
 '''
@@ -231,7 +245,7 @@ SERVICE_BREAKS = {
 CLIENT_BREAKS = {
     "unknown-read-as-failure": (
         "    sys.exit(UNKNOWN_OUTCOME_CODE)\n",
-        "    sys.exit(1)  # нарочная поломка: исход неизвестен назван отказом\n", {"⑩"}),
+        "    sys.exit(1)  # нарочная поломка: исход неизвестен назван отказом\n", {"⑩", "⑮"}),
     "no-service-code-1": (
         "        sys.exit(NO_SERVICE_CODE)\n",
         "        sys.exit(1)  # нарочная поломка: службы нет, а код — общий отказ\n", {"⑪"}),
@@ -241,6 +255,9 @@ CLIENT_BREAKS = {
     "self-not-excluded": (
         "    _named = [r for r in (_to_names or []) + (_cc_names or []) if r != args.role]\n",
         "    _named = (_to_names or []) + (_cc_names or [])  # нарочная поломка: пишущий не исключён\n", {"⑬"}),
+    "any-70-refused": (
+        "    elif code in (1, 64) or (code == 70 and err_lines and err_lines[0].startswith(lost)):\n",
+        "    elif code in (1, 64) or code == 70:  # нарочная поломка: любой код 70 принят за отказ службы\n", {"⑮"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -259,6 +276,7 @@ CASE_NAMES = {
     "⑫": "холостой прогон — ничего не записано, номер назван, строки холостого прогона по одной",
     "⑬": "записка самому себе — пишущий не назван молчащим ни в обычной отправке, ни в холостом прогоне",
     "⑭": "сбой второго шага — код 0, записка легла, причина словами, а не именем типа",
+    "⑮": "код 70 без строки отказа службы — исход неизвестен, код 6; со строкой отказа — код 70 как есть",
 }
 
 
@@ -700,6 +718,33 @@ def case_unknown(run: Run) -> tuple:
     }, f"коды {r1.code} и {r2.code}, записок {len(new_rows(db, before))}, вызовов службы {len(calls)}")
 
 
+def case_code_70(run: Run) -> tuple:
+    """Код 70 — отказ, только когда первая строка службы начинается словами «записка НЕ записана»; иначе исход
+    неизвестен: записка могла лечь."""
+    where, db = run.base("code-70")
+    before = last_id(db)
+    body = "проба: служба ответила кодом 70"
+    foreign = json.dumps({"code": 70, "out": "", "err": FOREIGN_70 + "\n", "write": True}, ensure_ascii=False)
+    refusal = json.dumps({"code": 70, "out": "", "err": REFUSAL_70 + "\n", "write": False}, ensure_ascii=False)
+    r1 = run.write(where, db, "--body", body, "--to", PEER, kind="garbage", FEED_FAKE_REPLY=foreign)
+    after_first = len(new_rows(db, before))
+    r2 = run.write(where, db, "--body", body, "--to", PEER, kind="garbage", FEED_FAKE_REPLY=foreign)
+    r3 = run.write(where, db, "--body", body + " — вторая записка", "--to", PEER, kind="garbage",
+                   FEED_FAKE_REPLY=refusal)
+    every = Ran(r3.code, r1.out + r2.out + r3.out, r1.err + r2.err + r3.err)
+    as_is = REFUSAL_70 in r3.err and "исход неизвестен" not in r3.err
+    return judged(every, {
+        "чужая первая строка — код 6": r1.code == 6,
+        "слова «исход неизвестен»": UNKNOWN_LINE in r1.err,
+        "строка «служба: код 70»": f"служба: код 70; ответ: {FOREIGN_70}" in r1.err,
+        "записка в базе одна": after_first == 1,
+        "повтор без --again — код 3": r2.code == 3,
+        "строка отказа службы — код 70": r3.code == 70,
+        "строка отказа как есть, слов «исход неизвестен» нет": as_is,
+        "после отказа записок не прибавилось": len(new_rows(db, before)) == 1,
+    }, f"коды {r1.code}, {r2.code} и {r3.code}, записок {len(new_rows(db, before))}")
+
+
 def case_no_service(run: Run) -> tuple:
     where, db = run.base("no-service")
     before = (last_id(db), len(status_of(db, ROLE)))
@@ -779,7 +824,7 @@ PARTS = [Part("①", True, case_note), Part("②", True, case_resolves_archive),
          Part("④", True, case_resolves_missing), Part("⑤", True, case_task), Part("⑥", True, case_reviewed),
          Part("⑦", True, case_poll), Part("⑧", True, case_ack), Part("⑨", True, case_one_transaction),
          Part("⑩", False, case_unknown), Part("⑪", False, case_no_service), Part("⑫", True, case_dry),
-         Part("⑬", True, case_self), Part("⑭", True, case_status_failure)]
+         Part("⑬", True, case_self), Part("⑭", True, case_status_failure), Part("⑮", False, case_code_70)]
 
 
 def run_part(part: Part, run: Run) -> tuple:
