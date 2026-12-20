@@ -248,9 +248,10 @@ def cases(tmp) -> bool:
     #    С выпуска 20.12 испытуемый write-message.py пишет записку через службу: копия, как клон, несёт
     #    исходники службы пакета и её готовую сборку, и набор ставит службу в стенд. Строка набора об этом —
     #    часть условия ⑧ и ⑨. Готовой сборки у пакета нет — ⑧ и ⑨ мерить нечем: они названы, а не провалены.
-    #    В живом каталоге нет клиента службы (контур старше службы) — его write-message.py пишет сам, служба
-    #    копии не нужна, и ⑧ ⑨ идут, как до выпуска.
-    client = os.path.isfile(os.path.join(LIVE, "mezo_wall.py"))
+    #    В испытуемой копии нет клиента службы (контур старше службы) — её write-message.py пишет сам, служба
+    #    копии не нужна, и ⑧ ⑨ идут, как до выпуска. Вопрос задан КОПИИ ① (она снята с живого каталога целиком),
+    #    а не живому каталогу: достраивать имя инструмента к живому каталогу запрещает случай ⑭ этой же приёмки.
+    client = os.path.isfile(os.path.join(whole, "mezo_wall.py"))
     service_build, no_service = pack_service_build() if client else (None, "")
     if client and service_build is None:
         for title in ("⑧", "⑨"):
@@ -263,7 +264,7 @@ def cases(tmp) -> bool:
         def service_seen(out):
             # (служба там, где нужна; слово для пояснения)
             if not client:
-                return True, "не нужна: в живом каталоге нет клиента службы"
+                return True, "не нужна: в испытуемой копии нет клиента службы"
             return (True, "поставлена") if SERVICE_LAID in out else (False, "НЕ поставлена")
 
         flat = copy_flat(tmp, "flat", service=service_build)
