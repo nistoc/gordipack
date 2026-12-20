@@ -81,8 +81,8 @@ internal static partial class BacklogReadBody
     /// Разбор текста JSON по правилам json.loads Python: пробелы — только пробел, табуляция, перевод строки и возврат каретки;
     /// сверх стандарта принимаются NaN, Infinity и -Infinity; число с дробной частью или порядком — float, иначе int любой длины;
     /// в строке запрещены управляющие знаки, одиночная половина суррогатной пары в \u допустима; хвост после значения — ошибка.
-    /// Тем же разбором тело feed-read судит теги записки (FeedReadBody.HasTag): поэтому разборщик, его ошибка и словарь —
-    /// internal, а не private.
+    /// Тем же разбором тело feed-read судит теги записки (FeedReadBody.HasTag), а тело feed-write печатает теги отбора
+    /// --to-me (FeedWriteBody.TagsText): поэтому разборщик, его ошибка и словарь — internal, а не private.
     /// </summary>
     internal sealed class PyJsonReader(string s)
     {
@@ -303,8 +303,9 @@ internal static partial class BacklogReadBody
 
     // ───────────── запись: str() и repr() Python ─────────────
 
-    /// <summary>Имя вида значения у Python — для текста TypeError.</summary>
-    private static string PyTypeName(object? value) => value switch
+    /// <summary>Имя вида значения у Python — для текста TypeError. Internal: тем же видом тело feed-write судит теги
+    /// записки в отборе --to-me (FeedWriteBody.ReadToMe.cs).</summary>
+    internal static string PyTypeName(object? value) => value switch
     {
         null => "NoneType",
         string => "str",
@@ -315,8 +316,8 @@ internal static partial class BacklogReadBody
         _ => "list",
     };
 
-    /// <summary>str() Python: строка — как есть, остальное — repr.</summary>
-    private static string PyStr(object? value)
+    /// <summary>str() Python: строка — как есть, остальное — repr. Internal — для того же тела feed-write.</summary>
+    internal static string PyStr(object? value)
     {
         if (value is string s) return s;
         var sb = new StringBuilder();
