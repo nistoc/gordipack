@@ -195,6 +195,22 @@ jobs:
           python -c "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE stray (x)'); c.commit(); c.close()" "$RUNNER_TEMP/stray-root/mezosync.db"
           TMPDIR="$RUNNER_TEMP/stray-root" python pack/vnext/prototype/bite-owner-word-case.py
 
+      # Две соседние приёмки слов владельца (адрес источника и чат слова) зовут те же owner-word.py и
+      # find-owner-word.py и потому нуждаются в той же среде. В наборе вне CI без неё они каждую неделю
+      # отвечали «НЕ ЗАПУСТИЛАСЬ: в испытуемом каталоге нет find-owner-word.py» — то есть не мерили ничего.
+      # Нарочные поломки тела у обеих правят копию исходников службы и собирают её тем же dotnet, что выше.
+      - name: Приёмка адреса источника слова владельца (bite-owner-word-source.py)
+        env:
+          MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
+          MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
+        run: python pack/vnext/prototype/bite-owner-word-source.py
+
+      - name: Приёмка чата слова владельца (bite-owner-word-chat.py)
+        env:
+          MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
+          MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
+        run: python pack/vnext/prototype/bite-owner-word-chat.py
+
       - name: Перечень прямых писателей rules и owner_words (guard-wall-writers.py и её приёмка)
         working-directory: pack
         run: |
