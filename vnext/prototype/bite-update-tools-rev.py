@@ -65,6 +65,18 @@ r"""bite-update-tools-rev.py — приёмка карточки #604 ②③: up
     нет НИ у контура, НИ в источнике — сказано честно про ОБА места, а не «приедет
     обновлением» (та строка была бы ложью — обновление его не несёт); КОНТРОЛЬ нарочной
     поломкой — снято различение «источник несёт / не несёт», красит РОВНО ⑩г своей причиной
+  А стенд не получает чужой адрес службы. Испытуемый с соседями лежит в промежуточном каталоге, рядом —
+    wall-origin.txt, написанный для этого каталога и называющий подставную службу OMEGA вне стенда: так
+    у исходного места служба есть на любой машине. Копия испытуемого в scripts маленького контура со своей
+    подставной службой KEEL идёт тем же вызовом, что у make_contour (copy_to_stand_scripts), и клиент из
+    scripts обязан найти KEEL, а не OMEGA. Случаю не нужны ни служба, ни dotnet, ни пакет: он идёт ПЕРВЫМ,
+    до сборки службы и до первого контура; провал — выход кодом 1 сразу. Ключ --origin-case гонит только
+    его: код 0 или 1, отказ среды — 2. Нарочные поломки (их гоняет bite-copy-tool-origin.py на копии этого
+    файла): вызов копирования в copy_to_stand_scripts снова без service_address=False · приёмка сама кладёт
+    в scripts стенда адрес постороннего файла — обе проваливают А на любой машине, кодом 1
+  Б у каждого стенда-контура сразу после make_contour, до первого --apply, клиент из его scripts находит
+    службу своего стенда (mezo_wall.client_sees). Первый стенд, чей клиент найдёт чужую службу, проваливает Б
+    и останавливает прогон кодом 1; итоговая строка Б — одна на прогон, с числом проверенных стендов
 
 ОДНА СБОРКА СЛУЖБЫ НА ПРОГОН. Контуров прогон заводит больше двадцати (make_contour), и каждый ставит
 службу. Готовой сборки в дереве пакета обычно нет, а положить её туда приёмка не может (пакет — только
@@ -110,6 +122,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import pathlib
@@ -132,9 +145,111 @@ print(f"⚖️ испытуется: {mezo_target.label()}")
 # инструменты старше неё (найдено OPSSRE 13.09 пробой с MEZO_CONTAINER на копию контура от
 # 16:49 UTC; выбор PROTO — записка #5110).
 import mezo_stand  # noqa: E402
+
+
+def refuse_old_helper(reason: str):
+    """Отказ среды кодом 2 своей рукой: у mezo_stand старше этой приёмки может не быть и refuse."""
+    print(reason, file=sys.stderr)
+    sys.exit(2)
+
+
 if not hasattr(mezo_stand, "stand_env"):
-    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда, "
+    refuse_old_helper(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда, "
                       "записка #5096) — помощник в папке приёмки старше неё; возьми оба файла из одной версии пакета")
+if "service_address" not in inspect.signature(mezo_stand.copy_tool).parameters:
+    refuse_old_helper(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} copy_tool не знает ключа service_address — помощник "
+                      "в папке приёмки старше неё; возьми оба файла из одной версии пакета")
+
+OK = FAIL = 0
+
+
+def case(name, cond, detail=""):
+    global OK, FAIL
+    print(("✅" if cond else "🔴"), name)
+    if detail:
+        print(f"   {detail}")
+    OK, FAIL = OK + (1 if cond else 0), FAIL + (0 if cond else 1)
+
+
+# ═══ А СТЕНД НЕ ПОЛУЧАЕТ ЧУЖОЙ АДРЕС СЛУЖБЫ (см. шапку) — до всего, чему нужна служба
+ORIGIN_CASE_KEY = "--origin-case"        # гнать только случай А: без службы, dotnet и пакета; код 0 или 1
+ORIGIN_CASE_NAME = ("А стенд не получает чужой адрес службы: клиент из scripts стенда находит службу своего "
+                    "стенда, а не службу исходного места испытуемого")
+
+
+def copy_to_stand_scripts(tool, scripts_dir) -> pathlib.Path:
+    """Копия инструмента (с соседями) в scripts стенда, у которого есть или будет своя служба.
+
+    ОДНО место вызова копирования для make_contour, для возврата испытуемого поверх контура и для случая А:
+    снятие service_address=False здесь проваливает и настоящий стенд, и случай А. Адрес службы исходного места
+    такому стенду не пишется — клиенты его scripts находят службу своего стенда по признаку контура."""
+    copied = mezo_stand.copy_tool(tool, scripts_dir, service_address=False)
+    return copied
+
+
+def origin_case(where: pathlib.Path) -> bool:
+    """Случай А (см. шапку) в каталоге where. → прошёл ли; нечем мерить — отказ среды кодом 2."""
+    staging = where / "staging"
+    staged = mezo_stand.copy_tool(TARGET, staging, service_address=False)
+    wall_py = staging / "mezo_wall.py"
+    if not wall_py.is_file():
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: случай А: у испытуемого {TARGET} нет соседа mezo_wall.py — адрес "
+                          f"службы копия ему не пишет, и различать случаю нечего")
+    spec = importlib.util.spec_from_file_location("bite_rev_origin_wall", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    missing = [n for n in ("write_origin", "locate", "client_sees", "WallError", "EXE_NAME", "CURRENT_NAME")
+               if not hasattr(wall, n)]
+    if missing:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: случай А: в {wall_py} нет {', '.join(missing)} — модуль службы "
+                          f"испытуемого старше приёмки")
+    # чужая служба исходного места: подставной файл вне стенда, адрес — в wall-origin.txt промежуточного каталога
+    foreign = where / "foreign-OMEGA" / wall.EXE_NAME
+    foreign.parent.mkdir(parents=True)
+    foreign.write_text("подставная чужая служба OMEGA: не исполняется, только называется\n", encoding="utf-8")
+    wall.write_origin(staging, foreign)
+    try:
+        seen_from_staging = wall.locate(staged).resolve()
+    except wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: случай А: от промежуточного каталога служба не находится: {e}")
+    if seen_from_staging != foreign.resolve():
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: случай А: от промежуточного каталога найдена {seen_from_staging}, "
+                          f"а не подставная {foreign} — чужой службы у исходного места нет, различать нечего")
+    # стенд со своей службой: признак контура (база рядом с scripts) и current.txt, называющий подставную KEEL
+    contour = where / "contour" / ".mezosync"
+    scripts = contour / "scripts"
+    scripts.mkdir(parents=True)
+    con = sqlite3.connect(str(contour / "mezosync.db"))
+    con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.commit()
+    con.close()
+    own = contour / "wall" / "KEEL" / wall.EXE_NAME
+    own.parent.mkdir(parents=True)
+    own.write_text("подставная служба стенда KEEL: не исполняется, только называется\n", encoding="utf-8")
+    (contour / "wall" / wall.CURRENT_NAME).write_text("KEEL\n", encoding="utf-8")
+    try:
+        wall.client_sees(scripts, own)
+    except wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: случай А: ещё до копии клиент из {scripts} не находит службу "
+                          f"стенда: {e}")
+    copy_to_stand_scripts(staged, scripts)
+    try:
+        wall.client_sees(scripts, own)
+        ok, detail = True, f"после копии клиент из {scripts.as_posix()} находит {own.as_posix()}"
+    except wall.WallError as e:
+        ok, detail = False, f"{e} · у исходного места служба {foreign.as_posix()}"
+    case(ORIGIN_CASE_NAME, ok, detail)
+    if not ok:
+        print("⛔ случай А провален: копия в scripts стенда унесла адрес чужой службы — каждый --apply стенда "
+              "отказал бы проверкой «найдут другую»; прогон остановлен до сборки службы и контуров")
+    return ok
+
+
+if ORIGIN_CASE_KEY in sys.argv[1:]:
+    _origin_ok = origin_case(mezo_stand.new("bite-rev-origin-"))
+    print(f"\n{'✅' if _origin_ok else '🔴'} ИТОГ: {OK} из {OK + FAIL} (только случай А, ключ {ORIGIN_CASE_KEY})")
+    sys.exit(mezo_stand.finish(0 if _origin_ok else 1))
 
 # Рабочая копия пакета — ТОЛЬКО ЧТЕНИЕ. Путь выводится, а не пишется: у потребителя пакет
 # лежит в другом месте, а в образце приёмка живёт внутри самого пакета (MEZO_TEMPLATE /
@@ -242,16 +357,6 @@ def live_meta() -> dict:
 # template_files_sha, а в ленте на этот час объявлена установка — писал не стенд, прогон повторить.
 LIVE_META_BEFORE = live_meta()
 
-OK = FAIL = 0
-
-
-def case(name, cond, detail=""):
-    global OK, FAIL
-    print(("✅" if cond else "🔴"), name)
-    if detail:
-        print(f"   {detail}")
-    OK, FAIL = OK + (1 if cond else 0), FAIL + (0 if cond else 1)
-
 
 def norm(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n").rstrip()
@@ -358,8 +463,40 @@ def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
     WALL_COUNT["contours"] += 1
     check_ready_used(f"после контура {root.name}", out)
     check_build_count(f"после контура {root.name}", out)
-    mezo_stand.copy_tool(under_test, db_dir / "scripts")   # испытуемый + соседи — ПОВЕРХ шаблонного
+    copy_to_stand_scripts(under_test, db_dir / "scripts")   # испытуемый + соседи — ПОВЕРХ шаблонного
+    check_own_service(db_dir)                               # случай Б — до первого запуска инструмента стенда
     return db_dir
+
+
+OWN_SERVICE = {"seen": 0, "without": []}   # случай Б: сколько стендов проверено · стенды без своей службы
+
+
+def check_own_service(db_dir: pathlib.Path) -> None:
+    """Случай Б (см. шапку): клиент из scripts стенда-контура находит службу этого стенда, а не чужую.
+
+    Модуль службы — тот, что лежит в scripts стенда: им ищет службу клиент стенда. Своей службы у стенда нет
+    (нет модуля или current.txt) — стенд записывается в «без своей службы», и итоговая строка Б не проходит."""
+    wall_py = db_dir / "scripts" / "mezo_wall.py"
+    if not wall_py.is_file():
+        OWN_SERVICE["without"].append(db_dir.parent.name)
+        return
+    spec = importlib.util.spec_from_file_location(f"bite_rev_stand_wall_{WALL_COUNT['contours']}", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    marker = db_dir / "wall" / wall.CURRENT_NAME
+    if not marker.is_file():
+        OWN_SERVICE["without"].append(db_dir.parent.name)
+        return
+    exe = db_dir / "wall" / marker.read_text(encoding="utf-8").strip() / wall.EXE_NAME
+    try:
+        wall.client_sees(db_dir / "scripts", exe)
+    except wall.WallError as e:
+        case(f"Б клиент из scripts стенда-контура {db_dir.parent.name} находит службу своего стенда", False, str(e))
+        print(f"⛔ случай Б провален на стенде {db_dir.parent.name}: прогон остановлен до первого --apply — каждый "
+              f"--apply этого стенда отказал бы той же причиной")
+        sys.exit(mezo_stand.finish(1))
+    OWN_SERVICE["seen"] += 1
 
 
 # ═══ ОДНА СБОРКА СЛУЖБЫ НА ПРОГОН (см. шапку) ═══
@@ -551,6 +688,11 @@ CHANGED_DATE = subprocess.run(["git", "-C", str(PACKAGE), "log", "-1", "--format
 
 stand = mezo_stand.new("bite-604-rev-")
 
+# ═══ А стенд не получает чужой адрес службы — ПЕРВЫМ, до сборки службы и до первого контура (см. шапку)
+if not origin_case(stand / "origin-case"):
+    print(f"\n🔴 ИТОГ: {OK} из {OK + FAIL}")
+    sys.exit(mezo_stand.finish(1))
+
 # ═══ служба: собрать ОДИН раз в каталог стенда; дочерним процессам — переменная с этим каталогом
 NO_READY_CONTOUR = no_ready_contour()
 HIDE_OWN_MEMORY = hide_own_memory_line()
@@ -630,7 +772,7 @@ case("② source в meta НЕ меняется от разового --source б
 # стенда, если его отпечаток совпал с установленным (так бывает, когда испытуемый уже лежит
 # в пакете). Второй прогон тогда шёл бы старым инструментом без --record-source. Возвращаем
 # испытуемого на место — поймано PROTO 13.09 сразу после переноса в пакет.
-mezo_stand.copy_tool(TARGET, db1_dir / "scripts")
+copy_to_stand_scripts(TARGET, db1_dir / "scripts")
 rc1b, out1b = run(upd1, "--source", str(PACKAGE), "--rev", OLD_REV, "--record-source", "--apply")
 meta_after2 = meta_of(db1)
 case("② встречный: --record-source МЕНЯЕТ источник в meta — слово дано явно",
@@ -1097,7 +1239,7 @@ def make_minimal_source(root: pathlib.Path, with_pack_db: bool) -> pathlib.Path:
 t10 = stand / "t10"
 db10_dir = make_contour(t10, TARGET)
 upd10 = db10_dir / "scripts" / "update-tools.py"
-mezo_stand.copy_tool(RFP_TOOL, db10_dir / "scripts")   # испытуемый зовёт его подпроцессом
+copy_to_stand_scripts(RFP_TOOL, db10_dir / "scripts")   # испытуемый зовёт его подпроцессом
 
 src_with_db = make_minimal_source(stand / "pack-with-rules-db", with_pack_db=True)
 src_without_db = make_minimal_source(stand / "pack-without-rules-db", with_pack_db=False)
@@ -1135,7 +1277,7 @@ broken5_tool.write_text(call_pattern.sub("", broken5_src), encoding="utf-8")
 t10d = stand / "t10d"
 db10d_dir = make_contour(t10d, broken5_tool)
 upd10d = db10d_dir / "scripts" / "update-tools.py"
-mezo_stand.copy_tool(RFP_TOOL, db10d_dir / "scripts")
+copy_to_stand_scripts(RFP_TOOL, db10d_dir / "scripts")
 src_with_db2 = make_minimal_source(stand / "pack-with-rules-db-2", with_pack_db=True)
 rc10e, out10e = run(upd10d, "--source", str(src_with_db2))
 case("⑩ ПОЛОМКА (сняты оба вызова print_pack_rules_summary) КРАСИТ ровно случай ⑩а — своей "
@@ -1213,6 +1355,12 @@ case("⑩г ПОЛОМКА (снято различение источника) 
      rc10i == 0 and "приедет этим обновлением" in out10i
      and "нет ни у контура, ни в источнике" not in out10i,
      f"код {rc10i} · строка: {out10i.strip().splitlines()[-1] if out10i.strip() else '(пусто)'}")
+
+_without = OWN_SERVICE["without"]
+case("Б клиенты из scripts каждого стенда-контура находят службу своего стенда, а не чужую",
+     OWN_SERVICE["seen"] == WALL_COUNT["contours"] and OWN_SERVICE["seen"] > 0 and not _without,
+     f"проверено стендов {OWN_SERVICE['seen']} из {WALL_COUNT['contours']}"
+     + (f" · без своей службы: {', '.join(_without)}" if _without else ""))
 
 print("---- контроль: рабочая копия пакета не тронута ----")
 pack_after = pack_state()

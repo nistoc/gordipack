@@ -90,6 +90,7 @@ init-group.py-контур (как у bite-update-tools-rev.py) стоил бы 
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import shutil
@@ -106,9 +107,15 @@ TARGET = mezo_target.script("update-tools.py")
 print(f"⚖️ испытуется: {mezo_target.label()}")
 
 import mezo_stand  # noqa: E402 — из папки приёмки, не испытуемого контура (см. bite-update-tools-rev.py)
+# у mezo_stand старше этой приёмки может не быть и refuse: оба отказа ниже — кодом 2 своей рукой
 if not hasattr(mezo_stand, "stand_env"):
-    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env — помощник в папке "
-                      "приёмки старше неё; возьми оба файла из одной версии пакета")
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env — помощник в папке "
+          "приёмки старше неё; возьми оба файла из одной версии пакета", file=sys.stderr)
+    sys.exit(2)
+if "service_address" not in inspect.signature(mezo_stand.copy_tool).parameters:
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} copy_tool не знает ключа service_address — помощник "
+          "в папке приёмки старше неё; возьми оба файла из одной версии пакета", file=sys.stderr)
+    sys.exit(2)
 
 # Нарочная поломка «суд по разнице состояния» (карточка #804): ключ возвращает одному из двух
 # контролей прежний суд ПОВЕРХ суда по своим следам. Иных аргументов у приёмки нет.
@@ -399,12 +406,11 @@ def make_light_circuit(name: str, seed: dict[str, bytes], fingerprints: dict[str
     root = STAND / name / ".mezosync"
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
-    mezo_stand.copy_tool(TARGET, scripts)          # испытуемая копия + mezo_paths/mezo_stand
-    # Адрес службы, который copy_tool пишет от места испытуемого (wall-origin.txt), лёгкому контуру не нужен:
-    # у настоящего контура такого файла нет, его службу ставит сам --apply в <контур>/.mezosync/wall. С чужим
-    # адресом --apply ставил службу и отказывал проверкой «клиент найдёт другую» (код 1, случай контроля
-    # ниже). Там, где служба испытуемого не найдена, copy_tool файла не пишет — строка ничего не меняет.
-    (scripts / "wall-origin.txt").unlink(missing_ok=True)
+    # Испытуемая копия + mezo_paths/mezo_stand. Адрес службы, найденной от места испытуемого (wall-origin.txt),
+    # лёгкому контуру не пишется (service_address=False): у настоящего контура такого файла нет, его службу
+    # ставит сам --apply в <контур>/.mezosync/wall. С чужим адресом --apply ставил службу и отказывал проверкой
+    # «клиент найдёт другую» (код 1, случай контроля ниже). Прежде файл убирался своей рукой после копии.
+    mezo_stand.copy_tool(TARGET, scripts, service_address=False)
     if RFP_TOOL_PATH.exists() and not (scripts / "rules-from-pack.py").exists():
         shutil.copy2(RFP_TOOL_PATH, scripts / "rules-from-pack.py")
     for rel, content in seed.items():
