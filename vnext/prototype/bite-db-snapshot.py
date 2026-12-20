@@ -588,8 +588,8 @@ def make_mutant_snapshot_fn(stand: Path):
     marker_start = "def snapshot_db(src, dst"
     marker_end = "\ndef finish(code: int) -> int:"
     if text.count(marker_start) != 1 or marker_end not in text:
-        raise SystemExit("⛔ НЕ ЗАПУСТИЛАСЬ: якорь нарочной поломки ⑤ (подпись snapshot_db или finish) не найден "
-                         "в mezo_stand.py ровно один раз — испытуемое изменилось, поломка бьёт мимо")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: якорь нарочной поломки ⑤ (подпись snapshot_db или finish) не найден "
+                          "в mezo_stand.py ровно один раз — испытуемое изменилось, поломка бьёт мимо")
     i = text.index(marker_start)
     j = text.index(marker_end, i)
     mutant_body = (

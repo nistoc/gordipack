@@ -60,7 +60,7 @@ DEF = "def machine_block(db_path, role):\n    return []\n"
 
 def main() -> int:
     if not GUARD.exists():
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {GUARD} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {GUARD} не найден — приёмке нечего испытывать.")
     ok = True
 
     out = run(sandbox({"a.py": DEF + "\nmachine_block(db)\n"}))

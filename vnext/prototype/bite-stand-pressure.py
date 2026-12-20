@@ -175,8 +175,8 @@ def own_home():
 def child_env(temp, base=None):
     """Среда дочернего процесса: временный каталог — temp внутри каталога приёмки, дом — дом приёмки."""
     if not inside_root(temp):
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: дочерний процесс получил бы временный каталог ВНЕ каталога приёмки — "
-                 f"{temp} (каталог приёмки: {ROOT})")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: дочерний процесс получил бы временный каталог ВНЕ каталога приёмки — "
+                          f"{temp} (каталог приёмки: {ROOT})")
     env = dict(os.environ if base is None else base, PYTHONIOENCODING="utf-8")
     for name in TEMP_VARS:
         env[name] = str(temp)
@@ -199,7 +199,7 @@ def enter_own_temp():
         got = f"{tempfile.gettempdir()} · {os.path.expanduser('~')}"
         root = ROOT
         leave_own_temp(saved)
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: приёмка не перешла в свой временный и домашний каталог — {got}, а не {root}")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: приёмка не перешла в свой временный и домашний каталог — {got}, а не {root}")
     return saved
 
 
@@ -232,11 +232,11 @@ def tool_copy(dest, break_name=None):
     for old, new in (BREAKS[break_name] if break_name else []):
         found = sum(t.count(old) for t in texts.values())
         if found != 1:
-            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: место нарочной поломки «{break_name}» найдено {found} раз в {JANITOR_NAME} и "
-                     f"{HELPER_NAME} вместе (нужно ровно 1) — утилита менялась, правь приёмку:\n    {old!r}")
+            mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: место нарочной поломки «{break_name}» найдено {found} раз в {JANITOR_NAME} и "
+                              f"{HELPER_NAME} вместе (нужно ровно 1) — утилита менялась, правь приёмку:\n    {old!r}")
         texts = {name: t.replace(old, new, 1) for name, t in texts.items()}
     if not inside_root(dest):
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: копия утилиты легла бы ВНЕ каталога приёмки: {dest}")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: копия утилиты легла бы ВНЕ каталога приёмки: {dest}")
     dest.mkdir(parents=True, exist_ok=True)
     for name, text in texts.items():
         (dest / name).write_text(text, encoding="utf-8")
@@ -314,8 +314,8 @@ class Lab:
     def env(self, disk, commit, extra=None):
         base = {k: v for k, v in os.environ.items() if k not in ENV_DROP}
         if not inside_root(self.bin) or not inside_root(self.tmp):
-            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины или временная папка случая ВНЕ каталога приёмки — "
-                     f"{self.bin} · {self.tmp} (каталог приёмки: {ROOT})")
+            mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины или временная папка случая ВНЕ каталога приёмки — "
+                              f"{self.bin} · {self.tmp} (каталог приёмки: {ROOT})")
         base["MEZO_STAND_TEST_BIN"] = str(self.bin)    # всегда: настоящую Корзину приёмка не трогает
         if disk is not None:
             base[TEST_DISK] = disk

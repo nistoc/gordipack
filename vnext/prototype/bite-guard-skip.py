@@ -73,7 +73,7 @@ def replaced(text: str, pairs, tag: str) -> str:
     """Текст с нарочной поломкой; каждая строка обязана найтись ровно один раз."""
     for old, new in pairs:
         if text.count(old) != 1:
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз: {old!r}")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз: {old!r}")
         text = text.replace(old, new)
     return text
 
@@ -93,7 +93,7 @@ def unit_ns(source: str) -> dict:
             found.add(node.name)
     missing = set(UNIT_FUNCS) - found
     if missing:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в испытуемом нет {', '.join(sorted(missing))}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в испытуемом нет {', '.join(sorted(missing))}")
     return ns
 
 

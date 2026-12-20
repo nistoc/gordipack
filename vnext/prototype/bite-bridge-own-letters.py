@@ -354,8 +354,8 @@ def bridge_letter_module(source: str = ""):
     import importlib.util
     path = GUARD_ALL.parent / "bridge_letter.py"
     if not path.is_file():
-        sys.exit(f"⛔ приёмка не запустилась: рядом с {GUARD_ALL} нет bridge_letter.py — "
-                 "испытуемый guard-all.py его зовёт (Э7, карточка #681)")
+        mezo_stand.refuse(f"⛔ приёмка не запустилась: рядом с {GUARD_ALL} нет bridge_letter.py — "
+                          "испытуемый guard-all.py его зовёт (Э7, карточка #681)")
     if source:
         import types
         module = types.ModuleType("bridge_letter")

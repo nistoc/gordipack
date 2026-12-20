@@ -77,6 +77,7 @@ def resolve_target(word: str) -> str:
     if word == "live":
         live = live_scripts_str()
         if not live:
+            # выход текстом оставлен: прогон --outside-ci ловит этот SystemExit и печатает причину из текста e.code
             sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: просили прогон по ЖИВОМУ контуру (--target live),"
                      " а живого контура отсюда не видно.\n"
                      "   Задай MEZO_CONTAINER=<контейнер> либо назови каталог прямо"

@@ -108,7 +108,7 @@ def reminder_block(out):
 
 def main() -> int:
     if not WRITE.exists():
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
     ok = True
     d, db = build(hours_ago=5)
     out, code = write(d, db, "записка при памяти, записанной пять часов назад")

@@ -193,7 +193,7 @@ def main() -> int:
     print("=" * 88)
     for f in (STEP, LIVE, MEMORY_TOOL):
         if not f.is_file():
-            sys.exit(f"⛔ ОТКАЗ МЕРИТЬ: нет файла {f}")
+            mezo_stand.refuse(f"⛔ ОТКАЗ МЕРИТЬ: нет файла {f}")
 
     with tempfile.TemporaryDirectory() as tmp:
         sandbox = pathlib.Path(tmp)

@@ -73,8 +73,8 @@ import mezo_target  # noqa: E402
 import mezo_stand  # noqa: E402
 
 if not hasattr(mezo_stand, "stand_env"):
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда) — "
-             "приёмка работает только на стенде; возьми помощник из той же версии пакета. Код 2 — отказ.")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда) — "
+                      "приёмка работает только на стенде; возьми помощник из той же версии пакета. Код 2 — отказ.")
 
 GUARD_ALL = mezo_target.script("guard-all.py")
 print(f"⚖️ испытуется: {mezo_target.label()}")

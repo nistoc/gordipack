@@ -193,7 +193,7 @@ def main() -> int:
     WRITE, _break_stand = _prepare_target(a.break_key)
 
     if not os.path.exists(WRITE):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
     ok = True
     d, db = build()
 

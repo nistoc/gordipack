@@ -93,7 +93,7 @@ RECORDS = pathlib.Path(__file__).resolve().parent / "memory-records.py"
 
 for _tool in (SAVE, FIND, ARCHIVE, RECORDS):
     if not _tool.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {_tool}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {_tool}")
 
 ROLE = "BITE627"
 ROLE4 = "BITE627B"   # случай ④: первый перенос раздела без предшествующих записей
@@ -142,10 +142,10 @@ LIVE_TRACES_BEFORE = mezo_stand.first_traces(LIVE_DB, MARKS, NEED)
 
 LIVE_BEFORE = live_control_state()
 if LIVE_BEFORE is None:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в живой базе этого контура нет слоя записей (таблицы "
-             f"phoenix_records) — контрольное число «живая база не тронута» снять не с "
-             f"чего.\n   База: {LIVE_DB}\n   Накати шаг схемы 20260904-phoenix-records.py "
-             f"и повтори.")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в живой базе этого контура нет слоя записей (таблицы "
+                      f"phoenix_records) — контрольное число «живая база не тронута» снять не с "
+                      f"чего.\n   База: {LIVE_DB}\n   Накати шаг схемы 20260904-phoenix-records.py "
+                      f"и повтори.")
 
 
 def find_env() -> dict:
@@ -241,12 +241,12 @@ body1.write_text(make_body("①②③"), encoding="utf-8")
 rc, out_save = run(SAVE, "--db", str(db1), "--role", ROLE, "--section", SECTION,
                    "--file", str(body1), env=env1)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело случая ①②③:\n{out_save}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело случая ①②③:\n{out_save}")
 
 rc, out_move1 = run(ARCHIVE, "--db", str(db1), "--role", ROLE, "--section", SECTION,
                     "--move", "2", "--actor", ROLE, env=env1)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ①②③:\n{out_move1}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ①②③:\n{out_move1}")
 
 case("① пересборка сама, БЕЗ ручной --пересобрать: вывод переноса несёт строку-итог «записи раздела»",
      "записи раздела:" in out_move1,
@@ -286,7 +286,7 @@ body4.write_text(make_body("④"), encoding="utf-8")
 rc, out_save4 = run(SAVE, "--db", str(db4), "--role", ROLE4, "--section", SECTION,
                     "--file", str(body4), env=env4)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело случая ④:\n{out_save4}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело случая ④:\n{out_save4}")
 con4 = sqlite3.connect(str(db4))
 con4.execute("DELETE FROM phoenix_records WHERE role=? AND section=?", (ROLE4, SECTION))
 con4.commit()
@@ -294,7 +294,7 @@ con4.close()
 rc, out_move4 = run(ARCHIVE, "--db", str(db4), "--role", ROLE4, "--section", SECTION,
                     "--move", "2", "--actor", ROLE4, env=env4)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ④:\n{out_move4}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ④:\n{out_move4}")
 case("④ первый перенос БЕЗ предшествующих записей: пересборка сама различает "
      "первый разбор и rebuild (строка «первый разбор» есть, отказа нет)",
      "записи раздела:" in out_move4 and "первый разбор" in out_move4
@@ -311,9 +311,9 @@ broken_tool = mezo_stand.copy_tool(ARCHIVE, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
 REBUILD_CALL_LINE = "    _rebuild_records_after_move(db_path, role, section, actor)\n"
 if REBUILD_CALL_LINE not in original_text:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова пересборки после переноса не найдена в "
-             "испытуемом memory-archive.py — переименовали, поломка ⑤ бьёт мимо "
-             "(это ожидаемо на версии ДО починки карточки #627 — предмета ещё нет)")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова пересборки после переноса не найдена в "
+                      "испытуемом memory-archive.py — переименовали, поломка ⑤ бьёт мимо "
+                      "(это ожидаемо на версии ДО починки карточки #627 — предмета ещё нет)")
 broken_text = original_text.replace(
     REBUILD_CALL_LINE,
     "    pass  # ПОРЧА bite-archive-move-records (⑤): пересборку из переноса убрали\n")
@@ -328,8 +328,8 @@ run(SAVE, "--db", str(db5), "--role", ROLE, "--section", SECTION, "--file", str(
 rc, out_move5 = run(broken_tool, "--db", str(db5), "--role", ROLE, "--section", SECTION,
                     "--move", "2", "--actor", ROLE, env=env5)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломанный memory-archive --move не перенёс блок "
-             f"в случае ⑤:\n{out_move5}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломанный memory-archive --move не перенёс блок "
+                      f"в случае ⑤:\n{out_move5}")
 n_blocks5 = blocks_in_body(db5)
 n_records5 = records_count(db5)
 case(f"⑤ ПОЛОМКА «пересборку из переноса убрать» КРАСИТ случай ①: записи снова "

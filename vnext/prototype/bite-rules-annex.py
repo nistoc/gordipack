@@ -57,8 +57,8 @@ print(f"⚖️ испытуется rules-from-pack.py: {mezo_target.label()}")
 # копию пакета до публикации; по умолчанию — пакет, на который смотрит контур.
 PACK_ROOT = Path(os.environ.get("MEZO_PACK_ROOT") or mezo_paths.template_root()).resolve()
 if not (PACK_ROOT / "rules" / "annex").is_dir():
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {PACK_ROOT} нет rules/annex — пакет старее доставки "
-             f"приложений правил. Копию пакета можно указать явно: MEZO_PACK_ROOT=<путь>")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {PACK_ROOT} нет rules/annex — пакет старее доставки "
+                      f"приложений правил. Копию пакета можно указать явно: MEZO_PACK_ROOT=<путь>")
 print(f"⚖️ копия пакета: {PACK_ROOT}")
 
 # Ключ для ①/② — маленький файл приложения (7,5 КБ), чтобы прогон реального init-group.py

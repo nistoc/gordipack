@@ -215,8 +215,8 @@ def build_environment(stand: Path, tag: str, signal_tool: Path, guard_tool: Path
                        capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env=mezo_stand.stand_env(root))
     if r.returncode != 0:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: шаг схемы не применился при сборке стенда «{tag}»: "
-                 f"{r.stdout}{r.stderr}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛСЯ: шаг схемы не применился при сборке стенда «{tag}»: "
+                          f"{r.stdout}{r.stderr}")
 
     # роли для случаев guard ⑩⑪ — вставлены НАПРЯМУЮ, в обход signal-templates.py: guard
     # обязан ловить УЖЕ УСТАРЕВШИЕ записи (сессия ушла в архив ПОСЛЕ того, как её записали),

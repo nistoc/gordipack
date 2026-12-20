@@ -163,7 +163,7 @@ def via_common(subcheck: pathlib.Path, common: pathlib.Path = None) -> str:
 def main() -> int:
     ok = True
     if not CHECK.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет проверки — {CHECK}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет проверки — {CHECK}")
 
     # ① СПЯЩАЯ РОЛЬ С ДОЛГОМ. Здесь и умирала прежняя редакция: роль исчезала бесследно.
     d = stand([("БОДРАЯ", 5, 0), ("СПЯЩАЯ", 600, 40)])

@@ -151,8 +151,8 @@ class Stand:
             data = self.tool.read_bytes()
             found = data.count(BREAK_ANCHOR)
             if found != 1:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломка не построена — якорь найден {found} раз(а), "
-                         "а нужен ровно один")
+                mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломка не построена — якорь найден {found} раз(а), "
+                                  "а нужен ровно один")
             self.tool.write_bytes(data.replace(BREAK_ANCHOR, BREAK_REPLACEMENT))
         self.counter = 0
 

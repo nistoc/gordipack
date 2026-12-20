@@ -174,7 +174,7 @@ def main() -> int:
     a = ap.parse_args()
     ok = True
     if not TOOL.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: проверки нет — {TOOL}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: проверки нет — {TOOL}")
 
     if a.break_name:
         src = TOOL.read_text(encoding="utf-8")

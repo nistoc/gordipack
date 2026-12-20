@@ -177,7 +177,7 @@ def check_revoked_in_seed() -> bool:
 def main() -> int:
     ok = True
     if not TOOL.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: проверки нет — {TOOL}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: проверки нет — {TOOL}")
 
     # ① КОНТРОЛЬ: правки старше догона — молчание. Без него краснота ничего не значит.
     seed, db = stand([(*RULE, "2026-08-01 10:00")])

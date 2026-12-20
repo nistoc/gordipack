@@ -84,7 +84,7 @@ def got(db, mid=None):
 
 def main() -> int:
     if not os.path.exists(SCRIPT):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {SCRIPT} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {SCRIPT} не найден — приёмке нечего испытывать.")
     ok = True
 
     MSGS = [

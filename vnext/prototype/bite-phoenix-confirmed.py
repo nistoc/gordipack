@@ -83,7 +83,7 @@ def row(db):
 
 def main() -> int:
     if not os.path.exists(SAVE):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {SAVE} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {SAVE} не найден — приёмке нечего испытывать.")
     ok = True
     TEXT = "СОСТОЯНИЕ. Первая редакция, достаточно длинная, чтобы не сработала защита от обвала."
     d, db = build()

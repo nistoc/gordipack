@@ -250,6 +250,7 @@ def child_env(temp, base=None):
     Домашний каталог дочернего процесса (HOME, USERPROFILE) — всегда дом приёмки внутри того же каталога.
     """
     if not inside_root(temp):
+        # выход текстом оставлен: случай (28) ловит этот SystemExit и узнаёт отказ по словам из текста e.code
         sys.exit(f"НЕ ЗАПУСТИЛАСЬ: дочерний процесс получил бы временный каталог ВНЕ каталога приёмки — "
                  f"{temp} (каталог приёмки: {ROOT})")
     env = dict(os.environ if base is None else base, PYTHONIOENCODING="utf-8")
@@ -277,8 +278,8 @@ def launch_janitor(temp, *args, script=None, env=None, short=False):
         base.pop(name, None)
     bin_dir = Path(f"{temp}-bin")
     if not inside_root(bin_dir):
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины утилиты — ВНЕ каталога приёмки: {bin_dir} "
-                 f"(каталог приёмки: {ROOT})")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины утилиты — ВНЕ каталога приёмки: {bin_dir} "
+                          f"(каталог приёмки: {ROOT})")
     base["MEZO_STAND_TEST_BIN"] = str(bin_dir)
     base["MEZO_STAND_TEST_DISK_GB"] = "0" if short else "1000000"
     base["MEZO_STAND_TEST_COMMIT_GB"] = "1"
@@ -321,8 +322,8 @@ def broken_copy(holder, needle, replacement):
     sources = {name: (HERE / name).read_text(encoding="utf-8") for name in (JANITOR.name, "mezo_stand.py")}
     found = sum(text.count(needle) for text in sources.values())
     if found != 1:
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: место для нарочной поломки найдено {found} раз в {JANITOR.name} "
-                 f"и mezo_stand.py вместе (нужно ровно 1) — утилита менялась, правь приёмку:\n    {needle!r}")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: место для нарочной поломки найдено {found} раз в {JANITOR.name} "
+                          f"и mezo_stand.py вместе (нужно ровно 1) — утилита менялась, правь приёмку:\n    {needle!r}")
     folder = holder / f"broken-{abs(hash(needle)) % 10**6}"
     folder.mkdir(exist_ok=True)
     for name, text in sources.items():
@@ -399,13 +400,13 @@ def enter_own_temp():
     if not inside_root(tempfile.gettempdir()):
         got, root = tempfile.gettempdir(), ROOT
         leave_own_temp(saved)        # заведённый каталог у вызывающего не оставляем
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: приёмка не перешла в свой временный каталог — tempfile отдаёт "
-                 f"{got}, а не {root}")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: приёмка не перешла в свой временный каталог — tempfile отдаёт "
+                          f"{got}, а не {root}")
     if not inside_root(os.path.expanduser("~")):
         got, root = os.path.expanduser("~"), ROOT
         leave_own_temp(saved)
-        sys.exit(f"НЕ ЗАПУСТИЛАСЬ: приёмка не перешла в свой домашний каталог — он читается как "
-                 f"{got}, а не внутри {root}")
+        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: приёмка не перешла в свой домашний каталог — он читается как "
+                          f"{got}, а не внутри {root}")
     return saved
 
 
@@ -483,8 +484,8 @@ def apply_break(name, dest):
     src = (HERE / "mezo_stand.py").read_text(encoding="utf-8")
     for old, new in BREAKS[name]:
         if src.count(old) != 1:
-            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: место нарочной поломки «{name}» встречается {src.count(old)} раз вместо "
-                     f"одного — помощник менялся, правь приёмку:\n    {old!r}")
+            mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: место нарочной поломки «{name}» встречается {src.count(old)} раз вместо "
+                              f"одного — помощник менялся, правь приёмку:\n    {old!r}")
         src = src.replace(old, new, 1)
     dest.mkdir(parents=True, exist_ok=True)
     broken = dest / "mezo_stand.py"
@@ -539,8 +540,8 @@ def run_cases():
     src = (HERE / "mezo_stand.py").read_text(encoding="utf-8")
     needle = "    why = keep_reason()"
     if needle not in src:
-        sys.exit("НЕ ЗАПУСТИЛАСЬ: место для нарочной поломки не найдено — "
-                 "помощник менялся, правь приёмку")
+        mezo_stand.refuse("НЕ ЗАПУСТИЛАСЬ: место для нарочной поломки не найдено — "
+                          "помощник менялся, правь приёмку")
     broken = broken_dir / "mezo_stand.py"
     broken.write_text(src.replace(needle, "    why = None", 1), encoding="utf-8")
     st, out, rc = run_probe("sys.exit(mezo_stand.finish(1))", helper=broken)
@@ -1293,8 +1294,8 @@ class SweepLab:
         shutil.copy2(self.helper, host_dir / "mezo_stand.py")
         (host_dir / name).write_text(JUDGE_CODE % code, encoding="utf-8")
         if not inside_root(self.bin) or not inside_root(host_dir):
-            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины или подставной скрипт ВНЕ каталога приёмки — "
-                     f"{self.bin} · {host_dir} (каталог приёмки: {ROOT})")
+            mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: каталог вместо Корзины или подставной скрипт ВНЕ каталога приёмки — "
+                              f"{self.bin} · {host_dir} (каталог приёмки: {ROOT})")
         base = {k: v for k, v in os.environ.items() if k not in SWEEP_ENV_DROP}
         base["MEZO_STAND_TEST_BIN"] = str(self.bin)
         if container is not None:

@@ -163,7 +163,7 @@ def ensure_subject(base_db: pathlib.Path) -> tuple[pathlib.Path, str, bool]:
     mezo_stand.empty_db(base_db, seeded_db)
     save_tool = mezo_target.script("save-phoenix.py")
     if not save_tool.is_file():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента save-phoenix.py нет: {save_tool}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента save-phoenix.py нет: {save_tool}")
     for role, section, body in ([(SEED_ROLE, s, b) for s, b in SEED_FIXTURES.items()]
                                 + [(FOREIGN_ROLE, "state", FOREIGN_BODY)]):
         body_file = seed_dir / f"{role}-{section}.md"
@@ -221,7 +221,7 @@ def random_chunks(bodies: dict, records: dict, count: int = 10):
 def main() -> int:
     global DB, ROLE
     if not TOOL.is_file():
-        sys.exit(f"⛔ инструмента нет рядом: {TOOL}")
+        mezo_stand.refuse(f"⛔ инструмента нет рядом: {TOOL}")
 
     DB, ROLE, seeded = ensure_subject(LIVE_DB)
 

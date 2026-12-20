@@ -85,7 +85,7 @@ def history_saved_at(db, role="PROTO", section="state"):
 
 def main() -> int:
     if not SAVE.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {SAVE}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {SAVE}")
 
     ok = True
     d = mezo_stand.new("bite-confirm-")
@@ -218,8 +218,8 @@ def main() -> int:
         '        """, (role, args.section, body, now, action_time, actor,\n'
     )
     if TARGET not in original_text:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: место записи saved_at строки истории не найдено "
-                 "в испытуемом save-phoenix.py — переименовали, поломка ⑩ бьёт мимо")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: место записи saved_at строки истории не найдено "
+                          "в испытуемом save-phoenix.py — переименовали, поломка ⑩ бьёт мимо")
     broken_text = original_text.replace(
         TARGET,
         # ПОРЧА: saved_at строки истории детерминированно сдвинут на +1 сек

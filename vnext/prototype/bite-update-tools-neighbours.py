@@ -252,7 +252,7 @@ def find_pack() -> Path:
     for c in candidates:
         if c and (c / "scripts" / "init-group.py").exists():
             return c
-    sys.exit(f"⛔ ПАКЕТ НЕ НАЙДЕН ни в одном из мест: {[str(c) for c in candidates if c]}")
+    mezo_stand.refuse(f"⛔ ПАКЕТ НЕ НАЙДЕН ни в одном из мест: {[str(c) for c in candidates if c]}")
 
 
 PACK = find_pack()
@@ -325,8 +325,8 @@ def build_fresh_stand(prefix: str, pack_root: Path | None = None) -> tuple[Path,
                        capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
     if r.returncode != 0 or not (mez / "scripts" / "guard-all.py").exists():
         out = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
-        sys.exit("⛔ СБОРКА СТЕНДА НЕ ВЫШЛА (init-group.py): "
-                 + (out[-1] if out else f"код {r.returncode}"))
+        mezo_stand.refuse("⛔ СБОРКА СТЕНДА НЕ ВЫШЛА (init-group.py): "
+                          + (out[-1] if out else f"код {r.returncode}"))
     return root, mez
 
 
@@ -791,7 +791,7 @@ def make_git_source(prefix: str) -> Path:
                             "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args],
                            capture_output=True, text=True, encoding="utf-8")
         if r.returncode != 0:
-            sys.exit(f"⛔ СТЕНД ИСТОЧНИКА НЕ СОБРАЛСЯ (git {args[0]}): {(r.stderr or r.stdout).strip()[:300]}")
+            mezo_stand.refuse(f"⛔ СТЕНД ИСТОЧНИКА НЕ СОБРАЛСЯ (git {args[0]}): {(r.stderr or r.stdout).strip()[:300]}")
 
     git("init", "-q")
     first = {**SOURCE_FILES, f"vnext/prototype/{LINK_NAME}": INSTALLED_SECOND[LINK_NAME]}
@@ -813,9 +813,9 @@ def make_git_source(prefix: str) -> Path:
     probe = subprocess.run(["git", "-C", str(repo), "show", f"{head}:vnext/prototype/{LINK_NAME}"],
                            capture_output=True)
     if probe.returncode != 0:
-        sys.exit(f"⛔ СТЕНД ИСТОЧНИКА НЕ ГОДИТСЯ: git не читает файл из коммита по полному имени коммита — "
-                 f"так его читает update-tools.py. Путь стенда {len(str(repo))} знаков (предел пути Windows ≈260): "
-                 f"{(probe.stderr or b'').decode('utf-8', 'replace').strip()[:200]} 👉 запусти приёмку с коротким TEMP.")
+        mezo_stand.refuse(f"⛔ СТЕНД ИСТОЧНИКА НЕ ГОДИТСЯ: git не читает файл из коммита по полному имени коммита — "
+                          f"так его читает update-tools.py. Путь стенда {len(str(repo))} знаков (предел пути Windows ≈260): "
+                          f"{(probe.stderr or b'').decode('utf-8', 'replace').strip()[:200]} 👉 запусти приёмку с коротким TEMP.")
     return repo
 
 

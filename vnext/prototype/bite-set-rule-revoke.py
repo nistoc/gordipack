@@ -169,7 +169,7 @@ def main() -> int:
     tool = mezo_stand.copy_tool(TARGET, tools)
     exporter = TARGET.parent / "export-rules.py"
     if not exporter.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с испытуемым нет export-rules.py ({exporter})")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с испытуемым нет export-rules.py ({exporter})")
     mezo_stand.copy_tool(exporter, tools)
     if a.break_name:
         spec = BREAKS[a.break_name]
@@ -177,8 +177,8 @@ def main() -> int:
         text = victim.read_text(encoding="utf-8")
         for old, new in spec[0]:
             if text.count(old) != 1:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                         f"(образец найден {text.count(old)} раз)")
+                mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                                  f"(образец найден {text.count(old)} раз)")
             text = text.replace(old, new)
         victim.write_text(text, encoding="utf-8")
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.break_name}» ВЛОЖЕНА. Ждём провала РОВНО: "

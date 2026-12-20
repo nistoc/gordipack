@@ -103,7 +103,7 @@ ARCHIVE = pathlib.Path(__file__).resolve().parent / "memory-archive.py"
 
 for _tool in (READ, SAVE, ARCHIVE):
     if not _tool.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {_tool}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {_tool}")
 
 ROLE = "BITE605"
 SECTION = "state"
@@ -204,7 +204,7 @@ def tamp(db: pathlib.Path, sql: str, params: tuple) -> None:
 MARK_BEFORE = "ОТМЕТКА-ДА-НЕИЗМЕННО"
 MARK_AFTER = "ОТМЕТКА-НЕ-НЕИЗМЕННО"
 if len(MARK_BEFORE) != len(MARK_AFTER):
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: метки случая ③б разной длины — подмена не «той же длины»")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: метки случая ③б разной длины — подмена не «той же длины»")
 
 
 # Форма живого случая ⑤ (ING/plan, 2026-09-07 16:47:18, история id 1205): тело 27 172 знака,
@@ -254,12 +254,12 @@ body1.write_text(make_body("①"), encoding="utf-8")
 rc, out = run(SAVE, "--db", str(db1), "--role", ROLE, "--section", SECTION,
              "--file", str(body1), env=env1)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело для случая ①:\n{out}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело для случая ①:\n{out}")
 time.sleep(1.1)
 rc, out_move1 = run(ARCHIVE, "--db", str(db1), "--role", ROLE, "--section", SECTION,
                     "--move", "1", "--actor", ROLE, env=env1)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ①:\n{out_move1}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ①:\n{out_move1}")
 rc, out1 = run(READ, "--db", str(db1), "--role", ROLE, "--section", SECTION,
               "--actor", "PROTO", env=env1)
 case("① штатный перенос: «после записи НЕ перечитывалось …; затем … штатным переносом»",
@@ -279,12 +279,12 @@ run(SAVE, "--db", str(db2), "--role", ROLE, "--section", SECTION, "--file", str(
 time.sleep(1.1)
 rc, out_conf = run(SAVE, "--db", str(db2), "--role", ROLE, "--section", SECTION, "--confirm", env=env2)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: --confirm не сработал в случае ②:\n{out_conf}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: --confirm не сработал в случае ②:\n{out_conf}")
 time.sleep(1.1)
 rc, out_move2 = run(ARCHIVE, "--db", str(db2), "--role", ROLE, "--section", SECTION,
                     "--move", "1", "--actor", ROLE, env=env2)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ②:\n{out_move2}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ②:\n{out_move2}")
 rc, out2 = run(READ, "--db", str(db2), "--role", ROLE, "--section", SECTION,
               "--actor", "PROTO", env=env2)
 case("② «признано верным» до переноса: «перечитано и признано верным …; затем … переносом»",
@@ -334,7 +334,7 @@ time.sleep(1.1)
 rc, out_move3b = run(ARCHIVE, "--db", str(db3b), "--role", ROLE, "--section", SECTION,
                      "--move", "1", "--actor", ROLE, env=env3b)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③б:\n{out_move3b}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③б:\n{out_move3b}")
 rc, out3b = run(READ, "--db", str(db3b), "--role", ROLE, "--section", SECTION,
                "--actor", "PROTO", env=env3b)
 case("③б обход ТОЙ ЖЕ длины, ПОТОМ штатный перенос — 🔴 остаётся: длина не спасает",
@@ -364,7 +364,7 @@ time.sleep(1.1)
 rc, out_move3v = run(ARCHIVE, "--db", str(db3v), "--role", ROLE, "--section", SECTION,
                      "--move", "2", "--actor", ROLE, env=env3v)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③в:\n{out_move3v}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③в:\n{out_move3v}")
 rc, out3v = run(READ, "--db", str(db3v), "--role", ROLE, "--section", SECTION,
                "--actor", "PROTO", env=env3v)
 case("③в возврат COORD (E4c): обход ТОЙ ЖЕ длины ВНУТРИ блока, который ТУТ ЖЕ "
@@ -389,7 +389,7 @@ time.sleep(1.1)
 rc, out_move3g = run(ARCHIVE, "--db", str(db3g), "--role", ROLE, "--section", SECTION,
                      "--move", "1", "--actor", ROLE, env=env3g)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③г:\n{out_move3g}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③г:\n{out_move3g}")
 # Имитация перещёлкнувшей секунды МЕЖДУ ДВУМЯ КОМАНДАМИ ОДНОГО ВЫЗОВА --move:
 # сдвигаем ТОЛЬКО saved_at строки истории 'archive-move' на +1 сек — moved_at
 # уже унесённого блока в phoenix_archive остаётся ПРЕЖНИМ, ровно как если бы
@@ -418,7 +418,7 @@ time.sleep(1.1)
 rc, out_move3d = run(ARCHIVE, "--db", str(db3d), "--role", ROLE, "--section", SECTION,
                      "--move", "1", "--actor", ROLE, env=env3d)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③д:\n{out_move3d}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ③д:\n{out_move3d}")
 
 con3d = sqlite3.connect(f"file:{db3d.as_posix()}?mode=ro", uri=True)
 try:
@@ -450,8 +450,8 @@ ARCHIVE_HISTORY_BLOCK = (
     '            "actor, reason, prev_chars) VALUES (?,?,?,?,?,?,?,?)",\n'
 )
 if ARCHIVE_HISTORY_BLOCK not in archive_original_text:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка записи истории переноса не найдена в "
-             "испытуемом memory-archive.py — переименовали, поломка ③д бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка записи истории переноса не найдена в "
+                      "испытуемом memory-archive.py — переименовали, поломка ③д бьёт мимо")
 archive_broken_text = archive_original_text.replace(
     ARCHIVE_HISTORY_BLOCK,
     # ПОРЧА: saved_at строки истории переноса детерминированно сдвинут на +1 сек
@@ -472,8 +472,8 @@ time.sleep(1.1)
 rc, out_move3d_broken = run(broken_archive_tool, "--db", str(db3d_broken), "--role", ROLE,
                             "--section", SECTION, "--move", "1", "--actor", ROLE, env=env3d_broken)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломанный memory-archive --move не перенёс блок "
-             f"в случае ③д-поломка:\n{out_move3d_broken}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломанный memory-archive --move не перенёс блок "
+                      f"в случае ③д-поломка:\n{out_move3d_broken}")
 con3d_broken = sqlite3.connect(f"file:{db3d_broken.as_posix()}?mode=ro", uri=True)
 try:
     section_saved3d_b = con3d_broken.execute(
@@ -511,7 +511,7 @@ time.sleep(1.1)
 rc, out_move4 = run(ARCHIVE, "--db", str(db4), "--role", ROLE, "--section", SECTION,
                     "--move", "1", "--actor", ROLE, env=env4)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ④:\n{out_move4}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блок в случае ④:\n{out_move4}")
 rc, out4 = run(READ, "--db", str(db4), "--role", ROLE, "--section", SECTION,
               "--actor", "PROTO", env=env4)
 case("④ правка мимо инструмента, ПОТОМ штатный перенос — 🔴 остаётся: перенос не отмывает обход",
@@ -530,12 +530,12 @@ body5.write_text(make_live_shape_body("⑤"), encoding="utf-8")
 rc, out_save5 = run(SAVE, "--db", str(db5), "--role", ROLE, "--section", "plan",
                     "--file", str(body5), env=env5)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело для случая ⑤:\n{out_save5}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: save-phoenix не сохранил тело для случая ⑤:\n{out_save5}")
 time.sleep(1.1)
 rc, out_move5 = run(ARCHIVE, "--db", str(db5), "--role", ROLE, "--section", "plan",
                     "--move", *map(str, sorted(LIVE_SHAPE_MOVED)), "--actor", ROLE, env=env5)
 if rc != 0:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блоки в случае ⑤:\n{out_move5}")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: memory-archive --move не перенёс блоки в случае ⑤:\n{out_move5}")
 rc, out5 = run(READ, "--db", str(db5), "--role", ROLE, "--section", "plan",
                "--actor", "PROTO", env=env5)
 case("⑤ форма живого случая ING/plan (два куска одним переносом): нет «СТАРШЕ текста», "
@@ -548,8 +548,8 @@ broken_tool = mezo_stand.copy_tool(READ, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
 TARGET_LINE = "            look = archive_move_look(conn, role, s, body, saved, confirmed)\n"
 if TARGET_LINE not in original_text:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова archive_move_look() не найдена в "
-             "испытуемом read-phoenix.py — переименовали, поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова archive_move_look() не найдена в "
+                      "испытуемом read-phoenix.py — переименовали, поломка бьёт мимо")
 broken_text = original_text.replace(
     TARGET_LINE, "            look = None  # ПОРЧА bite-archive-move-look: проверка нарочно выключена\n")
 broken_tool.write_text(broken_text, encoding="utf-8")
@@ -597,8 +597,8 @@ CONTENT_CHECK_BLOCK = (
     "            return None                     # разрыв цепочки: содержимое разошлось\n"
 )
 if CONTENT_CHECK_BLOCK not in len_only_original:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки содержимого не найден в испытуемом "
-             "read-phoenix.py — переименовали, частичная поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки содержимого не найден в испытуемом "
+                      "read-phoenix.py — переименовали, частичная поломка бьёт мимо")
 len_only_broken = len_only_original.replace(
     CONTENT_CHECK_BLOCK,
     "        # ПОРЧА bite-archive-move-look (⑥б): проверка СОДЕРЖИМОГО нарочно выключена, "
@@ -651,8 +651,8 @@ ORIGIN_CHECK_BLOCK = (
     "        return None                         # разрыв цепочки: унесённые блоки не сошлись с окном (#605 ③в/③г)\n"
 )
 if ORIGIN_CHECK_BLOCK not in origin_only_original:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: блок сверки окном унесённых блоков не найден в "
-             "испытуемом read-phoenix.py — переименовали, частичная поломка ⑥в бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок сверки окном унесённых блоков не найден в "
+                      "испытуемом read-phoenix.py — переименовали, частичная поломка ⑥в бьёт мимо")
 origin_only_broken = origin_only_original.replace(
     ORIGIN_CHECK_BLOCK,
     "    # ПОРЧА bite-archive-move-look (⑥в): сверка ОКНОМ унесённых блоков "
