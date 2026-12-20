@@ -112,7 +112,7 @@ def main() -> int:
                         ("копия рядом со скриптами — её зовёт общий прогон",
                          mezo_target.script("check-rules-mirror.py"))):
         if not path.is_file():
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: check-rules-mirror.py нет: {path} ({label})")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛСЯ: check-rules-mirror.py нет: {path} ({label})")
         targets.setdefault(path.resolve(), label)
     for live_tool, label in targets.items():
         print(f"━━ испытуется: {label} — {live_tool}")

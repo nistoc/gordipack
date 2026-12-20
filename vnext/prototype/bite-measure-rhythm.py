@@ -174,7 +174,7 @@ def _call_old_flags(records_dir: pathlib.Path, at: dt.datetime) -> tuple:
 def main() -> int:
     ok = True
     if not TOOL.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {TOOL}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {TOOL}")
 
     # ① КОНТРОЛЬ. Без него краснота остальных случаев ничего не значит: прибор мог бы
     #    краснеть всегда, и все «различающие» проходили бы даром.

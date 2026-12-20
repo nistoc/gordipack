@@ -98,7 +98,7 @@ def main() -> int:
     ok = True
     for needed in (CHECK_TOOL, SAVE_TOOL, LIVE_DB):
         if not needed.exists():
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет файла — {needed}")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет файла — {needed}")
     d = pathlib.Path(tempfile.mkdtemp(prefix="bite-invariant-"))
     try:
         # ① КОНТРОЛЬ: подставная база + своя подставная роль, заведённая штатно, — молчит.

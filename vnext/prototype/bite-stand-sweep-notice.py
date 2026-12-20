@@ -89,7 +89,7 @@ def child_env(tmp: Path, home: Path, bin_dir: Path, extra=None) -> dict:
     """Среда потомка: свои временная и домашняя папка и каталог вместо Корзины — всё внутри каталога приёмки."""
     for folder in (tmp, home, bin_dir):
         if not inside_root(folder):
-            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: потомок получил бы каталог ВНЕ каталога приёмки — {folder} (каталог приёмки: {ROOT})")
+            mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: потомок получил бы каталог ВНЕ каталога приёмки — {folder} (каталог приёмки: {ROOT})")
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
     for name in ("MEZO_STAND_HOME", "MEZO_STAND_HOME_TEMP", "MEZO_KEEP_STANDS", "MEZO_STAND_MAX_AGE_H",
                  "MEZO_STAND_TEST_BIN_MB", "MEZO_SCRIPTS_ROOT", "PROBE_WAIT"):
@@ -419,7 +419,7 @@ def main() -> int:
     tool, conftest = Path(a.tool).resolve(), Path(a.conftest).resolve()
     for need in (tool, conftest):
         if not need.is_file():
-            sys.exit(f"НЕ ЗАПУСТИЛАСЬ: файла нет — {need}")
+            mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: файла нет — {need}")
     ROOT = Path(os.path.realpath(mezo_stand.new("swnt-")))
     print(f"каталог приёмки: {ROOT}\nпомощник под испытанием: {tool}\nconftest под испытанием: {conftest}\n", flush=True)
     expect = a.expect.split()

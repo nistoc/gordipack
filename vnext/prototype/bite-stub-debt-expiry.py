@@ -79,12 +79,12 @@ def writer_statuses() -> set[str]:
     import ast
     source = TOOL.parent / "backlog.py"
     if not source.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет словаря статусов — {source}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет словаря статусов — {source}")
     for node in ast.parse(source.read_text(encoding="utf-8")).body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "STATUSES"):
             return {str(s).strip().lower() for s in ast.literal_eval(node.value)}
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {source.name} нет константы STATUSES — сверять не с чем")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {source.name} нет константы STATUSES — сверять не с чем")
 
 
 def legal_statuses(vocabulary: set[str], data_statuses: set[str]) -> set[str]:
@@ -110,7 +110,7 @@ def invented_statuses(tool_text: str, legal: set[str]) -> list[str]:
 def main() -> int:
     ok = True
     if not TOOL.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет инструмента — {TOOL}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет инструмента — {TOOL}")
     tool = load_tool()
 
     # 🩹 ДОГОН (карточка #667, пустой новый контур): случаи ①② раньше искали НАСТОЯЩУЮ

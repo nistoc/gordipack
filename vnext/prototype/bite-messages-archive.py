@@ -146,7 +146,7 @@ def main() -> int:
     a = ap.parse_args()
     for f in (STEP, WRITER, SCRIPTS / "mezo_refs.py"):
         if not f.exists():
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {f}")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {f}")
 
     stand = mezo_stand.new("bite-msg-archive-")
     # Копия каталога скриптов: порча кладётся В КОПИЮ, живой файл не тронут; write-message.py

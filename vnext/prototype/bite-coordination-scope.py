@@ -255,7 +255,7 @@ def frozen_git_cases(circuit: pathlib.Path) -> bool:
 def main() -> int:
     ok = True
     if not GUARD.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: файла проверок нет — {GUARD}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: файла проверок нет — {GUARD}")
 
     with tempfile.TemporaryDirectory(prefix="bite-coord-") as tmp:
         root = pathlib.Path(tmp)

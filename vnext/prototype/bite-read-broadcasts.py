@@ -141,7 +141,7 @@ def main() -> int:
     a = ap.parse_args()
 
     if not LIVE_TOOL.is_file():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: read-broadcasts.py не найден: {LIVE_TOOL}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: read-broadcasts.py не найден: {LIVE_TOOL}")
 
     stand = Path(tempfile.mkdtemp(prefix="bite-read-broadcasts-"))
     try:

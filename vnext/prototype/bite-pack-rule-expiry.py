@@ -165,8 +165,10 @@ def find_pack():
     for cand in candidates:
         if (cand / "scripts" / "init-group.py").exists() and (cand / "rules" / "universal.sql").exists():
             return cand
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: пакета нет ни в одном из мест: "
-             + ", ".join(str(c) for c in candidates))
+    # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+    print("⛔ НЕ ЗАПУСТИЛАСЬ: пакета нет ни в одном из мест: "
+          + ", ".join(str(c) for c in candidates), file=sys.stderr)
+    sys.exit(2)
 
 
 def copy_pack(pack, dest):
@@ -242,8 +244,10 @@ def add_probes(pack_dir):
     last_insert = text.rfind("INSERT OR REPLACE INTO rules")
     pos = text.find("\nUPDATE rules SET", last_insert) if last_insert >= 0 else -1
     if pos < 0:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: в копии посева нет места для подставных правил "
-                 "(за последним INSERT OR REPLACE не найден UPDATE rules SET)")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print("⛔ НЕ ЗАПУСТИЛАСЬ: в копии посева нет места для подставных правил "
+              "(за последним INSERT OR REPLACE не найден UPDATE rules SET)", file=sys.stderr)
+        sys.exit(2)
     rows = [f"('{key}',\n '{body}',\n 'coord', 1, '{kind}', '{cond}')"
             for key, (body, kind, cond) in PROBES.items()]
     block = ("-- подставные правила приёмки bite-pack-rule-expiry.py (только в копии пакета)\n"
@@ -251,12 +255,16 @@ def add_probes(pack_dir):
     write_sql(sql, text[:pos + 1] + block + text[pos + 1:], crlf)
     db = pack_dir / "rules" / "pack-rules.db"
     if not db.is_file():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в копии пакета нет базы правил ({db})")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в копии пакета нет базы правил ({db})", file=sys.stderr)
+        sys.exit(2)
     con = sqlite3.connect(str(db))
     cols = {r[1] for r in con.execute("PRAGMA table_info(pack_rules)")}
     if not {"rule_set", "rule_key", "body", "text_sha"} <= cols:
         con.close()
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в базе правил пакета нет таблицы pack_rules нужного вида ({db})")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в базе правил пакета нет таблицы pack_rules нужного вида ({db})", file=sys.stderr)
+        sys.exit(2)
     for key, (body, _kind, _cond) in PROBES.items():
         row = {"rule_set": "universal", "rule_key": key, "body": body, "locked_by": "coord",
                "text_sha": text_sha(body), "pack_updated_at": "2026-09-25 00:00:00 UTC",
@@ -278,8 +286,10 @@ def build(pack_dir, container, name, log):
     log.write_text((r.stdout or "") + (r.stderr or ""), encoding="utf-8")
     db = container / ".mezosync" / "mezosync.db"
     if r.returncode != 0 or not db.is_file():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: сборка контура «{name}» из копии пакета — код {r.returncode}; "
-                 f"полный вывод: {log}")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: сборка контура «{name}» из копии пакета — код {r.returncode}; "
+              f"полный вывод: {log}", file=sys.stderr)
+        sys.exit(2)
     return db
 
 
@@ -329,7 +339,9 @@ def main() -> int:
     declared = declared_expiry(base_text)
     for key, (_body, kind, cond) in PROBES.items():
         if declared.get(key) != (kind, cond):
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: подставное правило {key} не разобрано из копии посева")
+            # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: подставное правило {key} не разобрано из копии посева", file=sys.stderr)
+            sys.exit(2)
 
     # копия для свежего контура — сюда ложится поломка посева
     fresh_pack = stand / "pack-fresh"
@@ -340,13 +352,17 @@ def main() -> int:
         if brk[1] is None:
             text, heads, rows = strip_expiry(text)
             if not heads or not rows:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                         f"(в строках посева срока нет)")
+                # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+                print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                      f"(в строках посева срока нет)", file=sys.stderr)
+                sys.exit(2)
         else:
             old, new = brk[1]
             if text.count(old) != 1:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                         f"(образец найден {text.count(old)} раз)")
+                # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+                print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                      f"(образец найден {text.count(old)} раз)", file=sys.stderr)
+                sys.exit(2)
             text = text.replace(old, new)
         write_sql(sql, text, crlf)
 
@@ -357,7 +373,9 @@ def main() -> int:
     text, _heads, _rows = strip_expiry(text)
     left = [k for k, e in declared_expiry(text).items() if e != (None, None)]
     if left or HEADER_FULL in text:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: срок не снят со всех строк посева прежней версии: " + names(left))
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print("⛔ НЕ ЗАПУСТИЛАСЬ: срок не снят со всех строк посева прежней версии: " + names(left), file=sys.stderr)
+        sys.exit(2)
     write_sql(old_pack / "rules" / "universal.sql", text, crlf)
 
     fresh_c, old_c = stand / "fresh", stand / "old"
@@ -367,9 +385,11 @@ def main() -> int:
     # ── ① ③ свежий контур ─────────────────────────────────────────────────────────────
     fresh = read_contour(fresh_db)
     if set(declared) != set(fresh):
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: разбор строк посева и собранный контур расходятся составом: "
-                 f"только в разборе — {names(sorted(set(declared) - set(fresh)))}; "
-                 f"только в контуре — {names(sorted(set(fresh) - set(declared)))}")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print("⛔ НЕ ЗАПУСТИЛАСЬ: разбор строк посева и собранный контур расходятся составом: "
+              f"только в разборе — {names(sorted(set(declared) - set(fresh)))}; "
+              f"только в контуре — {names(sorted(set(fresh) - set(declared)))}", file=sys.stderr)
+        sys.exit(2)
     real = {k: e for k, e in declared.items() if k not in PROBES}
     decl = {k: e for k, e in real.items() if e[0]}
     undecl = sorted(k for k, e in real.items() if not e[0])
@@ -405,14 +425,18 @@ def main() -> int:
     con.close()
     before = read_contour(old_db)
     if before.get(PROBE_OWN, {}).get("expiry") != OWN_EXPIRY:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: свой срок контура у {PROBE_OWN} не поставлен")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: свой срок контура у {PROBE_OWN} не поставлен", file=sys.stderr)
+        sys.exit(2)
     tool = mezo_stand.copy_tool(TARGET, old_c / ".mezosync" / "scripts")
     if brk and brk[0] == "tool":
         text = tool.read_text(encoding="utf-8")
         old, new = brk[1]
         if text.count(old) != 1:
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                     f"(образец найден {text.count(old)} раз)")
+            # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                  f"(образец найден {text.count(old)} раз)", file=sys.stderr)
+            sys.exit(2)
         tool.write_bytes(text.replace(old, new).encode("utf-8"))
 
     in_pack = pack_universal(base / "rules" / "pack-rules.db")

@@ -178,7 +178,7 @@ def main() -> int:
     # здесь нет.
     live_tool = Path(__file__).resolve().parent / "check-rules-mirror.py"
     if not live_tool.is_file():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: check-rules-mirror.py нет рядом: {live_tool}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛСЯ: check-rules-mirror.py нет рядом: {live_tool}")
     print(f"━━ испытуется единая редакция: {live_tool}")
     run_cases(live_tool, a.porcha)
     print(f"\nИТОГ: {PASSED} из {CASES} · различающих {DIFFER}")

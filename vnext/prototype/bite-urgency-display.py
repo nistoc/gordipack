@@ -41,7 +41,7 @@ def load_live_module():
     """Импорт ЖИВОГО urgency.py. Нет файла → «не запустилась», а не красное свойство."""
     path = os.path.join(SCRIPTS, "urgency.py")
     if not os.path.exists(path):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {path} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {path} не найден — приёмке нечего испытывать.")
     spec = importlib.util.spec_from_file_location("urgency_live", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

@@ -600,7 +600,7 @@ def zero_day_verdicts(check: Path, container: Path, fresh_db: Path, used_db: Pat
 
 def main() -> int:
     if not REAL_CHECK.exists():
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {REAL_CHECK} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {REAL_CHECK} не найден — приёмке нечего испытывать.")
     ok = True
     real_source = REAL_CHECK.read_text(encoding="utf-8")
 
@@ -1001,12 +1001,12 @@ def main() -> int:
     # ── (н)(о)(п) НУЛЕВОЙ ДЕНЬ: свежий контур из пакета — «ℹ️ свойство нового контура», не «⚠️» ──
     pack = find_pack()
     if pack is None:
-        raise SystemExit("⛔ НЕ ЗАПУСТИЛАСЬ: пакета с scripts/init-group.py не нашлось (ни по mezo_paths."
-                         "template_root(), ни рядом) — свежий контур собрать не из чего, случаи (н)(о)(п) "
-                         "не состоялись. Это не «зелёное».")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: пакета с scripts/init-group.py не нашлось (ни по mezo_paths."
+                          "template_root(), ни рядом) — свежий контур собрать не из чего, случаи (н)(о)(п) "
+                          "не состоялись. Это не «зелёное».")
     fresh_root, fresh_db, build_note = build_fresh_circuit(pack)
     if fresh_db is None:
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: сборщик init-group.py не собрал контур: {build_note}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: сборщик init-group.py не собрал контур: {build_note}")
     used_db = mezo_stand.snapshot_db(fresh_db, fresh_root / ".mezosync" / "mezosync-used.db")
     con = sqlite3.connect(str(used_db))
     con.execute("INSERT INTO messages (writer_role, body_md) VALUES ('COORD', "

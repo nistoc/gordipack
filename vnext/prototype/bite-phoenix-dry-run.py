@@ -158,14 +158,14 @@ def main() -> int:
     for helper in ("memory-records.py", "memory-archive.py"):
         source = HERE / helper
         if not source.exists():
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с приёмкой нет {helper} ({source})")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с приёмкой нет {helper} ({source})")
         mezo_stand.copy_tool(source, tools)
     if a.break_name:
         text = tool.read_text(encoding="utf-8")
         for old, new in BREAKS[a.break_name][0]:
             if text.count(old) != 1:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                         f"(образец найден {text.count(old)} раз)")
+                mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                                  f"(образец найден {text.count(old)} раз)")
             text = text.replace(old, new)
         tool.write_text(text, encoding="utf-8")
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.break_name}» ВЛОЖЕНА. Ждём провала РОВНО: "
@@ -193,8 +193,8 @@ def main() -> int:
     rc_seed, out_seed = save(tool, BODY0, dry=False)
     if rc_seed != 0 or count_records(db) == 0:
         print(out_seed)
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: посев подставной роли {ROLE} не удался "
-                 f"(код {rc_seed}, записей {count_records(db)})")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: посев подставной роли {ROLE} не удался "
+                          f"(код {rc_seed}, записей {count_records(db)})")
     # рассогласовать одну запись с телом: пересборка НА БАЗЕ её поправила бы (для ③)
     con = sqlite3.connect(str(db))
     probe = con.execute("SELECT id FROM phoenix_records WHERE role=? AND section=? "

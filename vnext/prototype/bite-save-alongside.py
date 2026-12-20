@@ -118,7 +118,7 @@ def counts(db):
 
 def main() -> int:
     if not os.path.exists(WRITE):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
     ok = True
     d, db = build()
     traces_before, live_path = live_traces()

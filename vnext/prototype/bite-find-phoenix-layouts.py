@@ -66,7 +66,9 @@ RECORDS = pathlib.Path(__file__).resolve().parent / "memory-records.py"
 
 for _tool in (FIND, READ, ARCHIVE, RECORDS):
     if not _tool.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {_tool}")
+        # mezo_stand ещё не подключён — отказ кодом 2 своей рукой (как mezo_stand.refuse)
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: инструмента нет — {_tool}", file=sys.stderr)
+        sys.exit(2)
 
 sys.path.insert(0, str(SCRIPTS))
 import mezo_stand  # noqa: E402 — стенд из S (.mezosync/scripts), как велит карточка
@@ -150,9 +152,11 @@ def make_broken_finder(src_scripts_dir: pathlib.Path) -> pathlib.Path:
         "    return next((c for c in candidates if c.exists()), candidates[0])\n"
     )
     if ANCHOR not in original:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: якорь _vnext_tool() не найден в испытуемом find-phoenix.py — "
-                 "переименовали, поломка ③ бьёт мимо (ожидаемо на версии ДО починки карточки #632: "
-                 "предмета — самой функции — там ещё нет)")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print("⛔ НЕ ЗАПУСТИЛАСЬ: якорь _vnext_tool() не найден в испытуемом find-phoenix.py — "
+              "переименовали, поломка ③ бьёт мимо (ожидаемо на версии ДО починки карточки #632: "
+              "предмета — самой функции — там ещё нет)", file=sys.stderr)
+        sys.exit(2)
     broken = original.replace(
         ANCHOR,
         "def _vnext_tool(name):\n"

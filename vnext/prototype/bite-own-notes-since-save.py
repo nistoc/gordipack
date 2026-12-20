@@ -62,7 +62,7 @@ MARK = "2026-09-14 08:00:00"
 def load_module():
     path = SCRIPTS / "machine_layer.py"
     if not path.exists():
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {path} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {path} не найден — приёмке нечего испытывать.")
     spec = importlib.util.spec_from_file_location("machine_layer_tested", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -81,7 +81,7 @@ def live_schema():
         con.close()
     missing = [n for n in SCHEMA_OBJECTS if n not in got]
     if missing:
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в базе {live} нет {missing} — схему взять неоткуда.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в базе {live} нет {missing} — схему взять неоткуда.")
     return live, [got[n] for n in SCHEMA_OBJECTS]
 
 

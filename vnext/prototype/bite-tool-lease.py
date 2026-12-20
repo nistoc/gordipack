@@ -39,7 +39,6 @@ MEZO_CONTAINER вызывающего инструментам стенда не
 """
 from __future__ import annotations
 
-import importlib.util
 import shutil
 import sqlite3
 import subprocess
@@ -406,34 +405,6 @@ def run_breaks(scripts, root, template_db, body, report):
     return matched
 
 
-NO_SERVICE = 69   # код тонкого клиента «службу не нашёл» (mezo_wall.NO_SERVICE_CODE)
-
-
-def give_service(source_scripts, scripts):
-    """Каталогу скриптов стенда — адрес службы испытуемого места (образец — bite-launcher-forms.py).
-
-    backlog.py — тонкий клиент службы: службу он ищет от своего каталога, а в копии каталога не находит её
-    ни по признаку контура, ни по скопированному wall-origin.txt (тот написан для чужого каталога). Без
-    адреса его вызов в случае ⑧ отвечал кодом 69 вместо работы под предупреждением.
-    → None — адрес подставлен и клиент находит именно эту службу (или у испытуемого места нет
-    mezo_wall.py: выпуск до службы, тонких клиентов нет); иначе — причина отказа мерить."""
-    wall_py = Path(source_scripts) / "mezo_wall.py"
-    if not wall_py.is_file():
-        return None
-    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
-    wall = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = wall
-    spec.loader.exec_module(wall)
-    try:
-        exe = wall.locate(wall_py)
-        wall.write_origin(scripts, exe)
-        wall.client_sees(scripts, exe)
-    except wall.WallError as e:
-        return (f"стенду не подставить адрес службы испытуемого места {source_scripts}: {e}\n"
-                f"   без службы тонкий клиент backlog.py отвечает только кодом {NO_SERVICE} — мерить им нечего")
-    return None
-
-
 def main() -> int:
     global STAND_ROOT
     d = mezo_stand.new("bite-lease-")
@@ -443,7 +414,9 @@ def main() -> int:
     контур = d / ".mezosync"
     scripts = контур / "scripts"
     shutil.copytree(LIVE_SCRIPTS, scripts)
-    refusal = give_service(LIVE_SCRIPTS, scripts)
+    # адрес службы испытуемого места: без него вызов backlog.py в случае ⑧ отвечал кодом 69
+    # вместо работы под предупреждением
+    refusal = mezo_stand.give_service(LIVE_SCRIPTS, scripts)
     if refusal:
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {refusal}")
         print("   Это ОТКАЗ мерить, а не провал: код 2.")

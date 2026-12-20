@@ -98,7 +98,7 @@ def контур(tmp: pathlib.Path, с_контейнером=True) -> tuple:
 def main() -> int:
     ok = True
     if not МЕХАНИЗМ.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {МЕХАНИЗМ}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {МЕХАНИЗМ}")
     tmp = mezo_stand.new("bite-shared-repo-")
     try:
         # ① ПРАВКА СВОЕГО. Прогон «своя сторона» из критерия ③.

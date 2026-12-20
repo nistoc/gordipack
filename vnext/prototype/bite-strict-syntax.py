@@ -56,7 +56,7 @@ def run(tool, *dirs):
 
 def main() -> int:
     if not TOOL.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: проверки нет — {TOOL}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: проверки нет — {TOOL}")
     d = mezo_stand.new("bite-syntax-")
     stand = d / "tools"
     stand.mkdir()

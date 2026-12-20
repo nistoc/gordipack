@@ -133,8 +133,8 @@ print(f"⚖️ испытуется: {mezo_target.label()}")
 # 16:49 UTC; выбор PROTO — записка #5110).
 import mezo_stand  # noqa: E402
 if not hasattr(mezo_stand, "stand_env"):
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда, "
-             "записка #5096) — помощник в папке приёмки старше неё; возьми оба файла из одной версии пакета")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда, "
+                      "записка #5096) — помощник в папке приёмки старше неё; возьми оба файла из одной версии пакета")
 
 # Рабочая копия пакета — ТОЛЬКО ЧТЕНИЕ. Путь выводится, а не пишется: у потребителя пакет
 # лежит в другом месте, а в образце приёмка живёт внутри самого пакета (MEZO_TEMPLATE /
@@ -260,8 +260,8 @@ def norm(data: bytes) -> bytes:
 def git_show(rev: str, rel: str) -> bytes:
     r = subprocess.run(["git", "-C", str(PACKAGE), "show", f"{rev}:{rel}"], capture_output=True)
     if r.returncode != 0:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: git show {rev}:{rel} в {PACKAGE} не удался — "
-                 "пакету нечем поставить приёмку")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: git show {rev}:{rel} в {PACKAGE} не удался — "
+                          "пакету нечем поставить приёмку")
     return r.stdout
 
 
@@ -352,7 +352,7 @@ def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
                       encoding="utf-8", errors="replace",
                       env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8", **contour_env()))
     if r.returncode != 0:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: свежий контур не собрался:\n" + (r.stdout or "") + (r.stderr or ""))
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: свежий контур не собрался:\n" + (r.stdout or "") + (r.stderr or ""))
     out = (r.stdout or "") + (r.stderr or "")
     tally(out)
     WALL_COUNT["contours"] += 1
@@ -534,16 +534,16 @@ _log = subprocess.run(["git", "-C", str(PACKAGE), "log", "--format=%H", "--",
                        "scripts/backlog.py"], capture_output=True, text=True)
 _hist = [h for h in (_log.stdout or "").splitlines() if h.strip()]
 if len(_hist) < 8:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: у scripts/backlog.py в {PACKAGE} меньше 8 редакций в истории "
-             f"({len(_hist)}) — приёмке не на чем стоять")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: у scripts/backlog.py в {PACKAGE} меньше 8 редакций в истории "
+                      f"({len(_hist)}) — приёмке не на чем стоять")
 OLD_REV = _hist[7]                                    # заведомо старше HEAD на 7+ редакций
 CHANGED_REV = _hist[6]                                # СЛЕДУЮЩАЯ (более новая) правка того же пути —
                                                         # для случая ③-2 «пакет сменил её»
 HEAD_CONTENT = git_show("HEAD", "scripts/backlog.py")
 OLD_CONTENT = git_show(OLD_REV, "scripts/backlog.py")
 if norm(HEAD_CONTENT) == norm(OLD_CONTENT):
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: выбранный старый коммит не отличается от HEAD — "
-             "случай ② не будет различающим")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: выбранный старый коммит не отличается от HEAD — "
+                      "случай ② не будет различающим")
 OLD_DATE = subprocess.run(["git", "-C", str(PACKAGE), "log", "-1", "--format=%as", OLD_REV],
                           capture_output=True, text=True).stdout.strip()
 CHANGED_DATE = subprocess.run(["git", "-C", str(PACKAGE), "log", "-1", "--format=%as", CHANGED_REV],
@@ -843,8 +843,8 @@ broken7_tool = mezo_stand.copy_tool(TARGET, broken7_dir)
 broken7_src = broken7_tool.read_text(encoding="utf-8")
 anchor7 = '        old_pack = [rel for rel in unknown if (history.get(rel) or {}).get("found")]\n'
 if broken7_src.count(anchor7) != 1:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка разбора «найден в истории пакета» не найдена в испытуемом "
-             "ровно один раз — поломка ⑫ бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка разбора «найден в истории пакета» не найдена в испытуемом "
+                      "ровно один раз — поломка ⑫ бьёт мимо")
 broken7_tool.write_text(broken7_src.replace(anchor7, "        old_pack = []\n"), encoding="utf-8")
 t12 = stand / "t12"
 db12_dir = unknown_pair_contour(t12, broken7_tool)
@@ -874,8 +874,8 @@ broken_tool = mezo_stand.copy_tool(TARGET, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
 broken_text = original_text.replace("return fetch(source, rev=rev)", "return fetch(source, rev=None)")
 if broken_text == original_text:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «return fetch(source, rev=rev)» не найдена в "
-             "испытуемом — переименовали аргумент, поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «return fetch(source, rev=rev)» не найдена в "
+                      "испытуемом — переименовали аргумент, поломка бьёт мимо")
 broken_tool.write_text(broken_text, encoding="utf-8")
 
 t3 = stand / "t3"
@@ -927,8 +927,8 @@ old_check_replacement = (
     "                                    else (None, \"источник не git-репозиторий "
     "(нарочная поломка ③-1)\"))\n")
 if old_check_anchor not in old_check_src:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «git_history_root(probe_dir)» не найдена "
-             "в испытуемом — переименовали переменную/функцию, поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «git_history_root(probe_dir)» не найдена "
+                      "в испытуемом — переименовали переменную/функцию, поломка бьёт мимо")
 broken2_tool.write_text(old_check_src.replace(old_check_anchor, old_check_replacement),
                         encoding="utf-8")
 
@@ -977,8 +977,8 @@ prefix_check_anchor = (
     "        outer_root = (top.stdout or \"\").strip() or \"корень не определился\"\n"
     "        return None, f\"каталог внутри другого репозитория ({outer_root})\"\n")
 if prefix_check_anchor not in prefix_check_src:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки --show-prefix не найден в испытуемом дословно "
-             "— переписали git_history_root, поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки --show-prefix не найден в испытуемом дословно "
+                      "— переписали git_history_root, поломка бьёт мимо")
 # снимается ТОЛЬКО блок --show-prefix; проверка «нет ни одного коммита» ниже него остаётся
 broken3_tool.write_text(prefix_check_src.replace(prefix_check_anchor, ""), encoding="utf-8")
 
@@ -1034,8 +1034,8 @@ head_check_anchor = (
     "    if head.returncode != 0:\n"
     "        return None, \"в репозитории-источнике нет ни одного коммита\"\n")
 if head_check_anchor not in head_check_src:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки «нет ни одного коммита» не найден в испытуемом "
-             "дословно — переписали git_history_root, поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки «нет ни одного коммита» не найден в испытуемом "
+                      "дословно — переписали git_history_root, поломка бьёт мимо")
 broken4_tool.write_text(head_check_src.replace(head_check_anchor, ""), encoding="utf-8")
 
 t2d_broken = stand / "t2d-broken"
@@ -1128,8 +1128,8 @@ broken5_src = broken5_tool.read_text(encoding="utf-8")
 call_pattern = re.compile(r"[ \t]*print_pack_rules_summary\(db, tools, src_dir\)\n")
 occurrences = len(call_pattern.findall(broken5_src))
 if occurrences != 2:
-    sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова print_pack_rules_summary встречена "
-             f"{occurrences} раз (ждали 2) — испытуемое изменилось, поломка бьёт мимо")
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова print_pack_rules_summary встречена "
+                      f"{occurrences} раз (ждали 2) — испытуемое изменилось, поломка бьёт мимо")
 broken5_tool.write_text(call_pattern.sub("", broken5_src), encoding="utf-8")
 
 t10d = stand / "t10d"
@@ -1160,8 +1160,8 @@ def drop_rfp_from_stand(db_dir: pathlib.Path) -> None:
     if rfp_in_stand.exists():
         rfp_in_stand.unlink()
     if rfp_in_stand.exists():
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: rules-from-pack.py не убран из контура стенда — случай ⑩г "
-                 "проверял бы не то")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: rules-from-pack.py не убран из контура стенда — случай ⑩г "
+                          "проверял бы не то")
 
 
 t10g = stand / "t10g"
@@ -1193,8 +1193,8 @@ anchor6 = (
     '        return\n'
 )
 if broken6_src.count(anchor6) != 1:
-    sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: якорь ветвления «приедет / нет нигде» в update-tools.py "
-             "найден не ровно один раз — испытуемое изменилось, поломка бьёт мимо")
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: якорь ветвления «приедет / нет нигде» в update-tools.py "
+                      "найден не ровно один раз — испытуемое изменилось, поломка бьёт мимо")
 patched6 = broken6_src.replace(
     anchor6,
     '        print("сверка правил пакета: инструмента rules-from-pack.py у контура нет — он "\n'

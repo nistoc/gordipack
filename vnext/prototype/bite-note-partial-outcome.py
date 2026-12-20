@@ -103,13 +103,13 @@ def main() -> int:
     a = ap.parse_args()
     tool = WRITE
     if not os.path.exists(WRITE):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
     if a.break_key:
         stand = mezo_stand.new("bite-partial-porcha-")
         copy_path = mezo_stand.copy_tool(WRITE, stand)
         text = copy_path.read_text(encoding="utf-8")
         if OLD_LINE[0] not in text:
-            raise SystemExit("⛔ НЕ ЗАПУСТИЛАСЬ: поломку «old-line» не удалось навести — образец не найден в коде")
+            mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: поломку «old-line» не удалось навести — образец не найден в коде")
         copy_path.write_text(text.replace(OLD_LINE[0], OLD_LINE[1], 1), encoding="utf-8")
         # write-message.py зовёт save-phoenix.py по соседству со своей копией: кладём и его (без этого
         # сохранение памяти падало бы не от защиты, а от отсутствия файла, и случай ② краснел бы зря)

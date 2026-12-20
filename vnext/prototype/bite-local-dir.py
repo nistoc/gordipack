@@ -137,8 +137,8 @@ def broken_copy(tool: Path, dest_dir: Path, old: str, new: str) -> Path:
     """Копия испытуемого с нарочной поломкой; строка обязана найтись ровно один раз."""
     text = tool.read_text(encoding="utf-8")
     if text.count(old) != 1:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
-                 f"(нужно ровно 1): {old!r}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
+                          f"(нужно ровно 1): {old!r}")
     dest_dir.mkdir(parents=True, exist_ok=True)
     mezo_stand.copy_tool(tool, dest_dir)
     (dest_dir / tool.name).write_text(text.replace(old, new), encoding="utf-8")
@@ -150,8 +150,8 @@ def broken_copy_many(tool: Path, dest_dir: Path, pairs) -> Path:
     text = tool.read_text(encoding="utf-8")
     for old, new in pairs:
         if text.count(old) != 1:
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
-                     f"(нужно ровно 1): {old!r}")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
+                              f"(нужно ровно 1): {old!r}")
         text = text.replace(old, new)
     dest_dir.mkdir(parents=True, exist_ok=True)
     mezo_stand.copy_tool(tool, dest_dir)
@@ -204,7 +204,7 @@ def guard_namespace(source_file: Path, db: Path, full: bool = False) -> dict:
             found.update(t.id for t in node.targets if isinstance(t, ast.Name))
     missing = set(GUARD_FUNCS + GUARD_CONSTS) - found
     if missing:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {source_file} нет {', '.join(sorted(missing))}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {source_file} нет {', '.join(sorted(missing))}")
     return ns
 
 
@@ -421,7 +421,7 @@ for tag, old, new, runner in (
          "    skip = set(); run_local_checks(skip)  # ПОЛОМКА П14", run_c)):
     text = C_GUARD_TEXT.decode("utf-8")
     if text.count(old) != 1:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз")
     C_GUARD.write_bytes(text.replace(old, new).encode("utf-8"))
     try:
         broken_ok, _ = runner()

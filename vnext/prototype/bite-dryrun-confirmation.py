@@ -136,14 +136,14 @@ def main() -> int:
     tool = mezo_stand.copy_tool(TARGET, tools)
     helper = TARGET.parent / "mezo_sessions.py"
     if not helper.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с испытуемым нет mezo_sessions.py ({helper})")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: рядом с испытуемым нет mezo_sessions.py ({helper})")
     shutil.copy2(helper, tools / "mezo_sessions.py")
     if a.break_name:
         text = tool.read_text(encoding="utf-8")
         for old, new in BREAKS[a.break_name][0]:
             if text.count(old) != 1:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                         f"(образец найден {text.count(old)} раз)")
+                mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                                  f"(образец найден {text.count(old)} раз)")
             text = text.replace(old, new)
         tool.write_text(text, encoding="utf-8")
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.break_name}» ВЛОЖЕНА. Ждём провала РОВНО: "

@@ -123,7 +123,9 @@ def make_container(stand, name, status):
     row = con.execute("SELECT status FROM rules WHERE rule_key=?", (RHYTHM_RULE,)).fetchone()
     con.close()
     if (row[0] if row else None) != status:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: на копии «{name}» правило ритма не закрепилось ({row!r})")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: на копии «{name}» правило ритма не закрепилось ({row!r})", file=sys.stderr)
+        sys.exit(2)
     return SimpleNamespace(root=root, db=db)
 
 

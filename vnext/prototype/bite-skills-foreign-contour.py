@@ -277,7 +277,7 @@ def run_cases(tool: pathlib.Path, label: str, record: bool) -> dict[int, bool]:
 
 def main() -> int:
     if not GENERATOR.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {GENERATOR}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {GENERATOR}")
 
     # ── ①–⑤,⑦–⑩ против ЖИВОГО (неподсаженного) сборщика — идут в общий счёт ──
     live_results = run_cases(GENERATOR, "живой сборщик", record=True)
@@ -294,8 +294,8 @@ def main() -> int:
     text6 = sabotaged6.read_text(encoding="utf-8")
     original_line6 = 'if not group or group == "atlas":'
     if original_line6 not in text6:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (ранний возврат) в rules-to-skills.py "
-                 "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (ранний возврат) в rules-to-skills.py "
+                          "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.")
     sabotaged6.write_text(text6.replace(
         original_line6,
         "if True:  # 🩸 НАРОЧНАЯ ПОЛОМКА bite-skills-foreign-contour.py: group_name "
@@ -320,8 +320,8 @@ def main() -> int:
     original_line11 = ("                new_package[field] = _ATLAS_WORD_RE.sub(lambda _m: group, "
                        "new_package[field])")
     if original_line11 not in text11:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (подстановка имени) в rules-to-skills.py "
-                 "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (подстановка имени) в rules-to-skills.py "
+                          "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.")
     sabotaged11.write_text(text11.replace(
         original_line11,
         "                new_package[field] = new_package[field]  # 🩸 НАРОЧНАЯ ПОЛОМКА "
@@ -347,8 +347,8 @@ def main() -> int:
     text12 = sabotaged12.read_text(encoding="utf-8")
     original_line12 = "        collected.append((name, text))"
     if original_line12 not in text12:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (два прохода) в rules-to-skills.py не "
-                 "найдена — текст main() разошёлся с приёмкой.")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (два прохода) в rules-to-skills.py не "
+                          "найдена — текст main() разошёлся с приёмкой.")
     sabotaged12.write_text(text12.replace(
         original_line12,
         "        collected.append((name, text))\n"
@@ -377,8 +377,8 @@ def main() -> int:
     text13 = sabotaged13.read_text(encoding="utf-8")
     original_line13 = "            if a.write and collected:"
     if original_line13 not in text13:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (строка об отказе до записи) в "
-                 "rules-to-skills.py не найдена — текст main() разошёлся с приёмкой.")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (строка об отказе до записи) в "
+                          "rules-to-skills.py не найдена — текст main() разошёлся с приёмкой.")
     sabotaged13.write_text(text13.replace(
         original_line13,
         "            if False:  # 🩸 НАРОЧНАЯ ПОЛОМКА bite-skills-foreign-contour.py ⑬"),

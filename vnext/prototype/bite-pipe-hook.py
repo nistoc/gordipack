@@ -79,7 +79,9 @@ def отказ(ответ: dict) -> bool:
 def main() -> int:
     ok = True
     if not МЕХАНИЗМ.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {МЕХАНИЗМ}")
+        # mezo_stand эта приёмка не подключает — отказ кодом 2 своей рукой (как mezo_stand.refuse)
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {МЕХАНИЗМ}", file=sys.stderr)
+        sys.exit(2)
     инстр = f"python {КОРЕНЬ}/.mezosync/scripts/read-messages.py --role PROTO"
 
     # ① КОНТРОЛЬ. Без него всё дальнейшее молчание неотличимо от слепоты.

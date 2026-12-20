@@ -292,8 +292,10 @@ def _busy_seconds(tools: Path) -> int:
     src = (tools / "dryrun.py").read_text(encoding="utf-8")
     m = re.search(r"^BUSY_SECONDS\s*=\s*(\d+)", src, re.MULTILINE)
     if not m:
-        sys.exit("⛔ НЕ ЗАПУСТИЛАСЬ: в копии dryrun.py нет константы BUSY_SECONDS — "
-                 "инструмент менялся, поправь приёмку")
+        # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+        print("⛔ НЕ ЗАПУСТИЛАСЬ: в копии dryrun.py нет константы BUSY_SECONDS — "
+              "инструмент менялся, поправь приёмку", file=sys.stderr)
+        sys.exit(2)
     return int(m.group(1))
 
 
@@ -394,9 +396,11 @@ def main() -> int:
         text = tool_copy.read_text(encoding="utf-8")
         for old, new in BREAKS[a.break_name][0]:
             if text.count(old) != 1:
-                sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
-                         f"(образец найден {text.count(old)} раз в копии dryrun.py — "
-                         "инструмент менялся, поправь якорь приёмки)")
+                # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
+                print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
+                      f"(образец найден {text.count(old)} раз в копии dryrun.py — "
+                      "инструмент менялся, поправь якорь приёмки)", file=sys.stderr)
+                sys.exit(2)
             text = text.replace(old, new)
         tool_copy.write_text(text, encoding="utf-8")
 

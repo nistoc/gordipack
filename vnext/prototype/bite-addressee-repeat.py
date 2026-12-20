@@ -118,15 +118,15 @@ def main() -> int:
     a = ap.parse_args()
     tool = WRITE
     if not os.path.exists(WRITE):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {WRITE} не найден — приёмке нечего испытывать.")
     if a.break_key:
         stand = mezo_stand.new("bite-repeat-porcha-")
         copy_path = mezo_stand.copy_tool(WRITE, stand)
         text = copy_path.read_text(encoding="utf-8")
         for old, new in BREAK_ANCHORS:
             if old not in text:
-                raise SystemExit("⛔ НЕ ЗАПУСТИЛАСЬ: поломку «last-wins» не удалось навести — "
-                                 f"образец не найден в коде: {old}")
+                mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: поломку «last-wins» не удалось навести — "
+                                  f"образец не найден в коде: {old}")
             text = text.replace(old, new, 1)
         copy_path.write_text(text, encoding="utf-8")
         tool = str(copy_path)

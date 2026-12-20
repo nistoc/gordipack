@@ -240,7 +240,7 @@ def main():
     here = Path(__file__).resolve()
     tool = Path(a.tool) if a.tool else mezo_target.script("save-phoenix.py")
     if not tool.exists():
-        sys.exit(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: инструмента нет — {tool}")
+        mezo_stand.refuse(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: инструмента нет — {tool}")
 
     workdir = tempfile.mkdtemp(prefix="bite519-")
     # Карточка #817: отказ опыта ниже выходит через sys.exit — мимо уборки в конце main(), и пустой
@@ -255,11 +255,11 @@ def main():
         db = Path(a.db)
         db_kind = "названа явно --db"
         if not db.exists():
-            sys.exit(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: базы нет — {db}")
+            mezo_stand.refuse(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: базы нет — {db}")
     else:
         live_db = tool.parent.parent / "mezosync.db"
         if not live_db.exists():
-            sys.exit(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: живой базы нет — {live_db}")
+            mezo_stand.refuse(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: живой базы нет — {live_db}")
         db = Path(workdir) / "mezosync.db"
         # согласованный снимок (backup(), не shutil.copy) — карточка #505/#624: копирование
         # ОДНОГО файла живой базы в режиме WAL даёт рваный снимок без свежего хвоста журнала

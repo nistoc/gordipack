@@ -53,7 +53,7 @@ def prepare():
     """Подставная база (схема живой без строк) + миграция на ней. Инструмент ИЩЕТСЯ, а не предполагается."""
     for p in (WRITE, MIGRATION, LIVE):
         if not os.path.exists(p):
-            raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: не найден {p} — приёмке нечего испытывать.")
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: не найден {p} — приёмке нечего испытывать.")
     tmp = mezo_stand.new("bite-addressee-")
     db = os.path.join(tmp, "copy.db")
     mezo_stand.empty_db(LIVE, db)
@@ -65,7 +65,7 @@ def prepare():
                        capture_output=True, text=True, encoding="utf-8",
                        env=mezo_stand.stand_env(tmp, PYTHONIOENCODING="utf-8"))
     if r.returncode != 0:
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: миграция упала на копии\n{r.stdout}{r.stderr}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: миграция упала на копии\n{r.stdout}{r.stderr}")
     # 🩹 ДОГОН (пустой свежий контур пакета, карточка #667): write-message.py отказывает
     # имени, которого нет в таблице roles — на свежей выгрузке там только COORD, а случаи
     # ①②③ называют CORE/STUD/ING/TAXO как ЖИВЫЕ (разбор --to/--cc — их предмет, не

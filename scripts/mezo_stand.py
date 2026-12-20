@@ -218,7 +218,7 @@ __all__ = ["new", "release", "finish", "keep_reason", "copy_tool", "neighbours_o
            "sign_live_run", "sign_named", "sign_hold", "hold_until", "needed_signs", "rules_allow_cleanup",
            "CLEANUP_RULE_KEYS", "signs_texts", "judge_stands", "Measure", "measure_disk", "measure_memory",
            "janitor_command", "PRESSURE_OK", "PRESSURE_SHORT", "PRESSURE_UNMEASURED", "SERVICES_NOT_STOPPED",
-           "gb_text"]
+           "gb_text", "REFUSAL_EXIT", "refuse", "NO_SERVICE_CODE", "give_service"]
 
 _stands: list[Path] = []
 _prefixes: set[str] = set()           # начала имён, которыми этот прогон заводил стенды
@@ -624,6 +624,38 @@ def point_client_to(client_dir, exe) -> None:
         wall.client_sees(client_dir, exe)
     except wall.WallError as e:
         raise BrokenServiceRefused(f"подставить поломанную службу клиенту не удалось: {e}") from e
+
+
+NO_SERVICE_CODE = 69   # код тонкого клиента «службу не нашёл» (mezo_wall.NO_SERVICE_CODE)
+
+
+def give_service(source_scripts, scripts):
+    """Каталогу скриптов стенда — адрес службы испытуемого места (образец — tested_service в bite-launcher-forms.py).
+
+    Тонкий клиент службы (backlog.py и другие) ищет службу от своего каталога, а в копии каталога на стенде не
+    находит её ни по признаку контура, ни по скопированному wall-origin.txt (тот написан для чужого каталога).
+    Без адреса каждый его вызов на стенде отвечает кодом 69, и случаи приёмки сравнивают одинаковые отказы.
+    → None — адрес подставлен и клиент находит именно эту службу (или у испытуемого места нет mezo_wall.py:
+    выпуск до службы, тонких клиентов нет); иначе — строка причины отказа мерить: как отказать, решает приёмка.
+    В отличие от point_client_to, готовой сборки на входе не ждёт: ищет её от испытуемого места сама и отказ
+    возвращает строкой, а не исключением.
+    Раньше жила тремя одинаковыми копиями — в bite-gordi-door.py, bite-tool-lease.py и bite-work-visible.py."""
+    wall_py = Path(source_scripts) / "mezo_wall.py"
+    if not wall_py.is_file():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        exe = wall.locate(wall_py)
+        wall.write_origin(scripts, exe)
+        wall.client_sees(scripts, exe)
+    except wall.WallError as e:
+        return (f"стенду не подставить адрес службы испытуемого места {source_scripts}: {e}\n"
+                f"   без службы тонкий клиент backlog.py отвечает только кодом {NO_SERVICE_CODE} — мерить им нечего")
+    return None
 
 
 def _refuse_source(func: str, src, dst, why: str) -> None:
@@ -1374,6 +1406,25 @@ def finish(code: int) -> int:
     _verdict = (code == 0)
     _exit_code = code
     return code
+
+
+REFUSAL_EXIT = 2   # отказ среды: приёмка не шла; код 1 остаётся провалу — по коду их различает прогон приёмок
+
+
+def refuse(reason: str):
+    """Отказ среды: напечатать причину в stderr и выйти кодом REFUSAL_EXIT (2). Возврата из неё нет.
+
+    ЗАЧЕМ. Приёмка, которой нечем мерить (нет испытуемого, стенд не собрался), кончалась выходом с текстом —
+    sys.exit(текст) или raise SystemExit(текст). Python печатает такой текст в stderr и выходит кодом 1, а
+    еженедельный прогон приёмок (bite-all.py --outside-ci) судит по коду: 2 — среда отказала и приёмка не шла,
+    1 — приёмка не прошла. Отказ среды читался как провал.
+    Причина печатается как есть и тем же потоком (stderr), что и прежде; меняется только код выхода.
+    Исход объявляется через finish(REFUSAL_EXIT): стенды остаются и называются «прогон отказался мерить» — так же,
+    как у _refuse_source. Тот же код 2 у mezo_target._refuse: там своё имя, потому что mezo_target не подключает
+    mezo_stand (его приёмка ставит на стенд один mezo_target с подделкой mezo_paths).
+    Новые выходы с текстом и приметой «НЕ ЗАПУСТИЛ» / «НЕ ЗАПУЩЕН» в приёмках ловит vnext/tools/guard-refusal-exit.py."""
+    print(reason, file=sys.stderr)
+    raise SystemExit(finish(REFUSAL_EXIT))
 
 
 def expected_break() -> None:

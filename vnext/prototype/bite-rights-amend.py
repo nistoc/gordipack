@@ -126,8 +126,8 @@ def таблица_из_живой() -> str:
     finally:
         conn.close()
     if not sql:
-        sys.exit("⛔ НЕ ЗАПУСТИЛОСЬ: в живой базе нет таблицы role_rights — "
-                 "это третий исход, а не зелёный.")
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛОСЬ: в живой базе нет таблицы role_rights — "
+                          "это третий исход, а не зелёный.")
     return sql[0]
 
 
@@ -177,7 +177,7 @@ def main() -> int:
     a = ap.parse_args()
     tool = Path(a.tool)
     if not tool.exists():
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛОСЬ: инструмента нет: {tool}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛОСЬ: инструмента нет: {tool}")
     if a.break_name:
         edits, expectation = BREAKS[a.break_name]
         tool = service_copy(tool, edits, a.break_name)

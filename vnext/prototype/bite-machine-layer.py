@@ -34,7 +34,7 @@ SCRIPTS = str(mezo_target.scripts_root())
 def load_live():
     path = os.path.join(SCRIPTS, "machine_layer.py")
     if not os.path.exists(path):
-        raise SystemExit(f"⛔ НЕ ЗАПУСТИЛАСЬ: {path} не найден — приёмке нечего испытывать.")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {path} не найден — приёмке нечего испытывать.")
     spec = importlib.util.spec_from_file_location("machine_layer_live", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

@@ -312,7 +312,9 @@ def main() -> int:
     print(f"инструмент: {TOOL}")
     print("=" * 88)
     if not TOOL.is_file():
-        sys.exit(f"⛔ ИСПЫТУЕМОГО НЕТ рядом: {TOOL} — это отказ мерить, а не «чисто»")
+        # mezo_stand эта приёмка не подключает — отказ кодом 2 своей рукой (как mezo_stand.refuse)
+        print(f"⛔ ИСПЫТУЕМОГО НЕТ рядом: {TOOL} — это отказ мерить, а не «чисто»", file=sys.stderr)
+        sys.exit(2)
 
     staged: list[str] = []   # поставленные порчи — для итога; заполняется put_breakage()
     with tempfile.TemporaryDirectory() as tmp:

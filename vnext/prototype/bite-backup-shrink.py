@@ -175,7 +175,7 @@ def fresh_stand(pref: str):
     out = d / "stand.sql"
     code, output = run_tool(db, out, "--apply")
     if code != 0:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: базовый дамп стенда не снялся (код {code})\n{output}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: базовый дамп стенда не снялся (код {code})\n{output}")
     return d, db, out
 
 
@@ -198,8 +198,8 @@ def removal_stand(pref: str, table: str, where: str, params, *extra_sql):
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=60, env=mezo_stand.stand_env(d))
     if r.returncode != 0:
-        sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: снятие remove-rows.py на стенде не удалось"
-                 f" (код {r.returncode})\n{r.stdout}{r.stderr}")
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: снятие remove-rows.py на стенде не удалось"
+                          f" (код {r.returncode})\n{r.stdout}{r.stderr}")
     if extra_sql:
         sql(db, *extra_sql)
     return d, db, out
