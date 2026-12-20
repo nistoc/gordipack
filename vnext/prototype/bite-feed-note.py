@@ -27,7 +27,7 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
 нет: для признака «адресат не подавал признаков жизни» она спит. В ленте — корень треда (BETA) и ответ на него (GAMMA)
 со строкой message_thread; в архиве по возрасту (messages_archive) — объявление под номером ARCHIVED_ID.
 
-Случаи (строка итога на каждый, всего 16). Пишет роль ALPHA:
+Случаи (строка итога на каждый, всего 17). Пишет роль ALPHA:
   ①  записка с --to BETA --cc GAMMA --tags — код 0; одна строка ленты (автор, приоритет, addressed_by=field, время строки
      = время подписи); адресаты to/cc в message_addressee; статус роли вторым шагом — «записка #N: первая строка»;
      скрипт напечатал число адресатов и «OK #N» с тегами строки
@@ -57,6 +57,8 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   ⑯  холостой прогон на подставной службе: свою копию базы в памяти скрипт закрывает до вызова службы, а проверки
      адресатов после вызова читают живой файл. Адресат молчит — предупреждение «не подавал признаков жизни» есть;
      служба во время вызова записала в живой файл строку от имени адресата — предупреждения нет
+  ⑰  разбор кода write-message.py, без запуска: в main вызов службы один, и прямо перед ним стоит закрытие
+     соединения без условия — во время вызова службы скрипт не держит ни живой файл, ни копию базы в памяти
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названные случаи:
   addressee-kind-swapped ..... служба: адресат «to» пишется как «cc» и наоборот                     → ①
@@ -75,7 +77,8 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   dry-lines-twice ............ write-message.py: строки холостого прогона службы не отсеяны           → ⑫
   self-not-excluded .......... write-message.py: пишущий не исключён из проверки молчащих адресатов   → ⑬
   any-70-refused ............. write-message.py: любой код 70 принят за отказ службы                  → ⑮
-  dry-copy-kept .............. write-message.py: холостой прогон держит свою копию базы и после вызова → ⑯
+  dry-copy-kept .............. write-message.py: холостой прогон держит свою копию базы и после вызова → ⑯ ⑰
+  dry-copy-held .............. write-message.py: копия закрывается только при настоящей отправке      → ⑰
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-feed-broadcast.py: копию исходников с поломками собирает
 mezo_stand.build_broken_service, копии клиента её подставляет mezo_stand.point_client_to. Все поломки службы вложены в
@@ -99,6 +102,7 @@ PYTHONIOENCODING=utf-8, MEZO_STAND_MAX_AGE_H=0, MEZO_CONTAINER — катало�
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -274,7 +278,11 @@ CLIENT_BREAKS = {
         "    conn = _reader_after_service(db_path, bool(args.dry_run))\n",
         "    if not args.dry_run:  # нарочная поломка: холостой прогон держит свою копию базы и после вызова службы\n"
         "        conn.close()\n    _answer = _write_by_service(_request)\n"
-        "    if not args.dry_run:\n        conn = _reader_after_service(db_path, False)\n", {"⑯"}),
+        "    if not args.dry_run:\n        conn = _reader_after_service(db_path, False)\n", {"⑯", "⑰"}),
+    "dry-copy-held": (
+        "    conn.close()\n    _answer = _write_by_service(_request)\n",
+        "    if not args.dry_run:  # нарочная поломка: копия базы закрывается только при настоящей отправке\n"
+        "        conn.close()\n    _answer = _write_by_service(_request)\n", {"⑰"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -295,6 +303,7 @@ CASE_NAMES = {
     "⑭": "сбой второго шага — код 0, записка легла, причина словами, а не именем типа",
     "⑮": "код 70 без строки отказа службы — исход неизвестен, код 6; со строкой отказа — код 70 как есть",
     "⑯": "холостой прогон: копия базы закрыта до вызова службы — проверки адресатов после него читают живой файл",
+    "⑰": "разбор кода: перед вызовом службы соединение закрывается без условия",
 }
 
 
@@ -798,6 +807,28 @@ def case_dry_copy_closed(run: Run) -> tuple:
     }, f"коды {r1.code} и {r2.code}, новых строк в живом файле {len(new_rows(db, before))}, строк завершения {finals}")
 
 
+def case_copy_closed_by_code(run: Run) -> tuple:
+    """Разбор кода испытуемого клиента: в main вызов службы один, и прямо перед ним стоит закрытие соединения без
+    условия. Ловит правку «закрывать копию только при настоящей отправке»: поведение при ней прежнее (после вызова
+    читается живой файл), а копий базы во время вызова снова две."""
+    source = (run.scripts("garbage") / CLIENT).read_text(encoding="utf-8")
+    main = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    before = []
+    for node in ast.walk(main):
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if not isinstance(block, list):
+                continue
+            for i, stmt in enumerate(block):
+                call = stmt.value if isinstance(stmt, ast.Assign) else None
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "_write_by_service":
+                    before.append(ast.unparse(block[i - 1]) if i else "")
+    return judged(Ran(0, "", ""), {
+        "вызов службы в main один": len(before) == 1,
+        "перед вызовом службы — закрытие соединения без условия": before == ["conn.close()"],
+    }, f"перед вызовом службы стоит: {plain(' / '.join(text.splitlines()[0] for text in before if text) or 'ничего')}")
+
+
 def case_no_service(run: Run) -> tuple:
     where, db = run.base("no-service")
     before = (last_id(db), len(status_of(db, ROLE)))
@@ -878,7 +909,7 @@ PARTS = [Part("①", True, case_note), Part("②", True, case_resolves_archive),
          Part("⑦", True, case_poll), Part("⑧", True, case_ack), Part("⑨", True, case_one_transaction),
          Part("⑩", False, case_unknown), Part("⑪", False, case_no_service), Part("⑫", True, case_dry),
          Part("⑬", True, case_self), Part("⑭", True, case_status_failure), Part("⑮", False, case_code_70),
-         Part("⑯", False, case_dry_copy_closed)]
+         Part("⑯", False, case_dry_copy_closed), Part("⑰", False, case_copy_closed_by_code)]
 
 
 def run_part(part: Part, run: Run) -> tuple:
