@@ -511,6 +511,11 @@ ACCEPTED_WITH_SKIPS_PHRASE = "приёмка принята, часть случ
 # строка прошедшего и строка провалившегося случая: знак в начале строки (после необязательных пробелов) и пробел
 PASSED_CASE_RE = re.compile(r"^\s*✅\s", re.MULTILINE)
 FAILED_CASE_RE = re.compile(r"^\s*🔴\s", re.MULTILINE)
+# строка заголовка отказа — «⛔» в начале строки без отступа: так приёмки называют «не поставлена», «не запустилась»
+REFUSAL_HEAD_RE = re.compile(r"^⛔", re.MULTILINE)
+# свой итог называет непроверенными все случаи («не проверено 5 из 5») либо ни одного проверенного («поставленных 0»)
+SKIP_OF_RE = re.compile(r"(?:пропущено|не проверено)\s+(\d+)\s+из\s+(\d+)", re.IGNORECASE)
+NONE_MEASURED_RE = re.compile(r"(?:проверенных|поставленных)\s+0(?!\d)", re.IGNORECASE)
 # хвосты стенда, которые не называют причину отказа: куда сохранён вывод и сколько временных каталогов убрано
 REFUSAL_TAIL_MARKS = ("📂", "🧹")
 SUMMARY_ROWS = (("passed", "прошли"), ("partial", "приняты, часть случаев не проверена"),
@@ -665,19 +670,36 @@ def own_skip_number(out: str) -> int:
     return 0
 
 
+def nothing_measured(out: str) -> bool:
+    """Свой итог приёмки (own_summary) говорит, что не измерено ничего: «не проверено N из N» или «пропущено N из N»
+    — непроверенными названы все случаи — либо «проверенных 0» / «поставленных 0»."""
+    for line in own_summary(out):
+        m = SKIP_OF_RE.search(line)
+        if m and int(m.group(1)) == int(m.group(2)):
+            return True
+        if NONE_MEASURED_RE.search(line):
+            return True
+    return False
+
+
 def partial_signs(out: str) -> bool:
     """Код 2 с выводом — «принята, часть случаев не проверена», если верна хоть одна примета:
       1) skip_count(2, out) > 0 — своя итоговая строка «ПРИНЯТ… пропущено/не проверено N», и «НЕ ЗАПУСТИЛАСЬ» нет;
       2) в выводе фраза ACCEPTED_WITH_SKIPS_PHRASE — приёмка объявила исход через mezo_stand.accepted_with_skips();
       3) своя итоговая строка называет N > 0 (own_skip_number), в выводе есть строка прошедшего случая, нет ни одной
-         строки провалившегося случая и нет «НЕ ЗАПУСТИЛАСЬ» (без учёта регистра, как у skip_count).
-    Третья примета нужна приёмкам, которые итог пишут без слова «ПРИНЯТ» и уборку стенда не зовут."""
+         строки провалившегося случая и нет «НЕ ЗАПУСТИЛАСЬ» (без учёта регистра, как у skip_count); и две защиты от
+         отказа, в выводе которого нашлась строка «✅» (подготовка стенда, подробность с отступом): в выводе нет
+         строки заголовка отказа «⛔» без отступа (REFUSAL_HEAD_RE), а свой итог не говорит, что не измерено
+         ничего (nothing_measured).
+    Третья примета нужна приёмкам, которые итог пишут без слова «ПРИНЯТ» и уборку стенда не зовут. Защиты стоят
+    только у неё: первые две приметы — собственные слова приёмки «принята», строка «✅» им не нужна."""
     if skip_count(2, out) > 0:
         return True
     if ACCEPTED_WITH_SKIPS_PHRASE in out:
         return True
     return (own_skip_number(out) > 0 and PASSED_CASE_RE.search(out) is not None
-            and FAILED_CASE_RE.search(out) is None and "НЕ ЗАПУСТИЛАСЬ" not in out.upper())
+            and FAILED_CASE_RE.search(out) is None and "НЕ ЗАПУСТИЛАСЬ" not in out.upper()
+            and REFUSAL_HEAD_RE.search(out) is None and not nothing_measured(out))
 
 
 def refusal_reason(said: list) -> str:
