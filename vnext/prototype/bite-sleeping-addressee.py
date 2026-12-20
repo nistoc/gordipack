@@ -44,6 +44,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths   # noqa: E402
 import mezo_stand   # noqa: E402
+import mezo_wall    # noqa: E402 — адрес службы для ослабленных копий писателя (запись записки — в службе)
 
 HERE = pathlib.Path(__file__).resolve().parent
 WRITER_TOOL = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "write-message.py"
@@ -200,6 +201,13 @@ def main() -> int:
     db = root / "sand.db"
     mezo_stand.empty_db(LIVE_DB, db)
     seed(db)
+    # Ослабленные копии писателя лежат в корне стенда, вне контура: запись записки делает служба, и без её
+    # адреса копия получила бы код 69 — обратный ход проваливался бы от отказа, а не от ослабленного признака.
+    # Копиям кладётся адрес той же службы, которую находит испытуемый писатель.
+    try:
+        mezo_stand.point_client_to(root, mezo_wall.locate(WRITER_TOOL))
+    except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
+        pass    # службы у испытуемого нет или адрес не лёг: копия сама откажет своим кодом и словами
 
     # ① спящий назван поимённо
     code, output = send(db, "# приёмка #330: случай ①\n\nтело\n", SLEEPER)

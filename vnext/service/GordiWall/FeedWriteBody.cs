@@ -5,7 +5,8 @@ namespace GordiWall;
 /// <summary>
 /// Тело «feed-write»: запись в общую ленту messages. Подкоманда broadcast — перенос с Python (scripts/broadcast.py):
 /// объявление всем ролям строкой ленты с тегом ALL (при призыве к действию ещё CTA и priority=high). Порядок проверок,
-/// запроса и печати — как у скрипта; тексты — дословно. Следующей подкомандой сюда переедет запись записки.
+/// запроса и печати — как у скрипта; тексты — дословно. Подкоманда note — запись записки, перенесённая из
+/// scripts/write-message.py (FeedWriteBody.Note.cs: свой состав запроса, ответ одной строкой JSON).
 /// Разбор командной строки, имя роли верхним регистром и путь базы (от расположения скрипта) считает тонкий клиент
 /// и присылает готовыми.
 /// Список тегов в базу — как json.dumps(список, ensure_ascii=False), на экран — как print() списка у Python
@@ -14,9 +15,9 @@ namespace GordiWall;
 /// пяти секунд), тело отвечает одной строкой причины в поток ошибок и кодом 70 (исключение уходит в Bodies.Run);
 /// незавершённая запись откатывается закрытием соединения.
 /// </summary>
-internal static class FeedWriteBody
+internal static partial class FeedWriteBody
 {
-    private static readonly string[] Commands = ["broadcast"];
+    private static readonly string[] Commands = ["broadcast", "note"];
 
     /// <summary>Запрос INSERT — как у скрипта.</summary>
     private const string InsertBroadcast = "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)";
@@ -53,10 +54,12 @@ internal static class FeedWriteBody
     /// <summary>Исполнить тело. Возвращает код выхода; весь вывод — в <paramref name="io"/>.</summary>
     public static int Run(JsonElement request, BodyOutput io)
     {
+        // note разбирает свой запрос сама (FeedWriteBody.Note.cs): полей broadcast у неё нет
+        if (IsNote(request)) return RunNote(request, io);
         var a = Parse(request);
         try
         {
-            // Подкоманда пока одна, и Parse уже отказал всему, что не из перечня Commands
+            // note ушла выше, а Parse отказал всему, что не из перечня Commands: здесь только broadcast
             return Broadcast(io, a);
         }
         catch (CardsExit e)

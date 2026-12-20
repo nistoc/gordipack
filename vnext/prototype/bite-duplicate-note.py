@@ -38,6 +38,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_wall  # noqa: E402 — адрес службы для копии скриптов (запись записки — в службе)
 
 CASES = DIFFER = 0
 NL = chr(10)
@@ -140,6 +141,15 @@ def main(argv=None) -> int:
     try:
         scripts = tmp / "scripts"
         shutil.copytree(live / "scripts", scripts)
+        # Запись записки делает служба: копии скриптов кладётся адрес той же службы, которую находит писатель
+        # контура (без него копия вне контура отвечала бы кодом 69). Файл адреса годен только для каталога,
+        # для которого написан, поэтому копии дочернего прогона ⑥ он пишется заново (ниже).
+        service_exe = None
+        try:
+            service_exe = mezo_wall.locate(live / "scripts" / WATCHED_TOOL)
+            mezo_stand.point_client_to(scripts, service_exe)
+        except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
+            pass    # службы у контура нет или адрес не лёг: писатель сам откажет своим кодом и словами
         db = tmp / "mezosync.db"
         # подставная база (Э6, карточка #680); с --source-db (дочерний прогон ⑥) — и её объявления о правке
         mezo_stand.empty_db(source_db, db, keep=("tool_leases",) if args.source_db else ())
@@ -213,6 +223,13 @@ def main(argv=None) -> int:
             child_root = tmp / "child"
             shutil.copytree(scripts, child_root / ".mezosync" / "scripts",
                             ignore=shutil.ignore_patterns("__pycache__"))
+            # Скопированный файл адреса назван для каталога родителя, и поиск службы его отверг бы: дочерний
+            # прогон получил бы код 69 вместо суда. Адрес пишется для каталога копии.
+            if service_exe is not None:
+                try:
+                    mezo_stand.point_client_to(child_root / ".mezosync" / "scripts", service_exe)
+                except mezo_stand.BrokenServiceRefused:
+                    pass    # адрес не лёг: дочерний прогон откажет своим кодом, и случай ⑥ это покажет
             foreign_db = with_lease(source_db, tmp / "lease-foreign.db", "ZZLEASE")
             rc6f, out6f = run_self(foreign_db, child_root)
             ok &= case("⑥ под ЧУЖИМ действующим объявлением о правке write-message.py — «не сужу» "

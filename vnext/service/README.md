@@ -92,8 +92,12 @@ revoke, amend, list и пометка координатора coordinator; у `
 отказывает в названном месте; событие пишется, только когда программа работает с живой базой контура, работая с копией,
 не пишет никуда; у `broadcast.py` — `feed-write`, подкоманда broadcast: объявление всем ролям строкой `messages` (теги на
 экран — как repr() у Python, в базу — как json.dumps; признак «печатаемый» — таблица `PrintableRanges` в `TextTables.cs`,
-снятая с Python); у `bridge-groups.py` — `bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы
-соседа) **пишет** в базу контура, и это не обход:
+снятая с Python); у `write-message.py` — то же `feed-write`, подкоманда note: записка одной транзакцией (строка `messages`,
+отметка resolved у цели ответа там, где цель лежит, связи `message_thread` и `message_task`, адресаты `message_addressee`,
+отметки `bridge_reviewed`, статус роли по `--poll`, подтверждение `broadcast_acks`), после фиксации — статус роли по
+записке; ответ — одна строка JSON, проверки до записи и печать остались в скрипте; у `bridge-groups.py` —
+`bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы соседа) **пишет** в базу контура, и это
+не обход:
 функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (таблицы `rules` и `owner_words`), принадлежит коду
 службы и регистрируется в обоих режимах одним и тем же вызовом `RegisterWritesOnlyFunction`. Соединение без неё (обычный Python, сырой SQL)
 получает «no such function» и ничего не меняет. Это защита от случайной записи, не от умысла. Состояние отказа показывает поле

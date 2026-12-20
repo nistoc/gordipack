@@ -4,7 +4,8 @@ r"""mezo_wall.py — служба-стена контура: установка 
 ЗАЧЕМ. Тела инструментов (свод правил, слова владельца) живут в службе на C# (`vnext/service/GordiWall`);
 Python-скрипты стали тонкими клиентами: разобрали аргументы, посчитали ключи запроса и позвали тело.
 Этот модуль — общее место трёх дел: собрать службу и разложить сборку (`install`), найти исполняемый файл
-(`locate`), вызвать тело и отдать его ответ как есть (`run_body`).
+(`locate`), вызвать тело и отдать его ответ как есть (`run_body`) или вернуть ответ клиенту для разбора
+(`call_body`).
 
 БИБЛИОТЕЧНЫЕ ФУНКЦИИ НЕ ЗОВУТ sys.exit. На отказ они поднимают WallError с текстом для человека; код выхода
 ставит только слой команд внизу файла (и run_body, который отвечает клиенту кодом 69).
@@ -757,6 +758,38 @@ def run_body(script_file, name: str, request: dict) -> int:
     sys.stderr.write(err_text)
     sys.stderr.flush()
     return done.returncode
+
+
+def call_body(script_file, name: str, request: dict) -> tuple[int, str, str]:
+    """Позвать тело службы так же, как run_body, но потоки НЕ печатать: вернуть (код, stdout, stderr) тела — ответ
+    разбирает и печатает сам клиент (write-message.py: печать строк осталась в скрипте).
+
+    Два вида неудачи различаются, потому что у них разный смысл для записи:
+      · службу не нашли или она не запустилась — (69, "", строка причины): тело не начинало работу, записи не было;
+      · служба запустилась, а ответ странный (код вне 0–125, поток не UTF-8) — код как есть и текст с заменой
+        негодных байтов: начавшее работу тело могло успеть записать, и судить исход здесь нечем — судит клиент.
+    run_body второй вид называет кодом 69, и для его клиентов это не меняется."""
+    path = None
+    try:
+        exe = locate(script_file)
+        handle, path = tempfile.mkstemp(prefix="wall-request-", suffix=".json")
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            json.dump(request, out, ensure_ascii=False)
+        try:
+            done = subprocess.run([str(exe), "body", name, "--request", path], capture_output=True,
+                                  stdin=subprocess.DEVNULL)
+        except OSError as e:
+            raise WallError(f"{Path(exe).as_posix()} не запустился: {e}") from e
+    except (WallError, OSError) as e:
+        return NO_SERVICE_CODE, "", f"служба не найдена или не запустилась: {e}\n"
+    finally:
+        if path is not None:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    return (done.returncode, done.stdout.decode("utf-8", errors="replace"),
+            done.stderr.decode("utf-8", errors="replace"))
 
 
 # ───────────────────────────── отказ записи мимо службы ─────────────────────────────

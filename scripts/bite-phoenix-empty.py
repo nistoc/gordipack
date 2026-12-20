@@ -68,6 +68,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+import mezo_wall  # noqa: E402 — адрес службы для подставного контура ⑭⑮ (запись записки — в службе)
 
 # 🪤 ИСПРАВЛЕНО (карточка #659, разбор группы D): копия в vnext/prototype искала save-phoenix.py
 # ОТНОСИТЕЛЬНО СЕБЯ, в обход общего выбора испытуемой копии, и не читала MEZO_SCRIPTS_ROOT
@@ -403,6 +404,12 @@ def main() -> int:
         for fname in os.listdir(TOOLS):
             if fname.endswith(".py"):
                 _sh.copy(os.path.join(TOOLS, fname), os.path.join(fake_container, "scripts", fname))
+        # Запись записки делает служба: подставной контур своей службы не имеет, и писатель отвечал бы кодом 69
+        # раньше отказа памяти. Его копии кладётся адрес той же службы, которую находит испытуемый писатель.
+        try:
+            mezo_stand.point_client_to(os.path.join(fake_container, "scripts"), mezo_wall.locate(WM))
+        except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
+            pass    # службы у испытуемого нет или адрес не лёг: писатель сам откажет своим кодом и словами
         pdb = os.path.join(fake_container, "mezosync.db")
         build(pdb, [("RCC", "state", BIG)])
         con = sqlite3.connect(pdb)

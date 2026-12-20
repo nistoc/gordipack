@@ -18,6 +18,11 @@ r"""ПРИЁМКА выбора испытуемой копии в общем н
 и не дал: в живом каталоге лежит своя guard-shift-end.py, save-phoenix.py находит её рядом
 с собой, и прогон зелёный с соседями, без них и со сломанным соседом. Различает только копия,
 разложенная как клон пакета: скрипты отдельно, соседи — в vnext/prototype (случаи ⑪–⑬).
+
+С выпуска 20.12 записку пишет служба. Копия «файлы рядом» (⑧ ⑨) несёт рядом со скриптами исходники
+службы пакета и её готовую сборку, как клон, и набор ставит службу в стенд из дерева копии. Готовой
+сборки у пакета нет — ⑧ и ⑨ названы непроверенными, итог «ПРИНЯТ … не проверено 2» с кодом 2.
+Собрать: python <пакет>/scripts/mezo_wall.py build.
 """
 import os
 import pathlib
@@ -27,6 +32,7 @@ import sys
 import tempfile
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
 import mezo_stand  # копия живой базы — ТОЛЬКО через snapshot_db (карточка #505/#659)
+import mezo_wall   # готовая сборка службы пакета для копии «как клон» (случаи ⑧ ⑨)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BITE_ALL = os.path.join(HERE, "bite-all.py")
@@ -47,9 +53,14 @@ NEIGHBOUR_BROKEN = "guard-shift-end.py"
 # скрипты пакета — соседи этого каталога: <пакет>/scripts рядом с <пакет>/vnext/prototype
 PACK_SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "scripts")
 NEIGHBOURS_LINE = "соседние проверки — копия"
+# служба пакета — тоже сосед: <пакет>/vnext/service рядом с <пакет>/vnext/prototype
+PACK_SERVICE = os.path.join(os.path.dirname(HERE), "service")
+# строка набора о службе, поставленной в стенд из дерева копии (bite-all.py::lay_out_wall)
+SERVICE_LAID = "служба — сборка"
 
 CASES = 0
 DIFFERENTIATING = 0
+NOT_CHECKED = []   # случаи, которые мерить нечем (службы пакета нет): названы, а не провалены
 # Карточка #817: временная папка дочерних прогонов набора — ВНУТРИ каталога приёмки. Прогоны ②, ⑨, ⑫, ⑬
 # проваливаются нарочно, и их стенды с журналами провалов набор сохраняет для осмотра; в общей временной
 # папке они оставались после каждого прогона (замер STUD 20.11: 788 098 байт). Здесь осматривать нечего:
@@ -93,7 +104,7 @@ def copy_scripts(tmp, name, break_files=()):
     return dst
 
 
-def copy_flat(tmp, name, break_files=()):
+def copy_flat(tmp, name, break_files=(), service=None):
     # Копия «файлы рядом» — как скрипты в клоне пакета: без .mezosync и без базы рядом
     # (находка PROTO, записка #5838: 29 приёмок прогона по клону мерить было нечем).
     dst = os.path.join(tmp, name, "scripts")
@@ -101,7 +112,26 @@ def copy_flat(tmp, name, break_files=()):
     for f in break_files:
         with open(os.path.join(dst, f), "w", encoding="utf-8") as fh:
             fh.write("import sys\nsys.exit('НАРОЧНО СЛОМАН В КОПИИ')\n")
+    if service is not None:
+        # С выпуска 20.12 записку пишет служба: стенд без неё отвечал бы write-message.py кодом 69. Как в клоне,
+        # рядом со скриптами кладутся исходники службы пакета и её готовая сборка (<name>/vnext/service); набор
+        # ставит службу в стенд из дерева копии (bite-all.py::lay_out_wall), готовую сборку — без dotnet.
+        svc = os.path.join(tmp, name, "vnext", "service")
+        shutil.copytree(os.path.join(PACK_SERVICE, "GordiWall"), os.path.join(svc, "GordiWall"),
+                        ignore=shutil.ignore_patterns("bin", "obj"))
+        shutil.copytree(service, os.path.join(svc, "wall-build", os.path.basename(service)))
     return dst
+
+
+def pack_service_build():
+    """Готовая сборка службы пакета для его текущих исходников: (каталог сборки, "") или (None, причина)."""
+    try:
+        digest = mezo_wall.source_digest(PACK_SERVICE)
+        build = os.path.join(PACK_SERVICE, "wall-build", digest[:mezo_wall.DIGEST_SHORT])
+        mezo_wall.verify_folder(build, digest)
+    except mezo_wall.WallError as e:
+        return None, str(e)
+    return build, ""
 
 
 def copy_pack_layout(tmp, name, neighbours=True, break_files=()):
@@ -147,10 +177,16 @@ def main() -> int:
         print()
         print(f"🧹 временный каталог приёмки убран: {tmp}" if removed
               else f"⚠️ временный каталог приёмки убрать не удалось: {tmp}")
+    # Случаи, которые мерить нечем, названы в итоге числом: набор читает «ПРИНЯТ … не проверено N» с кодом 2
+    # как «принята, пропущено N» (bite-all.py::skip_count), а не как провал
+    skipped = (f" · не проверено {len(NOT_CHECKED)} ({' '.join(NOT_CHECKED)}): службы пакета нет"
+               if NOT_CHECKED else "")
     print(f"✅ ВЫБОР КОПИИ ПРИНЯТ — случаев {CASES}, различающих {DIFFERENTIATING}, "
-          f"у каждого различающего встречный" if ok
+          f"у каждого различающего встречный{skipped}" if ok
           else "🔴 ВЫБОР КОПИИ НЕ ПРИНЯТ — числа из прогона по образцу нести нельзя")
-    return 0 if ok else 1
+    if not ok:
+        return 1
+    return 2 if NOT_CHECKED else 0
 
 
 def cases(tmp) -> bool:
@@ -209,29 +245,54 @@ def cases(tmp) -> bool:
     # ⑧ КОПИЯ БЕЗ СВОЕГО КОНТУРА (как скрипты клона пакета) — набор раскладывает её контуром
     #    сам и меряет. До правки (записка #5838) испытуемые не находили контур, и набор красил
     #    «СЛОМАНО» то, что мерить было нечем. Зелёный прогон — убирает свой временный каталог.
-    flat = copy_flat(tmp, "flat")
-    out_flat, code_flat = run(flat, ONLY_CONTOUR)
-    st_flat = laid_stand(out_flat)
-    ok &= case("⑧ копия без контура — набор раскладывает её сам: прогон зелёный, каталог назван и убран",
-               code_flat == 0 and GREEN_ONE in out_flat and st_flat is not None
-               and flat in out_flat and not os.path.exists(st_flat),
-               f"код {code_flat}; разложена в {st_flat}; после зелёного прогона каталог "
-               f"{'убран' if st_flat and not os.path.exists(st_flat) else 'НЕ убран или не назван'}",
-               differ=True)
+    #    С выпуска 20.12 испытуемый write-message.py пишет записку через службу: копия, как клон, несёт
+    #    исходники службы пакета и её готовую сборку, и набор ставит службу в стенд. Строка набора об этом —
+    #    часть условия ⑧ и ⑨. Готовой сборки у пакета нет — ⑧ и ⑨ мерить нечем: они названы, а не провалены.
+    #    В испытуемой копии нет клиента службы (контур старше службы) — её write-message.py пишет сам, служба
+    #    копии не нужна, и ⑧ ⑨ идут, как до выпуска. Вопрос задан КОПИИ ① (она снята с живого каталога целиком),
+    #    а не живому каталогу: достраивать имя инструмента к живому каталогу запрещает случай ⑭ этой же приёмки.
+    client = os.path.isfile(os.path.join(whole, "mezo_wall.py"))
+    service_build, no_service = pack_service_build() if client else (None, "")
+    if client and service_build is None:
+        for title in ("⑧", "⑨"):
+            NOT_CHECKED.append(title)
+            print(f"⚪ {title} НЕ ПРОВЕРЕН: у пакета нет готовой сборки службы для текущих исходников — "
+                  f"копии «как клон» ставить в стенд нечего")
+            print(f"   {no_service}")
+            print(f"   собрать: python {os.path.join(PACK_SCRIPTS, 'mezo_wall.py')} build")
+    else:
+        def service_seen(out):
+            # (служба там, где нужна; слово для пояснения)
+            if not client:
+                return True, "не нужна: в испытуемой копии нет клиента службы"
+            return (True, "поставлена") if SERVICE_LAID in out else (False, "НЕ поставлена")
 
-    # ⑨ ВСТРЕЧНЫЙ к ⑧: раскладка несёт ИСПЫТУЕМЫЙ код, а не берёт его откуда-то ещё. Поломка
-    #    в копии без контура обязана покраснеть — иначе ⑧ зелёный потому, что испытывает не то.
-    flat_bad = copy_flat(tmp, "flat-broken", break_files=("write-message.py",))
-    out_flat_bad, code_flat_bad = run(flat_bad, ONLY_CONTOUR)
-    st_bad = laid_stand(out_flat_bad)
-    ok &= case("⑨ сломанный механизм в копии без контура — прогон НЕ зелёный (встречный к ⑧)",
-               GREEN_ONE not in out_flat_bad and st_bad is not None
-               and ("СЛОМАНО" in out_flat_bad or "не запустилась" in out_flat_bad),
-               f"код {code_flat_bad}; раскладка копирует испытуемое байт в байт — сломанный "
-               "write-message.py эта приёмка называет провалом (код 1): набор печатает «СЛОМАНО» или "
-               "«не запустилась»", differ=True)
-    if st_bad:
-        mezo_stand.remove_tree(st_bad)   # сохранён набором для осмотра — здесь осматривать нечего
+        flat = copy_flat(tmp, "flat", service=service_build)
+        out_flat, code_flat = run(flat, ONLY_CONTOUR)
+        st_flat = laid_stand(out_flat)
+        svc_ok, svc_word = service_seen(out_flat)
+        ok &= case("⑧ копия без контура — набор раскладывает её сам: прогон зелёный, каталог назван и убран",
+                   code_flat == 0 and GREEN_ONE in out_flat and st_flat is not None
+                   and flat in out_flat and svc_ok and not os.path.exists(st_flat),
+                   f"код {code_flat}; разложена в {st_flat}; служба в стенде {svc_word}; после зелёного прогона "
+                   f"каталог {'убран' if st_flat and not os.path.exists(st_flat) else 'НЕ убран или не назван'}",
+                   differ=True)
+
+        # ⑨ ВСТРЕЧНЫЙ к ⑧: раскладка несёт ИСПЫТУЕМЫЙ код, а не берёт его откуда-то ещё. Поломка
+        #    в копии без контура обязана покраснеть — иначе ⑧ зелёный потому, что испытывает не то.
+        #    Служба в стенде — часть условия: без неё прогон не прошёл бы и с целым файлом (код 69).
+        flat_bad = copy_flat(tmp, "flat-broken", break_files=("write-message.py",), service=service_build)
+        out_flat_bad, code_flat_bad = run(flat_bad, ONLY_CONTOUR)
+        st_bad = laid_stand(out_flat_bad)
+        svc_bad_ok, svc_bad_word = service_seen(out_flat_bad)
+        ok &= case("⑨ сломанный механизм в копии без контура — прогон НЕ зелёный (встречный к ⑧)",
+                   GREEN_ONE not in out_flat_bad and st_bad is not None and svc_bad_ok
+                   and ("СЛОМАНО" in out_flat_bad or "не запустилась" in out_flat_bad),
+                   f"код {code_flat_bad}; служба в стенде {svc_bad_word}; раскладка копирует испытуемое байт "
+                   "в байт — сломанный write-message.py эта приёмка называет провалом (код 1): "
+                   "набор печатает «СЛОМАНО» или «не запустилась»", differ=True)
+        if st_bad:
+            mezo_stand.remove_tree(st_bad)   # сохранён набором для осмотра — здесь осматривать нечего
 
     # ⑩ ВСТРЕЧНЫЙ к ⑧: копия, уже лежащая контуром (①), не раскладывается заново — её
     #    собственная база и раскладка и есть предмет опыта.

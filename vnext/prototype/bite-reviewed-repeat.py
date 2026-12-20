@@ -27,6 +27,7 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_wall  # адрес службы для слабой копии писателя (запись записки — в службе)
 
 SCRIPTS = mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
 WRITER = SCRIPTS / "write-message.py"
@@ -131,6 +132,13 @@ def main() -> int:
             "for name in [n.strip() for n in args.reviewed.split(\",\") if n.strip()]:", 1)
         weak_path = d / "прежний.py"
         weak_path.write_text(break_patch, encoding="utf-8")
+        # Запись записки делает служба (тело feed-write, подкоманда note): слабая копия лежит вне контура и без
+        # адреса службы получила бы код 69 и ни одного жеста — «один» читался бы ничем. Копии кладётся адрес
+        # той же службы, которую находит исходный писатель.
+        try:
+            mezo_stand.point_client_to(d, mezo_wall.locate(WRITER))
+        except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
+            pass    # службы у испытуемого нет или адрес не лёг: копия сама откажет своим кодом и словами
         code4, _, n4 = run_tool(db, note_path, "п4-",
                              "--reviewed", "п4-один.md",
                              "--reviewed", "п4-два.md",
