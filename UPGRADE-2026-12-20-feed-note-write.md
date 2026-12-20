@@ -156,7 +156,7 @@
   причине. ПОЧИНЕНО без правки bite-all.py: копия кладётся как клон — рядом со scripts исходники службы пакета и её
   готовая сборка (vnext/service/wall-build), набор ставит её в стенд без dotnet; строка набора «служба — сборка …»
   вошла в условие обоих случаев. Готовой сборки у пакета нет — ⑧ ⑨ названы непроверенными, итог «ПРИНЯТ … не
-  проверено 2» с кодом 2 (набор читает его «принята, пропущено 2», вне CI — отказ с этой причиной)
+  проверено 2» с кодом 2 (набор читает его «принята, пропущено 2», режим вне CI — «ПРИНЯТА, не проверено 2»)
 только упоминают имя, инструмент не запускают (15):
   bite-closure · bite-db-snapshot · bite-false-signature · bite-improve-baseline · bite-lease-release-tells-waiters ·
   bite-local-paths · bite-messages-fold · bite-pack-rule-refs · bite-plain-words · bite-printed-forms-sources ·
