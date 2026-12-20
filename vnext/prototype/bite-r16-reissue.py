@@ -67,6 +67,25 @@ ROLE = "PROTO"
 SEED_COUNT = 50     # сколько своих нот сеем поверх границы — заведомо больше любого --limit ниже
 
 
+def refuse_without_service() -> None:
+    """Подтверждение прочтения (--ack) с выпуска 20.12 делает служба — тело feed-write, подкоманда read-ack. У места
+    испытуемого читающего её нет — отказ мерить кодом 2 (mezo_stand.refuse), а не провал: иначе каждый --ack ответил
+    бы кодом 69. Нет mezo_wall.py рядом с читающим — выпуск до службы, подтверждение в самом читающем."""
+    wall_py = Path(READER).parent / "mezo_wall.py"
+    if not wall_py.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        wall.locate(READER)
+    except wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: подтверждение прочтения (--ack) делает служба, а у {READER} её нет: "
+                          f"{e}\n   Это отказ мерить, а не провал: код 2.")
+
+
 def prepare() -> int:
     """Подставная база (схема живой) + курсор на известную точку. Живая база НЕ ТРОГАЕТСЯ ВОВСЕ.
 
@@ -139,6 +158,7 @@ def shown_ids(text: str):
 
 def main() -> int:
     global SANDBOX
+    refuse_without_service()
     SANDBOX = mezo_stand.new("bite-r16-reissue-") / ".mezosync" / "bite-r16.db"
     print("ПРИЁМКА: перевыданный батч подтверждает больше, чем показал")
     print(f"копия базы ..... {SANDBOX}")

@@ -13,6 +13,9 @@
                   выше новой отметки ГАСНУТ (таблица read_batch_voids): их ключи больше
                   не сдвинут отметку через возвращённое окно;
   forecast()    — только печать для машинного слоя памяти: «при первом чтении отметка вернётся».
+Отказ подтверждения погашенным ключом печатает служба (тело feed-write, подкоманда read-ack —
+vnext/service/GordiWall/FeedWriteBody.ReadAck.cs); команду чтения ленты для него считает здесь
+_reader_cmd(), и read-messages.py присылает её службе готовой строкой.
 
 КАК УЗНАЁТСЯ НОВЫЙ ЧАТ. Номер чата — переменная CLAUDE_CODE_SESSION_ID (её ставит приложение,
 она же role_sessions.transcript_id; помощники чата несут тот же номер). Новый чат = пары
@@ -258,21 +261,6 @@ def remember(conn, role, actor, how, at=None):
                  "VALUES (?, COALESCE(?, datetime('now')), ?, ?, ?, ?)",
                  (role, at, cur, how, chat, actor.upper()))
     return [f"📌 вместе с памятью запомнена отметка прочитанного #{cur}: новый чат роли вернётся к ней"]
-
-
-def void_refusal(conn, role, token):
-    """→ текст отказа для погашенного ключа или None."""
-    if "read_batch_voids" not in _tables(conn):
-        return None
-    row = conn.execute("SELECT voided_at, chat_id, cursor_before, cursor_after FROM read_batch_voids "
-                       "WHERE token = ? AND role = ?", (token, role)).fetchone()
-    if not row:
-        return None
-    who = f"номер {row[1][:8]}…" if row[1] else "номер неизвестен"
-    return (f"⛔ ACK ОТКЛОНЁН: ключ «{token}» погашен {row[0]} UTC — отметку прочитанного вернул "
-            f"новый чат роли {role} (#{row[2]} → #{row[3]}, {who}). Отметка НЕ сдвинута:\n"
-            f"   этот ключ перешагнул бы записки, которых новый чат ещё не видел.\n"
-            f"   👉 перечитай ленту — выдача придёт с новым ключом: {_reader_cmd(conn, role)}")
 
 
 def forecast(conn, role):

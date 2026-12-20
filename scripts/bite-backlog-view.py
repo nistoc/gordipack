@@ -48,6 +48,16 @@ def check(name, cond, detail=""):
         ok = False
 
 
+# ⑤ подтверждает прочтение, а его с выпуска 20.12 делает служба (тело feed-write, подкоманда read-ack); сводку
+# карточек тоже показывает служба (backlog.py — её тонкий клиент). Службы у этого каталога нет — отказ мерить
+# кодом 2, а не провал: иначе каждый вызов ответил бы кодом 69.
+import mezo_wall  # noqa: E402
+try:
+    mezo_wall.locate(HERE / "read-messages.py")
+except mezo_wall.WallError as _e:
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: подтверждение прочтения (--ack) делает служба, а у {HERE} её нет: {_e}\n"
+                      f"   Это отказ мерить, а не провал: код 2.")
+
 tmp = mezo_stand.new("bite-backlog-view-")
 db = tmp / "mezosync.db"
 mezo_stand.snapshot_db(LIVE, db)
