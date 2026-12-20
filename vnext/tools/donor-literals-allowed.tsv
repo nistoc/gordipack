@@ -34,6 +34,11 @@
 # значение locked_by по умолчанию) и строка scripts/track.py («свод — COORD владельцу»). Эти строки
 # теперь в телах службы (vnext/service/GordiWall), а тонкие клиенты их не содержат; исходники службы
 # эта проверка не читает. Классы: printed −3 · schema −1.
+#
+# 20.12 (выпуск переноса подтверждения прочтения в службу, ветка proto/feed-read-ack): снята запись
+# scripts/read-messages.py · PROTO · shown — строка «Отметка сдвинута, но след прохождения не сохранён — скажи
+# @PROTO.» ушла из клиента в тело feed-write службы (подкоманда read-ack); исходники службы эта проверка не
+# читает. Класс printed −1.
 file	name	kind	class	text	reason
 scripts/backlog.py	COORD	shown	printed	f"и о нём стоит сказать @COORD.", file=sys.stderr)	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/check-errors.py	COORD	shown	printed	help="Пометить сообщения как resolved (COORD подтвердил фикс)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
@@ -47,7 +52,6 @@ scripts/guard-scripts-drift.py	PROTO	shown	printed	report_pair(VNEXT_RUNTIME, VN
 scripts/guard-scripts-drift.py	PROTO	shown	printed	"(замер @PROTO: каталоги совпали файл в файл, а прогоны дали разное). "	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/init-group.py	atlas	shown	printed	parser.add_argument("--name", required=True, help="Имя группы (например: atlas, webapp)")	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
 scripts/mezo_paths.py	COORD	shown	printed	"     📏 Замер @COORD 2026-09-05 (записка #4898): 176 инструментов из 243\n"	печатаемый текст, не подсказка-команда: вне счёта по слову владельца В1 б (2026-10-05 10:53 UTC)
-scripts/read-messages.py	PROTO	shown	printed	f"   Отметка сдвинута, но след прохождения не сохранён — скажи @PROTO.",	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/read-messages.py	COORD	shown	printed	f"читай по дате. Сообщи COORD.\n")	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/read-phoenix.py	COORD	shown	printed	print(f"\n⛔ {TITLES[s]}\n   СЕКЦИИ НЕТ В БД. Это факт, а не пустяк: сообщи COORD.")	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)
 scripts/read-phoenix.py	COORD	shown	printed	print(f"⚠️ ОТСУТСТВУЮТ СЕКЦИИ: {', '.join(miss)} — сообщи COORD, не додумывай их содержание.")	печатаемый текст «кому сообщить»: вне счёта, вариант «в» не выбран (e3-forks.md, слово владельца В1 б 2026-10-05 10:53 UTC)

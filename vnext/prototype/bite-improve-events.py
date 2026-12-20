@@ -25,6 +25,12 @@ improve службы (vnext/service/GordiWall/ImproveBody.cs), молчалив�
 Эталон «без записи события» — та же копия scripts, где mezo_improve.py заменён заглушкой (record_refusal ничего не
 делает): код выхода и оба потока программы сличаются с ним после замены путей каталога и часа на метки (у
 update-tools.py — и текста отказа git внутри его отказа, см. normalized).
+ПОДТВЕРЖДЕНИЕ ПРОЧТЕНИЯ ДЕЛАЕТ СЛУЖБА (выпуск 20.12, ветка proto/feed-read-ack): отказ read-messages.py --ack даёт
+тело feed-write (подкоманда read-ack), а событие пишет клиент после её ответа. Поэтому ⑦ read-messages меряется только
+при настоящей службе: эталон — копия scripts с той же заглушкой помощника и адресом настоящей службы; у подставной
+службы вызов тела feed-write подставное тело передаёт настоящей (переменная IMPROVE_FEED_EXE), а запрос improve, как
+прежде, пишет в журнал. Без службы ⑦ read-messages и поломка read-messages-no-record — «НЕ ИЗМЕРЕНО». ⑧ сличает
+read-messages.py с эталоном без службы, как прежде: у обоих код 69 и одна строка. Ожидания случаев не менялись.
 
 Случаи (строка итога на каждый; у ⑦ — по строке на программу, всего 17):
   ① шаг схемы: применяется (три таблицы, указатель, строка журнала схемы); повтор отвечает «уже сведено», код 0,
@@ -165,13 +171,18 @@ def record_refusal(script_file, db, place, text, exit_code, *, program=None):
 FAKE_BODY = '''# -*- coding: utf-8 -*-
 """Подставное тело службы приёмки bite-improve-events.py: `python body improve --request <файл>`.
 Дописывает запрос в журнал IMPROVE_FAKE_LOG одной строкой JSON, шумит в оба потока, ждёт IMPROVE_FAKE_SLEEP секунд
-и выходит кодом IMPROVE_FAKE_CODE. Базу не открывает."""
+и выходит кодом IMPROVE_FAKE_CODE. Базу не открывает. Вызов другого тела при IMPROVE_FEED_EXE передаёт настоящей службе."""
 import json
 import os
 import sys
 import time
 
 args = sys.argv[1:]
+feed = os.environ.get("IMPROVE_FEED_EXE")
+if feed and args[:1] != ["improve"]:
+    # не тело improve (подтверждение прочтения read-messages.py — тело feed-write) исполняет настоящая служба
+    import subprocess
+    sys.exit(subprocess.run([feed, "body", *args]).returncode)
 with open(args[args.index("--request") + 1], encoding="utf-8") as f:
     request = json.load(f)
 log = os.environ.get("IMPROVE_FAKE_LOG")
@@ -468,6 +479,7 @@ class Program:
     actor: str
     text: object              # строка или функция от каталога случая
     env: dict
+    feed: bool = False        # отказ даёт тело feed-write службы: ⑦ меряется только при настоящей службе
 
 
 PROGRAMS = [
@@ -477,7 +489,7 @@ PROGRAMS = [
             ["--role", "ALPHA", "--ack", "zzzz-yyyy"], [], "tool:read-messages:ack-refused", "read-messages.py", 1,
             "ALPHA",
             "подтверждение прочтения отклонено: ключ для роли ALPHA не найден (уже потрачен, чужой или опечатка)",
-            {}),
+            {}, feed=True),
     Program("⑦ lease", "lease.py", "write-message.py", seed_lease, ["--role", "ALPHA", "--body", "проба записки"], [],
             "tool:lease:foreign-announcement", "write-message.py", 3, "ALPHA",
             "инструмент write-message.py закрыт объявлением #1 роли BETA", {"MEZO_LEASE_TEST": "1"}),
@@ -529,6 +541,7 @@ class Stand:
         self.pre_db = root / "base" / "pre-step.db"
         self.full_db = root / "base" / "full.db"
         self.ref_scripts = root / "scripts-reference"
+        self.ref_feed_scripts = root / "scripts-reference-feed"   # эталон с адресом настоящей службы
         self.ref_cache: dict = {}
 
     def build_bases(self) -> None:
@@ -564,6 +577,10 @@ class Stand:
     def build_reference(self) -> None:
         copy_scripts(self.ref_scripts, {})
         (self.ref_scripts / HELPER).write_text(STUB_HELPER, encoding="utf-8")
+        if self.real_exe is not None:
+            copy_scripts(self.ref_feed_scripts, {})
+            (self.ref_feed_scripts / HELPER).write_text(STUB_HELPER, encoding="utf-8")
+            mezo_wall.write_origin(self.ref_feed_scripts, self.real_exe)
 
 
 def load_steps() -> list:
@@ -640,9 +657,12 @@ class Run:
                      **extra_env) -> tuple:
         """Позвать программу prog из копии scripts вида kind на копии базы. Вернуть (итог, база, живая база,
         запросы подставной службы, каталог scripts, каталог случая)."""
-        scripts = self.scripts(kind) if kind != "ref" else self.stand.ref_scripts
+        refs = {"ref": self.stand.ref_scripts, "ref-feed": self.stand.ref_feed_scripts}
+        scripts = refs[kind] if kind in refs else self.scripts(kind)
         container, db, live = self.container(f"{tag or kind}-{prog.run[:-3]}", seed=prog.seed)
         log = container / "fake-log.jsonl"
+        if kind == "fake" and prog.feed and self.stand.real_exe is not None:
+            extra_env = {"IMPROVE_FEED_EXE": self.stand.real_exe, **extra_env}
         env = case_env(container, container=container, MEZO_IMPROVE_TEST="1", IMPROVE_FAKE_LOG=log,
                        **prog.env, **extra_env)
         for pre in prog.pre:
@@ -651,13 +671,16 @@ class Run:
         r = run_py(scripts / prog.run, args, env=env, cwd=container)
         return r, db, live, requests_in(log), scripts, container
 
-    def reference(self, prog: Program) -> tuple:
-        """Эталон без записи события (заглушка помощника): (код, stdout, stderr) после замены путей на метки."""
-        if prog.key not in self.stand.ref_cache:
-            r, _db, _live, _req, scripts, container = Run.call_program(self, "ref", prog, tag="reference")
+    def reference(self, prog: Program, feed: bool = False) -> tuple:
+        """Эталон без записи события (заглушка помощника): (код, stdout, stderr) после замены путей на метки.
+        feed — эталон с адресом настоящей службы (отказ программы даёт её тело feed-write)."""
+        key = (prog.key, feed)
+        if key not in self.stand.ref_cache:
+            kind = "ref-feed" if feed else "ref"
+            r, _db, _live, _req, scripts, container = Run.call_program(self, kind, prog, tag="reference")
             marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
-            self.stand.ref_cache[prog.key] = (r.code, normalized(r.out, marks), normalized(r.err, marks))
-        return self.stand.ref_cache[prog.key]
+            self.stand.ref_cache[key] = (r.code, normalized(r.out, marks), normalized(r.err, marks))
+        return self.stand.ref_cache[key]
 
     def driver(self, kind: str, *, db: str, argv, script: str = "db-q.py", place: str = "sql-error",
                text: str = "no such column: x", code: int = 1, container_env: bool = True, live_name: str = "c",
@@ -880,7 +903,7 @@ def program_text(prog: Program, container: Path) -> str:
 
 
 def part_program_fake(run: Run, prog: Program) -> tuple:
-    ref = run.reference(prog)
+    ref = run.reference(prog, feed=prog.feed)
     r, db, _live, reqs, scripts, container = run.call_program("fake", prog)
     marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
     same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
@@ -910,7 +933,7 @@ def part_program_fake(run: Run, prog: Program) -> tuple:
 
 
 def part_program_real(run: Run, prog: Program) -> tuple:
-    ref = run.reference(prog)
+    ref = run.reference(prog, feed=prog.feed)
     r, db, live, _reqs, scripts, container = run.call_program("real", prog)
     marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
     same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
@@ -1141,7 +1164,7 @@ def _parts() -> list:
         Part("⑥", "add --dry-run", frozenset({s}), True, part_dry_add),
     ]
     for prog in PROGRAMS:
-        parts.append(Part(prog.key, "подставная служба", frozenset({HELPER, prog.file}), False,
+        parts.append(Part(prog.key, "подставная служба", frozenset({HELPER, prog.file}), prog.feed,
                           lambda run, p=prog: part_program_fake(run, p)))
         parts.append(Part(prog.key, "настоящая служба", frozenset({HELPER, prog.file, s}), True,
                           lambda run, p=prog: part_program_real(run, p)))
@@ -1270,7 +1293,9 @@ def main() -> int:
         expected = BREAKS[name][3]
         service_break = target.startswith("service:")
         tag = SERVICE_TAG if service_break else target
-        if service_break and real_exe is None:
+        # отказ read-messages.py --ack даёт тело feed-write службы: без неё и клиентскую поломку мерить нечем
+        feed_break = target in {p.file for p in PROGRAMS if p.feed}
+        if (service_break or feed_break) and real_exe is None:
             skipped_breaks += 1
             skipped_break_names.append(f"поломка {name}")
             print(f"⚪ нарочная поломка «{name}»: ждали ровно {' '.join(sorted(expected))}")

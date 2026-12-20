@@ -99,7 +99,10 @@ revoke, amend, list и пометка координатора coordinator; у `
 `feed-read` — broadcasts (объявления роли) и broadcast-status (кто подтвердил призыв и кого ждём), лента — через вид
 `messages_all`, а записи одна: при первом обращении — таблица `broadcast_acks`, и `feed-write`, подкоманда broadcast-ack:
 строки `broadcast_acks` одной транзакцией с фиксацией после всех номеров; печатает все строки служба, в скрипте остались
-разбор ключей, имя роли и путь базы; у `bridge-groups.py` —
+разбор ключей, имя роли и путь базы; у `read-messages.py` с `--ack` — то же `feed-write`, подкоманда read-ack: проверка
+погашенного ключа (`read_batch_voids`), сдвиг отметки прочитанного (`read_cursors`), отметка выдачи (`read_batches.acked_at`)
+и отрезок прочитанного (`cursor_segments`, его сбой отметку не откатывает) одной транзакцией; показ ленты и прочие режимы
+скрипта — на Python, проверка колонок `read_batches` и событие об отказе (`mezo_improve.py`) остались в скрипте; у `bridge-groups.py` —
 `bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы соседа) **пишет** в базу контура, и это
 не обход:
 функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (таблицы `rules` и `owner_words`), принадлежит коду

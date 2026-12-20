@@ -25,8 +25,15 @@
 
 ⛔ Живую базу не пишет: она открывается только на чтение — за схемой (empty_db).
 ⚖️ НЕ ЛОВИТ (известно): гонку «подтверждение прежнего чата в миллисекунды между возвратом и
-выдачей новому» (не воспроизводится надёжно; закрыта замком BEGIN IMMEDIATE в do_ack) ·
+выдачей новому» (не воспроизводится надёжно; закрыта замком BEGIN IMMEDIATE подтверждения прочтения —
+с выпуска 20.12 его держит тело feed-write службы, подкоманда read-ack) ·
 незаписанные сессии вне этого стенда · приёмки, копирующие базу мимо mezo_stand.
+
+СЛУЖБА. Подтверждение прочтения (read-messages.py --ack) с выпуска 20.12 делает служба: копии инструментов на
+стенде находят её по адресу, который пишет mezo_stand.copy_tool от испытуемого места. Службы у испытуемого места
+нет — приёмка отказывается мерить кодом 2 (случаи с --ack иначе сравнивали бы одинаковые отказы кодом 69).
+Поломка refusal-text ломает КОПИЮ исходников службы (mezo_stand.build_broken_service) и подставляет её клиентам
+стенда (mezo_stand.point_client_to); прежде она правила текст read-messages.py.
 """
 import argparse
 import os
@@ -151,8 +158,9 @@ BREAKS = {
     "void-no-acked": ("гашение без acked_at: перевыдача отдаёт погашенный ключ — запирание", [
         ("read_mark.py", "                    conn.execute(\"UPDATE read_batches SET acked_at = datetime('now') \"\n                                 \"WHERE token = ?\", (token,))\n", ""),
     ], {"K16", "K16b", "KS"}),
-    "refusal-text": ("отказ погашенному ключу без команды выхода", [
-        ("read-messages.py", "            refusal = read_mark.void_refusal(conn, role, token)", "            refusal = None"),
+    "refusal-text": ("служба не проверяет погашенный ключ: отказа с командой нет", [
+        ("service:FeedWriteBody.ReadAck.cs", "        var refusal = a.Reader is null ? null : VoidRefusal(conn, a);\n",
+         "        var refusal = (string?)null;\n"),
     ], {"K16b", "KS"}),
     "remember-unseen": ("снимок пишется и без строки chat_seen (решение ①)", [
         ("read_mark.py", "        if not _seen(conn, role, chat):\n            return [", "        if False:\n            return ["),
@@ -258,6 +266,49 @@ def patch(path, kind):
         path.write_text(text.replace(old, new), encoding="utf-8", newline="")
 
 
+SERVICE_PREFIX = "service:"
+_BROKEN_EXE = []      # собранная копия службы с поломкой: одна на прогон
+
+
+def service_edits():
+    """Правки поломки в исходниках службы: (файл в GordiWall, было, стало)."""
+    if BREAK is None:
+        return []
+    return [(where[len(SERVICE_PREFIX):], old, new) for where, old, new in BREAKS[BREAK][1]
+            if where.startswith(SERVICE_PREFIX)]
+
+
+def service_copy():
+    """Копия службы с поломкой — собирается один раз за прогон; не собралась — опыт не поставлен."""
+    if not _BROKEN_EXE:
+        work = mezo_stand.new("bite-read-mark-service-")
+        try:
+            _BROKEN_EXE.append(mezo_stand.build_broken_service(SCRIPTS / "read-messages.py", service_edits(), work))
+        except mezo_stand.BrokenServiceRefused as e:
+            raise NotSet(f"поломка {BREAK}: копия службы не построена: {e}") from e
+    return _BROKEN_EXE[0]
+
+
+def service_refusal():
+    """Причина отказа мерить или None. Подтверждение прочтения делает служба испытуемого места: её нет — случаи
+    с --ack мерить нечем. Нет mezo_wall.py у испытуемого места — выпуск до службы, подтверждение в самом скрипте."""
+    wall_py = SCRIPTS / "mezo_wall.py"
+    if not wall_py.is_file():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        wall.locate(SCRIPTS / "read-messages.py")
+    except wall.WallError as e:
+        return (f"⛔ НЕ ЗАПУСТИЛАСЬ: подтверждение прочтения (read-messages.py --ack) делает служба, а у испытуемого "
+                f"места {SCRIPTS} её нет: {e}\n   Без службы каждый --ack отвечает кодом 69 — мерить нечем. Это отказ "
+                f"мерить, а не провал: код 2.")
+    return None
+
+
 class Stand:
     def __init__(self, prefix):
         self.root = mezo_stand.new(f"bite-read-mark-{prefix}-")
@@ -274,6 +325,11 @@ class Stand:
                 patch(p, name)
         for name in TOOLS:
             patch(self.scripts / name, name)
+        if service_edits():
+            try:
+                mezo_stand.point_client_to(self.scripts, service_copy())
+            except mezo_stand.BrokenServiceRefused as e:
+                raise NotSet(f"поломка {BREAK}: {e}") from e
         mig = self.scripts / "migrations"
         mig.mkdir(parents=True, exist_ok=True)
         src_step = step_file()
@@ -1067,7 +1123,7 @@ def ke():
 
 # ── ПРОГОН ─────────────────────────────────────────────────────────────────────────────────
 def main():
-    global BREAK
+    global BREAK, STARTED
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("--break", dest="brk", default=None, metavar="ИМЯ")
     ap.add_argument("--list-breaks", action="store_true")
@@ -1082,6 +1138,16 @@ def main():
         return 2
     BREAK = args.brk
     print(f"испытан: {mezo_target.label()}" + (f" · ПОЛОМКА {BREAK}: {BREAKS[BREAK][0]}" if BREAK else ""))
+    refusal = service_refusal()
+    if refusal:
+        mezo_stand.refuse(refusal)
+    if service_edits():
+        try:
+            service_copy()
+        except NotSet as e:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {e}. Это не «поймана» и не «прошла».")
+            return 2
+        STARTED = time.monotonic()      # сборка копии службы в бюджет случаев не входит
     failed, unset, skipped = [], [], []
     for cid, title, fn in CASES:
         if time.monotonic() - STARTED > BUDGET_S:

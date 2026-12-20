@@ -42,10 +42,26 @@ read-messages.py — CLI для агента: прочитать непрочи�
     python <КОНТУР>/.mezosync/scripts/read-messages.py --role COORD --ack a1b2c3-d4e5f6
     python <КОНТУР>/.mezosync/scripts/read-messages.py --role CORE --limit 20
     python <КОНТУР>/.mezosync/scripts/read-messages.py --role STUD --tag TRACK-NEWUX
+
+ТЕЛО В СЛУЖБЕ — ТОЛЬКО У --ack. Подтверждение прочтения по ключу исполняет служба (vnext/service/GordiWall): тело
+«feed-write», подкоманда read-ack (FeedWriteBody.ReadAck.cs) — это запись. Всё подтверждение — одна транзакция,
+начатая BEGIN IMMEDIATE: погашенный ключ → выдача по ключу и роли → отказы → сдвиг отметки → час подтверждения у
+выдачи → отрезок в cursor_segments. Здесь остались разбор аргументов, --wake, отказ --limit <= 0, путь базы (от
+расположения скрипта, с проверкой объявления о правке), имя роли верхним регистром, проверка колонок read_batches
+(batches_table_gap) и печатаемые команды: путь этого скрипта и команда чтения ленты с --db по правилу
+read_mark._reader_cmd. Соединение с базой закрывается ДО вызова службы. Событие «подтверждение прочтения отклонено»
+(класс tool:read-messages:ack-refused) пишет этот скрипт после ответа службы — только на три отказа тела (ключ
+погашен · не найден · уже подтверждён). Службу находит mezo_wall.py; не найдена — одна строка в stderr и код 69
+(отметка не тронута, записки покажутся снова). Служба прежнего выпуска, у которой подкоманды нет, — её строка и
+код 64. Где прежний код падал трассировкой Python (база занята дольше пяти секунд, нет таблицы read_cursors, нет
+колонок запросов, отметка или край выдачи не целое, файл не база, сбой записи отметки), служба отвечает одной
+строкой «тело feed-write: <причина>» и кодом 70 — ничего не записано. Исход неизвестен (служба запускалась, а ответ
+не разобран; отметка могла сдвинуться) — код 6 и совет перечитать ленту. Остальные режимы скрипта — здесь, на Python.
 """
 
 import argparse
 import json
+import re
 import secrets
 import sqlite3
 import sys
@@ -119,17 +135,25 @@ def batches_table_gap(conn):
     return None
 
 
-def note_ack_refused(conn, db, words):
+# ── ПОДТВЕРЖДЕНИЕ ПРОЧТЕНИЯ (--ack) ИСПОЛНЯЕТ СЛУЖБА: тело feed-write, подкоманда read-ack (FeedWriteBody.ReadAck.cs).
+# Порядок внутри её транзакции и тексты отказов — прежнего do_ack; здесь — запрос, разбор ответа и событие об отказе.
+NO_SERVICE_CODE = 69
+# Исход подтверждения неизвестен: служба запускалась, а ответ не разобран — отметка прочитанного могла сдвинуться.
+# Код свой, как у записи записки (write-message.py) и подтверждения объявлений (read-broadcasts.py), чтобы его не
+# прочли ни как «сдвинуто», ни как «не сдвинуто».
+UNKNOWN_OUTCOME_CODE = 6
+# Две строки предупреждения тела о несохранённом отрезке прочитанного: отметка при этом сдвинута — это «записано».
+# Вторая строка узнаётся по началу: кому сообщить, решает текст службы, а не клиент.
+SEGMENT_WARNING = re.compile(r"⚠️  отрезок \[-?\d+\.\.-?\d+\] НЕ записан в cursor_segments: [^\n]*\n"
+                             r"   Отметка сдвинута, но след прохождения не сохранён — [^\n]*\n")
+
+
+def note_ack_refused(db, words):
     """Событие «подтверждение прочтения отклонено» (класс tool:read-messages:ack-refused) — МОЛЧА, через
     scripts/mezo_improve.py: ни печати, ни исключения, код выхода прежний. Событие пишется, только когда программа
     работает с живой базой контура; работая с копией, не пишет никуда. В событие идёт ветка отказа словами —
     значение ключа подтверждения НЕ идёт.
-    Сначала снимается замок записи BEGIN IMMEDIATE из do_ack: записано до отказа ничего не было, а держи мы замок —
-    служба ждала бы его и событие не легло бы."""
-    try:
-        conn.rollback()
-    except sqlite3.Error:
-        pass
+    Зовётся после ответа службы: её транзакция уже закрыта, замка записи никто не держит — событие ляжет."""
     try:
         import mezo_improve
         mezo_improve.record_refusal(__file__, db, "ack-refused", words, 1)
@@ -137,81 +161,93 @@ def note_ack_refused(conn, db, words):
         pass
 
 
-def do_ack(conn, role, token, db=None):
-    # Карточка #466: подтверждение и возврат отметки новым чатом — под одним замком базы.
-    # Без него ключ прежнего чата, прочитанный ДО возврата, мог сдвинуть отметку ПОСЛЕ него.
-    conn.execute("BEGIN IMMEDIATE")
-    refusal = None
+def ack_refusal_words(code, err, role, token, reader, client):
+    """Слова события — только на три отказа тела: код 1 и поток ошибок — ровно текст одного из них (ключ погашен ·
+    не найден · уже подтверждён); иначе None. Прочие ответы кодом 1 (базы нет) и коды 6, 64, 69, 70 события не дают:
+    это не отказ подтверждения по ключу. Слова — прежние, до знака."""
+    if code != 1:
+        return None
+    if reader is not None and re.fullmatch(
+            rf"⛔ ACK ОТКЛОНЁН: ключ «{re.escape(token)}» погашен .* UTC — отметку прочитанного вернул новый чат роли "
+            rf"{re.escape(role)} \(#.*\)\. Отметка НЕ сдвинута:\n"
+            r"   этот ключ перешагнул бы записки, которых новый чат ещё не видел\.\n"
+            rf"   👉 перечитай ленту — выдача придёт с новым ключом: {re.escape(reader)}\n", err, re.S):
+        return f"подтверждение прочтения отклонено: ключ погашен — отметку прочитанного вернул новый чат роли {role}"
+    if err == (f"⛔ ACK ОТКЛОНЁН: токен «{token}» для роли {role} не найден (уже потрачен, чужой или опечатка). "
+               f"Отметка прочитанного НЕ сдвинута.\n   Перечитай батч: python {client} --role {role}\n"):
+        return f"подтверждение прочтения отклонено: ключ для роли {role} не найден (уже потрачен, чужой или опечатка)"
+    done = re.fullmatch(rf"⛔ ACK ОТКЛОНЁН: токен «{re.escape(token)}» уже подтверждён (.*) UTC\. "
+                        r"Отметка прочитанного НЕ сдвинута\.\n", err, re.S)
+    if done:
+        return f"подтверждение прочтения отклонено: ключ роли {role} уже подтверждён {done.group(1)} UTC"
+    return None
+
+
+def _ack_as_said(code, out, err, role):
+    """Ответ службы — «записано»: код 0, в stdout ровно одна строка [ack] этой роли (сдвиг или «без изменений»),
+    в stderr пусто или ровно две строки предупреждения об отрезке."""
+    if code != 0:
+        return False
+    moved = re.fullmatch(rf"\[ack\] {re.escape(role)}: (-?\d+ → -?\d+|токен погашен, отметка прочитанного уже была "
+                         r"на -?\d+ — без изменений)\n", out)
+    return bool(moved) and (err == "" or bool(SEGMENT_WARNING.fullmatch(err)))
+
+
+def ack_by_service(conn, db, role, token):
+    """--ack: подтверждение прочтения делает тело feed-write службы (подкоманда read-ack) одной транзакцией.
+    Исходов три, как у подтверждения объявлений: записано (код 0, строка [ack] этой роли) и не записано (отказ тела —
+    код 1; запрос не принят — 64; службы нет — 69; служба упала и откатила всё — 70 и её строка «тело feed-write: …»
+    первой) — ответ службы как есть и её код; иначе исход неизвестен — слова и код 6.
+    Соединение conn закрывается здесь ДО вызова службы: тело берёт замок записи, и открытая база клиента ему не нужна.
+    Команды для печати считаются по conn до закрытия: путь клиента — для строки «не найден»; команда чтения ленты
+    (с --db, если база не та, что рядом с каталогом скриптов) — для строки погашенного ключа. Без read_mark команды
+    нет, и тело погашенный ключ не проверяет — как прежде без этого модуля."""
+    client = Path(__file__).resolve().as_posix()
+    reader = None
     if read_mark is not None:
         try:
-            refusal = read_mark.void_refusal(conn, role, token)
-        except Exception:  # noqa: BLE001 — без модуля погашенный ключ отклонит строка ниже
-            refusal = None
-    if refusal:
-        print(refusal, file=sys.stderr)
-        note_ack_refused(conn, db, f"подтверждение прочтения отклонено: ключ погашен — отметку прочитанного "
-                                   f"вернул новый чат роли {role}")
-        sys.exit(1)
-    row = conn.execute(
-        "SELECT last_id, shown_max, acked_at FROM read_batches WHERE token = ? AND role = ?",
-        (token, role)).fetchone()
-    if row is None:
-        # Не различаем «чужой»/«потраченный»/«опечатка» — токен одноразовый, детали
-        # не помогут, а честная ошибка заставит перечитать батч. Это дешевле ложного OK.
-        print(f"⛔ ACK ОТКЛОНЁН: токен «{token}» для роли {role} не найден "
-              f"(уже потрачен, чужой или опечатка). Отметка прочитанного НЕ сдвинута.\n"
-              f"   Перечитай батч: python {Path(__file__).resolve().as_posix()} --role {role}",
-              file=sys.stderr)
-        note_ack_refused(conn, db, f"подтверждение прочтения отклонено: ключ для роли {role} не найден "
-                                   f"(уже потрачен, чужой или опечатка)")
-        sys.exit(1)
-    if row[2] is not None:
-        # Токен уже подтверждён. Раньше строка стиралась и такой вызов был неотличим от
-        # «чужой токен»; теперь различаем и говорим прямо.
-        print(f"⛔ ACK ОТКЛОНЁН: токен «{token}» уже подтверждён {row[2]} UTC. Отметка прочитанного НЕ сдвинута.",
-              file=sys.stderr)
-        note_ack_refused(conn, db, f"подтверждение прочтения отклонено: ключ роли {role} уже подтверждён "
-                                   f"{row[2]} UTC")
-        sys.exit(1)
-    # Отметку прочитанного двигаем по ПОКАЗАННОМУ, а не по верху выданного батча: это второй заслон
-    # против дефекта @PROTO #3120. Первый (обновление last_id при перевыдаче) уже стоит;
-    # два заслона держат, даже если один обойдут новой веткой кода.
-    last_id = row[1] if row[1] is not None else row[0]
-    cur = conn.execute(
-        "SELECT last_read_id FROM read_cursors WHERE reader_role = ?", (role,)).fetchone()
-    prev = cur[0] if cur else 0
-    # Только вперёд: устаревший токен (отметка уже дальше) сжигаем без отката.
-    new = max(prev, last_id)
-    conn.execute(
-        "UPDATE read_cursors SET last_read_id = ?, updated_at = datetime('now') "
-        "WHERE reader_role = ?", (new, role))
-    conn.execute("UPDATE read_batches SET acked_at = datetime('now') WHERE token = ?", (token,))
-    # ── ПИТАНИЕ ТАБЛИЦЫ ОТРЕЗКОВ (карточка #193, замер 2026-08-11 20:09 UTC).
-    #
-    # Шаг схемы `003-cursor-segments` применён к живой базе 06.08: девять строк, по одной
-    # на роль, все вида `declared` («перенос плоской отметки прочитанного»). И ПЯТЬ СУТОК ни один
-    # инструмент в неё не писал — счёт grep по живым скриптам дал ноль.
-    # 🎯 Класс: **сосуд заведён, засеян и не питается.** Он выглядит живым и отвечает
-    # данными дня посева; пустой заметили бы, засеянный-и-мёртвый отвечает уверенно.
-    # ⇒ Здесь и только здесь известно, ЧТО прочитано телом: диапазон между прежней отметкой
-    #   и подтверждённым. Отрезок вида 'read' основания не требует (CHECK в схеме) —
-    #   он и есть основание: роль прочитала батч целиком и назвала обе половины токена.
-    if new > prev:
-        try:
-            conn.execute(
-                "INSERT INTO cursor_segments (role, from_id, to_id, kind, at) "
-                "VALUES (?, ?, ?, 'read', datetime('now'))", (role, prev + 1, new))
-        except sqlite3.Error as e:
-            # ⛔ МОЛЧА НЕ ПРОГЛАТЫВАЕМ: тихий пропуск — ровно тот дефект, что здесь лечится.
-            # Главный путь (отметка прочитанного) при этом НЕ рушим: подтверждение чтения важнее учёта.
-            print(f"⚠️  отрезок [{prev + 1}..{new}] НЕ записан в cursor_segments: {e}\n"
-                  f"   Отметка сдвинута, но след прохождения не сохранён — скажи @PROTO.",
-                  file=sys.stderr)
-    conn.commit()
-    if new == prev:
-        print(f"[ack] {role}: токен погашен, отметка прочитанного уже была на {prev} — без изменений")
+            reader = read_mark._reader_cmd(conn, role)
+        except Exception:  # noqa: BLE001 — без команды проверки погашения нет, как прежде без модуля
+            reader = None
+    conn.close()
+    # Совет при неизвестном исходе — та же команда чтения ленты; без read_mark — по тому же правилу --db
+    default_db = (Path(__file__).resolve().parent.parent / "mezosync.db").resolve()
+    reread = reader or (f"python {client} --role {role}"
+                        + ("" if Path(db).resolve() == default_db else f" --db {Path(db).resolve().as_posix()}"))
+    try:
+        import mezo_wall
+    except ImportError as e:
+        sys.stderr.write(f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
+                         f"его кладёт обновление контура: update-tools.py --apply\n")
+        return NO_SERVICE_CODE
+    request = {"cmd": "read-ack", "db": str(Path(db)), "role": role, "token": token, "reader": reader,
+               "client": client}
+    code, out, err = mezo_wall.call_body(__file__, "feed-write", request)
+    words = ack_refusal_words(code, err, role, token, reader, client)
+    err_lines = err.splitlines()
+    recorded = _ack_as_said(code, out, err, role)
+    # Не записано: отказ тела по ключу или базы нет (1), запрос не принят — служба прежнего выпуска (64), службы нет
+    # (69), служба упала и откатила всё (70 и её строка «тело feed-write: …» первой) — отметка не тронута
+    refused = (code in (1, 64, NO_SERVICE_CODE)
+               or (code == 70 and err_lines and err_lines[0].startswith("тело feed-write:")))
+    known = recorded or refused
+    if known:
+        sys.stdout.write(out)
+        sys.stderr.write(err)
+        sys.stdout.flush()
+        sys.stderr.flush()
     else:
-        print(f"[ack] {role}: {prev} → {new}")
+        # Исход неизвестен: служба запускалась, а ответ не разобран. Повтор того же ключа здесь не совет: если отметка
+        # сдвинулась, он получит «уже подтверждён»; перечитать ленту верно при любом исходе
+        sys.stdout.flush()
+        print(f"⛔ исход неизвестен — отметка прочитанного могла сдвинуться. Этот --ack не повторяй: перечитай "
+              f"ленту и подтверждай ключом из её вывода: {reread}", file=sys.stderr)
+        said = " · ".join(part for part in (out.strip()[:300], " ".join(err_lines)[:300]) if part)
+        print(f"   служба: код {code}; ответ: {said or 'пусто'}", file=sys.stderr)
+    # Событие — после ответа службы и после печати, как прежде: печать отказа, затем молчаливая запись
+    if words:
+        note_ack_refused(db, words)
+    return code if known else UNKNOWN_OUTCOME_CODE
 
 
 _returned_in_run = False      # карточка #466: в этом запуске отметку вернул новый чат
@@ -393,9 +429,9 @@ def main():
     # `is not None`, НЕ truthiness: --ack "" при truthiness МОЛЧА деградирует в обычное
     # чтение — поймано на первом же тесте 16.07 (пустая переменная в bash-подстановке).
     if args.ack is not None:
-        do_ack(conn, role, args.ack, db=args.db)
-        conn.close()
-        return
+        # Подтверждение делает служба; соединение закрывается внутри до её вызова. `main()` внизу файла зовётся
+        # без sys.exit — поэтому код выхода отдаётся здесь явно
+        sys.exit(ack_by_service(conn, args.db, role, args.ack))
 
     # ── КАРТОЧКА #466: НОВЫЙ ЧАТ РОЛИ — ОТМЕТКА ВОЗВРАЩАЕТСЯ К СНИМКУ ПРИ СОХРАНЕНИИ ПАМЯТИ.
     # ДО чтения отметки: возврат и выдача окна идут одним вызовом. Строки печатаются там, где

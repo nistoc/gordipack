@@ -43,6 +43,11 @@ bite-r16.py — R16: «пока батч не подтверждён, ридер
     python bite-r16.py                              # регрессия по испытуемому читающему (mezo_target)
     python bite-r16.py --target <путь к читающему>   # регрессия по чужой копии
     python bite-r16.py demo --baseline <до-версия read-messages.py>
+
+СЛУЖБА (выпуск 20.12). Подтверждение прочтения (--ack, свойство P2) делает служба — тело feed-write, подкоманда
+read-ack. Копия читающего на стенде находит её по адресу, который пишет mezo_stand.copy_tool от места читающего;
+копиям с поломкой в самопроверке адрес даёт mezo_stand.give_service. Службы у испытуемого читающего нет — код 2
+(ПРИЁМКА НЕ ПОСТАВЛЕНА): иначе P2 сравнивал бы одинаковые отказы кодом 69.
 """
 import argparse
 import re
@@ -127,6 +132,24 @@ def with_reader(target, tmp):
     (транзитивный разбор импортов, без ручного перечня), в <корень>/.mezosync/scripts/ —
     той же раскладке, что у workbench() даёт базе."""
     return mezo_stand.copy_tool(target, tmp / ".mezosync" / "scripts")
+
+
+def require_service(target):
+    """Подтверждение прочтения делает служба места читающего; её нет — опыт не поставлен (код 2). Нет mezo_wall.py
+    рядом с читающим — выпуск до службы: подтверждение в самом читающем, искать нечего."""
+    wall_py = target.parent / "mezo_wall.py"
+    if not wall_py.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_for_r16", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        wall.locate(target)
+    except wall.WallError as e:
+        die("подтверждение прочтения (--ack) делает служба, а у испытуемого читающего её нет",
+            str(e), "без службы каждый --ack отвечает кодом 69 — свойство P2 мерить нечем")
 
 
 def read_twice(reader, db, root, limit=3):
@@ -499,6 +522,10 @@ def selftest(target, sample):
     # СВОЙСТВА, а не порчей, которую испытываем.
     for dep in mezo_stand.neighbours_of(target):
         shutil.copy2(dep, tmpdir / dep.name)
+    # копиям с поломкой — адрес службы испытуемого места: подтверждение прочтения делает она
+    why = mezo_stand.give_service(target.parent, tmpdir)
+    if why:
+        die("копиям читающего с поломкой не подставить службу", why)
     all_ok = True
     for name, (edits, expect) in MUTANTS.items():
         print(f"\n{'='*72}\n[нарочная поломка {name}] ожидаем 🔴 по {expect}\n{'='*72}")
@@ -582,6 +609,8 @@ def main():
     if not target.exists():
         die(f"нет целевого читающего: {target}")
     print(f"испытан: {mezo_target.label()}")
+    if a.mode in ("verify", "selftest"):
+        require_service(target)
 
     sample_root = mezo_stand.new("bite-r16-sample-")
     sample = sample_db(sample_root)

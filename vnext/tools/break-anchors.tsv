@@ -313,6 +313,7 @@ ci	bite-core-fixture.py	образцы всех трёх поломок свер
 ci	bite-db-ancestor.py	поломки (а)–(в) — константы ANCHOR_A–C, не реестр; broken() сверяет каждую на уровне модуля в каждом прогоне
 ci	bite-feed-broadcast.py	поломки службы вкладываются в одну копию, поломки печати знаков живут в помощниках SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
 ci	bite-feed-note.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
+ci	bite-feed-read-ack.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощники BiteBroken и BiteOwnScript — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
 ci	bite-feed-read-broadcasts.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
 ci	bite-improve-close.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки

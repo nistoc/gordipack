@@ -8,6 +8,8 @@ namespace GordiWall;
 /// запроса и печати — как у скрипта; тексты — дословно. Подкоманда note — запись записки, перенесённая из
 /// scripts/write-message.py (FeedWriteBody.Note.cs: свой состав запроса, ответ одной строкой JSON). Подкоманда broadcast-ack —
 /// подтверждение объявлений, перенесённое из scripts/read-broadcasts.py (FeedWriteBody.Ack.cs; показ — в теле feed-read).
+/// Подкоманда read-ack — подтверждение прочтения ленты по ключу выдачи, перенесённое из scripts/read-messages.py (вызов
+/// с --ack; FeedWriteBody.ReadAck.cs): одна транзакция BEGIN IMMEDIATE — сдвиг отметки прочитанного и отрезок прочитанного.
 /// Разбор командной строки, имя роли верхним регистром и путь базы (от расположения скрипта) считает тонкий клиент
 /// и присылает готовыми.
 /// Список тегов в базу — как json.dumps(список, ensure_ascii=False), на экран — как print() списка у Python
@@ -18,7 +20,7 @@ namespace GordiWall;
 /// </summary>
 internal static partial class FeedWriteBody
 {
-    private static readonly string[] Commands = ["broadcast", "note", "broadcast-ack"];
+    private static readonly string[] Commands = ["broadcast", "note", "broadcast-ack", "read-ack"];
 
     /// <summary>Запрос INSERT — как у скрипта.</summary>
     private const string InsertBroadcast = "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)";
@@ -59,10 +61,12 @@ internal static partial class FeedWriteBody
         if (IsNote(request)) return RunNote(request, io);
         // broadcast-ack — тоже свой запрос (FeedWriteBody.Ack.cs)
         if (IsAck(request)) return RunAck(request, io);
+        // read-ack — тоже свой запрос (FeedWriteBody.ReadAck.cs)
+        if (IsReadAck(request)) return RunReadAck(request, io);
         var a = Parse(request);
         try
         {
-            // note и broadcast-ack ушли выше, а Parse отказал всему, что не из перечня Commands: здесь только broadcast
+            // note, broadcast-ack и read-ack ушли выше, а Parse отказал всему, что не из перечня Commands: здесь только broadcast
             return Broadcast(io, a);
         }
         catch (CardsExit e)
