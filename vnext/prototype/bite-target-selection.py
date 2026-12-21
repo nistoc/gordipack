@@ -98,6 +98,13 @@ def copy_scripts(tmp, name, break_files=()):
     dst = os.path.join(корень, "scripts")
     shutil.copytree(LIVE, dst)
     mezo_stand.snapshot_db(mezo_paths.live_db(), os.path.join(корень, "mezosync.db"))
+    # С выпуска 21.12 приёмке набора ONLY нужна служба: отбор --to-me исполняет тело службы, и bite-to-me-empty.py
+    # без неё отказывает мерить кодом 2 — случаи ① ② ⑥ читали бы чужой отказ как свой провал. Копии даётся адрес
+    # службы живого каталога, как стендам других приёмок. У живого каталога без клиента службы (выпуск старше
+    # службы) подставлять нечего: его read-messages.py службу не зовёт. Клиент есть, а службы нет — мерить нечем: код 2.
+    no_service = mezo_stand.give_service(LIVE, dst)
+    if no_service:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {no_service}\n   Это отказ мерить, а не провал: код 2.")
     for f in break_files:
         with open(os.path.join(dst, f), "w", encoding="utf-8") as fh:
             fh.write("import sys\nsys.exit('НАРОЧНО СЛОМАН В КОПИИ')\n")

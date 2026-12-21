@@ -120,6 +120,23 @@ internal static class PyText
         return s[..end];
     }
 
+    /// <summary>str.lstrip() без аргумента: срез пробельных знаков слева.</summary>
+    public static string LStrip(string s)
+    {
+        var start = 0;
+        // все пробельные знаки лежат в основной плоскости, поэтому единицы UTF-16 годятся
+        while (start < s.Length && IsSpace(s[start])) start++;
+        return s[start..];
+    }
+
+    /// <summary>str.lstrip(набор): срез слева любых знаков набора. Набор — знаки основной плоскости (так у всех вызовов).</summary>
+    public static string LStripChars(string s, string chars)
+    {
+        var start = 0;
+        while (start < s.Length && chars.Contains(s[start])) start++;
+        return s[start..];
+    }
+
     /// <summary>str.split() без аргумента: слова между пробельными знаками, пустых нет.</summary>
     public static List<string> SplitWhitespace(string s)
     {
@@ -376,6 +393,96 @@ internal static class PyText
         }
         return sb.Append(']').ToString();
     }
+
+    // ───────────── форматирование полей f-строки: {x:6}, {x:.1f}, ", ".join ─────────────
+
+    /// <summary>
+    /// f"{x:N}" у Python: строка — влево, добивка пробелами до N знаков Unicode; целое — вправо; None —
+    /// TypeError (у None нет формата с шириной).
+    /// </summary>
+    public static string FormatWidth(object? value, int width) => value switch
+    {
+        string s => s + new string(' ', Math.Max(0, width - Length(s))),
+        long or BigInteger => Show(value).PadLeft(width),
+        null => throw new PyError("TypeError", "unsupported format string passed to NoneType.__format__"),
+        _ => throw new InvalidOperationException($"значение типа {value.GetType().Name} не форматируется"),
+    };
+
+    /// <summary>
+    /// f"{x:.Nf}" у Python: десятичная запись с N знаками после точки, округлённая к ближайшему, при равенстве — к чётному,
+    /// по ТОЧНОМУ двоичному значению числа (30.5 → «30», 2.5 → «2», 0.125 с N=2 → «0.12»). Знак — по знаковому разряду,
+    /// как у Python: −0.0 и −0.4 при N=0 дают «-0». Бесконечности и «не число» — inf, -inf, nan.
+    /// </summary>
+    public static string FormatFixed(double value, int decimals)
+    {
+        if (double.IsNaN(value)) return "nan";
+        if (double.IsPositiveInfinity(value)) return "inf";
+        if (double.IsNegativeInfinity(value)) return "-inf";
+        // value = mantissa · 2^exponent точно; mantissa — целое до 53 разрядов
+        var bits = BitConverter.DoubleToInt64Bits(value);
+        var exponentBits = (int)((bits >> 52) & 0x7FF);
+        var fraction = bits & 0xFFFFFFFFFFFFFL;
+        BigInteger mantissa = exponentBits == 0 ? fraction : fraction | (1L << 52);
+        var exponent = exponentBits == 0 ? -1074 : exponentBits - 1075;
+        var scaled = mantissa * BigInteger.Pow(10, decimals);
+        BigInteger rounded;
+        if (exponent >= 0)
+        {
+            rounded = scaled << exponent;
+        }
+        else
+        {
+            var divisor = BigInteger.One << -exponent;
+            rounded = BigInteger.DivRem(scaled, divisor, out var remainder);
+            var twice = remainder * 2;
+            if (twice > divisor || (twice == divisor && !rounded.IsEven)) rounded += 1;
+        }
+        var digits = rounded.ToString(CultureInfo.InvariantCulture);
+        if (decimals > 0)
+        {
+            digits = digits.PadLeft(decimals + 1, '0');
+            digits = digits[..^decimals] + "." + digits[^decimals..];
+        }
+        return (double.IsNegative(value) ? "-" : "") + digits;
+    }
+
+    /// <summary>
+    /// разделитель.join(значения) у Python: элемент не строка — TypeError с его номером и видом, как у Python
+    /// («sequence item 0: expected str instance, NoneType found»).
+    /// </summary>
+    public static string JoinStr(string separator, IEnumerable<object?> items)
+    {
+        var parts = new List<string>();
+        foreach (var item in items)
+        {
+            if (item is not string s)
+                throw new PyError("TypeError", $"sequence item {parts.Count}: expected str instance, {TypeName(item)} found");
+            parts.Add(s);
+        }
+        return string.Join(separator, parts);
+    }
+
+    /// <summary>Имя вида значения поля у Python (поле базы — long, string или null) — для текста ошибок.</summary>
+    public static string TypeName(object? value) => value switch
+    {
+        null => "NoneType",
+        long or BigInteger => "int",
+        string => "str",
+        bool => "bool",
+        double => "float",
+        _ => value.GetType().Name,
+    };
+}
+
+/// <summary>
+/// Исключение Python, повторённое телом там, где прежний скрипт падал или ловил ошибку: вид (TypeError, AttributeError…)
+/// и текст отдельно. Message — «вид: текст», как последняя строка трассировки; Text — str(e), как его печатает
+/// ветка `except Exception as e` у скрипта.
+/// </summary>
+internal sealed class PyError(string kind, string text) : InvalidOperationException($"{kind}: {text}")
+{
+    /// <summary>str(e) у Python — текст без вида.</summary>
+    public string Text { get; } = text;
 }
 
 /// <summary>

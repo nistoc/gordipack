@@ -74,11 +74,32 @@ def seed(db: Path) -> int:
     return head
 
 
+def refuse_without_service() -> None:
+    """Выдачи без ключа (--to-me, --index, --pass-by-index, обе половины --wake) с выпуска 21.12 делает служба — тело
+    feed-write, подкоманды read-to-me и read-index. У места испытуемого читающего её нет — отказ мерить кодом 2
+    (mezo_stand.refuse), а не провал: иначе каждый такой вызов ответил бы кодом 69. Нет mezo_wall.py рядом с
+    читающим — выпуск до службы, выдачи без ключа в самом читающем."""
+    wall_py = Path(READER).parent / "mezo_wall.py"
+    if not wall_py.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        wall.locate(READER)
+    except wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: выдачи без ключа (--to-me, --index, --wake) делает служба, а у {READER} "
+                          f"её нет: {e}\n   Это отказ мерить, а не провал: код 2.")
+
+
 def main() -> int:
     for p in (READER, LIVE_DB):
         if not p.exists():
             print(f"🔴 НЕ ЗАПУСТИЛАСЬ: нет по пути {p}")
             return 2
+    refuse_without_service()
     probe = sqlite3.connect(LIVE_DB)
     views = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='view'")}
     probe.close()

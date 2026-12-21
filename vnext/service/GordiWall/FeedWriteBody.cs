@@ -10,6 +10,10 @@ namespace GordiWall;
 /// подтверждение объявлений, перенесённое из scripts/read-broadcasts.py (FeedWriteBody.Ack.cs; показ — в теле feed-read).
 /// Подкоманда read-ack — подтверждение прочтения ленты по ключу выдачи, перенесённое из scripts/read-messages.py (вызов
 /// с --ack; FeedWriteBody.ReadAck.cs): одна транзакция BEGIN IMMEDIATE — сдвиг отметки прочитанного и отрезок прочитанного.
+/// Подкоманды read-to-me и read-index — режимы чтения ленты БЕЗ выдачи ключа, перенесённые из того же скрипта (вызовы
+/// с --to-me, --index, --pass-by-index --basis и обе половины --wake; FeedWriteBody.ReadMode.cs и соседние файлы
+/// FeedWriteBody.Read*.cs, FeedWriteBody.Urgency.cs): касание нового чата своей транзакцией, отбор, печать и запись режима
+/// своей транзакцией; последней строкой stdout — служебная строка JSON для клиента.
 /// Разбор командной строки, имя роли верхним регистром и путь базы (от расположения скрипта) считает тонкий клиент
 /// и присылает готовыми.
 /// Список тегов в базу — как json.dumps(список, ensure_ascii=False), на экран — как print() списка у Python
@@ -20,7 +24,7 @@ namespace GordiWall;
 /// </summary>
 internal static partial class FeedWriteBody
 {
-    private static readonly string[] Commands = ["broadcast", "note", "broadcast-ack", "read-ack"];
+    private static readonly string[] Commands = ["broadcast", "note", "broadcast-ack", "read-ack", "read-to-me", "read-index"];
 
     /// <summary>Запрос INSERT — как у скрипта.</summary>
     private const string InsertBroadcast = "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)";
@@ -63,10 +67,13 @@ internal static partial class FeedWriteBody
         if (IsAck(request)) return RunAck(request, io);
         // read-ack — тоже свой запрос (FeedWriteBody.ReadAck.cs)
         if (IsReadAck(request)) return RunReadAck(request, io);
+        // read-to-me и read-index — свой запрос на двоих (FeedWriteBody.ReadMode.cs)
+        if (IsReadMode(request)) return RunReadMode(request, io);
         var a = Parse(request);
         try
         {
-            // note, broadcast-ack и read-ack ушли выше, а Parse отказал всему, что не из перечня Commands: здесь только broadcast
+            // note, broadcast-ack, read-ack, read-to-me и read-index ушли выше, а Parse отказал всему, что не из перечня
+            // Commands: здесь только broadcast
             return Broadcast(io, a);
         }
         catch (CardsExit e)

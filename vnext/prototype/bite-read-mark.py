@@ -34,6 +34,11 @@
 нет — приёмка отказывается мерить кодом 2 (случаи с --ack иначе сравнивали бы одинаковые отказы кодом 69).
 Поломка refusal-text ломает КОПИЮ исходников службы (mezo_stand.build_broken_service) и подставляет её клиентам
 стенда (mezo_stand.point_client_to); прежде она правила текст read-messages.py.
+С выпуска 21.12 служба делает и выдачи без ключа: указатель (--index), отбор (--to-me) и обе половины обзора (--wake),
+вместе с касанием нового чата в них. Их случаи (KB, KC, KS, K20) идут через неё, ожидания случаев не менялись.
+Поломки, судящие эти пути, правят копию её исходников: no-void и void-no-acked — вместе с read_mark.py (обычное чтение
+и save-phoenix.py касаются там), big-silent, nokey-lines-late, index-note-stale — только её; wake-footer-stale правит
+подвал обзора в read-messages.py.
 """
 import argparse
 import os
@@ -152,11 +157,17 @@ BREAKS = {
         ("read_mark.py", '    value = (os.environ.get(CHAT_ENV) or "").strip().lower()\n    return value or None',
          '    value = (os.environ.get(CHAT_ENV) or "").strip().lower()\n    return value or "чат-без-номера"'),
     ], {"K7"}),
+    # no-void, void-no-acked: с выпуска 21.12 указатель (--index), отбор (--to-me) и обзор (--wake) касаются нового чата
+    # в службе (тело feed-write), обычное чтение и save-phoenix.py — в read_mark.py. Поломка ломает замысел в обеих
+    # половинах: KS касается указателем, остальные её случаи — обычным чтением и save-phoenix.py
     "no-void": ("возврат не гасит выдачи прежнего чата", [
         ("read_mark.py", '            if "read_batches" in _tables(conn):', '            if False:'),
+        ("service:FeedWriteBody.ReadTouch.cs", '                if (TableNames(conn).Contains("read_batches"))\n',
+         '                if (TableNames(conn).Contains("read_batches") && voided < 0)\n'),
     ], {"K16", "K16b", "K50", "KS"}),
     "void-no-acked": ("гашение без acked_at: перевыдача отдаёт погашенный ключ — запирание", [
         ("read_mark.py", "                    conn.execute(\"UPDATE read_batches SET acked_at = datetime('now') \"\n                                 \"WHERE token = ?\", (token,))\n", ""),
+        ("service:FeedWriteBody.ReadTouch.cs", "                        conn.Execute(MarkBatch, batch[0]);\n", ""),
     ], {"K16", "K16b", "KS"}),
     "refusal-text": ("служба не проверяет погашенный ключ: отказа с командой нет", [
         ("service:FeedWriteBody.ReadAck.cs", "        var refusal = a.Reader is null ? null : VoidRefusal(conn, a);\n",
@@ -178,17 +189,29 @@ BREAKS = {
         ("migration", "    if last_save is None or last_save[0].upper() == role:\n        base = saved_at\n    else:\n        base = own_save",
          "    base = saved_at\n    own_confirm = conn.execute(\"SELECT confirmed_at FROM phoenix WHERE role = ? AND section = 'state'\", (role,)).fetchone()[0]"),
     ], {"K15b"}),
+    # big-silent, nokey-lines-late, index-note-stale: их случаи (KB, KC, KS, K20) идут указателем, отбором и обзором —
+    # с выпуска 21.12 строки касания и указатель печатает служба, поломка правит копию её исходников. Строку о большом
+    # окне у обычного чтения и save-phoenix.py (read_mark.py) сверяет с телом приёмка bite-feed-read-nokey.py (случай
+    # Н5, ветка «большое окно»)
     "big-silent": ("строка «окно большое — начни с --wake» молчит", [
-        ("read_mark.py", "    if n > BIG_WINDOW_NOTES or size > BIG_WINDOW_BYTES:\n        lines.append(f\"   ⚠️ окно большое",
-         "    if False:\n        lines.append(f\"   ⚠️ окно большое"),
+        ("service:FeedWriteBody.ReadTouch.cs", "        if (n > BigWindowNotes || size > BigWindowBytes)\n",
+         "        if ((n > BigWindowNotes || size > BigWindowBytes) && n < 0)\n"),
     ], {"KB"}),
     "no-audit": ("возврат не пишется в журнал", [
         ("read_mark.py", "            conn.execute(\"INSERT INTO audit_log (actor_role, action, target, diff_md) \"\n                         \"VALUES (?, 'read_mark_return', ?, ?)\",",
          "            (lambda *a: None)(\"INSERT INTO audit_log (actor_role, action, target, diff_md) \"\n                         \"VALUES (?, 'read_mark_return', ?, ?)\","),
     ], {"KA", "K5", "K4"}),
+    # До выпуска 21.12 правка была в read-messages.py, ожидание {KS, KB}, «может ещё» {KC, K20}. Служба печатает строки
+    # касания одним местом для трёх режимов, поломка переносит их за выдачу. KC и KS судят первую строку — проваливаются
+    # обязательно; KB судит только наличие строки о большом окне, K20 — порядок возврата и второй половины обзора: под
+    # переносом оба проходят
     "nokey-lines-late": ("в выдачах без ключа строки возврата не первыми", [
-        ("read-messages.py", "    if return_lines and (args.all or args.to_me or args.index):\n        for line in return_lines:\n            print(line)\n        return_lines = []\n", ""),
-    ], {"KS", "KB"}, {"KC", "K20"}),
+        ("service:FeedWriteBody.ReadMode.cs",
+         "                foreach (var line in touch.Lines) io.Print(line);\n                // ③–⑦\n"
+         "                code = ReadSelected(io, conn, a, markReturned);\n",
+         "                // ③–⑦\n                code = ReadSelected(io, conn, a, markReturned);\n"
+         "                foreach (var line in touch.Lines) io.Print(line);\n"),
+    ], {"KS", "KC"}),
     "forecast-foreign": ("прогноз и для чужого чата", [
         ("read_mark.py", "    foreign, _ = foreign_owners(conn, chat, role)\n    if foreign:\n        return []\n    n, size, archived",
          "    n, size, archived"),
@@ -217,11 +240,12 @@ BREAKS = {
          "            + _reader_cmd(conn, role)]\n    if cur is None:\n        return []\n    conn.execute("),
     ], {"F6"}),
     "index-note-stale": ("указатель после возврата пишет «отметка НЕ сдвинута»", [
-        ("read-messages.py", '                     if mark_returned else "отметка прочитанного НЕ сдвинута")',
-         '                     if False else "отметка прочитанного НЕ сдвинута")'),
+        ("service:FeedWriteBody.ReadIndex.cs", "        var markNote = markReturned\n",
+         "        var markNote = markReturned && rows.Count < 0\n"),
     ], {"K20"}),
+    # wake-footer-stale: подвал обзора печатает клиент (wake_mode), признак возврата он берёт из служебной строки службы
     "wake-footer-stale": ("подвал обзора --wake после возврата пишет «НЕ двинута»", [
-        ("read-messages.py", '    if _returned_in_run:\n        print("  ⚖️ ЭТО ОБЗОР', '    if False:\n        print("  ⚖️ ЭТО ОБЗОР'),
+        ("read-messages.py", '    elif half["mark_returned"]:\n', '    elif False:\n'),
     ], {"K20"}),
     "stand-env-leak": ("mezo_stand.stand_env передаёт номер чата стенду", [
         ("mezo_stand", "", ""),
@@ -303,9 +327,9 @@ def service_refusal():
     try:
         wall.locate(SCRIPTS / "read-messages.py")
     except wall.WallError as e:
-        return (f"⛔ НЕ ЗАПУСТИЛАСЬ: подтверждение прочтения (read-messages.py --ack) делает служба, а у испытуемого "
-                f"места {SCRIPTS} её нет: {e}\n   Без службы каждый --ack отвечает кодом 69 — мерить нечем. Это отказ "
-                f"мерить, а не провал: код 2.")
+        return (f"⛔ НЕ ЗАПУСТИЛАСЬ: подтверждение прочтения (read-messages.py --ack) и выдачи без ключа (--to-me, "
+                f"--index, --wake) делает служба, а у испытуемого места {SCRIPTS} её нет: {e}\n   Без службы каждый их "
+                f"вызов отвечает кодом 69 — мерить нечем. Это отказ мерить, а не провал: код 2.")
     return None
 
 

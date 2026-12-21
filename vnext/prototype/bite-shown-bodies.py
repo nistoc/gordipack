@@ -52,6 +52,11 @@ def main() -> int:
         circuit_dir = tmp / ".mezosync"
         scripts = circuit_dir / "scripts"
         shutil.copytree(live / "scripts", scripts)
+        # Копии скриптов на стенде — адрес службы испытуемого места: отбор (--to-me) и проход (--pass-by-index) с выпуска
+        # 21.12 делает служба, а адрес, приехавший с копией, написан для другого каталога
+        why = mezo_stand.give_service(live / "scripts", scripts)
+        if why:
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}\n   Это отказ мерить, а не провал: код 2.")
         db = circuit_dir / "mezosync.db"
         mezo_stand.snapshot_db(live / "mezosync.db", db)
         reader = scripts / "read-messages.py"

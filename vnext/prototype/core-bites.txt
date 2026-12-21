@@ -173,6 +173,16 @@
 #                случая). Число сверяется по журналу шага CI ветки. Тем же выпуском
 #                bite-r16-reissue.py, bite-shown-count.py и bite-cursor-segment-fed.py без службы у испытуемого места
 #                отказывают мерить кодом 2 (их --ack делает служба); со службой число знаков прежнее.
+#                выпуск 21.12, перенос ленты в службу (выдачи без ключа): добавлена bite-feed-read-nokey.py (своя:
+#                базу строит сама из схемы и шагов пакета, программы зовёт из копий scripts; поломки службы — одной
+#                сборкой копии, каждая включается своим значением переменной). «Было» 0 90 0 — 42 строки случаев,
+#                47 нарочных поломок (26 службы, 21 клиента) и строка итога; строки контроля и пойманных поломок
+#                знака не несут, знаки в подробностях заменены словами. Посчитано по устройству приёмки, прогоном
+#                со службой не подтверждено (без службы приёмка отказывает кодом 2 до первого случая). Число
+#                сверяется по журналу шага CI ветки. Тем же выпуском bite-index-coverage.py, bite-pass-by-index.py,
+#                bite-reader-empty-honesty.py, bite-wake-brief.py и bite-addressee-dictionary.py без службы у
+#                испытуемого места отказывают мерить кодом 2 (их --to-me, --index, --pass-by-index и --wake делает
+#                служба); строк со знаками правка не добавляет — со службой число знаков по устройству прежнее.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -204,6 +214,7 @@ bite-feed-broadcast.py                   Г1     own  0 46 0
 bite-feed-note.py                        Г1     own  0 36 0
 bite-feed-read-ack.py                    Г1     own  0 41 0
 bite-feed-read-broadcasts.py             Г1     own  0 56 0
+bite-feed-read-nokey.py                  Г1     own  0 90 0
 bite-find-owner-word.py                  Г1     own  0 49 0
 bite-find-phoenix-layouts.py             Г1     own  0 6 0
 bite-fresh-circuit.py                    Г2     own   0 45 1

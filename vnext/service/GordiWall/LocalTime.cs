@@ -288,17 +288,27 @@ internal static class LocalTime
         return $"{txt} UTC ({loc.Hour:00}:{loc.Minute:00} местное)";
     }
 
-    // Местные год, месяц, день, час и минута для часа UTC; false — там, где у Python OSError или OverflowError
-    private static bool TryLocal(DateTime utc, out (int Year, int Month, int Day, int Hour, int Minute) loc)
+    // Местные год, месяц, день, час и минута для часа UTC; false — там, где у Python OSError или OverflowError.
+    // Источник зоны — единственное выражение во всей службе (ниже): на Windows — библиотека C, как у самого Python,
+    // иначе — системная зона среды. Других мест, где служба узнаёт зону машины, нет и заводить их нельзя: два источника
+    // зоны однажды разошлись бы молча.
+    private static bool TryLocal(DateTime utc, out (int Year, int Month, int Day, int Hour, int Minute) loc) =>
+        OperatingSystem.IsWindows() ? CrtLocal(utc, out loc) : ZoneInfoLocal(utc, out loc);
+
+    // localtime_s библиотеки C — тот же путь, что у Python на Windows
+    private static bool CrtLocal(DateTime utc, out (int Year, int Month, int Day, int Hour, int Minute) loc)
     {
         loc = default;
-        if (OperatingSystem.IsWindows())
-        {
-            var seconds = (utc.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
-            if (_localtime64_s(out var tm, in seconds) != 0) return false;
-            loc = (tm.Year + 1900, tm.Mon + 1, tm.MDay, tm.Hour, tm.Min);
-            return loc.Year is >= 1 and <= 9999;
-        }
+        var seconds = (utc.Ticks - DateTime.UnixEpoch.Ticks) / TimeSpan.TicksPerSecond;
+        if (_localtime64_s(out var tm, in seconds) != 0) return false;
+        loc = (tm.Year + 1900, tm.Mon + 1, tm.MDay, tm.Hour, tm.Min);
+        return loc.Year is >= 1 and <= 9999;
+    }
+
+    // Системная зона среды — вне Windows
+    private static bool ZoneInfoLocal(DateTime utc, out (int Year, int Month, int Day, int Hour, int Minute) loc)
+    {
+        loc = default;
         try
         {
             var local = TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.Local);
