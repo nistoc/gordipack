@@ -6,6 +6,10 @@ r"""bite-feed-read-nokey.py — приёмка переноса режимов �
     python vnext/prototype/bite-feed-read-nokey.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-feed-read-nokey.py --break <имя>    # случаи и одна нарочная поломка
 
+В каждом прогоне (чистом, контрольном и под каждой поломкой) случаи Н4, Н6 и Н7 ждут замка записи по несколько
+секунд; они идут в своих потоках рядом с остальными случаями прогона, чтобы ожидания не складывались. Исходы и
+строки вывода от этого не зависят: печать — после прогона, в порядке перечня случаев.
+
 ЧТО СУДИТСЯ. Тонкий клиент scripts/read-messages.py в режимах --to-me, --index, --pass-by-index и --wake и подкоманды
 read-to-me и read-index тела feed-write службы (vnext/service/GordiWall/FeedWriteBody.Read{Mode,Touch,Index,ToMe}.cs,
 FeedWriteBody.Urgency.cs, LocalTime.cs, PyText.cs). Обычное чтение, --ack, save-phoenix.py и касание на Python
@@ -107,7 +111,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
@@ -767,6 +773,8 @@ class Run:
         self.switch = switch
         self._dirs: dict = {}
         self._n = 0
+        # случаи, ждущие замка записи, идут в своих потоках (run_parts): счётчик каталогов и копии scripts общие
+        self._lock = threading.Lock()
 
     def exe(self, kind: str) -> Path:
         if self.exes.get(kind) is None:
@@ -790,16 +798,22 @@ class Run:
 
     def scripts(self, kind: str) -> Path:
         """Копия scripts для базы в другом месте: рядом с ней (каталогом выше) базы нет."""
-        if kind not in self._dirs:
-            d = copy_scripts(self.root / f"scripts-{kind}", self.changed)
-            self._point(d, kind)
-            self._dirs[kind] = d
-        return self._dirs[kind]
+        with self._lock:
+            if kind not in self._dirs:
+                d = copy_scripts(self.root / f"scripts-{kind}", self.changed)
+                self._point(d, kind)
+                self._dirs[kind] = d
+            return self._dirs[kind]
+
+    def _next(self) -> int:
+        """Очередной номер каталога случая в этом прогоне."""
+        with self._lock:
+            self._n += 1
+            return self._n
 
     def home(self, kind: str, tag: str) -> tuple:
         """Копия scripts, у которой база по умолчанию — каталогом выше; база — свежая копия базы стенда."""
-        self._n += 1
-        top = self.root / f"{self._n:02d}-home-{tag}"
+        top = self.root / f"{self._next():02d}-home-{tag}"
         d = top / "scripts"
         copy_scripts(d, self.changed)
         self._point(d, kind)
@@ -810,8 +824,7 @@ class Run:
 
     def place(self, tag: str) -> Path:
         """Каталог случая: подставная служба (файл body) и журнал её вызовов лежат в нём."""
-        self._n += 1
-        where = self.root / f"{self._n:02d}-{tag}"
+        where = self.root / f"{self._next():02d}-{tag}"
         (where / "copy").mkdir(parents=True)
         shutil.copyfile(self.stand.body, where / "body")
         return where
@@ -1888,6 +1901,10 @@ PARTS = [
     Part("Н42", "real", case_to_me_twice),
 ]
 SERVICE_KINDS = ("real", "copy")
+# Случаи, которые в каждом прогоне ждут замка записи по несколько секунд (Н4 и Н6 — пока держатель держит замок
+# HOLD_SECONDS, Н7 — предел ожидания службы). Они идут в своих потоках рядом с остальными: ожидания перестают
+# складываться, а сам случай не меняется — у каждого свой каталог и своя база.
+WAITING_CASES = ("Н4", "Н6", "Н7")
 
 
 def run_part(part: Part, run: Run) -> tuple:
@@ -1900,6 +1917,21 @@ def run_part(part: Part, run: Run) -> tuple:
     except Exception as e:  # noqa: BLE001 — сбой самого случая называется его провалом, а не трассой
         return "fail", f"сбой случая: {e.__class__.__name__}: {plain(str(e))[:200]}"
     return ("pass" if ok else "fail"), detail
+
+
+def run_parts(parts: list, run: Run) -> dict:
+    """Случаи одного прогона: {случай: (исход, подробность)}. Случаи WAITING_CASES — в своих потоках, остальные — по
+    очереди в этом. Отказ среды (код 2) из потока поднимается здесь же, при сборе исходов."""
+    waiting = [p for p in parts if p.case in WAITING_CASES]
+    res = {}
+    with ThreadPoolExecutor(max_workers=max(len(waiting), 1)) as pool:
+        futures = [(p.case, pool.submit(run_part, p, run)) for p in waiting]
+        for p in parts:
+            if p.case not in WAITING_CASES:
+                res[p.case] = run_part(p, run)
+        for case, future in futures:
+            res[case] = future.result()
+    return res
 
 
 def print_case(case: str, state_name: str, detail: str) -> None:
@@ -2015,13 +2047,14 @@ def main() -> int:
     print(f"   служба: копия с правками приёмки — {copy_exe}")
 
     clean = Run(stand, "clean", {}, real_exe, copy_exe)
-    results = {p.case: run_part(p, clean) for p in PARTS if p.kind != "copy"}
+    results = run_parts([p for p in PARTS if p.kind != "copy"], clean)
     # Контроль: копия без переключателей обязана вести себя как настоящая служба; случаи копии судятся здесь
     control = Run(stand, "control", {}, copy_exe, copy_exe, real_is_copy=True)
     control_failed = []
+    control_states = run_parts([p for p in PARTS if p.kind in SERVICE_KINDS], control)
     for p in PARTS:
         if p.kind in SERVICE_KINDS:
-            state = run_part(p, control)
+            state = control_states[p.case]
             if p.kind == "copy":
                 results[p.case] = state
             elif state[0] != "pass":
@@ -2044,9 +2077,7 @@ def main() -> int:
         else:
             run = Run(stand, f"break-{name}", {CLIENT: client_texts[name]}, real_exe, copy_exe)
         res = dict(results)
-        for p in PARTS:
-            if p.kind in SERVICE_KINDS or not service_break:
-                res[p.case] = run_part(p, run)
+        res.update(run_parts([p for p in PARTS if p.kind in SERVICE_KINDS or not service_break], run))
         red = {case for case, (state_name, _d) in res.items() if state_name == "fail"}
         exact = red == expected
         caught += exact
