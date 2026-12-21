@@ -137,8 +137,12 @@ KEEP_MEZO_ENV = ("MEZO_KEEP_STANDS",)
 
 READER = "HELM"
 GROUP = ("HELM", "OMEGA", "KEEL", "RUDDER")
-ISSUED = "2026-06-15 09:00:00"
-ACKED = "2026-06-15 10:00:00"
+# Выдачи заводятся часом раньше настоящего времени, а не постоянной датой: обычное чтение на Python при выдаче ключа
+# убирает выдачи старше 7 суток (scripts/read-messages.py, уборка read_batches), и постоянная дата через неделю после
+# себя роняла бы случаи с обычным чтением (Н2, Н3) на любой машине: погашенная выдача исчезала до проверки.
+_ISSUED_AT = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(hours=1)
+ISSUED = _ISSUED_AT.strftime("%Y-%m-%d %H:%M:%S")
+ACKED = (_ISSUED_AT + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S")
 SNAP_AT = "2026-06-20 12:00:00"
 CHAT = "c0ffee00-1234-5678-9abc-def012345678"
 CHAT_RAW = "  C0FFEE00-1234-5678-9ABC-DEF012345678 "     # тот же номер заглавными и с пробелами по краям
