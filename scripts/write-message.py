@@ -12,6 +12,8 @@ write-message.py — записать сообщение в общую лент�
        записку в своём отборе «обращённое лично ко мне». Имена — через запятую ИЛИ пробел,
        оба разделителя равны, и повтор флага (--to A --to B) равен «--to A,B»; «все» = всем сразу.
        Опечатка в имени — отказ ДО записи.
+    ⚠️ ЧАС СЛОВА ВЛАДЕЛЬЦА — это час его ответа. Записка с цитатой и часом сверяется с записью чата
+       (check-owner-word-hour.py); назван час вопроса — отказ ДО записи с готовой заменой.
 
 ⚠️ ЧЕМ СОЗДАВАТЬ САМ ФАЙЛ НОТЫ (оплачено 27.08 15:05 UTC, @STUD, записки #3987/#3991).
    Файл клади ИНСТРУМЕНТОМ ЗАПИСИ ФАЙЛА, а вызов зови ОТДЕЛЬНОЙ командой. Составной ход
@@ -126,6 +128,56 @@ def warn_dangling(text, label="", *, role=None, full=False, db=None):
                 tmp.unlink()
             except OSError:
                 pass
+
+
+WORD_HOUR_CHECK = "check-owner-word-hour.py"
+WORD_HOUR_LIMIT_S = 45      # своё чтение записей проверка обрывает через 30 с; сверх того — запуск её процессов
+
+
+def word_hour_is_question(body: str) -> bool:
+    """Часом слова владельца в записке назван час вопроса, а не ответа? Находка сверки печатается здесь же.
+
+    Час слова — доказательство права: по нему ищут запись чата. Отправленную записку не правят, поэтому сверка до
+    записи и с отказом. «Не проверено» записку не держит, но сказано вслух: записей чата может не быть вовсе
+    (другая машина, CI), а непроверенное не должно выглядеть проверенным. Лежит проверка там же, где проверка ссылок.
+    """
+    if not ("«" in body and "UTC" in body and "владел" in body.lower()):
+        return False                # судить нечего — и платить за запуск проверки незачем
+    checker = next((p for p in (c.with_name(WORD_HOUR_CHECK) for c in (refs_check.CANDIDATES if refs_check else []))
+                    if p.exists()), None)
+    if checker is None:
+        print(f"⚠️ час слова владельца не проверен: {WORD_HOUR_CHECK} не найден", file=sys.stderr)
+        return False
+    import subprocess
+    import tempfile
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(body)
+        r = subprocess.run([sys.executable, str(checker), "--file", str(tmp)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=WORD_HOUR_LIMIT_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"⚠️ час слова владельца не проверен: {type(e).__name__}: {e}", file=sys.stderr)
+        return False
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    # код 1 бывает и у проверки, упавшей на старте: находку от падения отличает её строка
+    if r.returncode == 1 and "🔴" in r.stdout:
+        print(r.stdout.strip(), file=sys.stderr)
+        return True
+    said = [line for line in r.stdout.splitlines() if line.startswith("⚠️")]
+    if r.returncode and not said:
+        tail = (r.stderr or r.stdout).strip().splitlines() or ["без слов"]
+        said = [f"⚠️ час слова владельца не проверен: {WORD_HOUR_CHECK} — код {r.returncode}, {tail[-1][:200]}"]
+    if said:
+        print("\n".join(said), file=sys.stderr)
+    return False
+
 
 # `[STUD POLL] 🕐 ПОСЛ. ПРОВЕРКА …` — heartbeat-строка роли. Ловим ЛЮБУЮ роль (не только свою):
 # файл принадлежит одной роли, а лишний якорь дешевле пропущенного.
@@ -1139,6 +1191,11 @@ def main():
                              "записка отклоняется кодом 2 до всякой записи: оборванный при сборке "
                              "текст иначе уходит в ленту как законченный. С флагом записка идёт, "
                              "а в выводе остаётся предупреждение с номером и началом строки.")
+    parser.add_argument("--word-hour-reason", default=None, metavar="ПРИЧИНА",
+                        help="Отправить записку, где часом слова владельца назван час вопроса, а не ответа. Без флага "
+                             "такая записка отклоняется кодом 1 до всякой записи, с готовой заменой часа. Причина "
+                             "ложится строкой в конец самой записки: её увидит читатель. Часа вопроса сверка не "
+                             "нашла — ключ не нужен, о чём и сказано, а записка уходит без причины.")
     args = parser.parse_args()
 
     # Валидация сочетаний: нота = ровно одно из --body/--file; --poll может идти один;
@@ -1161,6 +1218,11 @@ def main():
     # и роль ушла бы уверенной, что разбор записан.
     if args.reviewed and not has_note:
         print("ERR: --reviewed идёт вместе с нотой: разбор без следа в ленте — тихое гашение",
+              file=sys.stderr)
+        sys.exit(1)
+    _hour_reason = " ".join((args.word_hour_reason or "").split())
+    if args.word_hour_reason is not None and not (has_note and _hour_reason):
+        print("ERR: --word-hour-reason идёт вместе с запиской, и причина в нём не пустая: её увидит читатель записки",
               file=sys.stderr)
         sys.exit(1)
     if args.file:
@@ -1237,6 +1299,20 @@ def main():
               file=sys.stderr)
         sys.exit(2)
 
+    # ── ЧАС СЛОВА ВЛАДЕЛЬЦА — отказ ДО любой записи, поэтому раньше предупреждения о ссылках: оно
+    # пишет в базу отметку показа. Холостой прогон судит так же.
+    if has_note:
+        if word_hour_is_question(args.body):
+            if not _hour_reason:
+                print("ERR: записка НЕ записана: часом слова владельца назван час вопроса. Поставь час из строки «Замена» и "
+                      "повтори.\n     Час вопроса назван нарочно — добавь --word-hour-reason \"ПРИЧИНА\": она ляжет строкой "
+                      "в саму записку.", file=sys.stderr)
+                sys.exit(1)
+        elif _hour_reason:
+            print("ℹ️ ключ --word-hour-reason не понадобился: часа вопроса сверка не нашла, причина в записку не вписана",
+                  file=sys.stderr)
+            _hour_reason = ""
+
     # ⚠️ ПРЕДУПРЕЖДЕНИЕ О НЕРАЗРЕШИМЫХ ССЫЛКАХ — ДО записи, а не после (правило task-discipline
     # v3, слово владельца 07.08 13:01 UTC). Стоит здесь, потому что чинится это ТОЛЬКО сейчас:
     # исторические ноты не переписываются, и после «OK #NNNN» предупреждение стало бы упрёком
@@ -1277,6 +1353,10 @@ def main():
     if has_note:
         _shift_min, _shift_times = times_on_signature_shift(args.body, _now_utc)
         args.body, _stamped = stamp_signature(args.body, args.role, _now_utc)
+        if _hour_reason:            # после подписи и НАД ней: подпись ищут в последней строке
+            _text, _, _sign = args.body.rstrip().rpartition(NEWLINE)
+            args.body = (f"{_text.rstrip()}{NEWLINE * 2}[час слова владельца оставлен как есть: {_hour_reason}]"
+                         f"{NEWLINE * 2}{_sign}{NEWLINE}")
         _hdr_warns, _hdr_checked = check_header_times(args.body, _now_utc)
 
     # ── СЛОВАРЬ АДРЕСАТОВ: разбор и сверка ДО записи (карточка #258) ──────────────
