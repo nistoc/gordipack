@@ -428,8 +428,9 @@ def case_question(p: Pass) -> tuple:
     at = p.base("question", note(1, "Поставил новый прибор у входа."), card(1, "Старый градусник показал рост"))
     q = p.tool(at, "question")
     one, _, two = q.out.partition("Ответ 2 — ")
+    # программа печатает полный путь, а временная папка Windows бывает записана коротким именем (ИМЯ~1)
     return told([("код 0", q.code == 0),
-                 ("где и сколько", f"База {at[1].as_posix()}." in q.out and "может изменить: 2." in q.out
+                 ("где и сколько", f"База {at[1].resolve().as_posix()}." in q.out and "может изменить: 2." in q.out
                   and "Всего найдено 2: записки 1 · карточки 1" in q.out),
                  ("возврат, модель и подписка", all(x in q.out for x in (
                      "возвращается одной командой", "Модели уходят куски записок", "на подписке это доля недельного предела"))),
@@ -498,7 +499,7 @@ def case_whole_way(p: Pass) -> tuple:
                  ("слово владельца в meta и в audit_log", word.get("word") == SECOND and word.get("role") == "HELM"
                   and bool(word.get("at")) and len(worded) == 1 and SECOND in worded[0][1] and word["at"] in worded[0][1]),
                  ("рядом с копией план и программы", all((kept / x).is_file() for x in ("plan.json", TOOL, WORDS))),
-                 ("записка: мимо службы, копия, отпечатки", "мимо службы" in letter and kept.as_posix() in letter
+                 ("записка: мимо службы, копия, отпечатки", "мимо службы" in letter and kept.resolve().as_posix() in letter
                   and all(f"{x} {hashlib.sha256((kept / x).read_bytes()).hexdigest()[:12]}" in letter
                           for x in (TOOL, WORDS) if (kept / x).is_file())),
                  ("пробный прогон не пишет", after_dry == before and "записалось бы 8 мест" in dry.out),
