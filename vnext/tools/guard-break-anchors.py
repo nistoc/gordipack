@@ -106,6 +106,18 @@
   scripts/<имя> (приёмка берёт копию scripts) · единственный файл пакета с таким именем · иначе отказ «уточни путь в
   перечне». CRLF → LF перед счётом.
 
+ПРАВКИ КОПИИ СЛУЖБЫ — у приёмки, которая зовёт build_broken_service (mezo_stand: копия исходников службы с правками и её
+  сборка). Судятся у КАЖДОЙ такой приёмки: в любом состоянии перечня и вне его, — её саму часто гоняет только набор вне CI.
+  Правка — кортеж или список из трёх и более элементов «файл, образец, замена, …», файл — имя *.cs, *.csproj или
+  *.manifest (приставка места «слово:» снимается, «*ИМЯ» от вычисленного кортежа раскрывается); либо вызов функции
+  модуля, последний оператор которой — return такого кортежа: её параметры заменяются аргументами вызова. Образец
+  обязан стоять в vnext/service/GordiWall/<файл> ровно один раз — в исходнике ИЛИ в тексте, на который по порядку легли
+  правки этой приёмки, стоящие выше: одни приёмки вкладывают все правки в одну копию, другие собирают копию на каждую.
+  Строка rotten такую правку не откладывает: образец чинится.
+  Не прочитано: правка, чей образец невычислим; файл службы, названный строкой не в пути (не через «/»), к которому не
+  прочитано ни одной правки; сборка копии, у которой не нашлось ничего. Непрочитанное печатается всегда и обязано
+  стоять в перечне строкой service с причиной.
+
 ПЕРЕЧЕНЬ vnext/tools/break-anchors.tsv (табуляция; «#» — комментарий). Строка состояния у приёмки ровно одна:
   check  приёмка [файл=путь[,путь][,ИМЯ@путь]] [мимо=ИМЯ,…] [не-прочитано=N] [поля=РЕЕСТР:i,j[,k][;…]]
          [без-образца=ИМЯ,…] [поломок=РЕЕСТР] [раз=ПОЛОМКА:N,…] — образцы сверяет эта проверка.
@@ -129,7 +141,8 @@
   skip   приёмка причина — не покрыта;
   rotten приёмка поломка до ГГГГ-ММ-ДД причина — образец устарел, ещё не починен (только у check). Строка rotten
          в выводе несёт свою причину из перечня. Срок в прошлом проверку не роняет: строка печатается со словами
-         «СРОК ВЫШЕЛ» и входит в итог отдельным числом.
+         «СРОК ВЫШЕЛ» и входит в итог отдельным числом;
+  service приёмка не-прочитано=N причина — N правок копии службы не читаются; строка — сверх строки состояния.
 ОТКАЗ (код 1; строка называет приёмку, поломку и файл): образец найден не ровно один раз без строки rotten · образец
 пустой · приёмка с заменами или признаками вне перечня · две строки состояния · перечень называет приёмку, файл,
 реестр, область, помощника, поломку или ИМЯ@, которых нет · у check ноль образцов или непрочитанных меток не
@@ -139,7 +152,9 @@ rotten нет причины · skip у читаемой · ci у приёмки
 уточнения (каталог с точкой в начале имени местом не считается, кроме своих каталогов пакета .github, .githooks
 и .claude-plugin: черновой каталог рядом с пакетом отказа не даёт) · rotten снова находится, без срока или не у приёмки в check · у поломки из «раз=» образец найден не
 ровно N раз · в «раз=» N не целое ≥ 2, поломка не из прочитанных, одна поломка дважды или та же поломка и в строке
-rotten · перечня нет, строк check ноль, образцов ноль. Код 2 — нет каталога пакета.
+rotten · перечня нет, строк check ноль, образцов ноль · образец правки службы не стоит ровно один раз ни в исходнике, ни
+после правок выше (строка называет приёмку с номером строки, файл и начало образца) · файла правки нет в исходниках
+службы · непрочитанных правок не столько, сколько в строке service. Код 2 — нет каталога пакета.
 ГРАНИЦА, названная вслух: судятся приёмки vnext/prototype/bite-*.py; приёмки в scripts/ и vnext/tools/ — нет.
 ЧЕГО ПРОВЕРКА НЕ ВИДИТ: поломка, сделанная не заменой текста и не названная в «без-образца=» (видна только функция по
 признаку 3 без замены); приёмка без признаков и без единой нетривиальной замены текста (поломка записью файла,
@@ -148,6 +163,9 @@ rotten · перечня нет, строк check ноль, образцов н�
 читаются вовсе); строка ci держится на чтении приёмки человеком; строка skip не сверяет ничего;
 «раз=» сверяет число мест, а не то, какое из них правит поломка; у замены первого из N то, что поломка даёт отказ,
 доказывает только прогон самой приёмки;
+правка службы, у которой не вычислилось имя файла, видна, только если к этому файлу не прочитано ни одной правки; одна
+копия у правок или у каждой своя, проверка не различает: образец, который в исходнике есть, а предыдущей правкой той же
+копии стёрт, она пропустит — его отвергнет сама приёмка; приёмка службы vnext/service/acceptance/check-wall.py не судится;
 образцы непрочитанных меток не сверяются — их число стоит в итоговой строке; вызов помощника с None или пустой
 строкой на месте образца считается вызовом без поломки (их число печатает --list); тривиальная замена (образец и
 замена — строки не длиннее 2 знаков, в том числе условное выражение из таких констант) не читается вовсе; судится
@@ -165,6 +183,7 @@ def в объемлющей области, и «:=» или правка в н�
 import argparse
 import ast
 import builtins
+import copy
 import datetime as dt
 import os
 import re
@@ -189,6 +208,9 @@ SKIP_DIRS = {".git", "__pycache__", "bin", "obj", "node_modules", "wall-build", 
 # редактора, копия рабочего дерева): его файлы в указатель имён не идут. Файл оттуда достаётся только «файл=».
 PACK_DOT_DIRS = {".github", ".githooks", ".claude-plugin"}
 PLACE_RE = re.compile(r"^\w+:(?=[^/\\])")                      # приставка места перед именем файла: «service:Body.cs»
+SERVICE_BUILDER = "build_broken_service"                        # mezo_stand: копия исходников службы с правками и сборка
+SERVICE_DIR = "vnext/service/GordiWall"
+SERVICE_FILE_RE = re.compile(r"^(?:\w+:)?([\w.\-]+\.(?:cs|csproj|manifest))$")
 CHECK_FIELDS = ("файл", "мимо", "не-прочитано", "поля", "без-образца", "поломок", "раз")
 UNRESOLVED = object()     # невычислимый кусок: вызов, атрибут, включение, лямбда
 CASES = object()          # набор случаев {"R1", …}: не образец и не файл
@@ -224,6 +246,12 @@ def file_part(value):
 
 def names_file(value):
     return file_part(value) is not None
+
+
+def service_file(value):
+    """Имя файла исходников службы (приставка места снята) или None."""
+    m = SERVICE_FILE_RE.match(value) if isinstance(value, str) else None
+    return m.group(1) if m else None
 
 
 def looks_like_anchor(value):
@@ -1456,7 +1484,78 @@ class Script:
                 out["unread"].append((name, "site", "функция по признаку 3 без замены текста и вызова помощника"))
         out["sites"] = sorted(sites + calls, key=lambda i: (i["line"], i["node"].col_offset))
         out["signs"] = (BREAK_KEY in self.src, bool(break_regs), bool(prefixed), bool(helpers))
+        out["service"] = self.service_edits()
         return out
+
+    # ── правки копии службы ──
+    def elements(self, node):
+        """Значения элементов кортежа или списка; «*ИМЯ» от вычисленного кортежа раскрыто, от прочего — невычислимо."""
+        out = []
+        for e in node.elts:
+            if isinstance(e, ast.Starred):
+                v = self.ev(e.value)[0]
+                out += v if isinstance(v, (tuple, list)) else [UNRESOLVED, UNRESOLVED]
+            else:
+                out.append(self.ev(e)[0])
+        return out
+
+    def returned(self, call, fn):
+        """Кортеж, который fn вернёт на этом вызове: копия её «return (…)», где параметры заменены аргументами вызова.
+        Узлы копии получают родителей: имена модуля в ней ищутся так же, как в самой функции."""
+        given = {}
+        for name in arg_names(fn.args):
+            node, value, _how = self.arg_of(call, fn, name)
+            if node is not None:
+                given[name] = node if value is None else ast.Constant(value)
+
+        class Bind(ast.NodeTransformer):
+            def visit_Name(self, n):
+                return given.get(n.id, n)
+
+        stmt = fn.body[-1]
+        bound = Bind().visit(copy.deepcopy(stmt.value))
+        self.parent[bound] = stmt
+        for node in ast.walk(bound):
+            for child in ast.iter_child_nodes(node):
+                self.parent.setdefault(child, node)            # у аргумента вызова родитель уже есть — место вызова
+        return bound
+
+    def service_edits(self):
+        """Правки копии исходников службы: {"edits": [(строка, файл, образец, замена или None)], "unread": [(строка,
+        почему)]} по порядку текста; None — приёмка копию службы не собирает."""
+        if SERVICE_BUILDER not in self.calls:
+            return None
+        makers = {}                                         # функция модуля, которая возвращает правку из своих параметров
+        for fn in (f for f in self.tree.body if isinstance(f, FUNCS) and f.name in self.calls):
+            last = fn.body[-1]
+            if isinstance(last, ast.Return) and isinstance(last.value, (ast.Tuple, ast.List)):
+                used = {n.id for e in last.value.elts[:2] for n in ast.walk(e) if isinstance(n, ast.Name)}
+                if used & set(arg_names(fn.args)):
+                    makers[fn.name] = fn
+        own = [fn.body[-1].value for fn in makers.values()]
+        found = [(n, n) for n in ast.walk(self.tree) if isinstance(n, (ast.Tuple, ast.List)) and not has(own, n)]
+        found += [(c, self.returned(c, fn)) for name, fn in makers.items() for c in self.calls[name]]
+        edits, unread, named = [], [], set()
+        for place, node in sorted(found, key=lambda f: (f[0].lineno, f[0].col_offset)):
+            values = self.elements(node)
+            name = service_file(values[0]) if len(values) >= 3 else None
+            if name is None:
+                continue
+            named.add(name)
+            if isinstance(values[1], str):
+                edits.append((place.lineno, name, values[1], values[2] if isinstance(values[2], str) else None))
+            else:
+                why = self.ev(node.elts[min(1, len(node.elts) - 1)])[1]
+                unread.append((place.lineno, f"{name}: образец не вычислен ({why})"))
+        for n in (n for n in ast.walk(self.tree) if isinstance(n, ast.Constant)):
+            up, name = self.parent.get(n), service_file(n.value)
+            in_path = isinstance(up, ast.BinOp) and isinstance(up.op, ast.Div)
+            if name and name not in named and not in_path:
+                named.add(name)
+                unread.append((n.lineno, f"{name}: файл назван, а правки к нему не прочитано"))
+        if not edits and not unread:
+            unread.append((self.calls[SERVICE_BUILDER][0].lineno, "правки не найдены вовсе"))
+        return {"edits": edits, "unread": unread}
 
     def within(self, node, fn):
         while node is not None:
@@ -1493,8 +1592,8 @@ def ci_runs(pack):
 
 
 def read_table(path, fail):
-    """{приёмка: [строки состояния]}, [строки rotten]."""
-    states, rotten = {}, []
+    """{приёмка: [строки состояния]}, [строки rotten], {приёмка: строка service}."""
+    states, rotten, service = {}, [], {}
     for n, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
@@ -1548,9 +1647,16 @@ def read_table(path, fail):
             if not row["reason"]:
                 fail(acc, row["brk"] or "—", where, "у строки rotten нет причины")
             rotten.append(row)
+        elif kind == "service":
+            m = re.fullmatch(r"не-прочитано=([1-9][0-9]*)", cells[2] if len(cells) > 2 else "")
+            row["want"], row["reason"] = int(m.group(1)) if m else 0, " ".join(c for c in cells[3:] if c)
+            if not m or not row["reason"] or acc in service:
+                fail(acc, "службы", where, "строка service не читается: ждали одну на приёмку, «не-прочитано=N» (N ≥ 1) "
+                                           "и причину")
+            service.setdefault(acc, row)
         else:
-            fail(acc, "—", where, f"состояние {kind!r} не из check · none · ci · skip · rotten")
-    return states, rotten
+            fail(acc, "—", where, f"состояние {kind!r} не из check · none · ci · skip · rotten · service")
+    return states, rotten, service
 
 
 def split_names(value):
@@ -1649,11 +1755,46 @@ class Files:
         return {r: t for r in rels if (t := self.text(r)) is not None}
 
 
+def judge_service(files, parsed, rows, fail, stat, notes, listing):
+    """Правки копии службы у каждой приёмки, которая её собирает: образец стоит ровно один раз в исходнике службы или в
+    тексте после правок выше; непрочитанных правок — сколько объявлено строкой service (rows)."""
+    for acc, got in sorted(parsed.items()):
+        row, service = rows.get(acc), got["service"]
+        if service is None:
+            if row:
+                fail(acc, "службы", f"{TABLE_NAME}:{row['line']}", "строка service, а копию службы приёмка не собирает")
+            continue
+        stat["service"] += 1
+        stat["service_edits"] += len(service["edits"])
+        stat["service_unread"] += len(service["unread"])
+        listing.append(f"  служба {acc}  правок {len(service['edits'])} · не прочитано {len(service['unread'])}")
+        chained = {}                                 # файл → его текст, на который легли правки выше
+        for line, name, old, new in service["edits"]:
+            rel, place = f"{SERVICE_DIR}/{name}", f"{acc}:{line}"
+            source = files.text(rel)
+            if source is None:
+                fail(place, "службы", rel, "такого файла в исходниках службы нет")
+                continue
+            now = chained.get(name, source)
+            in_source, in_chain = source.count(old), now.count(old)
+            if in_chain == 1 and new is not None:
+                chained[name] = now.replace(old, new)
+            if in_source != 1 and in_chain != 1:
+                fail(place, "службы", rel, f"образец найден {in_source} раз в исходнике и {in_chain} после правок выше "
+                                           f"(ждали ровно 1): {old.strip()[:70]!r}")
+        reason = row["reason"] if row else "в перечне не названо"
+        notes += [f"не прочитано {acc}:{line} · поломка службы · {why} · причина: {reason}" for line, why in service["unread"]]
+        want = row["want"] if row else 0
+        if len(service["unread"]) != want:
+            fail(acc, "службы", f"vnext/prototype/{acc}", f"не прочитано правок копии службы {len(service['unread'])}, а "
+                                                          f"перечень объявляет строкой service {want}")
+
+
 def judge(pack, table_path):
     """(отказы, строки rotten, строки --list, числа итога, приёмок с заменами или признаками)."""
     fails, notes, listing = [], [], []
     stat = {"check": 0, "ci": 0, "skip": 0, "none": 0, "rotten": 0, "expired": 0, "checked": 0, "declared": 0,
-            "unread": 0, "unread_sites": 0, "times": 0}
+            "unread": 0, "unread_sites": 0, "times": 0, "service": 0, "service_edits": 0, "service_unread": 0}
 
     def fail(acc, brk, where, why):
         fails.append(f"ОТКАЗ {acc} · поломка {brk} · {where} — {why}")
@@ -1671,10 +1812,10 @@ def judge(pack, table_path):
     if not table_path.is_file():
         fail("—", "—", table_path.as_posix(), "перечня нет — сверять не по чему")
         return fails, notes, listing, stat, len(judged)
-    states, rotten = read_table(table_path, fail)
+    states, rotten, service_rows = read_table(table_path, fail)
     files, runs = Files(pack), ci_runs(pack)
     today = dt.datetime.now(dt.timezone.utc).date()
-    for acc in sorted(set(states) | {r["acc"] for r in rotten if r["acc"]}):
+    for acc in sorted(set(states) | set(service_rows) | {r["acc"] for r in rotten if r["acc"]}):
         if not (bites / acc).is_file():
             fail(acc, "—", TABLE_NAME, "строка перечня называет приёмку, которой нет в vnext/prototype")
     for acc in judged:
@@ -1820,6 +1961,7 @@ def judge(pack, table_path):
     for r in rotten:
         if r["acc"] and (r["acc"] not in states or states[r["acc"]][0]["state"] != "check"):
             fail(r["acc"], r["brk"] or "—", f"{TABLE_NAME}:{r['line']}", "строка rotten — только у приёмки в check")
+    judge_service(files, parsed, service_rows, fail, stat, notes, listing)
     if not stat["check"]:
         fail("—", "—", TABLE_NAME, "строк check ноль — сверять нечего")
     if not stat["checked"]:
@@ -1834,7 +1976,7 @@ def site_lines(pack, table, acc):
         return [f"⛔ --sites: приёмки {acc} нет в vnext/prototype"]
     fields = {}
     if table.is_file():
-        states, _ = read_table(table, lambda *a: None)
+        states, _, _ = read_table(table, lambda *a: None)
         fields = (states.get(acc) or [{}])[0].get("fields", {})
     places, _ = parse_fields(fields.get("поля", ""))
     got = read_acceptance(path, set(split_names(fields.get("мимо", ""))), places)
@@ -1890,7 +2032,8 @@ def main(argv=None):
                f"none {s['none']} · rotten {s['rotten']} (срок вышел {s['expired']}) · поломок с «раз=» {s['times']} · "
                f"образцов сверено {s['checked']} · "
                f"записей не прочитано {s['unread']} · замен и вызовов не прочитано {s['unread_sites']} · "
-               f"поломок без образца по объявлению {s['declared']}")
+               f"поломок без образца по объявлению {s['declared']} · копию службы правят приёмок {s['service']}: образцов "
+               f"{s['service_edits']}, не прочитано {s['service_unread']}")
     print(("✅ ОБРАЗЦЫ СОШЛИСЬ — " if not fails else f"🔴 ОТКАЗОВ {len(fails)} — ") + summary)
     return 1 if fails else 0
 

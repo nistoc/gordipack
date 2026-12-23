@@ -575,6 +575,13 @@ def fetch(source: str, rev: str | None = None) -> tuple[pathlib.Path, str, bool,
             if untar.returncode != 0:
                 mezo_stand.release(tmp)  # уборка отложена до исхода прогона
                 sys.exit(f"⛔ НЕ ЗАБРАЛОСЬ: распаковка версии {rev} из {source} не удалась.")
+            # В распаковке git нет, и сборка службы не узнала бы адрес своего исходника: origin папки кладём рядом с
+            # исходниками. Файлом, а не аргументом install: модуль установки берётся из источника, и версия, которая
+            # файла не знает, его просто не прочтёт.
+            origin = subprocess.run(["git", "-C", str(local), "remote", "get-url", "origin"], capture_output=True)
+            service = tmp / "vnext" / "service"
+            if origin.returncode == 0 and service.is_dir():
+                (service / "build-source-url.txt").write_bytes(origin.stdout)
             return tmp, commit[:12], True, exact_commit(local, commit)
         rev_out = subprocess.run(["git", "-C", str(local), "rev-parse", "HEAD"],
                              capture_output=True, text=True)

@@ -27,7 +27,8 @@ Windows), и правка его одного обязана давать дру
        не пишет. Журнал установки называет переменную и каталог: и когда взяла готовую, и когда она не подошла
        (с причиной). Переменной нет или она пуста — шага нет и строки о нём нет;
     в) готовая сборка в дереве источника (service_dir/wall-build/<отпечаток>/) — та же сверка, тоже копией;
-    г) сборка из копии исходников: сначала замер памяти (ПАМЯТЬ ПЕРЕД СБОРКОЙ ниже), потом dotnet.
+    г) сборка из копии исходников: сначала замер памяти (ПАМЯТЬ ПЕРЕД СБОРКОЙ ниже), потом dotnet. Git рядом с копией нет,
+       поэтому названный commit и адрес исходника (origin, см. _source_url) кладутся рядом с ней двумя файлами.
     Сборку из б, в и г самопроверка проверяет там, где она будет жить, и только потом каталог получает своё имя
     и current.txt.
 
@@ -90,6 +91,7 @@ EXE_NAME = "gordi-wall.exe" if os.name == "nt" else "gordi-wall"
 STAMP_NAME = "wall-build.json"          # описание сборки внутри её каталога
 CURRENT_NAME = "current.txt"            # имя действующего каталога сборки
 ORIGIN_NAME = "wall-origin.txt"         # рядом со скриптом: две строки — исполняемый файл и каталог скрипта
+SOURCE_URL_NAME = "build-source-url.txt"  # рядом с build-stamp.txt: адрес исходника, читают его сборка и _source_url
 SDK_MAJOR = 10
 DIGEST_SHORT = 16                       # сколько знаков отпечатка идёт в имя каталога
 BUILD_LIMIT_S = 900                     # предел времени сборки
@@ -453,6 +455,24 @@ def check_build_memory() -> str:
     return "память перед сборкой: " + " · ".join(said)
 
 
+def _source_url(service_dir: Path, commit: str) -> str:
+    """Адрес origin исходников службы; пустая строка — неизвестен. Git отвечает, только когда HEAD каталога исходников равен
+    commit: каталог без своего git может лежать внутри чужого, и адрес был бы чужим. Иначе — файл SOURCE_URL_NAME рядом с
+    исходниками: его кладёт тот, кто выгрузил их без git (update-tools.py). Учётные данные из адреса убирает
+    GordiWall.csproj — одним правилом для обоих источников."""
+    def git(*args) -> str:
+        try:
+            done = subprocess.run(["git", *args], cwd=str(service_dir), capture_output=True, stdin=subprocess.DEVNULL)
+        except OSError:
+            return ""
+        return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
+
+    if git("rev-parse", "HEAD") == commit:
+        return git("remote", "get-url", "origin")
+    note = service_dir / SOURCE_URL_NAME
+    return note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+
+
 def _build_from_sources(service_dir: Path, commit: str | None, out_dir: Path, log) -> str:
     """Собрать службу во временном каталоге и выложить файлы сборки в out_dir. Возвращает версию SDK.
     В дереве источника не собирает: исходники копируются, сборка идёт в копии. Раньше любого вызова dotnet —
@@ -470,6 +490,7 @@ def _build_from_sources(service_dir: Path, commit: str | None, out_dir: Path, lo
                                          encoding="utf-8", newline="\n")
         if commit:
             (tmp / "build-stamp.txt").write_text(commit + "\n", encoding="utf-8", newline="\n")
+            (tmp / SOURCE_URL_NAME).write_text(_source_url(service_dir, commit) + "\n", encoding="utf-8", newline="\n")
         log(memory_line)
         log(f"сборка: dotnet build (SDK {sdk}), копия исходников во временном каталоге")
         try:

@@ -58,6 +58,16 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   ⑲ commit не назван — взята; затем каталог готовых сборок убирается (mezo_stand.remove_tree), а поставленная
      сборка проходит «mezo_wall.py check»: взята копией, а не ссылкой.
 
+  АДРЕС ИСХОДНИКА (⑳–㉕). ⑳ и ㉑ спрашивают contour_info у настоящих сборок из ⑨ и ⑪ — новых сборок не делают. ㉒–㉔ —
+  прогон «mezo_wall.py build --commit» с тем же подставным dotnet: он откладывает файлы, которые установка кладёт рядом
+  с копией исходников, и видно, что сборке передано. ㉕ зовёт fetch() из update-tools.py без установки.
+  ⑳ у источника есть origin с логином и паролем: служба из ⑨ называет адрес, а логина и пароля в ответе нет;
+  ㉑ у источника нет origin: служба из ⑪ называет commit и говорит «адрес origin неизвестен»;
+  ㉒ HEAD каталога исходников равен названному commit: сборке переданы commit и origin;
+  ㉓ исходники лежат внутри ЧУЖОГО репозитория (HEAD другой): commit передан, адреса чужого репозитория нет;
+  ㉔ исходники без git, адрес лежит рядом с ними файлом: передан он;
+  ㉕ папка с --rev: рядом с распакованными исходниками службы лежит origin папки; у папки без origin адреса нет.
+
 НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
   (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
   (b) update-tools.py, который при ошибке установки службы всё равно копирует файлы (копия) → ④ проваливается;
@@ -85,11 +95,15 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   (q) названный и равный commit отвергается ................ ⑭;
   (r) ссылка на каталог вместо копии ....................... ⑭ ⑲ (каталог готовых сборок переписан, а без него
       поставленная сборка не живёт). Где ссылку на каталог не сделать, поломка называется «не измерена».
+  Поломки адреса, каждая проваливает РОВНО названные случаи из ㉒–㉕:
+  (s) установка снова не передаёт сборке адрес .............. ㉒ ㉔;
+  (t) HEAD каталога исходников с commit не сверяется ......... ㉓ ㉔ (назван чужой адрес, а файл рядом не читается);
+  (u) update-tools.py не кладёт адрес рядом с распаковкой .... ㉕.
 
 ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
 испытываются. Служба собирается только там, где готовой сборки нет или она не годится: в случаях ⑨–⑪ и поломках
-(e), (f), (g) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая. В случаях ⑭–⑲ и поломках
-(i)–(r) настоящей сборки нет вовсе: там, где готовая не взята, сборку начинает подставной dotnet.
+(e), (f), (g) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая. В случаях ⑭–⑲, ㉒–㉕ и поломках
+(i)–(u) настоящей сборки нет вовсе: там, где готовая не взята, сборку начинает подставной dotnet.
 Живого контура приёмка не касается: всё во временном каталоге стенда.
 
     python vnext/prototype/bite-wall-install.py
@@ -380,14 +394,15 @@ def case13(base: Path, shadow: bool):
                   f"сосед {'находится' if neighbour_after else 'ПОТЕРЯН'}")
 
 
-def git_repo_of(folder: Path, exact_bytes: bool = False) -> str:
+def git_repo_of(folder: Path, exact_bytes: bool = False, origin: str | None = None) -> str:
     """Сделать из папки репозиторий с одним коммитом и вернуть его полный commit (40 знаков).
 
     В коммит идёт ВСЁ, что лежит в папке, — и то, что прячет общий для машины перечень исключений: на машине
     разработчика он прятал *.exe и *.dll (готовая сборка службы уезжала в коммит без них), а правило
     «*.manifest» спрятало бы объявление процесса службы, и сборка из архива шла бы без него.
     exact_bytes — сверх того git archive обязан отдать файлы байт в байт: .gitattributes «* -text» запрещает
-    архиву менять концы строк."""
+    архиву менять концы строк.
+    origin — адрес, который репозиторий назовёт своим; сети он не требует."""
     def git(*args):
         done = subprocess.run(["git", "-c", "user.name=bite", "-c", "user.email=bite@example.invalid",
                                "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *map(str, args)],
@@ -400,6 +415,8 @@ def git_repo_of(folder: Path, exact_bytes: bool = False) -> str:
         (folder / ".gitattributes").write_text("* -text\n", encoding="utf-8", newline="\n")
     git("add", "-A", "-f")
     git("commit", "-q", "-m", "источник приёмки")
+    if origin:
+        git("remote", "add", "origin", origin)
     return git("rev-parse", "HEAD")
 
 
@@ -511,15 +528,38 @@ CALLS_ENV = "BITE_READY_DOTNET_CALLS"    # файл вызовов подста�
 FAKE_BUILD_FAILED = "сборка не удалась (код 7)"
 TAKEN, TAKEN_ALONE, REFUSED, SILENT = "взята", "взята и живёт без исходного каталога", "не подошла", "не смотрелась"
 
+COMMIT_NOTE, URL_NOTE = "build-stamp.txt", "build-source-url.txt"    # их установка кладёт рядом с копией исходников
+
 FAKE_DOTNET = (
-    "import os, sys\n"
-    f"with open(os.environ['{CALLS_ENV}'], 'a', encoding='utf-8') as f:\n"
+    "import os, shutil, sys\n"
+    f"calls = os.environ['{CALLS_ENV}']\n"
+    "with open(calls, 'a', encoding='utf-8') as f:\n"
     "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
     "if sys.argv[1:2] == ['--list-sdks']:\n"
     "    print('10.0.100 [fake]')\n"
     "    sys.exit(0)\n"
+    f"for note in ('{COMMIT_NOTE}', '{URL_NOTE}'):\n"
+    "    if os.path.isfile(os.path.join('..', note)):\n"
+    "        shutil.copyfile(os.path.join('..', note), calls + '.' + note)\n"
     "sys.exit(7)\n"
 )
+
+
+def fake_dotnet_env(folder: Path, env) -> dict:
+    """Среда, где первым в PATH стоит подставной dotnet (заводится в folder), а замер памяти перед сборкой выключен."""
+    folder.mkdir(parents=True)
+    body = folder / "fake_dotnet.py"
+    body.write_text(FAKE_DOTNET, encoding="utf-8", newline="\n")
+    if os.name == "nt":
+        (folder / "dotnet.cmd").write_text(f'@"{sys.executable}" "{body}" %*\n', encoding="utf-8", newline="\n")
+    else:
+        script = folder / "dotnet"
+        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{body}" "$@"\n', encoding="utf-8", newline="\n")
+        script.chmod(0o755)
+    env = dict(env, PATH=str(folder) + os.pathsep + env.get("PATH", ""), PYTHONUTF8="1",
+               MEZO_WALL_MIN_FREE_RAM_GB="0", MEZO_WALL_MIN_COMMIT_ROOM_GB="0")
+    env.pop(READY_ENV, None)
+    return env
 
 # случай → (название, стороны); сторона — (раскладка каталога готовых сборок, переменная, commit установки,
 # ожидаемый исход, слова в строке «не подошла»). Раскладка: good · wrong-digest · other-name · changed · missing.
@@ -651,19 +691,7 @@ class ReadyStand:
         stamp["files"][READY_NOTE] = hashlib.sha256(note.read_bytes()).hexdigest()
         (self.master / "wall-build.json").write_text(json.dumps(stamp, ensure_ascii=False, indent=2) + "\n",
                                                      encoding="utf-8", newline="\n")
-        fake = base / "fake-dotnet"
-        fake.mkdir()
-        body = fake / "fake_dotnet.py"
-        body.write_text(FAKE_DOTNET, encoding="utf-8", newline="\n")
-        if os.name == "nt":
-            (fake / "dotnet.cmd").write_text(f'@"{sys.executable}" "{body}" %*\n', encoding="utf-8", newline="\n")
-        else:
-            script = fake / "dotnet"
-            script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{body}" "$@"\n', encoding="utf-8", newline="\n")
-            script.chmod(0o755)
-        self.env = dict(env, PATH=str(fake) + os.pathsep + env.get("PATH", ""), PYTHONUTF8="1",
-                        MEZO_WALL_MIN_FREE_RAM_GB="0", MEZO_WALL_MIN_COMMIT_ROOM_GB="0")
-        self.env.pop(READY_ENV, None)
+        self.env = fake_dotnet_env(base / "fake-dotnet", env)
 
     def side(self, wall_py: Path, layout: str, variable, commit, expected: str, words) -> tuple:
         """Одна сторона случая — прогон «mezo_wall.py build» в своём каталоге → (сошлось ли, подробности)."""
@@ -763,6 +791,144 @@ def ready_breaks(ready: ReadyStand, wall_py: Path):
         case(f"{' '.join(sorted(must_fail))} ПОЛОМКА {name} ЛОВИТСЯ РОВНО ЭТИМИ СЛУЧАЯМИ", exact,
              f"провалила: {' '.join(sorted(failed)) or 'ничего'} (ждём {' '.join(sorted(must_fail))})"
              + (f"; {odd[0]} — {verdicts[odd[0]][1][:500]}" if odd else ""))
+    return None
+
+
+# ═══ ⑳–㉕ АДРЕС ИСХОДНИКА В СБОРКЕ ═══
+URL_LOGIN, URL_PASSWORD = "bite-login", "bite-password"
+SOURCE_URL = f"https://{URL_LOGIN}:{URL_PASSWORD}@example.invalid/group/pack.git"     # origin источника, как он записан
+SOURCE_URL_SHOWN = "https://example.invalid/group/pack.git"                          # он же без учётных данных
+NO_URL_WORDS = "адрес origin неизвестен"
+
+
+def ask_contour_info(pack: Path, mez: Path, tmp: Path):
+    """Ответ contour_info действующей сборки контура mez: (код, весь вывод). Договор — из pack."""
+    wall = load_wall(pack)
+    name = (mez / "wall" / wall.CURRENT_NAME).read_text(encoding="utf-8").strip()
+    tools = {"runtime": str(mez / "scripts"), "vnext": str(mez / "scripts")}
+    manifest = tmp / "contours-for-source-url.json"
+    manifest.write_text(json.dumps({"manifest": "gordi-contours/1", "python": sys.executable, "limits": {"timeout_seconds": 120},
+                                    "contours": [{"id": "stand", "title": "стенд", "storage": str(mez / "mezosync.db"),
+                                                  "tools": tools}]}, ensure_ascii=False), encoding="utf-8")
+    done = subprocess.run([str(mez / "wall" / name / wall.EXE_NAME), "run", "contour_info", "--contour", "stand",
+                           "--contract", str(pack / "vnext" / "service" / "contract" / "gordi-contract.json"),
+                           "--contours", str(manifest)], capture_output=True, env=contour_env(mez),
+                          stdin=subprocess.DEVNULL, timeout=180)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+def judge_contour_info(pack: Path, mez: Path, tmp: Path, sha: str, url_words: str):
+    """⑳ ㉑: служба называет commit sha и url_words, а логина и пароля из адреса в ответе нет."""
+    try:
+        rc, out = ask_contour_info(pack, mez, tmp)
+    except OSError as e:
+        return False, f"спросить некого: действующей сборки в контуре нет ({e.__class__.__name__})"
+    line = next((ln.strip() for ln in out.splitlines() if ln.strip().startswith("commit сборки ")), "")
+    leaked = [word for word in (URL_LOGIN, URL_PASSWORD) if word in out]
+    return rc == 0 and sha in line and url_words in line and not leaked, (
+        f"код {rc} (ждём 0); строка сборки: «{line[:400] or 'НЕ НАЙДЕНА, последняя: ' + last_line(out)}»; ждём в ней "
+        f"{sha[:12]}… и «{url_words}»; учётных данных в ответе {'НАЙДЕНО: ' + str(leaked) if leaked else 'нет'}")
+
+
+# случай → (название, есть ли у исходников git — иначе рядом лежит файл с адресом, назван ли его HEAD, адрес для сборки)
+URL_CASES = {
+    "㉒": ("HEAD каталога исходников равен названному commit: сборке переданы commit и origin", True, True, SOURCE_URL),
+    "㉓": ("исходники внутри чужого репозитория (HEAD другой): адрес чужого репозитория не передан", True, False, ""),
+    "㉔": ("исходники без git, адрес лежит рядом файлом: передан он", False, False, SOURCE_URL),
+}
+
+# поломка → (образец в mezo_wall.py, замена, случаи из ㉒–㉔, которые она обязана провалить)
+URL_BREAKS = {
+    "(s) адрес сборке не передаётся": (
+        "            (tmp / SOURCE_URL_NAME).write_text(_source_url(service_dir, commit) + \"\\n\", encoding=\"utf-8\", newline=\"\\n\")\n",
+        "            pass  # нарочная поломка: адрес сборке не передаётся\n", {"㉒", "㉔"}),
+    "(t) HEAD с commit не сверяется": (
+        "    if git(\"rev-parse\", \"HEAD\") == commit:\n",
+        "    if True:  # нарочная поломка: HEAD с commit не сверяется\n", {"㉓", "㉔"}),
+}
+
+# поломка (u) — в update-tools.py: адрес не кладётся рядом с распаковкой
+FETCH_BREAK = ("                (service / \"build-source-url.txt\").write_bytes(origin.stdout)\n",
+               "                pass  # нарочная поломка: адрес рядом с распаковкой не кладётся\n")
+
+
+class SourceUrlStand:
+    """Стенд случаев ㉒–㉔: исходники службы со своим git и без него, подставной dotnet."""
+
+    def __init__(self, base: Path, pack: Path, env):
+        self.base, self.runs = base, 0
+        self.env = fake_dotnet_env(base / "fake-dotnet", env)
+        self.with_git, self.plain = base / "with-git", base / "plain"
+        for root in (self.with_git, self.plain):
+            shutil.copytree(pack / "vnext" / "service", root / "service", ignore=shutil.ignore_patterns("wall-build"))
+        self.head = git_repo_of(self.with_git, origin=SOURCE_URL)
+        (self.plain / "service" / URL_NOTE).write_text(SOURCE_URL + "\n", encoding="utf-8", newline="\n")
+
+    def judge(self, wall_py: Path, has_git: bool, head_named: bool, expected: str):
+        self.runs += 1
+        calls = self.base / f"dotnet-calls-{self.runs}.txt"
+        commit = self.head if head_named else OTHER_COMMIT
+        rc, out = run([wall_py, "build", "--source", (self.with_git if has_git else self.plain) / "service",
+                       "--dest", self.base / f"wall-{self.runs}", "--commit", commit],
+                      dict(self.env, **{CALLS_ENV: str(calls)}), self.base)
+        got = {}
+        for note in (COMMIT_NOTE, URL_NOTE):
+            path = Path(f"{calls}.{note}")
+            got[note] = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+        good = rc == 1 and FAKE_BUILD_FAILED in out and got[COMMIT_NOTE] == commit and got[URL_NOTE] == expected
+        return good, (f"сборке передано: commit {(got[COMMIT_NOTE] or 'НЕТ')[:12]} (ждём {commit[:12]}), адрес "
+                      f"{got[URL_NOTE]!r} (ждём {expected!r})" + ("" if good else f"; последняя строка: «{last_line(out)}»"))
+
+    def run_cases(self, wall_py: Path) -> dict:
+        return {key: self.judge(wall_py, has_git, head_named, expected)
+                for key, (_title, has_git, head_named, expected) in URL_CASES.items()}
+
+
+def judge_fetch(tool: Path, with_origin: Path, sha_with: str, without: Path, sha_without: str):
+    """㉕: fetch() из tool для папки с --rev → что лежит рядом с распакованными исходниками службы."""
+    spec = importlib.util.spec_from_file_location(f"update_tools_{time.monotonic_ns()}", tool)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    got = []
+    for source, sha in ((with_origin, sha_with), (without, sha_without)):
+        folder, _short, _temporary, _exact = mod.fetch(str(source), sha)
+        note = folder / "vnext" / "service" / URL_NOTE
+        got.append(note.read_text(encoding="utf-8").strip() if note.is_file() else None)
+        mezo_stand.release(folder)
+    return got == [SOURCE_URL, None], f"у папки с origin: {got[0]!r} (ждём {SOURCE_URL!r}); без origin: {got[1]!r} (ждём None)"
+
+
+def source_url_cases(base: Path, pack: Path, env, with_origin: Path, sha_with: str, without: Path, sha_without: str):
+    """Случаи ㉒–㉕ и поломки (s)–(u). Возвращает 2, если образец поломки стоит не ровно один раз, иначе None."""
+    stand = SourceUrlStand(base, pack, env)
+    wall_py, tool = pack / "scripts" / "mezo_wall.py", pack / "scripts" / "update-tools.py"
+    for key, (good, detail) in stand.run_cases(wall_py).items():
+        case(f"{key} {URL_CASES[key][0]}", good, detail)
+    good, detail = judge_fetch(tool, with_origin, sha_with, without, sha_without)
+    case("㉕ папка с --rev: рядом с распакованными исходниками службы лежит origin папки; нет origin — нет и адреса", good, detail)
+
+    wall_text, tool_text = wall_py.read_text(encoding="utf-8"), tool.read_text(encoding="utf-8")
+    for name, (anchor, replacement, must_fail) in URL_BREAKS.items():
+        if wall_text.count(anchor) != 1:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: образец поломки {name} стоит в mezo_wall.py {wall_text.count(anchor)} раз, "
+                  f"а нужен ровно один — поломка била бы мимо")
+            return 2
+        broken = Path(tempfile.mkdtemp(prefix="broken-", dir=base)) / "mezo_wall.py"
+        broken.write_text(wall_text.replace(anchor, replacement), encoding="utf-8", newline="\n")
+        failed = {key for key, (ok, _) in stand.run_cases(broken).items() if not ok}
+        CAUGHT.append((name, failed == must_fail))
+        case(f"{' '.join(sorted(must_fail))} ПОЛОМКА {name} ЛОВИТСЯ РОВНО ЭТИМИ СЛУЧАЯМИ", failed == must_fail,
+             f"провалила: {' '.join(sorted(failed)) or 'ничего'} (ждём {' '.join(sorted(must_fail))})")
+    anchor, replacement = FETCH_BREAK
+    if tool_text.count(anchor) != 1:
+        print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного образца поломки (u) — она била бы мимо")
+        return 2
+    broken = pack / "scripts" / "update-tools-broken-u.py"
+    broken.write_text(tool_text.replace(anchor, replacement), encoding="utf-8", newline="\n")
+    good, detail = judge_fetch(broken, with_origin, sha_with, without, sha_without)
+    CAUGHT.append(("(u) update-tools не кладёт адрес рядом с распаковкой", not good))
+    case("㉕ ПОЛОМКА (u) (update-tools.py не кладёт адрес рядом с распаковкой) ЛОВИТСЯ СЛУЧАЕМ ㉕", not good,
+         f"㉕ на сломанной копии: {'сошлось (ПЛОХО)' if good else 'не сошлось'} — {detail}")
     return None
 
 
@@ -868,12 +1034,14 @@ def main() -> int:
 
         # ⑨ ⑩ полный commit выпуска доходит до описания сборки только там, где его знают точно
         pack_g = make_pack(tmp / "pack-g", with_build=False)
-        sha_g = git_repo_of(pack_g)
+        sha_g = git_repo_of(pack_g, origin=SOURCE_URL)
         rc11b, _, mez11 = build_contour(pack_a, tmp / "c11", env)
         tools11 = mez11 / "scripts" / "update-tools.py"
         good9, det9 = case9(tools11, mez11, pack_g, sha_g)
         case("⑨ источник назван полным commit через --rev: описание сборки называет ровно его",
              rc11b == 0 and good9, f"сборка контура c11: код {rc11b}; {det9}")
+        good20, det20 = judge_contour_info(pack_g, mez11, tmp, sha_g, SOURCE_URL_SHOWN)
+        case("⑳ служба из ⑨ называет origin источника, а логина и пароля из него в ответе нет", good20, det20)
         good10, det10 = case10(tools11, mez11, pack_g)
         case("⑩ источник — папка как есть: установка проходит, commit в описании не назван", good10, det10)
 
@@ -883,6 +1051,8 @@ def main() -> int:
         good11, det11 = case11(tools11, mez11, pack_h, sha_h)
         case("⑪ готовая сборка источника без commit при названном commit: план её не обещает, установка не берёт",
              good11, det11)
+        good21, det21 = judge_contour_info(pack_h, mez11, tmp, sha_h, NO_URL_WORDS)
+        case("㉑ у источника нет origin: служба из ⑪ называет commit и говорит «адрес origin неизвестен»", good21, det21)
 
         # ⑫ глубокий каталог временных файлов: служба открывает базу там же, где её открывает Python
         # (сборка контура c7: службу там поставил ⑦, сборку ⑧ не трогал)
@@ -920,6 +1090,10 @@ def main() -> int:
             return 2
         for key, (good, detail) in ready.run_cases(ready_wall).items():
             case(f"{key} {READY_CASES[key][0]}", good, detail)
+
+        # ㉒–㉕ адрес исходника: что передано сборке, и поломки (s)–(u)
+        if source_url_cases(tmp / "source-url", pack_b, env, pack_g, sha_g, pack_h, sha_h) == 2:
+            return 2
 
         # ── нарочные поломки
         # (a) установка не пишет current.txt

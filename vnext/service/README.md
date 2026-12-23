@@ -182,9 +182,15 @@ read-index: касание нового чата своей транзакцие
 «в дереве были незакоммиченные правки», адрес исходника (адрес `origin` без учётных данных и путь `vnext/service/GordiWall`)
 и каталог сборки; в `serverInfo` службы есть поле `build_commit` (`serverInfo.version` остаётся версией договора). Значения вшиваются при сборке целью
 `GordiBuildStamp` в `GordiWall.csproj`: `git rev-parse HEAD`, `git status --porcelain` по каталогу службы,
-`git remote get-url origin`. Сборка не из git (выгрузка `git archive`) берёт commit из файла `build-stamp.txt`:
-git подставляет в него `$Format:%H$` по `export-subst` из `vnext/service/.gitattributes`. Нет ни git, ни подстановки —
-поле `judge.service_build_commit` отвечает «нечем проверить» с причиной «commit НЕИЗВЕСТЕН — собрано не из git». Сбой git сборку не роняет.
+`git remote get-url origin`. Сборка не из git берёт commit из файла `build-stamp.txt`, а адрес — из `build-source-url.txt`
+рядом с ним. Оба пишет установка службы (`mezo_wall.py`): она собирает из копии исходников, где git нет, и кладёт в копию
+названный ей commit и `origin` рабочей копии — только если HEAD рабочей копии равен этому commit, иначе был бы назван чужой
+репозиторий. Обновление контура из локальной папки с `--rev` забирает исходники выгрузкой `git archive` и передаёт `origin`
+этой папки тем же файлом. В обычную выгрузку `git archive` git сам подставляет commit в `build-stamp.txt`
+(`$Format:%H$`, `export-subst` из `vnext/service/.gitattributes`), адреса в ней нет. Нет ни git, ни подстановки — поле
+`judge.service_build_commit` отвечает «нечем проверить» с причиной «commit НЕИЗВЕСТЕН — собрано не из git»; неизвестен только
+адрес — так и сказано: «адрес origin неизвестен». Учётные данные из адреса убирает `GordiWall.csproj`, откуда бы адрес ни
+пришёл. Сбой git сборку не роняет.
 
 ## Служебные записи читающих вызовов
 
