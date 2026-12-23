@@ -136,6 +136,11 @@ internal static partial class BacklogWriteBody
         if (newStatus is "done" or "failed")
             answer = CheckEventsAnswer(cards, io, a, id, number, actorArg, newStatus);
 
+        // Ссылки «#N» в заметке — до первой записи: проверка идёт отдельным процессом и сама отмечает в этой же базе
+        // показанную подсказку, под замком записи она ждала бы и отказала. Без заметки проверять нечего
+        if (PyText.Strip(note).Length > 0)
+            RefsCheck.WarnDangling(io, note, "заметка о состоянии", PyText.Upper(actorArg), a.Full, a.Db, a.RefsChecker, a.Python);
+
         // причина стоянки хранится одинаково для «жду чужую работу», «жду слово» и «заморожена»
         var blockedReason = newStatus is "blocked" or "awaiting_word" or "frozen" ? note : null;
         var reviewerName = PyText.Strip(a.Reviewer ?? "");
@@ -171,7 +176,7 @@ internal static partial class BacklogWriteBody
                 io.Print("   ⚠️ сверить нечем: таблиц событий в контуре нет — ответ записан без сверки");
         }
 
-        // «Принято» не автора (план 16, этап 2; решение владельца 12.12.2026): на время пилота закрытие без него проходит
+        // «Принято» не автора (план 16, этап 2; решение владельца 12.12.2026): закрытие без него проходит
         // с предупреждением. В счёт идут события accepted роли, не равной хозяину карточки (без учёта регистра, как сверка
         // владельца выше); «принято» самого хозяина — например, хозяин сменился после приёмки — не в счёт
         if (newStatus == "done")
@@ -187,7 +192,7 @@ internal static partial class BacklogWriteBody
                 io.Print("⚠️ «принято» от другой роли на карточке нет"
                          + (accepted.Count > 0 ? " (есть только от хозяина — оно не в счёт)" : "")
                          + ": карточка закрыта без чужой приёмки.");
-                io.Print("   На время пилота это предупреждение, не отказ. Приёмщик записывает приёмку так:");
+                io.Print("   Это предупреждение, не отказ. Приёмщик записывает приёмку так:");
                 io.Print($"   backlog.py accept {number} --actor <ПРИЁМЩИК> --note \"что проверено\"");
             }
         }

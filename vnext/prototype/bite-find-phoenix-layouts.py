@@ -156,7 +156,7 @@ def make_broken_finder(src_scripts_dir: pathlib.Path) -> pathlib.Path:
         print("⛔ НЕ ЗАПУСТИЛАСЬ: якорь _vnext_tool() не найден в испытуемом find-phoenix.py — "
               "переименовали, поломка ③ бьёт мимо (ожидаемо на версии ДО починки карточки #632: "
               "предмета — самой функции — там ещё нет)", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     broken = original.replace(
         ANCHOR,
         "def _vnext_tool(name):\n"

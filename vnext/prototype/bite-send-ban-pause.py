@@ -39,7 +39,8 @@ ROLE = "BITESIEVE"
 RULE = "gitlab-push-frozen"
 LINE = "право: push только по слову владельца"
 FORM = "запрет отправки"
-BREAKS = {"pause-ignored": ([("        if label in paused:\n", "        if False:\n")], {"②"})}
+BREAKS = {"pause-ignored": ([("        if label in paused:\n", "        if False:\n")], {"②"}),
+          "old-hour": ([("(снят владельцем 08.08 15:58:46 UTC)", "(снят владельцем 08.08 15:56 UTC)")], {"③"})}
 
 OK = FAIL = 0
 RED = []
@@ -92,7 +93,7 @@ def build_stand(break_name, revoked):
                 # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
                 print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{break_name}» вложить некуда "
                       f"(образец найден {text.count(old)} раз)", file=sys.stderr)
-                sys.exit(2)
+                sys.exit(mezo_stand.finish(2))
             text = text.replace(old, new)
         tool.write_text(text, encoding="utf-8")
     return container, db, tool
@@ -118,6 +119,8 @@ def main() -> int:
     case("①", "правило СНЯТО — форма судит: строка названа кандидатом",
          rc == 0 and f"── {FORM}" in out and LINE in out and f"⏸ {FORM}" not in out,
          f"код {rc} · пауза={f'⏸ {FORM}' in out} · судила={f'── {FORM}' in out}")
+    case("③", "метка формы называет верный час слова владельца",
+         "08.08 15:58:46 UTC" in out and "15:56 UTC" not in out, "часа 15:56 в записи разговоров нет")
     rc, out = run(a.break_name, revoked=False)
     case("②", "правило ДЕЙСТВУЕТ — форма не судит и говорит «НЕ СУЖУ» с именем правила",
          rc == 0 and f"⏸ {FORM}" in out and RULE in out and f"── {FORM}" not in out

@@ -294,8 +294,9 @@ def main() -> int:
     text6 = sabotaged6.read_text(encoding="utf-8")
     original_line6 = 'if not group or group == "atlas":'
     if original_line6 not in text6:
-        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (ранний возврат) в rules-to-skills.py "
-                          "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.")
+        print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: точка поломки (ранний возврат) в rules-to-skills.py "
+              "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     sabotaged6.write_text(text6.replace(
         original_line6,
         "if True:  # 🩸 НАРОЧНАЯ ПОЛОМКА bite-skills-foreign-contour.py: group_name "
@@ -320,8 +321,9 @@ def main() -> int:
     original_line11 = ("                new_package[field] = _ATLAS_WORD_RE.sub(lambda _m: group, "
                        "new_package[field])")
     if original_line11 not in text11:
-        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (подстановка имени) в rules-to-skills.py "
-                          "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.")
+        print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: точка поломки (подстановка имени) в rules-to-skills.py "
+              "не найдена — текст функции packages_with_group_prefix разошёлся с приёмкой.", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     sabotaged11.write_text(text11.replace(
         original_line11,
         "                new_package[field] = new_package[field]  # 🩸 НАРОЧНАЯ ПОЛОМКА "
@@ -347,8 +349,9 @@ def main() -> int:
     text12 = sabotaged12.read_text(encoding="utf-8")
     original_line12 = "        collected.append((name, text))"
     if original_line12 not in text12:
-        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (два прохода) в rules-to-skills.py не "
-                          "найдена — текст main() разошёлся с приёмкой.")
+        print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: точка поломки (два прохода) в rules-to-skills.py не "
+              "найдена — текст main() разошёлся с приёмкой.", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     sabotaged12.write_text(text12.replace(
         original_line12,
         "        collected.append((name, text))\n"
@@ -377,8 +380,9 @@ def main() -> int:
     text13 = sabotaged13.read_text(encoding="utf-8")
     original_line13 = "            if a.write and collected:"
     if original_line13 not in text13:
-        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: точка поломки (строка об отказе до записи) в "
-                          "rules-to-skills.py не найдена — текст main() разошёлся с приёмкой.")
+        print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: точка поломки (строка об отказе до записи) в "
+              "rules-to-skills.py не найдена — текст main() разошёлся с приёмкой.", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     sabotaged13.write_text(text13.replace(
         original_line13,
         "            if False:  # 🩸 НАРОЧНАЯ ПОЛОМКА bite-skills-foreign-contour.py ⑬"),

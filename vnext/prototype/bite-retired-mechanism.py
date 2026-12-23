@@ -58,7 +58,7 @@ if not os.path.exists(CHECK):
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {CHECK}\n"
           "   Это НЕ «признак плох» и НЕ «чисто» — это отказ мерить.\n"
           "   Укажи путь: bite-retired-mechanism.py --check <путь к check-retired-mechanism.py>")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 RULE = "md-to-sqlite-phased-cutover"
 CASES = 0
@@ -81,7 +81,7 @@ def _rule_versions():
             verified = item["версия_сверки"]
             return item.get("снято_в_версии", verified), verified
     print(f"⛔ В ПЕРЕЧНЕ ИСПЫТУЕМОГО НЕТ ЗАПИСИ «{RULE}» — это отказ мерить, а не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 RETIRED_IN, VERIFIED = _rule_versions()

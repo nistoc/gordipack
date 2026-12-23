@@ -49,6 +49,7 @@ internal static partial class BacklogWriteBody
             io.PrintErr("ERR: пустой критерий. Пустое поле неотличимо от «не заполняли» — это и лечим.");
             throw new CardsExit(1);
         }
+        RefsCheck.WarnDangling(io, text, "критерий", PyText.Upper(a.Actor!), a.Full, a.Db, a.RefsChecker, a.Python);
         cards.Execute("UPDATE backlog SET done_when = ?, updated_at = datetime('now') WHERE id = ?", text, id);
         var hadOld = PyText.Truthy(old);
         Event(cards, id, a.Actor!, "criterion_set",

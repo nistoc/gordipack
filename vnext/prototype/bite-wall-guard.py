@@ -108,7 +108,7 @@ import mezo_stand  # noqa: E402 — временный каталог убира
 PACK = HERE.parent.parent
 if not (PACK / "scripts" / "init-group.py").exists() or not (PACK / "scripts" / "migrations" / "20261203-wall-write-guard.py").exists():
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {PACK} нет scripts/init-group.py или шага 20261203-wall-write-guard.py — мерить нечем")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 STEP = "20261203-wall-write-guard.py"
 FN = "gordi_wall_writes_only"

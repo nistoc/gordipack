@@ -46,7 +46,7 @@ if not os.path.exists(CHECK):
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {CHECK}\n"
           "   Это НЕ «признак плох» и НЕ «чисто» — это отказ мерить.\n"
           "   Укажи путь: bite-copy-asymmetry.py --check <путь к check-copy-asymmetry.py>")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 CASES = 0
 DIFFERENTIATING = 0

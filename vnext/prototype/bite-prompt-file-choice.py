@@ -125,7 +125,7 @@ def make_container(stand, name, status):
     if (row[0] if row else None) != status:
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: на копии «{name}» правило ритма не закрепилось ({row!r})", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     return SimpleNamespace(root=root, db=db)
 
 

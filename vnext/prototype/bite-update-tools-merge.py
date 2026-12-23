@@ -111,11 +111,11 @@ import mezo_stand  # noqa: E402 — из папки приёмки, не исп�
 if not hasattr(mezo_stand, "stand_env"):
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env — помощник в папке "
           "приёмки старше неё; возьми оба файла из одной версии пакета", file=sys.stderr)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 if "service_address" not in inspect.signature(mezo_stand.copy_tool).parameters:
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} copy_tool не знает ключа service_address — помощник "
           "в папке приёмки старше неё; возьми оба файла из одной версии пакета", file=sys.stderr)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 # Нарочная поломка «суд по разнице состояния» (карточка #804): ключ возвращает одному из двух
 # контролей прежний суд ПОВЕРХ суда по своим следам. Иных аргументов у приёмки нет.
@@ -129,7 +129,7 @@ if sys.argv[1:]:
     else:
         print("⛔ НЕ ЗАПУСТИЛАСЬ: аргументы не разобраны. Допустимо: без аргументов либо "
               "--break state-template | --break state-meta")
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
 
 # Свои следы этого прогона (карточка #804). Номер прогона стоит в адресе автора каждого коммита
 # приёмки и в первой строке каждого её файла; по нему она узнаёт СВОЁ в образце и в meta и не
@@ -760,8 +760,9 @@ srcE = brokenE_tool.read_text(encoding="utf-8")
 # кодом, но синтаксис цел, и настоящей подмене это не мешает — что и нужно для поломки.
 anchorE = "def count_conflicts(data: bytes) -> int:\n"
 if srcE.count(anchorE) != 1:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: сигнатура count_conflicts не найдена дословно — "
-                      "испытуемое изменилось, поломка E бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: сигнатура count_conflicts не найдена дословно — "
+          "испытуемое изменилось, поломка E бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 brokenE_text = srcE.replace(
     anchorE,
     anchorE
@@ -832,9 +833,10 @@ anchor1 = ('    if same_text(mine_bytes, pack_bytes):\n'
           '                 f"сводить нечего")\n'
           '    fp = fingerprints.get(str(rel).replace(chr(92), "/"))\n')
 if src1.count(anchor1) != 1:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка получения опоры «fp = fingerprints.get(...)» в "
-                      "cmd_merge не найдена дословно (или встречена не один раз) — испытуемое "
-                      "изменилось, поломка ⑤ бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка получения опоры «fp = fingerprints.get(...)» в "
+          "cmd_merge не найдена дословно (или встречена не один раз) — испытуемое "
+          "изменилось, поломка ⑤ бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken1_text = src1.replace(
     anchor1,
     '    if same_text(mine_bytes, pack_bytes):\n'
@@ -881,8 +883,9 @@ broken2_tool = mezo_stand.copy_tool(TARGET, broken2_dir)
 src2 = broken2_tool.read_text(encoding="utf-8")
 anchor2 = '    fingerprints[meta["rel"]] = meta["pack_fingerprint"]\n'
 if src2.count(anchor2) != 1:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка обновления опоры в cmd_accept_merge не найдена "
-                      "дословно — испытуемое изменилось, поломка ⑤ №2 бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка обновления опоры в cmd_accept_merge не найдена "
+          "дословно — испытуемое изменилось, поломка ⑤ №2 бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken2_text = src2.replace(
     anchor2,
     '    pass  # ПОЛОМКА карточки #609: fingerprints[meta["rel"]] = ... снята — опора не обновится\n')
@@ -1007,8 +1010,9 @@ anchorCRLF1 = ('    ours_f.write_bytes(to_lf(mine_bytes))\n'
               '    theirs_f.write_bytes(to_lf(pack_bytes))\n')
 anchorCRLF2 = '    draft_bytes = from_lf(r.stdout, circuit_style)\n'
 if srcCRLF.count(anchorCRLF1) != 1 or srcCRLF.count(anchorCRLF2) != 1:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок приведения к LF в cmd_merge не найден дословно — "
-                      "испытуемое изменилось, поломка CRLF бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: блок приведения к LF в cmd_merge не найден дословно — "
+          "испытуемое изменилось, поломка CRLF бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 brokenCRLF_text = (srcCRLF
     .replace(anchorCRLF1,
              '    ours_f.write_bytes(mine_bytes)  # ПОЛОМКА карточки #609 (третий возврат)\n'

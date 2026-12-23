@@ -110,6 +110,7 @@ CANON = r"""
 
   правила      python {s}/set-rule.py --list
                ...--key <ключ> --show
+               (--list печатает оглавление; текст правила — только --key … --show)
   инварианты   python {s}/set-registry.py list invariant
   лента        python {s}/read-messages.py --role {role}
                ⚠️ КОНТРАКТ ЧТЕНИЯ: чтение НЕ двигает отметку прочитанного. Токен

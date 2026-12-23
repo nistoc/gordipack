@@ -114,7 +114,7 @@ import mezo_stand  # noqa: E402 — временный каталог убира
 PACK = HERE.parent.parent
 if not (PACK / "scripts" / "init-group.py").exists() or not (PACK / "scripts" / "mezo_wall.py").exists():
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {PACK} нет scripts/init-group.py или scripts/mezo_wall.py — мерить нечем")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 CASES = 0
 FAILED = 0

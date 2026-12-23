@@ -120,7 +120,7 @@ PACK = next((p for p in CANDIDATES if (p / "scripts" / "init-group.py").exists()
 if PACK is None:
     print(f"⛔ ШАБЛОНА НЕТ ни в одном из мест: {[str(c) for c in CANDIDATES]}"
           " — отказ мерить, не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 CASES = 0
 DIFFER = 0

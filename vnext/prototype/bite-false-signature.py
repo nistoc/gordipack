@@ -35,11 +35,11 @@ LIVE_DB = mezo_paths.live_db()
 LIVE_SCRIPTS = mezo_paths.live_scripts()
 if not CHECKER.exists():
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {CHECKER} — отказ мерить, не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 if not (MIRROR / ".git").exists():
     print(f"⛔ ЗЕРКАЛА ИСТОРИИ НЕТ: {MIRROR} — исторические копии взять неоткуда."
           " Это отказ мерить, не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 CASES = 0
 DIFFER = 0

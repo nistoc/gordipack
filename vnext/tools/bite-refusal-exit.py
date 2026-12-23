@@ -19,8 +19,12 @@ OMEGA, KEEL, RUDDER.
   second-mark                        вторая примета «НЕ ЗАПУЩЕН» — находка
   fstring · concat-left · concat-right · percent · format
                                      f-строка · «+» с приметой слева и справа · оператор «%» · "…".format(…) — находки
-  refuse-silent · print-exit-2-silent
-                                     mezo_stand.refuse("…") · print("…", file=sys.stderr) и sys.exit(2) — проходят
+  refuse-silent · finish-2-silent    mezo_stand.refuse("…") · print("…", file=sys.stderr) и sys.exit(mezo_stand.finish(2)) — проходят
+  print-exit-2-silent · above-import-silent
+                                     print("…", file=sys.stderr) и sys.exit(2) в файле без mezo_stand · выше его
+                                     подключения — проходят
+  direct-exit-2 · direct-raise-2     sys.exit(2) · raise SystemExit(2) ниже import mezo_stand — находки
+  other-code-silent                  sys.exit(0), sys.exit(1), sys.exit(True) ниже import mezo_stand — проходят
   unmarked-silent                    текст без приметы (ПРИЁМКА НЕ СОСТОЯЛАСЬ, провал) — проходит, оба выхода в счёте
   variable-silent                    текст в переменной — проходит (граница, названная в проверке)
   other-calls-silent                 runner.exit(…), sys.stderr.write(…), raise RuntimeError(…) с приметой — проходят
@@ -69,7 +73,9 @@ TOOL = HERE / GUARD_NAME
 HELM = "vnext/prototype/bite-helm.py"
 FN_HEAD = ("import os\nimport sys\nimport mezo_stand\n\n\n"
            "def main(name, prefix, runner):\n")             # тело функции main начинается со строки 7
+FN_HEAD_BARE = FN_HEAD.replace("import mezo_stand\n", "import re\n")   # то же без помощника стендов
 NO_FINDINGS = "находок нет"
+PAST = "мимо помощника стендов"
 REFUSAL = '"⛔ НЕ ЗАПУСТИЛАСЬ: нет KEEL"'
 KEEP = "# выход текстом оставлен: обработчик OMEGA ждёт в e.code текст"
 
@@ -119,8 +125,18 @@ CASES = [
     # ── то, что находкой не бывает ──
     ("refuse-silent", "mezo_stand.refuse с приметой — проходит",
      pack({HELM: fn(f"mezo_stand.refuse({REFUSAL})")}), 0, [NO_FINDINGS]),
-    ("print-exit-2-silent", "print(…, file=sys.stderr) и sys.exit(2) — проходит",
-     pack({HELM: fn(f"print({REFUSAL}, file=sys.stderr)", "sys.exit(2)")}), 0, [NO_FINDINGS]),
+    ("finish-2-silent", "print(…, file=sys.stderr) и sys.exit(mezo_stand.finish(2)) — проходит",
+     pack({HELM: fn(f"print({REFUSAL}, file=sys.stderr)", "sys.exit(mezo_stand.finish(2))")}), 0, [NO_FINDINGS]),
+    ("print-exit-2-silent", "print(…, file=sys.stderr) и sys.exit(2) в файле без mezo_stand — проходит",
+     pack({HELM: FN_HEAD_BARE + f"    print({REFUSAL}, file=sys.stderr)\n    sys.exit(2)\n"}), 0, [NO_FINDINGS]),
+    ("above-import-silent", "sys.exit(2) выше import mezo_stand — проходит: помощника ещё нет",
+     pack({HELM: "import sys\nif len(sys.argv) > 9:\n    sys.exit(2)\nimport mezo_stand\n"}), 0, [NO_FINDINGS]),
+    ("direct-exit-2", "sys.exit(2) ниже import mezo_stand — находка",
+     pack({HELM: fn(f"print({REFUSAL}, file=sys.stderr)", "sys.exit(2)")}), 1, [at(1), "sys.exit(2) " + PAST]),
+    ("direct-raise-2", "raise SystemExit(2) ниже import mezo_stand — находка",
+     pack({HELM: fn("raise SystemExit(2)")}), 1, [at(0), "SystemExit(2) " + PAST]),
+    ("other-code-silent", "sys.exit(0), sys.exit(1), sys.exit(True) — проходят",
+     pack({HELM: fn("if name:", "    sys.exit(0)", "if prefix:", "    sys.exit(True)", "sys.exit(1)")}), 0, [NO_FINDINGS]),
     ("unmarked-silent", "выходы с текстом без приметы — проходят, оба в счёте",
      pack({HELM: fn('sys.exit("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: KEEL")', 'raise SystemExit(f"🔴 провал {name}")')}), 0,
      [NO_FINDINGS, "выходов с текстом буквами 2"]),
@@ -175,12 +191,12 @@ BREAKS = {
           "        return None  # нарочная поломка: sys.exit не виден\n")],
         {"sys-exit-literal", "second-mark", "fstring", "concat-left", "percent", "format", "unmarked-silent",
          "dir-scripts", "dir-tools", "stand-pair-judged", "target-judged", "keep-above", "keep-inline",
-         "keep-no-reason", "keep-far", "keep-code-tail"},
+         "keep-no-reason", "keep-far", "keep-code-tail", "direct-exit-2"},
         "sys.exit не виден"),
     "systemexit-missed": (
         [('    if isinstance(func, ast.Name) and func.id == "SystemExit":\n',
           "    if False:  # нарочная поломка: SystemExit не виден\n")],
-        {"raise-literal", "systemexit-no-raise", "concat-right", "unmarked-silent"},
+        {"raise-literal", "systemexit-no-raise", "concat-right", "unmarked-silent", "direct-raise-2"},
         "SystemExit не виден"),
     "bare-exit-missed": (
         [('    if isinstance(func, ast.Name) and func.id == "exit":\n',
@@ -275,8 +291,23 @@ BREAKS = {
     "every-call-judged": (
         [("        kind = exit_kind(node)\n",
           '        kind = exit_kind(node) or "вызов"  # нарочная поломка: любой вызов с приметой — находка\n')],
-        {"refuse-silent", "print-exit-2-silent", "other-calls-silent"},
+        {"refuse-silent", "finish-2-silent", "print-exit-2-silent", "other-calls-silent"},
         "любой вызов с приметой — находка"),
+    "past-stand-missed": (
+        [("        if past_the_stand(node, stand_line):\n",
+          "        if False:  # нарочная поломка: выход числом 2 мимо помощника не находка\n")],
+        {"direct-exit-2", "direct-raise-2"},
+        "выход числом 2 мимо помощника стендов не находка"),
+    "past-stand-everywhere": (
+        [("    return (stand_line is not None and call.lineno > stand_line\n",
+          "    return (True  # нарочная поломка: где подключён помощник, не спрошено\n")],
+        {"print-exit-2-silent", "above-import-silent"},
+        "sys.exit(2) судится и там, где помощника стендов нет"),
+    "any-code-judged": (
+        [("type(code.value) is int and code.value == REFUSAL_CODE)\n",
+          "isinstance(code.value, int))  # нарочная поломка: судится любое число\n")],
+        {"other-code-silent"},
+        "судится выход с любым числом"),
     "unmarked-judged": (
         [("        if not has_mark(said):\n",
           "        if False:  # нарочная поломка: текст без приметы — находка\n")],

@@ -295,7 +295,7 @@ def _busy_seconds(tools: Path) -> int:
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print("⛔ НЕ ЗАПУСТИЛАСЬ: в копии dryrun.py нет константы BUSY_SECONDS — "
               "инструмент менялся, поправь приёмку", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     return int(m.group(1))
 
 
@@ -400,7 +400,7 @@ def main() -> int:
                 print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
                       f"(образец найден {text.count(old)} раз в копии dryrun.py — "
                       "инструмент менялся, поправь якорь приёмки)", file=sys.stderr)
-                sys.exit(2)
+                sys.exit(mezo_stand.finish(2))
             text = text.replace(old, new)
         tool_copy.write_text(text, encoding="utf-8")
 

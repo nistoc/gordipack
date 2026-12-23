@@ -169,7 +169,7 @@ def find_pack():
     # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
     print("⛔ НЕ ЗАПУСТИЛАСЬ: пакета нет ни в одном из мест: "
           + ", ".join(str(c) for c in candidates), file=sys.stderr)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 def copy_pack(pack, dest):
@@ -248,7 +248,7 @@ def add_probes(pack_dir):
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print("⛔ НЕ ЗАПУСТИЛАСЬ: в копии посева нет места для подставных правил "
               "(за последним INSERT OR REPLACE не найден UPDATE rules SET)", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     rows = [f"('{key}',\n '{body}',\n 'coord', 1, '{kind}', '{cond}')"
             for key, (body, kind, cond) in PROBES.items()]
     block = ("-- подставные правила приёмки bite-pack-rule-expiry.py (только в копии пакета)\n"
@@ -258,14 +258,14 @@ def add_probes(pack_dir):
     if not db.is_file():
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в копии пакета нет базы правил ({db})", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     con = sqlite3.connect(str(db))
     cols = {r[1] for r in con.execute("PRAGMA table_info(pack_rules)")}
     if not {"rule_set", "rule_key", "body", "text_sha"} <= cols:
         con.close()
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в базе правил пакета нет таблицы pack_rules нужного вида ({db})", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     for key, (body, _kind, _cond) in PROBES.items():
         row = {"rule_set": "universal", "rule_key": key, "body": body, "locked_by": "coord",
                "text_sha": text_sha(body), "pack_updated_at": "2026-09-25 00:00:00 UTC",
@@ -290,7 +290,7 @@ def build(pack_dir, container, name, log):
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: сборка контура «{name}» из копии пакета — код {r.returncode}; "
               f"полный вывод: {log}", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     return db
 
 
@@ -342,7 +342,7 @@ def main() -> int:
         if declared.get(key) != (kind, cond):
             # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
             print(f"⛔ НЕ ЗАПУСТИЛАСЬ: подставное правило {key} не разобрано из копии посева", file=sys.stderr)
-            sys.exit(2)
+            sys.exit(mezo_stand.finish(2))
 
     # копия для свежего контура — сюда ложится поломка посева
     fresh_pack = stand / "pack-fresh"
@@ -356,14 +356,14 @@ def main() -> int:
                 # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
                 print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
                       f"(в строках посева срока нет)", file=sys.stderr)
-                sys.exit(2)
+                sys.exit(mezo_stand.finish(2))
         else:
             old, new = brk[1]
             if text.count(old) != 1:
                 # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
                 print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
                       f"(образец найден {text.count(old)} раз)", file=sys.stderr)
-                sys.exit(2)
+                sys.exit(mezo_stand.finish(2))
             text = text.replace(old, new)
         write_sql(sql, text, crlf)
 
@@ -376,7 +376,7 @@ def main() -> int:
     if left or HEADER_FULL in text:
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print("⛔ НЕ ЗАПУСТИЛАСЬ: срок не снят со всех строк посева прежней версии: " + names(left), file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     write_sql(old_pack / "rules" / "universal.sql", text, crlf)
 
     fresh_c, old_c = stand / "fresh", stand / "old"
@@ -390,7 +390,7 @@ def main() -> int:
         print("⛔ НЕ ЗАПУСТИЛАСЬ: разбор строк посева и собранный контур расходятся составом: "
               f"только в разборе — {names(sorted(set(declared) - set(fresh)))}; "
               f"только в контуре — {names(sorted(set(fresh) - set(declared)))}", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     real = {k: e for k, e in declared.items() if k not in PROBES}
     decl = {k: e for k, e in real.items() if e[0]}
     undecl = sorted(k for k, e in real.items() if not e[0])
@@ -428,7 +428,7 @@ def main() -> int:
     if before.get(PROBE_OWN, {}).get("expiry") != OWN_EXPIRY:
         # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: свой срок контура у {PROBE_OWN} не поставлен", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     # Контур old_c собран init-group.py из копии пакета и ставит свою службу; испытуемый зовёт её клиентом
     # set-rule.py. Адрес службы, найденной от исходного места испытуемого, такому контуру не пишется
     # (service_address=False): иначе клиент контура найдёт чужую службу. mezo_stand взят из испытуемого
@@ -444,7 +444,7 @@ def main() -> int:
             # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
             print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{a.break_name}» вложить некуда "
                   f"(образец найден {text.count(old)} раз)", file=sys.stderr)
-            sys.exit(2)
+            sys.exit(mezo_stand.finish(2))
         tool.write_bytes(text.replace(old, new).encode("utf-8"))
 
     in_pack = pack_universal(base / "rules" / "pack-rules.db")

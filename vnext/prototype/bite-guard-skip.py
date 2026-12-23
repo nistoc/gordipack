@@ -73,7 +73,9 @@ def replaced(text: str, pairs, tag: str) -> str:
     """Текст с нарочной поломкой; каждая строка обязана найтись ровно один раз."""
     for old, new in pairs:
         if text.count(old) != 1:
-            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз: {old!r}")
+            print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз: {old!r}",
+                  file=sys.stderr)
+            sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
         text = text.replace(old, new)
     return text
 

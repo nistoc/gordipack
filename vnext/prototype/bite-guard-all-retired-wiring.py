@@ -65,7 +65,7 @@ def verified_version():
         if item.get("правило") == RULE_KEY:
             return item["версия_сверки"]
     print(f"⛔ В ПЕРЕЧНЕ {path} НЕТ ЗАПИСИ «{RULE_KEY}» — это отказ мерить, а не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 VERIFIED = verified_version()

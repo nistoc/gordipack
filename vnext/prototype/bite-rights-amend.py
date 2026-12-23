@@ -112,8 +112,7 @@ def service_copy(base_tool: Path, edits, label: str) -> Path:
         exe = mezo_stand.build_broken_service(base_tool, edits, folder / "wall")
         mezo_stand.point_client_to(client.parent, exe)
     except mezo_stand.BrokenServiceRefused as e:
-        print(f"⛔ НЕ ЗАПУСТИЛОСЬ: поломка «{label}» не легла в исходники службы: {e}")
-        sys.exit(2)
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛОСЬ: поломка «{label}» не легла в исходники службы: {e}")
     return client
 
 

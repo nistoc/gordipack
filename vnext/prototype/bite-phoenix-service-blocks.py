@@ -81,7 +81,7 @@ def body_from_db(db, role=ROLE, section=SECTION):
         # и другие «ИСПЫТУЕМОГО НЕТ» рядом).
         print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: в базе нет {role}/{section} — судить нечего.\n"
               f"   Это отказ ОПЫТА, а не находка: без исходного тела любой вердикт был бы выдуман.")
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     return row[0]
 
 

@@ -27,6 +27,10 @@ r"""ПРИЁМКА проверки «пишет, но не читает» — �
   ⑧ жёлтая строка доезжает до ОБЩЕГО прогона, а не только до прямого       РАЗЛИЧАЮЩИЙ
   ⑨ ВСТРЕЧНЫЙ: обычные строки зелёного прогона НЕ выливаются в общий вывод РАЗЛИЧАЮЩИЙ
   ⑩ ОБРАТНЫЙ ХОД: с ПРЕЖНИМ общим прогоном случай ⑧ теряется              РАЗЛИЧАЮЩИЙ
+  ⑪ строки с другим знаком («🟡») — одной строкой: число, первая, команда  РАЗЛИЧАЮЩИЙ
+  ⑫ ВСТРЕЧНЫЙ: сами эти строки в общий вывод НЕ идут                       РАЗЛИЧАЮЩИЙ
+  ⑬ «пропущена, НЕ зелёная» и «базы нет» при коде 0 — видны                РАЗЛИЧАЮЩИЙ
+  ⑭ ОБРАТНЫЙ ХОД: без сводной строки случай ⑪ теряется                     РАЗЛИЧАЮЩИЙ
 
 🩸 ОТЧЕГО ПОЯВИЛИСЬ ⑧⑨⑩ — ошибка, найденная при проверке СВОЕЙ ЖЕ починки. Я научила
 проверку говорить «вне окна 8 ролей, их долг НЕ ПРОВЕРЯЛСЯ», прогнала её отдельно — строка
@@ -43,6 +47,10 @@ r"""ПРИЁМКА проверки «пишет, но не читает» — �
 
 ⚖️ ⑨ нужен, чтобы починка не стала шумом: вылить в общий вывод ВСЕ строки подпроверок
 значило бы утопить красное в зелёном. Печатаются только помеченные предупреждением.
+
+🩸 ОТЧЕГО ПОЯВИЛИСЬ ⑪–⑭ (23.12.2026) — вторая половина того же дефекта. Починка ⑧ брала строки «⚠️» и «ℹ️», а
+проверка сроков правил ставит «🟡»: 24 строки «условие давно не перечитывали» терялись в общем прогоне молча,
+хотя прямой вызов их печатал. Печатать по одной нельзя (⑨), поэтому — одной строкой с числом.
 
 ⛔ Живой базы не касается: каждый случай строит СВОЮ базу с нуля.
 """
@@ -146,18 +154,33 @@ def fake_subguard(lines, code_=0) -> pathlib.Path:
     return f_
 
 
-def via_common(subcheck: pathlib.Path, common: pathlib.Path = None) -> str:
-    """Зовём sub_guard живого общего прогона и ловим ВСЁ, что он напечатал."""
+def load_common(target_: pathlib.Path):
+    """Общий прогон как модуль — тот самый файл, без запуска main()."""
     import importlib.util
-    target_ = common or COMMON
     sys.path.insert(0, str(target_.parent))
     spec_ = importlib.util.spec_from_file_location(f"общий_{target_.parent.name}", target_)
     mod_ = importlib.util.module_from_spec(spec_)
     spec_.loader.exec_module(mod_)
+    return mod_
+
+
+def via_common(subcheck: pathlib.Path, common: pathlib.Path = None) -> str:
+    """Зовём sub_guard живого общего прогона и ловим ВСЁ, что он напечатал."""
+    mod_ = load_common(common or COMMON)
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         mod_.sub_guard("испытуемый", None, set(), script_path=str(subcheck))
     return buffer.getvalue()
+
+
+def broken_common(directory: pathlib.Path, old: str, new: str) -> bool:
+    """Копия общего прогона с нарочной поломкой — в directory. False — образец не найден, копии нет."""
+    text = COMMON.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        return False
+    (directory / "guard-all.py").write_text(text.replace(old, new), encoding="utf-8")
+    shutil.copy(COMMON.with_name("mezo_paths.py"), directory / "mezo_paths.py")
+    return True
 
 
 def main() -> int:
@@ -274,8 +297,56 @@ def main() -> int:
                    "НЕ ПРОВЕРЯЛСЯ" not in output10,
                    f"прежняя редакция напечатала: {' ¦ '.join(s.strip() for s in output10.splitlines())[:110]} "
                    "— долг восьми ролей пропадал именно здесь", differ=True)
+
+    # ⑪ ДРУГОЙ ЗНАК ПРИ КОДЕ 0: одна строка вместо молчания
+    p11 = fake_subguard([*(f"🟡 правило-{i}: 40 дн" for i in range(24)), "✅ итог"])
+    output11 = via_common(p11)
+    ok &= case("⑪ 24 строки «🟡» — одной сводной: число, первая из них и команда",
+               "ещё строк с другим знаком 24 (🟡 24)" in output11 and "правило-0:" in output11
+               and f"все: python {p11.as_posix()}" in output11,
+               f"напечатано: {' ¦ '.join(s.strip() for s in output11.splitlines())[:160]}", differ=True)
+    # ⑫ ВСТРЕЧНЫЙ: иначе общий вывод вырастал бы на каждую давность
+    ok &= case("⑫ ВСТРЕЧНЫЙ: сами 24 строки в общий вывод НЕ идут",
+               "правило-1:" not in output11 and len(output11.strip().splitlines()) == 3,
+               f"строк {len(output11.strip().splitlines())}, ждали 3: имя проверки, сводная, команда", differ=True)
+    # ⑬ проверка, которая НЕ проверяла, при коде 0 читалась в общем прогоне как прошедшая
+    p13 = [fake_subguard([s]) for s in ("⏭️ исходников портала нет — проверка пропущена, НЕ зелёная",
+                                        "⛔ БАЗА НЕ НАЙДЕНА: x.db")]
+    seen13 = [via_common(p) for p in p13]
+    ok &= case("⑬ «пропущена, НЕ зелёная» и «базы нет» при коде 0 видны в общем прогоне",
+               "НЕ зелёная" in seen13[0] and "БАЗА НЕ НАЙДЕНА" in seen13[1],
+               "без этого несделанная проверка читалась бы как прошедшая", differ=True)
+    # ⑮ СВЕРКА ЧИСЕЛ НЕ СОСТОЯЛАСЬ. Её код общий прогон прежде не читал: «базы нет» и трассировка выглядели
+    #    как «расхождений нет». Судится функция живого общего прогона; встречные — чисто и настоящая находка
+    judged = load_common(COMMON).retold_refusal
+    said15 = [judged(2, [], "⛔ базы нет: x.db — сверять нечем"), judged(1, [], "Traceback (most recent call last):"),
+              judged(0, [], "✅ пересказ измеримого: 0"), judged(1, ["🔴 находка"], "🔴 находка")]
+    ok &= case("⑮ отказ сверки чисел назван «НЕ ПРОВЕРЕНО»; чистый итог и находка — нет",
+               all(s and "НЕ ПРОВЕРЕНО" in s for s in said15[:2]) and "базы нет" in said15[0]
+               and said15[2:] == [None, None],
+               f"сказано: {said15[0]}", differ=True)
+    # ⑭ ОБРАТНЫЙ ХОД к ⑪: сводная строка снята — 24 строки снова пропадают без следа
+    d14 = pathlib.Path(tempfile.mkdtemp(prefix="bite-subguard-unseen-"))
+    if broken_common(d14, "        if unseen:\n", "        if False:\n"):
+        # контейнер — средой, как в ⑩: копия лежит вне контейнера
+        _prev_container = os.environ.get("MEZO_CONTAINER")
+        os.environ["MEZO_CONTAINER"] = str(mezo_paths.container_root(__file__))
+        try:
+            output14 = via_common(p11, common=d14 / "guard-all.py")
+        finally:
+            if _prev_container is None:
+                os.environ.pop("MEZO_CONTAINER", None)
+            else:
+                os.environ["MEZO_CONTAINER"] = _prev_container
+        ok &= case("⑭ ОБРАТНЫЙ ХОД: без сводной строки случай ⑪ теряется",
+                   "другим знаком" not in output14 and "правило-0" not in output14,
+                   f"напечатано: {' ¦ '.join(s.strip() for s in output14.splitlines())[:110]}", differ=True)
+    else:
+        ok &= case("⑭ ОБРАТНЫЙ ХОД: без сводной строки случай ⑪ теряется", False,
+                   "⛔ НЕ ЗАПУСТИЛСЯ: место сводной строки в общем прогоне не найдено — правь приёмку")
+
     # d10 убирается при обоих исходах случая ⑩: раньше при «место не найдено» он оставался
-    for junk in (d10, p8.parent, p9.parent, *STANDS):
+    for junk in (d10, d14, p8.parent, p9.parent, p11.parent, *(p.parent for p in p13), *STANDS):
         mezo_stand.remove_tree(junk)
 
     print()

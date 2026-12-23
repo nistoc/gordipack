@@ -218,8 +218,9 @@ def main() -> int:
         '        """, (role, args.section, body, now, action_time, actor,\n'
     )
     if TARGET not in original_text:
-        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: место записи saved_at строки истории не найдено "
-                          "в испытуемом save-phoenix.py — переименовали, поломка ⑩ бьёт мимо")
+        print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: место записи saved_at строки истории не найдено "
+              "в испытуемом save-phoenix.py — переименовали, поломка ⑩ бьёт мимо", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     broken_text = original_text.replace(
         TARGET,
         # ПОРЧА: saved_at строки истории детерминированно сдвинут на +1 сек

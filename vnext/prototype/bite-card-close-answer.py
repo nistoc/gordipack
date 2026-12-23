@@ -21,7 +21,7 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
                 файл «body»: дописывает полученный запрос в журнал случая и выходит кодом 0. Так видно, звал ли клиент
                 службу вовсе (случай ⑬), — без сборки службы.
 
-Случаи (строка итога на каждый, всего 20). Хозяин карточек — ALPHA, другие роли — BETA и GAMMA:
+Случаи (строка итога на каждый, всего 22). Хозяин карточек — ALPHA, другие роли — BETA и GAMMA:
   ①  status done без --events — отказ, код 1, база не изменилась (отпечаток содержимого до и после), строка
      «добавь к своей команде --events none или --events yes»
   ②  status failed без --events — то же
@@ -55,6 +55,9 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
      карточки) — три, которые не засчитываются: ALPHA до взятия, GAMMA после взятия, ALPHA после взятия с номером
      ДРУГОЙ карточки; yes проходит, тело — ровно «yes <номер годного>». До этапа 5 «до взятия» и «чужая роль» судились
      порознь (⑮, ⑯), «номер другой карточки» — ни одним случаем, все три рядом — тоже ни одним
+  ㉑  dropped с заметкой «заменено: #5» — проходит, а в потоке ошибок сказано «неразрешимых ссылок — 1»; проверка ссылок
+     пакета кладётся рядом с копией scripts, у прочих случаев её там нет
+  ㉒  встречный: «заменено: карточка #5» — проходит, предупреждения нет, и проверка исполнялась
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названный случай:
   no-key-default-none .... у done без ключа ответ «не было» по умолчанию                    → ①
@@ -71,6 +74,7 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
   claimed-not-told ....... тело accepted не различает бравшую роль                           → ⑱
   limit-ignored .......... предел номеров в теле ответа не действует                         → ⑲
   other-card-counted ..... засчитано событие роли с номером другой карточки                  → ⑳
+  note-refs-unchecked .... ссылки «#N» в заметке о состоянии не проверяются                  → ㉑
   events-any-value ....... backlog.py: значение --events не сверяется перечнем               → ⑬
 ⚖️ ОТСТУПЛЕНИЯ ОТ ДОСЛОВНОГО ЗАДАНИЯ — ради правила «поломка проваливает РОВНО свой случай»:
   · «отказ без ключа снят» снят только у done: у failed его держит поломка failed-not-covered (случай ②);
@@ -80,7 +84,7 @@ mezo_stand: файл схемы пакета (самый свежий schema/mez
     ⑮ и ⑯ (их наборы — по два случая, названы выше); ровно ⑳ проваливает своя поломка other-card-counted.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ. Копию исходников с поломками собирает mezo_stand.build_broken_service, копии клиента её
-подставляет mezo_stand.point_client_to — как у bite-improve-events.py. Но четырнадцать поломок вложены в одну копию, и
+подставляет mezo_stand.point_client_to — как у bite-improve-events.py. Но пятнадцать поломок вложены в одну копию, и
 каждая включается своим значением переменной среды BITE_CARD_CLOSE_BREAK (клиент передаёт среду службе): сборка одна,
 а не двенадцать — задание CI на Linux укладывается в свой предел времени. Без переменной копия обязана вести себя как
 чистая служба — это сверяет контрольный прогон всех случаев на ней («контроль», строкой без знака исхода); не сошлось —
@@ -242,6 +246,10 @@ SERVICE_BREAKS = {
         STATUS, "\"SELECT id, actor_role FROM improve_events WHERE backlog_id IS NULL \"",
         "\"SELECT id, actor_role FROM improve_events WHERE (backlog_id IS NULL OR \"\n"
         "                         + (BiteBroken(\"other-card-counted\") ? \"1\" : \"0\") + \") \"", {"⑳"}),
+    "note-refs-unchecked": (
+        STATUS, "        if (PyText.Strip(note).Length > 0)\n            RefsCheck.WarnDangling(",
+        "        if (PyText.Strip(note).Length > 0 && !BiteBroken(\"note-refs-unchecked\"))\n"
+        "            RefsCheck.WarnDangling(", {"㉑"}),
 }
 # Поломка клиента: правится копия backlog.py, служба — настоящая
 CLIENT_BREAKS = {
@@ -272,6 +280,8 @@ CASE_NAMES = {
     "⑱": "accept бравшей роли — «claimed: yes» и подсказка; не бравшей — «claimed: no», подсказки нет",
     "⑲": "предел тела ответа: 20 засчитанных — тело без «+»; 21 — «yes <первые 20> +1»",
     "⑳": "три отсеянных события (до claim · чужой роли · с номером другой карточки) рядом с одним годным — в теле только он",
+    "㉑": "dropped с заметкой «заменено: #5» — проходит; в потоке ошибок сказано о неразрешимой ссылке",
+    "㉒": "dropped с заметкой «заменено: карточка #5» — проходит, предупреждения о ссылке нет",
 }
 
 
@@ -771,6 +781,30 @@ def case_20(run: Run) -> tuple:
                 f"#{valid} · {detail}")
 
 
+def note_refs(run: Run, tag: str, note: str) -> tuple:
+    """status dropped с заметкой note; проверка ссылок пакета лежит рядом с копией scripts (последнее из мест поиска)."""
+    checker = run.scripts("real") / "check-dangling-refs.py"
+    if not checker.is_file():
+        shutil.copyfile(HERE / "check-dangling-refs.py", checker)
+    where, db = run.base(tag)
+    card = new_card(db)
+    r = status(run, where, db, card, "dropped", "--note", note)
+    return r, r.code == 0 and status_of(db, card) == "dropped" and "НЕ ВЫПОЛНЕНА" not in r.err
+
+
+def case_21(run: Run) -> tuple:
+    r, passed = note_refs(run, "note-bare-ref", "заменено: #5")
+    found = "заметка о состоянии: неразрешимых ссылок — 1" in r.err
+    return passed and found, f"код {r.code}, предупреждение о ссылке {said(found)}" + ("" if passed and found else tail(r))
+
+
+def case_22(run: Run) -> tuple:
+    r, passed = note_refs(run, "note-named-ref", "заменено: карточка #5")
+    found = "неразрешимых ссылок" in r.err
+    ok = passed and not found
+    return ok, f"код {r.code}, предупреждение о ссылке {'ЕСТЬ' if found else 'нет'}" + ("" if ok else tail(r))
+
+
 @dataclass
 class Part:
     case: str
@@ -784,6 +818,7 @@ PARTS = [
     Part("⑨", True, case_9), Part("⑩", True, case_10), Part("⑪", True, case_11), Part("⑫", True, case_12),
     Part("⑬", False, case_13), Part("⑭", True, case_14), Part("⑮", True, case_15), Part("⑯", True, case_16),
     Part("⑰", True, case_17), Part("⑱", True, case_18), Part("⑲", True, case_19), Part("⑳", True, case_20),
+    Part("㉑", True, case_21), Part("㉒", True, case_22),
 ]
 
 

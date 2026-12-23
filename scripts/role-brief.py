@@ -399,8 +399,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         n = conn.execute("SELECT COUNT(*) FROM rules WHERE status='active'").fetchone()[0]
         out.append(f"📜 СВОД: активных правил {n} —")
         out.append(("_HINT_", "role-brief-свод-целиком",
-                    "   в стартовую сводку не режется (граница в шапке); целиком: python {S}/set-rule.py --list".format(S=S),
-                    "   в стартовую сводку не режется (граница в шапке); целиком: python {S}/set-rule.py --list".format(S=S)))
+                    "   в стартовую сводку не режется (граница в шапке); оглавление: python {S}/set-rule.py --list, текст: --key <ключ> --show".format(S=S),
+                    "   в стартовую сводку не режется (граница в шапке); оглавление: python {S}/set-rule.py --list, текст: --key <ключ> --show".format(S=S)))
     section("свод", rules, out)
 
     def answers(out):

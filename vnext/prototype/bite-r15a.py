@@ -53,7 +53,7 @@ def die(reason, *details):
     print(f"⛔ ПРИЁМКА НЕ ПОСТАВЛЕНА: {reason}")
     for d in details:
         print("   ·", d)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 def run(script, args, cwd):

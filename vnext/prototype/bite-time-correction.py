@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "guard-phoenix-time.py")
 if not os.path.exists(GUARD):
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {GUARD} — отказ мерить, не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 spec = importlib.util.spec_from_file_location("guard_time_under_test", GUARD)
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
