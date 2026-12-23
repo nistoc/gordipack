@@ -42,7 +42,7 @@ def judge(conn, days):
     rows = conn.execute(
         "SELECT rule_key, expiry_kind, expiry_cond, "
         "CAST(julianday('now') - julianday(updated_at) AS INTEGER) "
-        "FROM rules WHERE status='active' ORDER BY rule_key").fetchall()
+        "FROM rules WHERE status='active' ORDER BY updated_at, rule_key").fetchall()   # старейшие первыми: первую строку называет общий прогон
     for key, kind, cond, age in rows:
         if kind in (None, "", "forever"):
             skipped["forever" if kind == "forever" else "пусто"] += 1

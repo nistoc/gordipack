@@ -183,6 +183,11 @@
 #                bite-reader-empty-honesty.py, bite-wake-brief.py и bite-addressee-dictionary.py без службы у
 #                испытуемого места отказывают мерить кодом 2 (их --to-me, --index, --pass-by-index и --wake делает
 #                служба); строк со знаками правка не добавляет — со службой число знаков по устройству прежнее.
+#                выпуск 23.12, ссылки в заметке о состоянии: bite-card-close-answer.py 0 36 0 → 0 39 0 — 22 строки
+#                случаев, 16 нарочных поломок и строка итога: случаи ㉑ (ссылка без слова названа) и ㉒ (встречный),
+#                поломка note-refs-unchecked. Посчитано по устройству приёмки, прогоном со службой не снято; число
+#                сверяется по журналу шага CI ветки. bite-brief-views.py и bite-local-paths.py счёта не меняют:
+#                расширены условия случаев ⑪ и M8.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -192,7 +197,7 @@ bite-backfill-addressee.py               Г1     own  0 11 0
 bite-bridge-own-letters.py               Г1     done  0 32 0
 bite-brief-views.py                      Г2     done  0 19 0
 bite-call-form-counterexample.py         Г1     done  0 7 0
-bite-card-close-answer.py                Г1     own  0 36 0
+bite-card-close-answer.py                Г1     own  0 39 0
 bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
 bite-check-rules-mirror.py               Г1     own  0 8 0

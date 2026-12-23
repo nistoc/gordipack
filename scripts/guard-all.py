@@ -514,6 +514,11 @@ def installed_closure() -> set | None:
     return _CLOSURE_CACHE[0]
 
 
+# Знаки, которыми проверка при коде 0 говорит «не чисто» или «не проверено», кроме «⚠️» и «ℹ️» — те
+# показываются построчно. «🔴» здесь нет: при коде 0 он стоит в строках итога («🔴 0»).
+UNSEEN_MARKS = ("🟡", "🟠", "⛔", "⏭️", "⚪")
+
+
 def sub_guard(name, script, skip, *extra, script_path=None):
     """Прогон отдельного гарда подпроцессом.
 
@@ -587,7 +592,11 @@ def sub_guard(name, script, skip, *extra, script_path=None):
         # привязки в кратком выводе (карточка #593). Нечего пробрасывать — имя копится в
         # ЗЕЛЁНЫЕ молча, как любая другая тихая проверка.
         forward = [l for l in lines if l.lstrip().startswith(("⚠️", "ℹ️"))]
-        check(name, True, lines[-1] if lines else "", force_print=bool(forward))
+        # ⚖️ Строки с ДРУГИМ знаком по одной не печатаются, но и не пропадают: одна строка
+        # называет их число, первую из них и команду, которой видно все. Замер 23.12: сроки правил молча
+        # теряли 24 строки «🟡», цели команд — одну.
+        unseen = [l.strip() for l in lines if l.lstrip().startswith(UNSEEN_MARKS)]
+        check(name, True, lines[-1] if lines else "", force_print=bool(forward or unseen))
         # ⚡ ЖЁЛТЫЕ СТРОКИ ЗЕЛЁНОГО ПРОГОНА ДОЕЗЖАЮТ ДО ОБЩЕГО ВЫВОДА (карточка от записки
         # @COORD #3767). 🩸 Найдено при проверке СВОЕЙ ЖЕ починки: я научила проверку чтения
         # ленты говорить «вне окна 8 ролей, их долг НЕ ПРОВЕРЯЛСЯ: 1257 непрочитанных»,
@@ -600,6 +609,12 @@ def sub_guard(name, script, skip, *extra, script_path=None):
         for l in lines:
             if l.lstrip().startswith(("⚠️", "ℹ️")):
                 print(f"   {l.strip()}")
+        if unseen:
+            counts = " · ".join(f"{m} {n}" for m in UNSEEN_MARKS
+                                if (n := sum(l.startswith(m) for l in unseen)))
+            again = " ".join(f'"{w}"' if " " in w else w for w in (target.as_posix(), *extra))
+            print(f"   ℹ️ ещё строк с другим знаком {len(unseen)} ({counts}), первая: {unseen[0][:160]}")
+            print(f"      все: python {again}")
         return
 
     # 🪤 БЫЛО: брали ПОСЛЕДНЮЮ строку вывода. У guard-phoenix-time последняя строка —

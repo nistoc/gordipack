@@ -622,7 +622,8 @@ def expected_version_refusal(conn, role, section, expected, current=None):
     if expected not in ids:
         return [f"⛔ ОТКАЗ: версии id={expected} у раздела {role}/{section} нет — тело НЕ записано.",
                 "   Номер берётся из --read этого же раздела: проверяются и роль, и раздел.",
-                f"   👉 python <scripts>/save-phoenix.py --role {role} --section {section} --read --out <файл>"]
+                f"   👉 python {Path(__file__).resolve().as_posix()} --role {role} --section {section} "
+                "--read --out <файл>"]
     i = ids.index(expected)
     newer = versions[i + 1:]
     if not newer and current is not None and current != versions[i][3]:
@@ -863,7 +864,7 @@ def read_with_version(conn, role, section, out, has_history):
         Path(out).write_text(body, encoding="utf-8", newline="")
         print(f"   тело ({len(body)} знаков) записано в {out} — правь этот файл, затем:")
         if usable:
-            print(f"   👉 python <scripts>/save-phoenix.py --role {role} --section {section} "
+            print(f"   👉 python {Path(__file__).resolve().as_posix()} --role {role} --section {section} "
                   f"--file {out} --expect-version {vid} --actor <ТЫ>")
     else:
         # Карточка 712: на экран окончания строк приводятся к «\n». Печать сама превращает «\n» в «\r\n»

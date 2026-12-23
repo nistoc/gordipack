@@ -114,7 +114,7 @@ def precheck(db_path) -> str | None:
     if not present:
         return ("⛔ НЕ ЗАПУСТИЛСЯ: в этой базе НЕТ ЖУРНАЛА СХЕМЫ (таблицы schema_migrations).\n"
                 "   Шаги схемы записывают себя в журнал той же транзакцией, без него не работают.\n"
-                "   Сначала заведи журнал: python <scripts>/migrate-live.py --db <эта база>\n"
+                "   Сначала заведи журнал: python <клон пакета>/vnext/prototype/migrate-live.py --db <эта база>\n"
                 "   (он создаёт schema_migrations и накатывает отметки версий по порядку). Шаг ничего не менял.")
     return None
 

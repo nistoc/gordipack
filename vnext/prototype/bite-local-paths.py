@@ -880,7 +880,10 @@ def group_root(run: Run):
     rc, out = run.probe(c8, probe_body % repr(str(x8)))
     case("M8", "live_db_for_check: контура нет, рядом пустышка 0 байт — отказ словами, код 2",
          rc == 2 and "НЕ ЗАПУСТИЛАСЬ" in out and "контейнер группы НЕ НАЙДЕН" in out
-         and "0 байт" in out and "no such table" not in out, f"код {rc} · {out.strip()[-320:]}")
+         and "0 байт" in out and "no such table" not in out
+         # совет обязан быть выполним и под общим прогоном приёмок: тот снимает MEZO_CONTAINER сам
+         and "объяви контейнер ключом container" in out
+         and "bite-all.py" in out.split("Это ОТКАЗ проверки", 1)[-1], f"код {rc} · {out.strip()[-320:]}")
     # M9 объявленный контейнер, а базы по нему нет — пустой файл: тот же отказ, и он НАЗВАН
     c9, x9 = run.clone_like_dir("m9", inner=True)
     rc, out = run.probe(c9, probe_body % repr(str(x9)), drop_container=False,

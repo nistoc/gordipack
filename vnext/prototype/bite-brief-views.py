@@ -467,19 +467,23 @@ def main() -> int:
         return [line for line in output.splitlines() if not exclude(line)]
 
     rest_matches = without_tails(out_r1) == without_tails(out_r2)
+    # «--list» печатает оглавление свода, а не тексты: слово «целиком» рядом с ним обещало то, чего команда не делает
+    list_named = ("(граница в шапке); оглавление: python" in out_r1
+                  and "(граница в шапке); целиком: python" not in out_r1)
     case("⑪ role-brief: 1-й вызов — постоянные хвосты целиком, 2-й — строками-ссылками "
            "(кроме «ритм», если его правило снято — тогда он прямой во всех трёх), "
            "3-й (--full) — снова целиком; остальной вывод 1-го и 2-го совпадает построчно",
            all(are_full_1.values()) and not plain_links_1
            and not any(are_full_2.values()) and plain_links_2 == set(STANDING_ANCHORS)
            and all(are_full_3.values()) and not plain_links_3
-           and rhythm_ok and rest_matches
+           and rhythm_ok and rest_matches and list_named
            and (set(links_2) & {"role-brief-ритм"}) == expect_link_2,
            f"1й целиком: {sum(are_full_1.values())}/3 (+ритм: {rhythm_text_1 == RHYTHM_ACTIVE}), "
            f"ссылок обычных: {len(plain_links_1)}; "
            f"2й целиком: {sum(are_full_2.values())}/3, ссылок обычных: {sorted(plain_links_2)}; "
            f"3й (--full) целиком: {sum(are_full_3.values())}/3, ссылок обычных: {len(plain_links_3)}; "
-           f"{rhythm_word}; остальной вывод совпадает: {rest_matches}")
+           f"{rhythm_word}; остальной вывод совпадает: {rest_matches}; "
+           f"--list назван оглавлением: {list_named}")
 
     # ═══ ⑥⑦⑧⑨⑩ — guard-all.py: кратко/полно с ЖИВОГО каталога <s>, на копии базы ═════
     # guard-all.py открывает базу mode=ro (см. его же --db в справке) — даже случайное
