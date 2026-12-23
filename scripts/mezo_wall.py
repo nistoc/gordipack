@@ -168,8 +168,10 @@ def find_dotnet_sdk() -> tuple[str, str]:
 def _dotnet_env(ceiling=None) -> dict:
     """Среда сборки: сеть закрыта (прокси в никуда), телеметрия и заставка выключены, переменных MEZO_* нет;
     ceiling — потолок для git: КАТАЛОГ НАД временной копией (потолок, равный самой копии, git не держит — замер);
-    так git не поднимается в чужой репозиторий над копией и не подмешивает его commit."""
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("MEZO_")}
+    так git не поднимается в чужой репозиторий над копией и не подмешивает его commit. GIT_DIR и GIT_WORK_TREE сильнее
+    потолка (их ставит git своим обработчикам) — их в среде сборки тоже нет."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("MEZO_") and k.upper() not in ("GIT_DIR", "GIT_WORK_TREE")}
     env.update({"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "",
                 "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"})
     if ceiling is not None:
@@ -455,11 +457,16 @@ def check_build_memory() -> str:
     return "память перед сборкой: " + " · ".join(said)
 
 
+def strip_credentials(url: str) -> str:
+    """Адрес без логина и пароля перед хозяином: в файл рядом с исходниками они не пишутся. То же правило стоит в
+    GordiWall.csproj (сборка прямо из git этого модуля не зовёт) и в update-tools.py."""
+    return re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@", r"\1", url.strip())
+
+
 def _source_url(service_dir: Path, commit: str) -> str:
     """Адрес origin исходников службы; пустая строка — неизвестен. Git отвечает, только когда HEAD каталога исходников равен
     commit: каталог без своего git может лежать внутри чужого, и адрес был бы чужим. Иначе — файл SOURCE_URL_NAME рядом с
-    исходниками: его кладёт тот, кто выгрузил их без git (update-tools.py). Учётные данные из адреса убирает
-    GordiWall.csproj — одним правилом для обоих источников."""
+    исходниками: его кладёт тот, кто выгрузил их без git (update-tools.py)."""
     def git(*args) -> str:
         try:
             done = subprocess.run(["git", *args], cwd=str(service_dir), capture_output=True, stdin=subprocess.DEVNULL)
@@ -468,9 +475,9 @@ def _source_url(service_dir: Path, commit: str) -> str:
         return done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
 
     if git("rev-parse", "HEAD") == commit:
-        return git("remote", "get-url", "origin")
+        return strip_credentials(git("remote", "get-url", "origin"))
     note = service_dir / SOURCE_URL_NAME
-    return note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+    return strip_credentials(note.read_bytes().decode("utf-8", "replace")) if note.is_file() else ""
 
 
 def _build_from_sources(service_dir: Path, commit: str | None, out_dir: Path, log) -> str:

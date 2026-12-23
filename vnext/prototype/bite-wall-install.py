@@ -63,10 +63,12 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   с копией исходников, и видно, что сборке передано. ㉕ зовёт fetch() из update-tools.py без установки.
   ⑳ у источника есть origin с логином и паролем: служба из ⑨ называет адрес, а логина и пароля в ответе нет;
   ㉑ у источника нет origin: служба из ⑪ называет commit и говорит «адрес origin неизвестен»;
-  ㉒ HEAD каталога исходников равен названному commit: сборке переданы commit и origin;
+  ㉒ HEAD каталога исходников равен названному commit: сборке переданы commit и origin, уже без логина и пароля;
   ㉓ исходники лежат внутри ЧУЖОГО репозитория (HEAD другой): commit передан, адреса чужого репозитория нет;
-  ㉔ исходники без git, адрес лежит рядом с ними файлом: передан он;
-  ㉕ папка с --rev: рядом с распакованными исходниками службы лежит origin папки; у папки без origin адреса нет.
+  ㉔ исходники без git, адрес лежит рядом с ними файлом, в среде — GIT_DIR чужого репозитория: передан адрес из файла
+     без логина и пароля, а GIT_DIR до сборки не доходит;
+  ㉕ папка с --rev: рядом с распакованными исходниками службы лежит origin папки, на диске без логина и пароля; у папки
+     без origin адреса нет.
 
 НАРОЧНЫЕ ПОЛОМКИ (приёмка сама делает копию с правкой и показывает, что случай проваливается):
   (a) установка не пишет current.txt (копия mezo_wall.py) → ① проваливается;
@@ -98,12 +100,15 @@ r"""ПРИЁМКА УСТАНОВКИ СЛУЖБЫ В КОНТУР (шаг 7б).
   Поломки адреса, каждая проваливает РОВНО названные случаи из ㉒–㉕:
   (s) установка снова не передаёт сборке адрес .............. ㉒ ㉔;
   (t) HEAD каталога исходников с commit не сверяется ......... ㉓ ㉔ (назван чужой адрес, а файл рядом не читается);
-  (u) update-tools.py не кладёт адрес рядом с распаковкой .... ㉕.
+  (u) update-tools.py не кладёт адрес рядом с распаковкой .... ㉕;
+  (v) установка не убирает из адреса логин и пароль .......... ㉒ ㉔;
+  (w) update-tools.py пишет логин и пароль на диск ........... ㉕;
+  (x) GIT_DIR остаётся в среде сборки ........................ ㉔.
 
 ГРАНИЦА. Пакет копируется ЦЕЛИКОМ с диска (не по git ls-files): правки рабочего дерева, ещё не закоммиченные, тоже
 испытываются. Служба собирается только там, где готовой сборки нет или она не годится: в случаях ⑨–⑪ и поломках
 (e), (f), (g) — из исходников (нужен dotnet SDK); в прежних случаях берётся готовая. В случаях ⑭–⑲, ㉒–㉕ и поломках
-(i)–(u) настоящей сборки нет вовсе: там, где готовая не взята, сборку начинает подставной dotnet.
+(i)–(x) настоящей сборки нет вовсе: там, где готовая не взята, сборку начинает подставной dotnet.
 Живого контура приёмка не касается: всё во временном каталоге стенда.
 
     python vnext/prototype/bite-wall-install.py
@@ -541,6 +546,8 @@ FAKE_DOTNET = (
     f"for note in ('{COMMIT_NOTE}', '{URL_NOTE}'):\n"
     "    if os.path.isfile(os.path.join('..', note)):\n"
     "        shutil.copyfile(os.path.join('..', note), calls + '.' + note)\n"
+    "if 'GIT_DIR' in os.environ:\n"
+    "    open(calls + '.GIT_DIR', 'w').close()\n"
     "sys.exit(7)\n"
 )
 
@@ -796,8 +803,9 @@ def ready_breaks(ready: ReadyStand, wall_py: Path):
 
 # ═══ ⑳–㉕ АДРЕС ИСХОДНИКА В СБОРКЕ ═══
 URL_LOGIN, URL_PASSWORD = "bite-login", "bite-password"
-SOURCE_URL = f"https://{URL_LOGIN}:{URL_PASSWORD}@example.invalid/group/pack.git"     # origin источника, как он записан
-SOURCE_URL_SHOWN = "https://example.invalid/group/pack.git"                          # он же без учётных данных
+# origin источника, как он записан: цифра в схеме и «@» в пароле — ими обходилось прежнее правило, убирающее логин
+SOURCE_URL = f"s3+https://{URL_LOGIN}:at@{URL_PASSWORD}@example.invalid/group/pack.git"
+SOURCE_URL_SHOWN = "s3+https://example.invalid/group/pack.git"                       # он же без учётных данных
 NO_URL_WORDS = "адрес origin неизвестен"
 
 
@@ -832,9 +840,9 @@ def judge_contour_info(pack: Path, mez: Path, tmp: Path, sha: str, url_words: st
 
 # случай → (название, есть ли у исходников git — иначе рядом лежит файл с адресом, назван ли его HEAD, адрес для сборки)
 URL_CASES = {
-    "㉒": ("HEAD каталога исходников равен названному commit: сборке переданы commit и origin", True, True, SOURCE_URL),
+    "㉒": ("HEAD каталога исходников равен названному commit: сборке переданы commit и origin без логина и пароля", True, True, SOURCE_URL_SHOWN),
     "㉓": ("исходники внутри чужого репозитория (HEAD другой): адрес чужого репозитория не передан", True, False, ""),
-    "㉔": ("исходники без git, адрес лежит рядом файлом: передан он", False, False, SOURCE_URL),
+    "㉔": ("исходники без git, адрес лежит рядом файлом: передан он, без логина и пароля", False, False, SOURCE_URL_SHOWN),
 }
 
 # поломка → (образец в mezo_wall.py, замена, случаи из ㉒–㉔, которые она обязана провалить)
@@ -845,11 +853,22 @@ URL_BREAKS = {
     "(t) HEAD с commit не сверяется": (
         "    if git(\"rev-parse\", \"HEAD\") == commit:\n",
         "    if True:  # нарочная поломка: HEAD с commit не сверяется\n", {"㉓", "㉔"}),
+    "(v) логин и пароль уходят в файл": (
+        "    return re.sub(r\"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@\", r\"\\1\", url.strip())\n",
+        "    return url.strip()  # нарочная поломка: логин и пароль не убираются\n", {"㉒", "㉔"}),
+    "(x) GIT_DIR остаётся в среде сборки": (
+        " and k.upper() not in (\"GIT_DIR\", \"GIT_WORK_TREE\")}\n", "}\n", {"㉔"}),
 }
 
-# поломка (u) — в update-tools.py: адрес не кладётся рядом с распаковкой
-FETCH_BREAK = ("                (service / \"build-source-url.txt\").write_bytes(origin.stdout)\n",
-               "                pass  # нарочная поломка: адрес рядом с распаковкой не кладётся\n")
+# поломки update-tools.py, каждую ловит ㉕: имя → (образец, замена)
+FETCH_BREAKS = {
+    "(u) update-tools.py не кладёт адрес рядом с распаковкой": (
+        "                (service / \"build-source-url.txt\").write_text(url + \"\\n\", encoding=\"utf-8\", newline=\"\\n\")\n",
+        "                pass  # нарочная поломка: адрес рядом с распаковкой не кладётся\n"),
+    "(w) update-tools.py пишет логин и пароль на диск": (
+        "url = re.sub(r\"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@\", r\"\\1\", origin.stdout.decode(\"utf-8\", \"replace\").strip())",
+        "url = origin.stdout.decode(\"utf-8\", \"replace\").strip()"),
+}
 
 
 class SourceUrlStand:
@@ -862,7 +881,15 @@ class SourceUrlStand:
         for root in (self.with_git, self.plain):
             shutil.copytree(pack / "vnext" / "service", root / "service", ignore=shutil.ignore_patterns("wall-build"))
         self.head = git_repo_of(self.with_git, origin=SOURCE_URL)
+        self.foreign = base / "foreign"
+        self.foreign.mkdir()
+        (self.foreign / "note.txt").write_text("чужой репозиторий\n", encoding="utf-8", newline="\n")
+        git_repo_of(self.foreign, origin="https://example.invalid/foreign/other.git")
         (self.plain / "service" / URL_NOTE).write_text(SOURCE_URL + "\n", encoding="utf-8", newline="\n")
+
+    def foreign_git(self, has_git: bool) -> dict:
+        """У исходников без git в среде стоит GIT_DIR чужого репозитория — так git зовёт свои обработчики."""
+        return {} if has_git else {"GIT_DIR": str(self.foreign / ".git")}
 
     def judge(self, wall_py: Path, has_git: bool, head_named: bool, expected: str):
         self.runs += 1
@@ -870,14 +897,17 @@ class SourceUrlStand:
         commit = self.head if head_named else OTHER_COMMIT
         rc, out = run([wall_py, "build", "--source", (self.with_git if has_git else self.plain) / "service",
                        "--dest", self.base / f"wall-{self.runs}", "--commit", commit],
-                      dict(self.env, **{CALLS_ENV: str(calls)}), self.base)
+                      dict(self.env, **{CALLS_ENV: str(calls)}, **self.foreign_git(has_git)), self.base)
         got = {}
         for note in (COMMIT_NOTE, URL_NOTE):
             path = Path(f"{calls}.{note}")
             got[note] = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
-        good = rc == 1 and FAKE_BUILD_FAILED in out and got[COMMIT_NOTE] == commit and got[URL_NOTE] == expected
+        leaked = Path(f"{calls}.GIT_DIR").is_file()
+        good = (rc == 1 and FAKE_BUILD_FAILED in out and got[COMMIT_NOTE] == commit and got[URL_NOTE] == expected
+                and not leaked)
         return good, (f"сборке передано: commit {(got[COMMIT_NOTE] or 'НЕТ')[:12]} (ждём {commit[:12]}), адрес "
-                      f"{got[URL_NOTE]!r} (ждём {expected!r})" + ("" if good else f"; последняя строка: «{last_line(out)}»"))
+                      f"{got[URL_NOTE]!r} (ждём {expected!r})" + ("; GIT_DIR дошёл до сборки" if leaked else "")
+                      + ("" if good else f"; последняя строка: «{last_line(out)}»"))
 
     def run_cases(self, wall_py: Path) -> dict:
         return {key: self.judge(wall_py, has_git, head_named, expected)
@@ -895,17 +925,19 @@ def judge_fetch(tool: Path, with_origin: Path, sha_with: str, without: Path, sha
         note = folder / "vnext" / "service" / URL_NOTE
         got.append(note.read_text(encoding="utf-8").strip() if note.is_file() else None)
         mezo_stand.release(folder)
-    return got == [SOURCE_URL, None], f"у папки с origin: {got[0]!r} (ждём {SOURCE_URL!r}); без origin: {got[1]!r} (ждём None)"
+    return got == [SOURCE_URL_SHOWN, None], (f"у папки с origin: {got[0]!r} (ждём {SOURCE_URL_SHOWN!r}); без origin: "
+                                             f"{got[1]!r} (ждём None)")
 
 
 def source_url_cases(base: Path, pack: Path, env, with_origin: Path, sha_with: str, without: Path, sha_without: str):
-    """Случаи ㉒–㉕ и поломки (s)–(u). Возвращает 2, если образец поломки стоит не ровно один раз, иначе None."""
+    """Случаи ㉒–㉕ и поломки (s)–(x). Возвращает 2, если образец поломки стоит не ровно один раз, иначе None."""
     stand = SourceUrlStand(base, pack, env)
     wall_py, tool = pack / "scripts" / "mezo_wall.py", pack / "scripts" / "update-tools.py"
     for key, (good, detail) in stand.run_cases(wall_py).items():
         case(f"{key} {URL_CASES[key][0]}", good, detail)
     good, detail = judge_fetch(tool, with_origin, sha_with, without, sha_without)
-    case("㉕ папка с --rev: рядом с распакованными исходниками службы лежит origin папки; нет origin — нет и адреса", good, detail)
+    case("㉕ папка с --rev: рядом с распакованными исходниками службы лежит origin папки без логина и пароля; нет origin — нет и адреса",
+         good, detail)
 
     wall_text, tool_text = wall_py.read_text(encoding="utf-8"), tool.read_text(encoding="utf-8")
     for name, (anchor, replacement, must_fail) in URL_BREAKS.items():
@@ -919,16 +951,16 @@ def source_url_cases(base: Path, pack: Path, env, with_origin: Path, sha_with: s
         CAUGHT.append((name, failed == must_fail))
         case(f"{' '.join(sorted(must_fail))} ПОЛОМКА {name} ЛОВИТСЯ РОВНО ЭТИМИ СЛУЧАЯМИ", failed == must_fail,
              f"провалила: {' '.join(sorted(failed)) or 'ничего'} (ждём {' '.join(sorted(must_fail))})")
-    anchor, replacement = FETCH_BREAK
-    if tool_text.count(anchor) != 1:
-        print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного образца поломки (u) — она била бы мимо")
-        return 2
-    broken = pack / "scripts" / "update-tools-broken-u.py"
-    broken.write_text(tool_text.replace(anchor, replacement), encoding="utf-8", newline="\n")
-    good, detail = judge_fetch(broken, with_origin, sha_with, without, sha_without)
-    CAUGHT.append(("(u) update-tools не кладёт адрес рядом с распаковкой", not good))
-    case("㉕ ПОЛОМКА (u) (update-tools.py не кладёт адрес рядом с распаковкой) ЛОВИТСЯ СЛУЧАЕМ ㉕", not good,
-         f"㉕ на сломанной копии: {'сошлось (ПЛОХО)' if good else 'не сошлось'} — {detail}")
+    for name, (anchor, replacement) in FETCH_BREAKS.items():
+        if tool_text.count(anchor) != 1:
+            print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного образца поломки {name} — она била бы мимо")
+            return 2
+        broken = pack / "scripts" / f"update-tools-broken-{name[1]}.py"
+        broken.write_text(tool_text.replace(anchor, replacement), encoding="utf-8", newline="\n")
+        good, detail = judge_fetch(broken, with_origin, sha_with, without, sha_without)
+        CAUGHT.append((name, not good))
+        case(f"㉕ ПОЛОМКА {name} ЛОВИТСЯ СЛУЧАЕМ ㉕", not good,
+             f"㉕ на сломанной копии: {'сошлось (ПЛОХО)' if good else 'не сошлось'} — {detail}")
     return None
 
 
@@ -1091,7 +1123,7 @@ def main() -> int:
         for key, (good, detail) in ready.run_cases(ready_wall).items():
             case(f"{key} {READY_CASES[key][0]}", good, detail)
 
-        # ㉒–㉕ адрес исходника: что передано сборке, и поломки (s)–(u)
+        # ㉒–㉕ адрес исходника: что передано сборке, и поломки (s)–(x)
         if source_url_cases(tmp / "source-url", pack_b, env, pack_g, sha_g, pack_h, sha_h) == 2:
             return 2
 

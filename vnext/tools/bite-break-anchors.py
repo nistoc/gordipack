@@ -165,6 +165,7 @@ vnext/tools/break-anchors.tsv одной строкой состояния. Пр
                                      у приёмки, которая копию службы не собирает, — отказ
   svc-named · svc-path               файл службы назван, а правки к нему не прочитано — отказ; имя в пути («/») — нет
   svc-nothing                        копия службы собирается, а правок не нашлось ни одной — отказ
+  svc-alias                          build_broken_service взята под другим именем — отказ, а не «службу не собирает»
   real-pack                          настоящее дерево пакета — код 0 (отдельный процесс)
 
 НАРОЧНЫЕ ПОЛОМКИ (реестр BREAKS: «файл, список пар, набор случаев»; копия проверки во временном каталоге, образец
@@ -188,7 +189,7 @@ nonlocal, def и class того же имени, присваивание с п�
 признака нет: помощник находится только по замене, параметр которой стоит образцом, а такая замена сама входит в
 счёт отбора — выключенный признак ничего не меняет. Правки копии службы: правило выключено, два вхождения считаются за
 одно, правки выше не накладываются, исходник не смотрится, нет файла — нет отказа, приставка, звёздочка и функция не
-читаются, непрочитанное не сверяется с перечнем, названный файл и сборка без правок не замечаются, имя в пути
+читаются, непрочитанное не сверяется с перечнем, названный файл, сборка без правок и другое имя сборки не замечаются, имя в пути
 считается правкой, причина и хозяин строки service не проверяются.
 
 КОДЫ ВЫХОДА: 0 — всё прошло · 1 — есть провал · 2 — провалов нет, но поломка не легла (НЕ ПРОВЕРЕНО).
@@ -221,7 +222,7 @@ BOUND_CASES = {f"{form}-bound" for form in ("except", "import", "del", "def", "c
 # случаи о правках копии службы, у которых вывод проверки зависит от чтения приёмки
 SVC_CASES = {f"svc-{name}" for name in ("ok", "gone", "twice", "chain", "own-copies", "no-file", "prefix", "star", "maker",
                                         "maker-ok", "unread", "unread-row", "row-extra", "row-reason", "row-alien", "named",
-                                        "path", "nothing")}
+                                        "path", "nothing", "alias")}
 
 
 def drop_mutator(method, also=frozenset()):
@@ -623,7 +624,8 @@ BREAKS = {
     "reshape-by-length": (GUARD_NAME, [("all(map(self.eol_only, links))", "all(map(self.trivial, links))")],
                           {"reshape-short", "reshape-short-loop", "reshape-short-plain"},
                           "граница правки формы — длина замены, а не концы строк"),
-    "svc-off": (GUARD_NAME, [("        if SERVICE_BUILDER not in self.calls:\n", "        if True:\n")],
+    "svc-off": (GUARD_NAME, [("        if SERVICE_BUILDER not in self.calls:\n",
+                              "        return None\n        if SERVICE_BUILDER not in self.calls:\n")],
                 SVC_CASES - {"svc-row-alien", "svc-row-reason"}, "правки копии службы не читаются вовсе"),
     "svc-any-count": (GUARD_NAME, [("            if in_source != 1 and in_chain != 1:", "            if not in_source and not in_chain:")],
                       {"svc-twice"}, "образец, стоящий дважды, проходит"),
@@ -641,7 +643,7 @@ BREAKS = {
     "svc-maker-off": (GUARD_NAME, [("                if used & set(arg_names(fn.args)):", "                if False:")],
                       {"svc-maker", "svc-maker-ok"}, "функция, возвращающая правку, не читается"),
     "svc-unread-quiet": (GUARD_NAME, [('        if len(service["unread"]) != want:', "        if False:")],
-                         {"svc-unread", "svc-row-extra", "svc-named", "svc-nothing"},
+                         {"svc-unread", "svc-row-extra", "svc-named", "svc-nothing", "svc-alias"},
                          "число непрочитанных правок службы не сверяется с перечнем"),
     "svc-named-off": (GUARD_NAME, [("            if name and name not in named and not in_path:", "            if False:")],
                       {"svc-named"}, "файл службы, к которому не прочитано ни одной правки, не замечается"),
@@ -650,6 +652,8 @@ BREAKS = {
                          {"svc-path"}, "имя файла службы в пути считается непрочитанной правкой"),
     "svc-nothing-off": (GUARD_NAME, [("        if not edits and not unread:", "        if False:")],
                         {"svc-nothing"}, "сборка копии службы без единой найденной правки не замечается"),
+    "svc-alias-off": (GUARD_NAME, [("            return alias and {", "            return None and {")],
+                      {"svc-alias"}, "сборка копии службы под другим именем не замечается"),
     "svc-reason-off": (GUARD_NAME, [('            if not m or not row["reason"] or acc in service:', "            if not m or acc in service:")],
                        {"svc-row-reason"}, "строка service без причины проходит"),
     "svc-alien-off": (GUARD_NAME, [('                fail(acc, "службы", f"{TABLE_NAME}:{row[\'line\']}", "строка service, а копию службы '
@@ -704,9 +708,12 @@ SVC_ONCE, SVC_GONE = 'First("alpha");', 'First("gone");'
 SVC_WHY = "образец берётся атрибутом чужого модуля"
 
 
-def svc(edits, *lines, builds=True):
-    """Подделка: приёмка bite-mast.py вне перечня, EDITS = edits, копию службы собирает (builds); lines — строки перечня."""
+def svc(edits, *lines, builds=True, alias=False):
+    """Подделка: приёмка bite-mast.py вне перечня, EDITS = edits, копию службы собирает (builds), alias — под другим
+    именем; lines — строки перечня."""
     call = "    return mezo_stand.build_broken_service(tool, EDITS, work)\n" if builds else "    return EDITS\n"
+    if alias:
+        call = "    build = mezo_stand.build_broken_service\n    return build(tool, EDITS, work)\n"
     return spec(table=CHECK + "".join(line + "\n" for line in lines),
                 extra={"vnext/service/GordiWall/Hull.cs": HULL,
                        "vnext/prototype/bite-mast.py": f"# подделка приёмки\nEDITS = {edits}\n\n\ndef run(tool, work):\n{call}"})
@@ -1598,6 +1605,9 @@ CASES = [
     ("svc-path", "имя файла службы в пути («/») — не правка: проходит",
      svc('[("Hull.cs", ' + repr(SVC_ONCE) + ', "x")]\nSRC = ROOT / "Deck.cs"'), 0, ["образцов 1, не прочитано 0"]),
     ("svc-nothing", "копия службы собирается, а правок не нашлось — отказ", svc("make()"), 1, ["правки не найдены вовсе"]),
+    ("svc-alias", "сборка копии службы взята под другим именем — отказ называет строку",
+     svc([("Hull.cs", SVC_GONE, "x")], alias=True), 1,
+     ["не прочитано bite-mast.py:6 · поломка службы · build_broken_service взята под другим именем"]),
 ] + reg_cases() + name_cases()
 
 

@@ -81,13 +81,15 @@
       <GordiSourcePath Condition="'$(GordiPrefixExit)' == '0' And '$(GordiPrefixText)' != ''">$(GordiPrefixText.TrimEnd('/'))</GordiSourcePath>
     </PropertyGroup>
 
-    <!-- commit взят из файла — адрес тоже из файла: git рядом либо молчит, либо отвечает о другом репозитории -->
+    <!-- commit взят из файла — адрес тоже из файла. Сюда попадают, только когда git не назвал commit: иначе и commit, и
+         адрес берутся у него, даже если каталог лежит внутри чужого репозитория. Установку от этого бережёт потолок git,
+         который ставит mezo_wall.py; ручную сборку в чужом репозитории не бережёт ничего -->
     <PropertyGroup Condition="'$(GordiGitHeadText)' != '$(GordiCommit)' And '$(GordiCommit)' != '' And Exists('$(GordiServiceDir)/build-source-url.txt')">
       <GordiOriginRaw>$([System.IO.File]::ReadAllText('$(GordiServiceDir)/build-source-url.txt').Trim())</GordiOriginRaw>
     </PropertyGroup>
-    <!-- Учётные данные из адреса не уносим, откуда бы он ни пришёл: оставляем схему и хозяина -->
+    <!-- Логин и пароль из адреса не уносим: оставляем схему и хозяина. Установка убирает их раньше, тем же правилом -->
     <PropertyGroup Condition="'$(GordiOriginRaw)' != ''">
-      <GordiOrigin>$([System.Text.RegularExpressions.Regex]::Replace('$(GordiOriginRaw)', '^([a-zA-Z+]+://)[^/@]+@', '$1'))</GordiOrigin>
+      <GordiOrigin>$([System.Text.RegularExpressions.Regex]::Replace('$(GordiOriginRaw)', '^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@', '$1'))</GordiOrigin>
     </PropertyGroup>
 
     <ItemGroup>

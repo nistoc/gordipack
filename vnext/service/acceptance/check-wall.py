@@ -447,7 +447,7 @@ def table_digests(db_path, only=None):
 
 def strip_credentials(url):
     import re
-    return re.sub(r"^([a-zA-Z+]+://)[^/@]+@", r"\1", url.strip())
+    return re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@", r"\1", url.strip())
 
 
 def git_out(cwd, *argv):
