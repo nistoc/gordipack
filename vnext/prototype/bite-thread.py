@@ -111,21 +111,21 @@ def run():
     check("P6 висящий вопрос виден", mine.get(300) == "висит")
     check("P7 'отвечено, не закрыто' ОТЛИЧАЕТСЯ от 'висит' "
           "(ответ сам по себе вопрос не гасит)", mine.get(310) == "отвечено, не закрыто")
-    check("P8 закрытый вопрос из витрины ИСЧЕЗАЕТ", 320 not in mine)
+    check("P8 закрытый вопрос из выборки ИСЧЕЗАЕТ", 320 not in mine)
 
     # чужое в мою витрину не попадает
     other = msg(con2, 330, "CORE", "вопрос к CORE, не ко мне")
     to(con2, other, "STUD"); thread(con2, other, kind="question")
     mine2 = [r[0] for r in con2.execute(
         "SELECT id FROM open_questions_for_role WHERE role='PROTO'")]
-    check("P9 вопрос, адресованный ДРУГОЙ роли, в мою витрину не попадает", 330 not in mine2)
+    check("P9 вопрос, адресованный ДРУГОЙ роли, в мою выборку не попадает", 330 not in mine2)
 
     # cc — не «спросили тебя». Граница названа, потому что она неочевидна.
     ccq = msg(con2, 340, "CORE", "вопрос к STUD, я в копии")
     to(con2, ccq, "STUD"); to(con2, ccq, "PROTO", kind="cc"); thread(con2, ccq, kind="question")
     mine3 = [r[0] for r in con2.execute(
         "SELECT id FROM open_questions_for_role WHERE role='PROTO'")]
-    check("P10 копия (cc) — не «спросили тебя»: в личную витрину не идёт", 340 not in mine3)
+    check("P10 копия (cc) — не «спросили тебя»: в личную выборку не идёт", 340 not in mine3)
 
     # ── ④ РАЗЛИЧАЮЩИЕ ТЕСТЫ: МОЛЧАНИЕ ДОЛЖНО БЫТЬ ЧЕСТНЫМ ───────────────────
     # Проверяем не «витрина пуста», а что пустота ОТЛИЧАЕТСЯ от «связей нет вовсе».
@@ -134,7 +134,7 @@ def run():
     to(con3, old, "PROTO")
     empty = con3.execute("SELECT COUNT(*) FROM open_questions_for_role").fetchone()[0]
     cand = [r[0] for r in con3.execute("SELECT id FROM thread_backfill_candidates")]
-    check("P11 старая нота без треда: витрина вопросов ПУСТА (вид неизвестен, не выдуман)",
+    check("P11 старая нота без треда: выборка вопросов ПУСТА (вид неизвестен, не выдуман)",
           empty == 0)
     check("P12 …и та же нота ВИДНА как кандидат на ручную сшивку — молчание не съело связь",
           400 in cand)
@@ -156,8 +156,8 @@ def run():
     silent = msg(con4, 500, "CORE", "вопрос без объявленного вида")
     to(con4, silent, "PROTO"); thread(con4, silent, kind=None)
     n = con4.execute("SELECT COUNT(*) FROM open_questions_for_role WHERE role='PROTO'").fetchone()[0]
-    check("P15 нота без вида в витрину вопросов не попадает "
-          "(граница: витрина знает объявленное, а не угаданное)", n == 0)
+    check("P15 нота без вида в выборку вопросов не попадает "
+          "(граница: выборка знает объявленное, а не угаданное)", n == 0)
 
     return res
 
@@ -178,7 +178,7 @@ MUTANTS = {
         "WHERE c.message_id IS NULL;",
         "WHERE c.message_id IS NULL AND COALESCE(a.n,0) = 0;")),
     # Обратный: закрытые не уходят — витрина превращается в фон, и настоящее теряется.
-    "M3-закрытые-остаются-в-витрине": (SCHEMA_FILE, lambda s: s.replace(
+    "M3-закрытые-остаются-в-выборке": (SCHEMA_FILE, lambda s: s.replace(
         "LEFT JOIN message_closure c ON c.message_id = m.id\nLEFT JOIN (SELECT reply_to",
         "LEFT JOIN message_closure c ON c.message_id = m.id AND 0\nLEFT JOIN (SELECT reply_to")),
     # Корень без COALESCE: нота-корень становится сиротой с root_id=NULL и выпадает
@@ -187,7 +187,7 @@ MUTANTS = {
         "SELECT COALESCE(t.thread_id, m.id) AS root_id,",
         "SELECT t.thread_id AS root_id,")),
     # Адресат перестаёт фильтровать — роль видит чужие вопросы как свои.
-    "M5-витрина-игнорирует-адресата": (SCHEMA_FILE, lambda s: s.replace(
+    "M5-выборка-игнорирует-адресата": (SCHEMA_FILE, lambda s: s.replace(
         "JOIN message_thread t  ON t.message_id = m.id AND t.kind = 'question'\n"
         "JOIN message_addressee ma ON ma.message_id = m.id AND ma.kind = 'to'",
         "JOIN message_thread t  ON t.message_id = m.id AND t.kind = 'question'\n"

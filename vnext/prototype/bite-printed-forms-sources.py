@@ -280,7 +280,7 @@ if real_defs is None:
     base_zero = mod.scan_rules(db, real_known, SCRIPTS_UNDER_TEST, stand_defs)
     case("⓪ копия свода судится ровно как живой (краснота ниже не пуста)",
          base_live[:3] == base_zero[:3] and base_live[3] is None,
-         f"живой: 🔴🟡 {len(base_live[0])}, вне active {base_live[1]}, надгробий {base_live[2]} · "
+         f"живой: 🔴🟡 {len(base_live[0])}, вне active {base_live[1]}, пометок о снятии {base_live[2]} · "
          f"словарь подставной (<s> = {stand_defs['s']}): канона нет ({CANON})")
     base_copy = mod.scan_rules(db, KNOWN, sb_scripts, DEFS)
 else:
@@ -288,7 +288,7 @@ else:
     base_copy = mod.scan_rules(db, real_known, SCRIPTS_UNDER_TEST, real_defs)
     case("⓪ копия свода судится ровно как живой (краснота ниже не пуста)",
          base_live[:3] == base_copy[:3] and base_live[3] is None,
-         f"живой: 🔴🟡 {len(base_live[0])}, вне active {base_live[1]}, надгробий {base_live[2]}")
+         f"живой: 🔴🟡 {len(base_live[0])}, вне active {base_live[1]}, пометок о снятии {base_live[2]}")
 
 # ── подсадки ─────────────────────────────────────────────────────────────────────────
 add_rule(db, "zzprobe-01-rel", "зови: python .mezosync/scripts/zzprobe-tool.py --x")
@@ -361,10 +361,10 @@ case("⑫ отозванное с грязью → НЕ долг, счёт «о�
      f"вне active: {inactive} (было {base_copy[1]})")
 case("⑬ встречный: та же грязь в active → 🔴 (случай ①)",
      any(k.startswith("🔴") for k in by_rule.get("zzprobe-01-rel", [])))
-case("⑭ надгробие в ТОЙ ЖЕ строке → тихо, счёт «погашено надгробием» вырос",
+case("⑭ пометка о снятии в ТОЙ ЖЕ строке → тихо, счёт «погашено пометкой о снятии» вырос",
      "zzprobe-14-tombstone" not in by_rule and tomb >= base_copy[2] + 1,
      f"погашено: {tomb} (было {base_copy[2]})")
-case("⑮ встречный: надгробие СТРОКОЙ НИЖЕ → 🔴 (класс #151)",
+case("⑮ встречный: пометка о снятии СТРОКОЙ НИЖЕ → 🔴 (класс #151)",
      any(k.startswith("🔴") for k in by_rule.get("zzprobe-15-tomb-below", [])))
 case("⑯ форма без имени файла → 🔴 G",
      any(" G " in k for k in by_rule.get("zzprobe-16-no-name", [])))
@@ -386,10 +386,10 @@ case("⑳ «⚠️ Зови так: <относительная форма>» �
      any(k.startswith("🔴") for k in by_rule.get("zzprobe-22-sign-prescribe", [])),
      " · ".join(by_rule.get("zzprobe-22-sign-prescribe", []))
      or "тихо — ЛОЖНОЕ МОЛЧАНИЕ (дефект карточки #361 жив)")
-case("⑳б встречный: ГОЛЫЙ значок без предписания — честное надгробие, тихо",
+case("⑳б встречный: ГОЛЫЙ значок без предписания — честная пометка о снятии, тихо",
      "zzprobe-23-sign-bare" not in by_rule,
      "значки из словаря не выкинуты — запрет тела карточки соблюдён")
-case("⑳в встречный-2: надгробие СЛОВОМ («вместо») — гасится, как прежде",
+case("⑳в встречный-2: пометка о снятии СЛОВОМ («вместо») — гасится, как прежде",
      "zzprobe-24-word-tomb" not in by_rule)
 
 bad = mod.scan_rules(stand / "нет-такой.db", KNOWN, sb_scripts, DEFS)

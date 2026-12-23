@@ -44,6 +44,14 @@
      переменная цикла, ушедшая в печать через вложенный вызов (`.format(x)`, `str(x)`,
      `", ".join(x)`) или через промежуточное присвоение · кортеж другой длины, чем левая
      часть цикла, и звёздочка слева (позиции не сопоставить).
+  ✅ ОБНОВЛЕНО 2026-12-23 UTC: судятся также текст SystemExit и refuse; строки, которые вернула
+     функция, чей результат где-то печатают (по всем обходимым каталогам); шапка файла, отданная
+     в справку (`__doc__`); каталоги пакета vnext/tools, vnext/service/acceptance и scripts.
+     Судятся и названия случаев, отданные функции, которая копит их в печатаемый список.
+     Строку, где слово — сам предмет разговора, отпускает комментарий в ней же:
+     `# plain-words: слово — предмет`. Применённые шаги схемы (scripts/migrations) не судятся.
+     ⛔ НЕ покрыто: C# и страницы просмотра; функция, вызванная не по имени (из списка или
+     словаря); имена нарочных поломок в словаре; текст, уходящий в порождаемый файл.
   ⛔ НЕ судит комментарии и пояснения в шапках: их роль читает, только когда правит
      инструмент, и там иносказание — не ложь, а история. Отдельная работа, не эта.
   ⛔ НЕ судит ОБРАЗЦЫ ПОИСКА (re.compile и подобное): они ищут старые слова В ПАМЯТЯХ
@@ -203,11 +211,25 @@ PATTERN_AND_PROBES = [
     # ОСТАВЛЕНЫ С ПОМЕТКОЙ «два хозяина», в список НЕ внесены — по замеру:
     #   «красное/зелёное» — код цвета проверок (856 упоминаний, ~73 печати): замена
     #     переписала бы пол-контура; в ответах владельцу переводится словарём;
-    #   «надгробие» (144, из них 16 печатей) — термин механизма: печать обязана
-    #     СОВПАДАТЬ с образцом поиска (решето и суд наказов ищут это слово в памятях
-    #     и правилах) — переименовать печать значит расщепить форму, которую ищем.
-    (r"па[её]к\w*|пайк\w*|заход\w*|(?<!мезо)синк\w*|хребет|хребт\w*",
-     ["паёк", "заход", "синк", "хребет"]),
+    #   «надгробие» с тех пор внесено ниже: печать говорит «пометка о снятии», а проверки
+    #     узнают обе формы.
+    # «заход» — только существительное: глаголы «заходит, заходить» — обычная речь.
+    (r"па[её]к\w*|пайк\w*|(?<![а-яё])заход(?:а|у|ом|е|ы|ов|ам|ами|ах)?(?![а-яё])|(?<!мезо)синк\w*"
+     r"|хребет|хребт\w*",
+     ["паёк", "заход", "заходами", "синк", "хребет"]),
+    # ── Формы, которых части выше не ловили, и слова, прежде не названные. Граница слова стоит
+    # там, где иначе красилась бы обычная речь: «арендатор», «разворот», «поворот».
+    (r"врезок|(?<![а-яё])аренд(?:ой|ою|ам|ами|ах)?(?![а-яё])|двер(?:ей|ям|ями|ях)(?![а-яё])"
+     r"|реш[её]т(?![а-яё])|(?<![а-яё])ворот(?![а-яё])",
+     ["врезок", "арендой", "аренд", "арендами", "дверей", "дверями", "решёт", "ворот"]),
+    (r"(?<![а-яё])един(?:ый|ого|ому|ым|ом)\s+вход(?:а|у|ом|е)?(?![а-яё])",
+     ["единый вход", "единого входа"]),
+    (r"(?<![а-яё])дормант\w*|(?<![а-яё])надгроби\w*|(?<![а-яё])могил(?:а|ы|е|у|ой|ою|ам|ами|ах)?(?![а-яё])",
+     ["дормант", "надгробие", "надгробий", "могила", "могилой"]),
+    # «рубеж» без слова о версии рядом: «после рубежа», «сверх рубежа», «рубеж журнала».
+    (r"(?:после|сверх)\s+рубеж\w*|журнал\w*[^\n]{0,40}(?<![а-яё])рубеж\w*"
+     r"|(?<![а-яё])рубеж\w*[^\n]{0,40}журнал",
+     ["после рубежа", "сверх рубежа", "рубеж в журнале"]),
 ]
 INVENTED = re.compile("|".join(pat for pat, _ in PATTERN_AND_PROBES), re.I)
 
@@ -216,7 +238,9 @@ INVENTED = re.compile("|".join(pat for pat, _ in PATTERN_AND_PROBES), re.I)
 # человеку строк с прежними словами были для приёмки невидимы, и она была зелёной.
 # ⚖️ Класс: приёмка судила ФОРМУ ВЫЗОВА, а не НАЗНАЧЕНИЕ текста. Добавлено накопление
 # в список с говорящим именем — этого достаточно и не тянет за собой образцы поиска.
-SHOWN_CALLS = {"print", "add_argument", "ArgumentParser", "add_parser", "exit"}
+# SystemExit и refuse (отказ из mezo_stand) печатают свой текст так же, как print.
+SHOWN_CALLS = {"print", "add_argument", "ArgumentParser", "add_parser", "exit",
+               "SystemExit", "refuse"}
 COLLECTORS = {"out", "lines", "block", "blocks", "parts", "rows", "report", "text"}
 
 # 🪤 И ТРЕТИЙ РОД, найденный на себе 19.08: СВОЙ ПЕЧАТАЮЩИЙ ПОМОЩНИК. Почти каждая приёмка
@@ -246,6 +270,29 @@ def printing_helpers(tree: ast.AST) -> set[str]:
             if not (isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"):
                 continue
             if any(isinstance(s, ast.Name) and s.id in params for s in ast.walk(n)):
+                names.add(fn.name)
+                break
+    return names
+
+
+def collecting_helpers(tree: ast.AST, helpers: set[str]) -> set[str]:
+    """Функции, которые складывают свой параметр в список, печатаемый потом.
+
+    Так устроен `check(название, …)` части приёмок: случай печатается не в нём, а в конце прогона."""
+    # список, который функция возвращает, тоже считается: печатает его вызывающий
+    receivers = reach_human_output(tree, helpers) | {
+        n.value.id for n in ast.walk(tree)
+        if isinstance(n, ast.Return) and isinstance(n.value, ast.Name)}
+    names: set[str] = set()
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = {a.arg for a in list(fn.args.args) + list(fn.args.kwonlyargs)}
+        for n in ast.walk(fn):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in ("append", "extend")
+                    and getattr(n.func.value, "id", None) in receivers
+                    and any(params & _own_names(arg) for arg in n.args)):
                 names.add(fn.name)
                 break
     return names
@@ -550,7 +597,91 @@ def _loop_literals(tree: ast.AST, is_shown_call) -> dict[int, list[str]]:
     return by_line
 
 
-def shown_lines(src: str) -> tuple[set[int], dict[int, list[str]], dict[int, list[str]]]:
+def printed_result_names(tree: ast.AST) -> set[str]:
+    """Имена функций, чей РЕЗУЛЬТАТ этот файл печатает: вызов стоит в печатающем выражении
+    или его результат присвоен имени, которое потом печатается."""
+    helpers = printing_helpers(tree)
+    shown = reach_human_output(tree, helpers)
+
+    def call_names(node: ast.AST) -> set[str]:
+        return {getattr(c.func, "id", None) or getattr(c.func, "attr", None)
+                for c in ast.walk(node) if isinstance(c, ast.Call)} - {None}
+
+    names: set[str] = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            nm = getattr(n.func, "id", None) or getattr(n.func, "attr", None)
+            if nm in SHOWN_CALLS or nm in helpers:
+                for arg in list(n.args) + [kw.value for kw in n.keywords]:
+                    names.update(call_names(arg))
+        elif isinstance(n, ast.Assign):
+            targets = {t.id for target in n.targets for t in ast.walk(target)
+                       if isinstance(t, ast.Name)}
+            if targets & shown:
+                names.update(call_names(n.value))
+    return names - SHOWN_CALLS
+
+
+def _returned_literals(tree: ast.AST, returned: set[str]) -> dict[int, list[str]]:
+    """Строковые литералы, которые возвращает функция из `returned`: прямо в return или через
+    имя, которому они присвоены в той же функции.
+
+    ⛔ НЕ покрыто: функция, вызванная не по имени (из списка или словаря), и текст, ушедший
+    в возврат через вложенный вызов."""
+    by_line: dict[int, list[str]] = {}
+    for fn in ast.walk(tree):
+        if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name in returned):
+            continue
+        body = [n for stmt in fn.body for n in _walk_own_scope(stmt)]
+        values = [n.value for n in body if isinstance(n, ast.Return) and n.value is not None]
+        names: set[str] = set()
+        for value in values:
+            names.update(_shown_value_names(value))
+        for n in body:
+            if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and n.value is not None:
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                if any(isinstance(t, ast.Name) and t.id in names for t in targets):
+                    values.append(n.value)
+        for value in values:
+            for c in _own_string_constants(value):
+                end = getattr(c, "end_lineno", None) or c.lineno
+                for line in range(c.lineno, end + 1):
+                    by_line.setdefault(line, []).append(c.value)
+    return by_line
+
+
+def _help_docstring(tree: ast.Module, is_shown_call) -> dict[int, list[str]]:
+    """Шапка файла, отданная в печать: `description=__doc__` или `print(__doc__)`.
+
+    Взятая частью (`__doc__.split(…)[0]`) судится по первому абзацу — дальше её не печатают."""
+    first = tree.body[0] if tree.body else None
+    if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)):
+        return {}
+    whole = part = False
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and is_shown_call(n)):
+            continue
+        for arg in list(n.args) + [kw.value for kw in n.keywords]:
+            if isinstance(arg, ast.Name) and arg.id == "__doc__":
+                whole = True
+            elif any(isinstance(s, ast.Name) and s.id == "__doc__" for s in ast.walk(arg)):
+                part = True
+    if not (whole or part):
+        return {}
+    text = first.value.value.split("\n")
+    if not whole:
+        head: list[str] = []
+        for line in text:
+            if not line.strip() and head:
+                break
+            head.append(line)
+        text = head
+    return {first.lineno + i: [line] for i, line in enumerate(text)}
+
+
+def shown_lines(src: str, returned: set[str] | None = None) \
+        -> tuple[set[int], dict[int, list[str]], dict[int, list[str]]]:
     """Номера строк с ПОКАЗЫВАЕМЫМ текстом + литералы внутри {…}-подстановок и внутри
     аргументов `.format(...)` по строкам (карточки #592) — второе судится отдельно от
     текста строки, потому что имя переменной внутри {…} / `.format(...)` судить нельзя
@@ -563,6 +694,7 @@ def shown_lines(src: str) -> tuple[set[int], dict[int, list[str]], dict[int, lis
         return set(), {}, {}
     out: set[int] = set()
     helpers = printing_helpers(tree)
+    helpers |= collecting_helpers(tree, helpers)
     # Приёмники: восемь имён списком (как было) ПЛЮС выведенные из кода этого файла.
     # Список оставлен намеренно: он ловит имя, чей путь к человеку идёт через возврат
     # наружу, — а туда разбор не заходит (граница названа в доезжают_до_человека).
@@ -611,7 +743,13 @@ def shown_lines(src: str) -> tuple[set[int], dict[int, list[str]], dict[int, lis
     for source in (_substitution_literals(tree), _format_call_literals(tree)):
         for line, words in source.items():
             literals.setdefault(line, []).extend(words)
-    return out, literals, _loop_literals(tree, is_shown_call)
+    if returned is None:
+        returned = printed_result_names(tree)
+    alone = _loop_literals(tree, is_shown_call)
+    for source in (_returned_literals(tree, returned), _help_docstring(tree, is_shown_call)):
+        for line, words in source.items():
+            alone.setdefault(line, []).extend(words)
+    return out, literals, alone
 
 
 def _own_names(node: ast.AST) -> set[str]:
@@ -712,21 +850,75 @@ def _own_text(node: ast.AST) -> set[int]:
 DISCUSSES_WORDS_MARKER = "plain-words: файл ОБСУЖДАЕТ прежние слова"
 
 
-def scan(root: Path) -> tuple[list[str], int, int]:
+# Строка, где слово — сам предмет разговора (образец поиска, названная примета), помечается
+# комментарием в ней же. Пометка на всю шапку отпускала бы файл целиком.
+SUBJECT_LINE_MARKER = "plain-words: слово — предмет"
+
+
+# Применённые шаги схемы не переписывают: их текст уже записан в базы контуров. Шаг с более поздней
+# датой в имени судится, как все файлы.
+APPLIED_STEPS_BEFORE = "20261224"
+
+
+def _is_applied_step(p: Path) -> bool:
+    return p.parent.name == "migrations" and p.name[:8].isdigit() and p.name[:8] < APPLIED_STEPS_BEFORE
+
+
+# Инструмент замены прозвищ: сами прозвища стоят в его наказах помощнику как предмет работы.
+# Назван путём здесь, а не пометкой в его шапке; отпущенное печатается, как и помеченное.
+ABOUT_THE_WORDS = {("scripts", "clean-words.py")}
+
+
+def files_of(root: Path):
+    return sorted(p for p in root.rglob("*.py") if not _is_applied_step(p))
+
+
+def printed_names_of(roots) -> set[str]:
+    """Печатаемые результаты по ВСЕМ каталогам: текст возвращает один файл, печатает другой."""
+    names: set[str] = set()
+    for root in roots:
+        for p in files_of(root):
+            try:
+                names |= printed_result_names(ast.parse(p.read_text(encoding="utf-8", errors="replace")))
+            except SyntaxError:
+                continue
+    return names
+
+
+def pack_dirs(tools: Path) -> list[Path]:
+    """Соседние каталоги пакета со своими инструментами. В установленном контуре их нет.
+
+    Скрипты пакета названы здесь же: без контура (CI) каталога живых скриптов нет."""
+    if tools.name != "prototype" or tools.parent.name != "vnext":
+        return []
+    found = [tools.parent / "tools", tools.parent / "service" / "acceptance",
+             tools.parent.parent / "scripts"]
+    return [d for d in found if d.is_dir()]
+
+
+def scan_roots(live: Path, tools: Path, mirror: Path) -> list[Path]:
+    """Всё, что обходит случай ①: живые скрипты, свой каталог, соседи по пакету, копии базы."""
+    return [d for d in [live, tools] + pack_dirs(tools) + [mirror] if d.is_dir()]
+
+
+def scan(root: Path, returned: set[str] | None = None) -> tuple[list[str], int, int]:
     """Находки, сколько файлов и сколько показываемых строк посмотрено."""
     hits, files, lines = [], 0, 0
     exempted = []
-    for p in sorted(root.rglob("*.py")):
+    if returned is None:
+        returned = printed_names_of([root])
+    for p in files_of(root):
         src = p.read_text(encoding="utf-8", errors="replace")
         # 🩸 ПЕРВАЯ РЕДАКЦИЯ ИСКАЛА ПОМЕТКУ ВО ВСЁМ ФАЙЛЕ — и приёмка отпустила САМУ СЕБЯ:
         # текст пометки лежит в её же коде. Прогон стал зелёным, а её собственные строки
         # перестали проверяться. Классический вид дыры: послабление, задевшее того,
         # кто его ввёл. ⇒ пометка считается только в ШАПКЕ и только КОММЕНТАРИЕМ.
         header = [l.strip() for l in src.splitlines()[:15]]
-        if any(l.startswith("#") and DISCUSSES_WORDS_MARKER in l for l in header):
+        if (p.parent.name, p.name) in ABOUT_THE_WORDS \
+                or any(l.startswith("#") and DISCUSSES_WORDS_MARKER in l for l in header):
             exempted.append(p.name)
             continue
-        shown, literals, loop_literals = shown_lines(src)
+        shown, literals, loop_literals = shown_lines(src, returned)
         if not shown and not loop_literals:
             continue
         files += 1
@@ -735,6 +927,8 @@ def scan(root: Path) -> tuple[list[str], int, int]:
             if i not in shown and i not in loop_literals:
                 continue
             lines += 1
+            if i in comments and SUBJECT_LINE_MARKER in line[comments[i]:]:
+                continue
             found = False
             if i in shown:
                 judged_text = line[:comments[i]] if i in comments else line
@@ -757,7 +951,7 @@ def scan(root: Path) -> tuple[list[str], int, int]:
                 hits.append(f"{p.name}:{i} {line.strip()[:90]}")
     if exempted:
         print(f"📝 отпущены как ОБСУЖДАЮЩИЕ слова ({len(exempted)}): {', '.join(exempted)}"
-              f" — в них слово стои́т предметом разговора. Пометка живёт в самом файле")
+              f" — в них слово стои́т предметом разговора (пометка в шапке файла или список приёмки)")
     return hits, files, lines
 
 
@@ -837,14 +1031,16 @@ def main() -> int:
     mirror = mezo_paths.container_root(__file__) / "atlas.agents-sync.db"
 
     # ── ① ЖИВОЙ ВЫВОД ЧИСТ ────────────────────────────────────────────────────
-    hits_live, f1, l1 = scan(live)
-    hits_tools, f2, l2 = scan(tools)
-    hits_mirror, f3, l3 = scan(mirror) if mirror.is_dir() else ([], 0, 0)
-    hits = hits_live + hits_tools + hits_mirror
+    roots = scan_roots(live, tools, mirror)
+    returned = printed_names_of(roots)
+    hits, f1, l1 = [], 0, 0
+    for root in roots:
+        found, files, lines = scan(root, returned)
+        hits, f1, l1 = hits + found, f1 + files, l1 + lines
     ok &= case("① показываемый текст инструментов чист от выдуманных слов"
                + (" (включая хранилище резервных копий)" if mirror.is_dir() else ""),
                not hits,
-               (f"смотрено файлов {f1 + f2 + f3}, показываемых строк {l1 + l2 + l3},"
+               (f"смотрено файлов {f1}, показываемых строк {l1},"
                 f" находок {len(hits)}"
                 + ("" if not hits else "\n   " + "\n   ".join(hits[:12]))), differ=True)
 
@@ -1638,7 +1834,7 @@ def main() -> int:
     gate_quiet, _, _ = scan(d24)
     ok &= case("㉔-бис ВСТРЕЧНЫЙ: «разворота·поворота·ПЕРЕВОРОТА» — НЕ находка",
                not gate_quiet,
-               f"находок {len(gate_quiet)} — без левой границы образец «ворот[аыу]\\w*» "
+               f"находок {len(gate_quiet)} — без левой границы образец «ворот[аыу]\\w*» "  # plain-words: слово — предмет
                "попадал внутрь этих слов; регистр учтён тем же флагом, что и у всего "
                "образца (re.I) — отдельная заглавная группа в границе не нужна", differ=True)
 
@@ -1699,7 +1895,7 @@ def main() -> int:
     # Прежде это давало «принято, 0 из 15»; теперь обязано ронять ровно пробы части.
     whole_pattern = globals()["INVENTED"]
     globals()["INVENTED"] = re.compile(
-        "|".join(pat for pat, _ in PATTERN_AND_PROBES[:-1]), re.I)
+        "|".join(pat for pat, probes in PATTERN_AND_PROBES if "паёк" not in probes), re.I)
     try:
         (d14 / "probe_pat.py").write_text(
             '# -*- coding: utf-8 -*-\n'
@@ -1722,18 +1918,19 @@ def main() -> int:
     # приём как у С8(в) bite-backup-restore.py) + динамически (probe-копия с тем же
     # словом, что нашла карточка #621, — «рубеж схемы» — не живой файл).
     own_text = Path(__file__).resolve().read_text(encoding="utf-8")
-    wired = 'atlas.agents-sync.db"' in own_text and "scan(mirror)" in own_text
+    wired = ('atlas.agents-sync.db"' in own_text and "roots = scan_roots(live, tools, mirror)" in own_text
+             and tools in scan_roots(tools, tools, tools) and mirror in (roots if mirror.is_dir() else [mirror]))
     ok &= case("㉕ main() действительно зовёт scan() на хранилище резервных копий"
                " (проверено по своему исходнику)",
                wired,
-               "ищем имя каталога и вызов scan(mirror) в этом же файле — иначе каталог "
+               "ищем имя каталога и его место в списке обхода в этом же файле — иначе каталог "
                "мог бы упоминаться, ничего не разбирая", differ=True)
 
     if mirror.is_dir():
         ok &= case("㉕-а хранилище резервных копий участвует в реальном прогоне (не"
                    " «неприменимо»)",
-                   True, f"каталог {mirror} найден и разобран случаем ① выше"
-                   f" (файлов {f3}, строк {l3})", differ=True)
+                   mirror in roots, f"каталог {mirror} найден и стоит в списке обхода случая ①",
+                   differ=True)
     else:
         case("㉕-а хранилище резервных копий рядом отсутствует — законное «неприменимо»,"
              " не отказ", True,
@@ -1886,10 +2083,135 @@ def main() -> int:
                "правкой текста такую находку не погасить", differ=True)
     mezo_stand.release(d26)
 
+    # ── ㉗–㉜ формы слов, отказы, возврат функции, шапка-справка, пометка строки, каталоги ──
+    d27 = mezo_stand.new("bite-words-new-")
+    head = "# -*- coding: utf-8 -*-\n"
+
+    def probe27(text: str, name: str = "probe_new.py") -> list[str]:
+        (d27 / name).write_text(head + text, encoding="utf-8")
+        return scan(d27)[0]
+
+    def with_global(name: str, value, run):
+        whole = globals()[name]
+        globals()[name] = value
+        try:
+            return run()
+        finally:
+            globals()[name] = whole
+
+    new_forms = ["врезок", "арендой", "дверями", "единым входом", "дорманта", "надгробием",
+                 "могиле", "после рубежа", "сверх рубежа"]
+    missed = [w for w in new_forms if not probe27(f'print("итог: {w}")\n')]
+    ordinary = ["заходит", "заходить", "арендатор", "разворот", "за рубежом", "могильник", "переход"]
+    painted = [w for w in ordinary if probe27(f'print("итог: {w}")\n')]
+    old_pattern = re.compile("|".join(p for p, _ in PATTERN_AND_PROBES[:-4]), re.I)
+    old_seen = with_global("INVENTED", old_pattern,
+                           lambda: probe27('print("итог: надгробием")\n'))
+    ok &= case("㉗ добавленные формы ловятся, обычная речь рядом не красится; без новых частей "
+               "образца проба невидима",
+               not missed and not painted and not old_seen,
+               f"не поймано {len(missed)}, окрашено лишнего {len(painted)}, прежним образцом "
+               f"находок {len(old_seen)}", differ=True)
+
+    exits = 'def main():\n    raise SystemExit("отказ: сторож молчит")\n'
+    refusal = 'import mezo_stand\ndef main():\n    mezo_stand.refuse("отказ: сторож молчит")\n'
+    seen28 = [len(probe27(exits)), len(probe27(refusal))]
+    blind28 = with_global("SHOWN_CALLS", SHOWN_CALLS - {"SystemExit", "refuse"},
+                          lambda: [len(probe27(exits)), len(probe27(refusal))])
+    ok &= case("㉘ текст исключения выхода и отказа соседнего модуля судится",
+               seen28 == [1, 1] and blind28 == [0, 0],
+               f"находок {seen28}, без этих двух вызовов {blind28}", differ=True)
+
+    gives = ('def reason():\n    text = "сторож молчит"\n    return text\n')
+    takes = 'from giver import reason\ndef main():\n    print(reason())\n'
+    (d27 / "giver.py").write_text(head + gives, encoding="utf-8")
+    seen29 = probe27(takes)
+    blind29 = with_global("_returned_literals", lambda tree, returned: {},
+                          lambda: probe27(takes))
+    quiet29 = probe27('from giver import reason\ndef main(cur):\n    cur.execute(reason())\n')
+    ok &= case("㉙ текст, возвращённый функцией одного файла и напечатанный другим, судится; "
+               "непечатаемый результат не красится",
+               len(seen29) == 1 and "giver.py:3" in seen29[0] and not blind29 and not quiet29,
+               f"находок {len(seen29)}, без прослеживания возврата {len(blind29)}, "
+               f"когда результат не печатают {len(quiet29)}", differ=True)
+    (d27 / "giver.py").write_text(head, encoding="utf-8")
+
+    doc_help = ('"""Справка.\n\nздесь сторож молчит\n"""\nimport argparse\n'
+                'argparse.ArgumentParser(description=__doc__)\n')
+    seen30 = probe27(doc_help)
+    short30 = probe27(doc_help.replace("=__doc__", '=__doc__.split("\\n")[0]'))
+    blind30 = with_global("_help_docstring", lambda tree, is_shown_call: {},
+                          lambda: probe27(doc_help))
+    ok &= case("㉚ шапка файла, отданная в справку, судится; взятая первым абзацем — только он",
+               len(seen30) == 1 and not short30 and not blind30,
+               f"целиком {len(seen30)}, первым абзацем {len(short30)}, без разбора шапки "
+               f"{len(blind30)}", differ=True)
+
+    marked = f'print("ищем слово сторож")  # {SUBJECT_LINE_MARKER}\n'
+    in_text = f'print("ищем слово сторож {SUBJECT_LINE_MARKER}")\n'
+    seen31 = [len(probe27(marked)), len(probe27(in_text))]
+    blind31 = with_global("SUBJECT_LINE_MARKER", "такой пометки нет",
+                          lambda: len(probe27(marked)))
+    ok &= case("㉛ пометка комментарием отпускает ОДНУ строку; та же пометка внутри текста — нет",
+               seen31 == [0, 1] and blind31 == 1,
+               f"с пометкой и в тексте {seen31}, без разбора пометки {blind31}", differ=True)
+    probe27("")
+
+    for sub in ("vnext/prototype", "vnext/tools", "vnext/service/acceptance", "scripts/migrations"):
+        (d27 / sub).mkdir(parents=True)
+    seen32 = pack_dirs(d27 / "vnext" / "prototype")
+    ok &= case("㉜ соседние каталоги пакета входят в обход; вне пакета добавлять нечего",
+               [d.name for d in seen32] == ["tools", "acceptance", "scripts"] and not pack_dirs(d27),
+               f"в пакете найдено {len(seen32)}, вне пакета {len(pack_dirs(d27))}", differ=True)
+
+    old_step, new_step = "20260810-old.py", APPLIED_STEPS_BEFORE + "-new.py"
+    for step in (old_step, new_step):
+        (d27 / "scripts" / "migrations" / step).write_text(
+            head + 'print("итог: сторож молчит")\n', encoding="utf-8")
+    seen33 = scan(d27 / "scripts")[0]
+    ok &= case("㉝ применённый шаг схемы не судится, шаг с более поздней датой — судится",
+               len(seen33) == 1 and new_step in seen33[0],
+               f"находок {len(seen33)}: текст применённого шага уже записан в базы контуров",
+               differ=True)
+    mezo_stand.release(d27)
+
+    d34 = mezo_stand.new("bite-words-collect-")
+    collects = ('# -*- coding: utf-8 -*-\n'
+                'DONE = []\n'
+                'def check(title, ok):\n'
+                '    DONE.append((title, ok))\n'
+                'def main():\n'
+                '    check("сторож молчит", True)\n'
+                '    for title, ok in DONE:\n'
+                '        print(title, ok)\n')
+    returns = ('# -*- coding: utf-8 -*-\n'
+               'def run():\n'
+               '    res = []\n'
+               '    def check(title, ok): res.append((title, ok))\n'
+               '    check("сторож молчит", True)\n'
+               '    return res\n')
+    (d34 / "probe_check.py").write_text(collects, encoding="utf-8")
+    seen34 = scan(d34)[0]
+    whole_collecting = globals()["collecting_helpers"]
+    globals()["collecting_helpers"] = lambda tree, helpers: set()
+    try:
+        blind34 = scan(d34)[0]
+    finally:
+        globals()["collecting_helpers"] = whole_collecting
+    ok &= case("㉞ название случая, отданное помощнику, который копит и печатает потом, судится",
+               len(seen34) == 1 and "probe_check.py:6" in seen34[0] and not blind34,
+               f"находок {len(seen34)}, без разбора копящих помощников {len(blind34)}", differ=True)
+    (d34 / "probe_check.py").write_text(returns, encoding="utf-8")
+    seen34b = scan(d34)[0]
+    ok &= case("㉞-бис то же, когда список возвращают, а печатает вызывающий",
+               len(seen34b) == 1 and "probe_check.py:5" in seen34b[0],
+               f"находок {len(seen34b)}", differ=True)
+    mezo_stand.release(d34)
+
     # ── ⑤ КОНТРОЛЬ: ПРИЁМКА ВООБЩЕ СМОТРИТ ───────────────────────────────────
     ok &= case("⑤ контроль: приёмке было на что смотреть",
-               f1 + f2 + f3 > 30 and l1 + l2 + l3 > 500,
-               f"файлов {f1 + f2 + f3}, показываемых строк {l1 + l2 + l3} — без этого "
+               f1 > 30 and l1 > 500,
+               f"файлов {f1}, показываемых строк {l1} — без этого "
                f"случая зелёный мог бы означать «ничего не нашлось, потому что ничего "
                f"не искали»")
 

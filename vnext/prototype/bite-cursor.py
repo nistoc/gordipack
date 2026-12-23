@@ -50,7 +50,7 @@ def run():
 
     t = con.execute("SELECT cursor_at, notes_read, notes_declared FROM cursor_truth "
                     "WHERE role='RCC'").fetchone()
-    check("P2 cursor_truth различает прочитанное и заявленное (не «курсор = N»)",
+    check("P2 cursor_truth различает прочитанное и заявленное (не «отметка прочитанного = N»)",
           t == (2896, 2204, 692))
 
     # ── ПЯТЬ ОТКАЗОВ ──────────────────────────────────────────────────────────
@@ -104,14 +104,14 @@ def run():
           tb[1] is None and tb[2] == 2909)
 
     gaps_c = con2.execute("SELECT COUNT(*) FROM cursor_gaps WHERE role='CHROME'").fetchone()[0]
-    check("P12 витрина «что не дошло» МОЛЧИТ о новорождённой (повторять некому и нечего)",
+    check("P12 выборка «что не дошло» МОЛЧИТ о новорождённой (повторять некому и нечего)",
           gaps_c == 0)
 
     # Различающий тест: витрина не онемела вообще — на реальном долге она обязана говорить.
     ca.advance(con2, "RCC", 2204, "read", None, None)
     ca.advance(con2, "RCC", 2896, "declared", "сводка вместо ленты", "owner", 2898)
     gaps_r = con2.execute("SELECT COUNT(*) FROM cursor_gaps WHERE role='RCC'").fetchone()[0]
-    check("P13 та же витрина ГОВОРИТ о реальном долге (P12 — различение, а не немота)",
+    check("P13 та же выборка ГОВОРИТ о реальном долге (P12 — различение, а не немота)",
           gaps_r == 1)
 
     okb2, mb2 = ca.advance(con2, "STUD", 100, "born", None, None)
@@ -131,7 +131,7 @@ MUTANTS = {
         "    if to_id > h:", "    if False:")),
     # 🆕 Главный мутант третьего вида: если 'born' попадёт в витрину «что не дошло»,
     # механизм снова начнёт требовать невыполнимого у тех, кто роли не писал.
-    "M4-born-включён-в-витрину-долга": (SCHEMA_FILE, lambda s: s.replace(
+    "M4-born-включён-в-выборку-долга": (SCHEMA_FILE, lambda s: s.replace(
         "FROM cursor_segments WHERE kind = 'declared';",
         "FROM cursor_segments WHERE kind IN ('declared', 'born');")),
     # 🆕 И обратный: если 'born' сложить с 'declared' в одну колонку, новорождённая

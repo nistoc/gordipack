@@ -349,7 +349,7 @@ def advise(body: str, today=None) -> tuple[str, str, bool]:
     archive_by_age = [marker for marker in archive_hits if marker in ARCHIVE_MARKERS_BY_AGE]
     if archive_by_age and is_young:
         return "🔒", (f"слова зовут в архив ({', '.join(archive_by_age[:2])}), НО свежей дате "
-                      f"{age_days} сут — правило держит разборы и надгробия до {AGE_THRESHOLD_DAYS}"), False
+                      f"{age_days} сут — правило держит разборы и пометки о снятии до {AGE_THRESHOLD_DAYS}"), False
     # ⚡ ТРЕТЬЕ СОСТОЯНИЕ ЗАМКА, найдено @CHROME 2026-09-04 и признано с ходу.
     # 🩸 Строка выше меряет так: «молодой = дата есть И она свежая». Когда дат в блоке
     # НЕТ ВОВСЕ, «молодой» получается ЛОЖЬЮ — и замок пропускает блок дальше, к 📦.

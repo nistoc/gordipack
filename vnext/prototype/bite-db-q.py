@@ -109,7 +109,7 @@ def main() -> int:
 MUTANTS = {
     "M1-подсказка-колонок-отключена": lambda s: s.replace(
         'if "no such column" in err:', 'if False:'),
-    "M2-ворота-письма-сняты": lambda s: s.replace(
+    "M2-запрет-письма-снят": lambda s: s.replace(
         "if head not in READONLY_HEADS:", "if False:"),
     "M3-обрезание-молчит": lambda s: s.replace(
         "if len(rows) > a.limit:", "if False:"),

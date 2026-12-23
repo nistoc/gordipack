@@ -106,9 +106,12 @@ SUBJECTS = {
     "ошибка": ("ошиб", "🩸", "против себя", "поймал"),
     "замер": ("замер", "померил", "числом", "📏"),
     "инвариант": ("инвариант", "не переучиваться", "🔁"),
-    "надгробие": ("⚰️", "надгробие", "пометка о снятии", "отозван", "снято"),
+    "пометка о снятии": ("⚰️", "надгробие", "пометка о снятии", "отозван", "снято"),
     "указатель": ("бери запросом", "смотри", "живое:", "role-brief"),
 }
+# Прежнее имя предмета лежит в базах контуров (поле phoenix_records.subject). Пишем новое,
+# читаем оба: саму базу не переписываем.
+OLD_SUBJECT_NAMES = {"надгробие": "пометка о снятии"}
 DATE_PATTERNS = (
     re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b"),
     re.compile(r"\b(\d\d)\.(\d\d)\.(20\d\d)\b"),
@@ -781,7 +784,7 @@ def show(conn, role, layer=None):
     print("👉 отобрать: --отобрать <предмет|слово> · за день: --за 2026-09-04 · "
           "снятые: --снятые · НЕ решено про условие: --без-условия")
     print(f"👉 проставить: --поля <id> --источник <чем добыто> --условие <при чём снимается>")
-    print(f"   у записи, которой условие не положено (замер о прошлом, надгробие,")
+    print(f"   у записи, которой условие не положено (замер о прошлом, пометка о снятии,")
     print(f"   провенанс), условие пишется словом «{NO_CONDITION}: <почему>» — "
           f"это РЕШЕНИЕ, а не пустота")
 
@@ -816,6 +819,11 @@ def select(conn, role, query=None, on_date=None, revoked=False, no_condition=Fal
         conn.create_function("fold", 1, _fold, deterministic=True)
         clauses.append("(fold(subject) LIKE fold(?) OR fold(body) LIKE fold(?))")
         params += [f"%{query}%", f"%{query}%"]
+        # спрошено новое или прежнее имя предмета — берутся записи под обоими
+        for old, new in OLD_SUBJECT_NAMES.items():
+            if query.lower() in (old, new):
+                clauses[-1] = f"({clauses[-1]} OR fold(subject) LIKE fold(?))"
+                params.append(f"%{old if query.lower() == new else new}%")
         heading.append(f"предмет или слово «{query}»")
         # ⚖️ Запись, у которой «{что}» — ПРОИГРАВШИЙ соперник спора, в выборку тоже
         # попадает: слово-примета лежит в её теле, и второе условие её берёт. Это не
@@ -1049,6 +1057,8 @@ def main() -> int:
         for attr_name, column in (("source", "source"), ("condition", "expiry_cond"),
                              ("subject", "subject")):
             v = getattr(a, attr_name, None)
+            if column == "subject":
+                v = OLD_SUBJECT_NAMES.get(v, v)
             if v:
                 updates.append(f"{column}=?")
                 values.append(v)

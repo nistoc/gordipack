@@ -122,16 +122,16 @@ public static class MezosyncReader
             """);
 
         var note = milestone is null
-            ? "рубеж версии в журнале не объявлен — есть только номера шагов"
+            ? "отметка версии в журнале не объявлена — есть только номера шагов"
             : stepsAfter > 0
-                ? $"после рубежа {milestone} внесено шагов: {stepsAfter} — версия объявлена не до конца"
+                ? $"после отметки версии {milestone} внесено шагов: {stepsAfter} — версия объявлена не до конца"
                 : null;
 
         if (declared is not null && milestone is not null &&
             !declared.Contains(milestone.TrimStart('v'), StringComparison.OrdinalIgnoreCase))
         {
             note = (note is null ? "" : note + "; ") +
-                   $"meta.schema_version = '{declared}' расходится с рубежом журнала '{milestone}'";
+                   $"meta.schema_version = '{declared}' расходится с отметкой версии в журнале '{milestone}'";
         }
 
         return new SchemaVersionDto(declared, milestone, (int?)stepsTotal, (int?)stepsAfter, note);

@@ -231,7 +231,7 @@ def render_role_card(r, now):
       <p class="status">{esc(status_line)}</p>
       <dl class="facts">
         <div><dt>последняя нота</dt><dd class="{cls_note}">{icon_note} {esc(humanize_age(r["last_note_at"], now))} <span class="muted">· {label_note}</span></dd></div>
-        <div><dt>слепок сохранён</dt><dd class="{cls_snap}">{icon_snap} {esc(humanize_age(r["snapshot_at"], now))} <span class="muted">· {label_snap}</span></dd></div>
+        <div><dt>память роли сохранена</dt><dd class="{cls_snap}">{icon_snap} {esc(humanize_age(r["snapshot_at"], now))} <span class="muted">· {label_snap}</span></dd></div>
         <div><dt>открытых задач</dt><dd>{len(tasks)}{f' <span class="muted">· из них важных {hi}</span>' if hi else ''}</dd></div>
       </dl>
       <ul class="tasks">{task_items}{more}</ul>
@@ -432,7 +432,7 @@ def render(d):
 
   <footer>
     Состояние показано значком и подписью, не только цветом: ● свежее · ◆ стареет · ▲ устарело · ○ нет данных.<br>
-    «Непрочитанные» = разница между концом ленты и курсором роли; у спящей роли это норма, а не тревога.<br>
+    «Непрочитанные» = разница между концом ленты и отметкой прочитанного у роли; у спящей роли это норма, а не тревога.<br>
     База: {esc(d["db"])} · всего записей ленты с историей: {d["total_notes"]}.
   </footer>
 </div></body></html>"""

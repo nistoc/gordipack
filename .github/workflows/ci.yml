@@ -95,6 +95,16 @@ jobs:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/scripts
         run: python vnext/prototype/bite-copy-tool-origin.py
 
+      # Инструменты пакета не печатают внутренних прозвищ: разбор исходников (ast), без запуска инструментов. Ни контура,
+      # ни службы не нужно: вместо контура названа пустая папка, тогда судятся скрипты и приёмки самого пакета.
+      - name: Инструменты печатают обычные слова (bite-plain-words.py)
+        working-directory: pack
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/plain-words-container
+        run: |
+          mkdir -p "$MEZO_CONTAINER"
+          python vnext/prototype/bite-plain-words.py
+
       # check-wall.py перед каждой сборкой копии службы меряет память; отказ замера перед сборкой №N кончает весь прогон
       # исходом «не запустилась» с кодом 2: сборок начато N−1, исхода случаев, судившихся до отказа, нет. Ни контура, ни
       # службы, ни dotnet не нужно: сборку, замер и случаи разделов приёмка подменяет в своём процессе, стенд заводит и

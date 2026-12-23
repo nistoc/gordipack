@@ -70,8 +70,8 @@ export function SchemaPage({ overview, refreshMs }: { overview: Overview | null;
           <h4>Версия схемы</h4>
           <p>
             объявлено в <code>meta</code>: <strong>{v.declared ?? '—'}</strong> ·
-            {' '}рубеж в журнале миграций: <strong>{v.milestone ?? '—'}</strong> ·
-            {' '}шагов всего: {v.stepsTotal ?? '—'} · после рубежа: {v.stepsAfterMilestone ?? '—'}
+            {' '}отметка версии в журнале шагов: <strong>{v.milestone ?? '—'}</strong> ·
+            {' '}шагов всего: {v.stepsTotal ?? '—'} · после отметки версии: {v.stepsAfterMilestone ?? '—'}
           </p>
           {v.note && <p className="banner banner--warn">{v.note}</p>}
         </div>

@@ -370,7 +370,7 @@ internal static class SetRuleBody
             var mark = isTomb ? "⚰️" : (OrEmptyStrip(basis).Length > 0 ? " " : "🔴");
             io.Print($"  {mark}{Width(key, 33)} 🔒{Width(lockedBy, 6)} v{PyText.Show(version)}  {Width(bodyLength, 5)}b  {KindMark(kind, " ")}");
         }
-        io.Print($"\n  живых {live} · надгробий {tomb} · 🔴 без основания {blind} из {live}");
+        io.Print($"\n  живых {live} · с пометкой о снятии {tomb} · 🔴 без основания {blind} из {live}");
         // Распределение видов печатается ВСЕГДА, когда есть живые: это защита самого поля
         if (kinds.Count > 0)
             io.Print("  условие отмены: " + string.Join(" · ",

@@ -34,10 +34,10 @@ GUARD_TRIGGER_PREFIX = "gordi_wall_guard_"
 HEAD = """-- mezosync {ver} — СХЕМА КОНТУРА. СОБРАНА ИЗ ЖИВОЙ БАЗЫ, НЕ НАПИСАНА РУКОЙ.
 --
 -- ⚖️ Этот файл ГЕНЕРИРУЕТСЯ (vnext/tools/gen-schema.py) из структуры живой базы;
---    номер версии взят из её журнала шагов (витрина schema_version) в момент сборки.
+--    номер версии взят из её журнала шагов (представление schema_version) в момент сборки.
 --    Править файл руками — значит завести расхождение заново: рукописная v2 в своё
 --    время отстала от живой базы на пять сосудов, и заметить это было нечем.
--- ⚠️ Если сверх рубежа есть шаги (steps_after_milestone > 0), сборка честно скажет
+-- ⚠️ Если сверх отметки версии есть шаги (steps_after_milestone > 0), сборка честно скажет
 --    об этом здесь: схема тогда НОВЕЕ объявленной версии.
 -- Что входит в версию — спрашивай журнал: SELECT * FROM schema_migrations.
 --
@@ -88,14 +88,14 @@ def main(argv=None):
         parts.append(s.rstrip(";") + ";")
 
     out = out_dir / f"mezosync_{ver}.sql"
-    tail = ("-- 🔴 ВНИМАНИЕ: сверх рубежа {n} шагов — схема НОВЕЕ объявленной версии.\n--\n"
+    tail = ("-- 🔴 ВНИМАНИЕ: сверх отметки версии {n} шагов — схема НОВЕЕ объявленной версии.\n--\n"
             .format(n=after) if after else "")
     body = HEAD.format(ver=ver, tail_note=tail)
     body += "-- собрано: " + " · ".join(f"{k} {v}" for k, v in sorted(counts.items())) + "\n\n"
     body += "\n\n".join(parts) + "\n"
     io.open(out, "w", encoding="utf-8", newline="\n").write(body)
     print(f"✅ {out}")
-    print(f"   версия из базы: {ver} · сверх рубежа {after} · {counts} · {len(body)} знаков")
+    print(f"   версия из базы: {ver} · сверх отметки версии {after} · {counts} · {len(body)} знаков")
 
 
 if __name__ == "__main__":

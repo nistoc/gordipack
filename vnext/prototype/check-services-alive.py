@@ -275,7 +275,7 @@ def _спросить_облако() -> dict[str, tuple[int | None, dict, str | 
     ответы: dict[str, tuple[int | None, dict, str | None]] = {}
     if p.returncode != 0 and not (p.stdout or "").strip():
         хвост = (p.stderr or "").strip().splitlines()[-3:]
-        return {"__беда__": (None, {}, "заход на машину не дал вывода; последнее сказанное: "
+        return {"__беда__": (None, {}, "вход на машину не дал вывода; последнее сказанное: "
                                        + " | ".join(хвост))}
     for стр in (p.stdout or "").splitlines():
         if "~~" not in стр:
