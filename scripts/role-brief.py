@@ -113,7 +113,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         for name, tail, purpose in [
                 ("guard-all.py", "", "шаг 0 пробуждения: все гарды"),
                 ("read-phoenix.py", f" --role {role}", "сохранённая память"),
-                ("read-messages.py", f" --role {role}", "лента; дочитай и --ack"),
+                ("read-messages.py", f" --role {role}", "лента: своё телами, остальное заголовками; дочитай вывод и --ack"),
                 ("backlog.py", f" list --role {role}", "карточки (пул первым)"),
                 ("track.py", " view", "сводка активного пула"),
                 ("write-message.py", f" --role {role} --file <нота.md>", "писать (длинное — файлом)"),
@@ -377,7 +377,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             # 24.09 (выбор владельца «Весь план», записка #5312): правило снято решением,
             # а не потеряно — «спроси владельца» здесь звало бы его заново решать решённое.
             out.append("⏰ РИТМ: будильника сверок нет — правило sync-alarm-in-chat снято, роли "
-                       "зовут друг друга напрямую; при пробуждении — адрес и лента целиком")
+                       "зовут друг друга напрямую; при пробуждении — адрес и лента")
             out.append(f"   пометка о снятии: python {S}/set-rule.py --key sync-alarm-in-chat --show")
             return
         if not st:

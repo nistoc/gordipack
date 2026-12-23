@@ -18,6 +18,12 @@ read-messages.py — CLI для агента: прочитать непрочи�
   Закон CORE: ПОДТВЕРЖДЕНИЕ, ВЫЧИСЛИМОЕ ИЗ СОСТОЯНИЯ, — НЕ ПОДТВЕРЖДЕНИЕ.
 · Токен печатается ПОСЛЕДНЕЙ строкой НАРОЧНО: обрезка (пайп или среда) его прячет ⇒
   чтобы получить токен, придётся дочитать persisted-файл ДО КОНЦА. Позиция — механизм.
+ЧТО ПЕЧАТАЕТ ОБЫЧНОЕ ЧТЕНИЕ (правило full-scan-every-tick). Телом — записку, адресованную роли (--to), копию ей
+(--cc), объявление всем и записку без адресата в поле; остальное, и свои записки тоже, — заголовками, отдельным разделом
+ниже тел. В строке заголовка — кому записка, первая строка, срочность и пометки «вы названы» и «ваша карточка».
+Диапазон, ключ и подтверждение от вида не зависят: --limit считает записки, а не тела, и --ack подтверждает весь
+показанный диапазон. Чужое, показанное заголовком, --ack записывает в cursor_segments видом 'declared' со своим основанием.
+--all (разведка без ключа) печатает телами всё.
 ГРАНИЦЫ (честно, обе названы вслух):
 · Из #2073: закрывает СЛУЧАЙНУЮ промотку. Роль, которая сознательно перепишет отметку прочитанного
   своим SQL, не остановит ничто — это не защита от злого умысла.
@@ -47,7 +53,8 @@ read-messages.py — CLI для агента: прочитать непрочи�
 «feed-write»:
 · --ack — подкоманда read-ack (FeedWriteBody.ReadAck.cs), это запись. Всё подтверждение — одна транзакция, начатая
   BEGIN IMMEDIATE: погашенный ключ → выдача по ключу и роли → отказы → сдвиг отметки → час подтверждения у выдачи →
-  отрезок в cursor_segments. Событие «подтверждение прочтения отклонено» (класс tool:read-messages:ack-refused) пишет
+  отрезки в cursor_segments: чужое, показанное заголовком, — видом 'declared', остальное — 'read' (номера чужих
+  заголовков считает и присылает этот скрипт). Событие «подтверждение прочтения отклонено» (класс tool:read-messages:ack-refused) пишет
   этот скрипт после ответа службы — только на три отказа тела (ключ погашен · не найден · уже подтверждён).
 · --to-me — подкоманда read-to-me, --index и --pass-by-index — подкоманда read-index (FeedWriteBody.ReadMode.cs и
   соседние файлы FeedWriteBody.Read*.cs). Порядок внутри: проверка нового чата своей транзакцией и её строки (сразу
@@ -68,6 +75,7 @@ read-messages.py — CLI для агента: прочитать непрочи�
 """
 
 import argparse
+import collections
 import json
 import os
 import re
@@ -116,6 +124,98 @@ def read_mark_touch(conn, role):
         return read_mark.first_touch(conn, role, "read-messages")
     except Exception as e:  # noqa: BLE001
         return [f"⚠️ проверка нового чата НЕ выполнилась ({e}) — отметка прочитанного не тронута"]
+
+
+# ── КОМУ ЗАПИСКА: что обычное чтение печатает телом, а что заголовком ─────────────────────────────────────────────
+# Разбор — одним местом: по нему печатает чтение и по нему же --ack записывает, что показано заголовком.
+BODY_KINDS = {"to": "вам", "cc": "копия", "all": "всем", "none": "адресат не назван"}
+# «Всем» пишут по-разному: write-message.py ставит колонку broadcast, broadcast.py — метку ALL (и CTA при призыве),
+# прежние выпуски клали слово «всем» в поле адресата.
+EVERYONE_TAGS = {"ALL", "CTA"}
+EVERYONE_NAMES = {"ALL", "ВСЕ", "ВСЕМ"}
+HEAD_CHARS = 240
+NOTE_COLUMNS = "id, writer_role, timestamp, body_md, tags, priority, broadcast"
+
+
+def note_columns(conn):
+    """→ NOTE_COLUMNS для запроса. В базе, рождённой на ранней схеме, колонки broadcast нет, и шага схемы на неё нет:
+    объявления колонкой там не записаны, вместо неё — ноль."""
+    there = any(row[1] == "broadcast" for row in conn.execute("PRAGMA table_info(messages)"))
+    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")
+
+
+def note_kinds(conn, role, rows):
+    """→ ({номер: вид}, {номер: [кому, …]}). Виды: own — своя · to — вам · cc — копия · all — всем · none — адресат
+    не назван · other — чужая; первый подошедший сверху вниз. Телом печатаются виды из BODY_KINDS.
+    Поля адресата в базе нет — (None, {}): различить нечем, и вызывающий показывает всё телами. rows — строки NOTE_COLUMNS."""
+    names = {}
+    try:
+        for mid, who, kind in conn.execute(
+                "SELECT message_id, UPPER(role), kind FROM message_addressee WHERE message_id BETWEEN ? AND ? "
+                "ORDER BY message_id, kind DESC, role", (min(r[0] for r in rows), max(r[0] for r in rows))):
+            names.setdefault(mid, []).append((who, kind))
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return None, {}
+    kinds = {}
+    for mid, writer, _ts, _body, tags, _priority, broadcast in rows:
+        mine = {kind for who, kind in names.get(mid, ()) if who == role}
+        if (writer or "").upper() == role:
+            kinds[mid] = "own"
+        elif mine:
+            kinds[mid] = "to" if "to" in mine else "cc"
+        elif (broadcast or EVERYONE_TAGS.intersection(map(str, json.loads(tags or "[]") or ()))
+              or any(who in EVERYONE_NAMES for who, _kind in names.get(mid, ()))):
+            kinds[mid] = "all"
+        else:
+            kinds[mid] = "other" if mid in names else "none"
+    return kinds, {mid: [who for who, _kind in pairs] for mid, pairs in names.items()}
+
+
+def own_cards(conn, role, rows):
+    """→ {номер записки: номер карточки}: записка приложена к карточке, у которой роль — хозяин или приёмщик.
+    Таблиц или колонки приёмщика нет — пусто: пометка вспомогательная, вид записки от неё не зависит."""
+    try:
+        return dict(conn.execute(
+            "SELECT t.message_id, MIN(t.task_id) FROM message_task t JOIN backlog b ON b.id = t.task_id "
+            "WHERE t.message_id BETWEEN ? AND ? AND ? IN (UPPER(b.role), UPPER(b.reviewer)) GROUP BY t.message_id",
+            (min(r[0] for r in rows), max(r[0] for r in rows), role)))
+    except sqlite3.OperationalError:
+        return {}
+
+
+def head_line(row, state, addressees, role, card):
+    """Строка заголовка: номер · час · срочность · автор → кому: первая непустая строка · пометки."""
+    mid, writer, ts, body, _tags, priority, _broadcast = row
+    first = next((line.strip() for line in (body or "").splitlines() if line.strip()), "").lstrip("#*> ").strip()
+    if len(first) > HEAD_CHARS:
+        first = first[:HEAD_CHARS] + "…"
+    whom = f" → {', '.join(addressees)}" if addressees else ""
+    marks, urgent = "", urgency.mark_for(state, priority)
+    if (writer or "").upper() != role:
+        if priority == "critical" and not state[0]:
+            urgent = "critical·снято"   # правило велит открывать critical и тогда, когда пометка уже погасла
+        if re.search(rf"(?<!\w){re.escape(role)}(?!\w)", body or ""):
+            marks += " · вы названы"
+        if card is not None:
+            marks += f" · ваша карточка #{card}"
+    return f"  #{mid} {str(ts)[:16]} {urgent} [{writer:<6}]{whom}: {first}{marks}"
+
+
+def shown_as_heads(conn, role, token):
+    """→ номера чужих записок, которые выдача с этим ключом показала заголовком: диапазон — от отметки прочитанного до
+    верха показанного. Выдачи или поля адресата нет — пусто: служба запишет весь диапазон прочитанным, как и было."""
+    try:
+        batch = conn.execute("SELECT COALESCE(shown_max, last_id) FROM read_batches WHERE token = ? AND role = ?",
+                             (token, role)).fetchone()
+        mark = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role = ?", (role,)).fetchone()
+        rows = conn.execute(f"SELECT {note_columns(conn)} FROM messages WHERE id > ? AND id <= ? ORDER BY id",
+                            (mark[0] if mark else 0, batch[0])).fetchall() if batch else []
+        kinds = note_kinds(conn, role, rows)[0] if rows else None
+    except (sqlite3.Error, ValueError):   # учёт способа не вправе помешать подтверждению; причину отказа назовёт служба
+        return []
+    return [mid for mid, kind in (kinds or {}).items() if kind == "other"]
 
 
 # Шаг схемы, который заводит таблицу выдач ленты и две её поздние колонки (карточка #510).
@@ -218,6 +318,7 @@ def ack_by_service(conn, db, role, token):
             reader = read_mark._reader_cmd(conn, role)
         except Exception:  # noqa: BLE001 — без команды проверки погашения нет, как прежде без модуля
             reader = None
+    heads = shown_as_heads(conn, role, token)
     conn.close()
     # Совет при неизвестном исходе — та же команда чтения ленты; без read_mark — по тому же правилу --db
     default_db = (Path(__file__).resolve().parent.parent / "mezosync.db").resolve()
@@ -230,7 +331,7 @@ def ack_by_service(conn, db, role, token):
                          f"его кладёт обновление контура: update-tools.py --apply\n")
         return NO_SERVICE_CODE
     request = {"cmd": "read-ack", "db": str(Path(db)), "role": role, "token": token, "reader": reader,
-               "client": client}
+               "client": client, "heads": heads}
     code, out, err = mezo_wall.call_body(__file__, "feed-write", request)
     words = ack_refusal_words(code, err, role, token, reader, client)
     err_lines = err.splitlines()
@@ -496,7 +597,7 @@ def wake_mode(args):
     else:
         print("  ⚖️ ЭТО ОБЗОР, А НЕ ЧТЕНИЕ ЛЕНТЫ. Отметка прочитанного НЕ двинута,")
         print("     ключа подтверждения НЕТ — обе половины его не выдают.")
-    print("  👉 дальше: тела нужного — обычным вызовом; хвост, который читать телами")
+    print("  👉 дальше: обычный вызов — своё телами, остальное заголовками; хвост, который читать")
     print("     не будешь, — проходом заголовками с основанием (--pass-by-index --basis).")
     print("=" * 78)
     if not loud:
@@ -695,7 +796,7 @@ def main(wake_half=None):
         conditions.append("tags LIKE ?")
         params.append(f'%"{args.tag}"%')
 
-    sql = "SELECT id, writer_role, timestamp, body_md, tags, priority FROM messages"
+    sql = f"SELECT {note_columns(conn)} FROM messages"
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
     # Порядок — по ВРЕМЕНИ, не по позиции (находка STUD #1960, вариант ①).
@@ -786,7 +887,7 @@ def main(wake_half=None):
             print(f"[{role}] В ЭТОМ ОТБОРЕ пусто ({why}) — но это НЕ значит, "
                   f"что лента дочитана.")
             print(f"   ⚠️ В ЛЕНТЕ непрочитанных: {unread} (cursor={last_read}) — "
-                  f"обязанность читать ВСЁ НЕ СНЯТА.")
+                  f"лента не дочитана.")
             print(f"   👉 читать: python "
                   f"{Path(__file__).resolve().as_posix()} --role {role}")
         else:
@@ -876,6 +977,12 @@ def main(wake_half=None):
         rest_count, rest_last = conn.execute(rest_sql, [batch_max] + params[1:]).fetchone()
         rest_count = rest_count or 0
 
+    # Кому записка: тела — адресованному роли, копиям, объявлениям и запискам без адресата, остальному — заголовки.
+    # Разведка --all печатает телами всё: она ищет в ленте, а не читает её.
+    kinds, addressees = (None, {}) if args.all else note_kinds(conn, role, rows)
+    bodies = [r for r in rows if kinds is None or kinds[r[0]] in BODY_KINDS]
+    heads = [r for r in rows if kinds is not None and kinds[r[0]] not in BODY_KINDS]
+
     # Токен РАЗРЕЗАН на две половины: первая — в ПЕРВОЙ строке вывода, вторая — в
     # ПОСЛЕДНЕЙ, --ack требует склейку. Цельный токен в конце ловил только потерю
     # хвоста; `| tail` отдавал его, не дав текста (TAXO #2152/#2159 — дважды за
@@ -951,6 +1058,12 @@ def main(wake_half=None):
         for line in return_lines:      # карточка #466: под первой строкой, а не над ней
             print(line)
         return_lines = []
+        if kinds is None:
+            print("⚠️ поле адресата не прочитано (таблицы message_addressee в базе нет) — показано всё целиком.")
+        else:
+            count = collections.Counter(kinds[r[0]] for r in rows)
+            print("📖 Телами " + f"{len(bodies)}: " + " · ".join(f"{word} {count[k]}" for k, word in BODY_KINDS.items())
+                  + f". Заголовками {len(heads)}: чужих {count['other']} · своих {count['own']}.")
         if first_unshown is not None:
             # Верх подтверждения ниже верха показанного — говорим это ДО тел, а не только у --ack.
             where = (f"не сдвинет отметку прочитанного (она на #{last_read})"
@@ -959,7 +1072,7 @@ def main(wake_half=None):
             print(f"⚠️  ПОКАЗАНО НЕ ПОДРЯД: записка #{first_unshown} в этот вывод не попала"
                   + (f" (отбор --tag {args.tag})" if args.tag else "")
                   + f". Подтверждение {where}: через непоказанное отметка не перескакивает, "
-                  f"остальное придёт чтением ленты целиком.")
+                  f"остальное придёт обычным чтением без отбора.")
         if rest_count:
             # ⚠️ ПРИЧИНА УСЕЧЕНИЯ НАЗЫВАЕТСЯ ЧЕСТНО — их ДВЕ, и совет у них РАЗНЫЙ.
             # Находка воскресшей канарейки @STUD #2861 (поймана свежей инкарнацией — она копирует
@@ -989,15 +1102,26 @@ def main(wake_half=None):
     # Тот же предикат, что и в указателе — ОДИН модуль, не вторая копия рядом.
     # 07.08 две копии проверки разъехались молча, и роль поверила той, что мягче.
     urg = urgency.annotate(conn, rows, reader=args.role)
-    for row in rows:
-        msg_id, writer, ts, body, tags, priority = row
+    for row in bodies:
+        msg_id, writer, ts, body, tags, priority, _broadcast = row
         burn, why = urg[msg_id]
         prio_mark = (f" ⚠️{priority}" if burn else
                      (f" ⚠️{priority}·снято: {why}" if priority in urgency.MARKED and why else ""))
         tags_list = json.loads(tags) if tags else []
         tags_str = " ".join(f"[{t}]" for t in tags_list)
-        print(f"--- #{msg_id} [{writer}] {utc_to_local(ts)}{prio_mark} {tags_str}")
+        whom = f" · {BODY_KINDS[kinds[msg_id]]}" if kinds is not None else ""
+        print(f"--- #{msg_id} [{writer}] {utc_to_local(ts)}{prio_mark}{whom} {tags_str}")
         print(body)
+        print()
+    if heads:
+        cards = own_cards(conn, role, heads)
+        print(f"── ЗАГОЛОВКАМИ ({len(heads)}): записки не вам, не в копии и не всем; свои — тоже ──")
+        for row in heads:
+            print(head_line(row, urg[row[0]], addressees.get(row[0]), role, cards.get(row[0])))
+        some = ", ".join(str(r[0]) for r in heads[:3])
+        dbq = (Path(__file__).resolve().parent / "db-q.py").as_posix()
+        print(f"   Тело — по номеру: python {dbq}{_db_part(args.db, None)} "
+              f"\"SELECT id, writer_role, body_md FROM messages_all WHERE id IN ({some})\"")
         print()
 
     # ── ④ КАРТОЧКИ РОЛИ — ТАМ, ГДЕ ИХ И ТАК ЧИТАЮТ (#112 ④) ───────────────────────────
@@ -1028,11 +1152,12 @@ def main(wake_half=None):
         if rest_count:
             print(f"⚠️  И ПОМНИ: за этим батчем ещё {rest_count} нот (последняя #{rest_last}) — "
                   f"{why}, это НЕ конец ленты. "
-                  f"ACK честен (батч прочитан целиком), но хвост НЕ прочитан.")
+                  f"ACK честен (показанное прочитано), но хвост НЕ прочитан.")
         if first_unshown is not None:
             print(f"⚠️  И ПОМНИ: показано не подряд (первая непоказанная — #{first_unshown}); "
                   f"ack поднимет отметку прочитанного не выше #{max(confirm_max, last_read)}.")
-        # ⚠️ КОМАНДА ПЕЧАТАЕТСЯ АБСОЛЮТНЫМ ПУТЁМ И БЕЗ `--db`. Находка канарейки @STUD #2861:
+        # ⚠️ КОМАНДА ПЕЧАТАЕТСЯ АБСОЛЮТНЫМ ПУТЁМ И БЕЗ `--db`, пока база та, что рядом со скриптом; у другой базы --db
+        # печатается, иначе подтверждение ушло бы не в ту базу. Находка канарейки @STUD #2861:
         # прежняя строка печатала `python <КОНТУР>/.mezosync/scripts/read-messages.py — то есть РАБОЧИЙ вывод,
         # который роль читает КАЖДЫЙ цикл ленты (чаще, чем шапку read-phoenix!), учил СРАЗУ ДВУМ
         # отозванным формам: относительному вызову скрипта (F20: при уехавшем CWD молча пишет в
@@ -1050,7 +1175,7 @@ def main(wake_half=None):
         me = Path(__file__).resolve().as_posix()
         print(f"[end-of-batch] Прочитал ЦЕЛИКОМ — подтверди СКЛЕЙКОЙ обеих половин "
               f"(первая — в ПЕРВОЙ строке вывода):\n"
-              f"  python {me} --role {role} --ack <первая>-{half2}")
+              f"  python {me} --role {role}{_db_part(args.db, None)} --ack <первая>-{half2}")
     elif args.all:
         print(f"[--all] разведка без отметки прочитанного: {len(rows)} нот, токен не выдан")
 

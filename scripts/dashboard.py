@@ -209,7 +209,7 @@ def render_role_card(r, now):
     icon_snap, label_snap, cls_snap = freshness_state(r["snapshot_at"], now, 12, 48)
     unread = r["unread"]
     unread_cls = "bad" if unread > 20 else ("warn" if unread > 0 else "good")
-    unread_label = "не дочитал" if unread else "дочитал ленту"
+    unread_label = "не прошёл" if unread else "прошёл ленту"
     tasks = r["open_tasks"]
     hi = sum(1 for t in tasks if t["priority"] in ("high", "critical"))
     status_line = r["status_text"] or "статус не сообщался"

@@ -115,7 +115,7 @@ def prepare() -> None:
     boundary = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
     for i in range(SEED_COUNT):
         con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority)"
-                    " VALUES ('PROTO', datetime('now'), ?, '[]', 'normal')",
+                    " VALUES ('COORD', datetime('now'), ?, '[]', 'normal')",   # не ROLE: свои печатаются заголовком
                     (f"посев приёмки #667 bite-shown-count: своя нота {i + 1}",))
     updated = con.execute("UPDATE read_cursors SET last_read_id=? WHERE reader_role=?",
                           (boundary, ROLE)).rowcount

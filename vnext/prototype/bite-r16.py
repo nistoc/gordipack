@@ -454,7 +454,9 @@ def verify(target, sample):
     hint = re.search(r"Нужен весь хвост сразу — --limit (\d+)", a9)
     advised = hint.group(1) if hint else "30"
     _, b9 = run(r9, ["--db", str(db9), "--role", ROLE, "--limit", advised], tmp9)
-    got = len(re.findall(r"^--- #", b9, re.M))
+    # записок в выдаче — по первой строке: чужие и свои печатаются заголовками, без «--- #»
+    shown9 = re.search(r"\[begin-of-batch\] (\d+) нот", b9)
+    got = int(shown9.group(1)) if shown9 else 0
     named = bool(re.search(r"за ним ещё \d+ нот|за этим батчем ещё \d+ нот|УПЁРСЯ В ЛИМИТ"
                           r"|ПЕРЕВЫДАН", b9, re.I))
     reissued = bool(re.search(r"ПЕРЕВЫДАН", b9, re.I))
