@@ -880,7 +880,7 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
     v3.add("791-К8", not problems8, "читающий вызов меняет только служебные таблицы, перечисленные у него в service_writes (сводка по ВСЕМ таблицам до и после)",
            "\n".join(rows8) + "\n"
            + "запись в sync_backoff делают функции установленной копии %s: %s\n"
-             "цепочка при чтении ленты: read-messages.py → sync_backoff.reader_line → %s\n"
+             "цепочка при чтении ленты: read-messages.py (клиент; ленту читает тело feed-write) → sync_backoff.reader_line → %s\n"
              "отбор to_me чтения ленты измерен отдельной строкой: он записывает в cursor_segments, что тела показаны, отметку прочитанного не двигает"
              % (sb_path, writers_text, who)
            + ("\nПРОБЛЕМЫ:\n" + "\n".join(problems8) if problems8 else ""))

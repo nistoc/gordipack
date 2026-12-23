@@ -1,8 +1,7 @@
 namespace GordiWall;
 
 /// <summary>
-/// Срочность записки для режимов чтения без ключа: перенос scripts/urgency.py (обычное чтение ленты пока зовёт сам модуль
-/// Python; две реализации обязаны совпадать). Срочность вычисляется, а не хранится:
+/// Срочность записки при чтении ленты: перенос scripts/urgency.py. Срочность вычисляется, а не хранится:
 ///
 ///     показывать «срочно» = пометка срочная (high, critical)  И  моложе 12 часов  И  нет отклика
 ///
@@ -22,7 +21,7 @@ internal static partial class FeedWriteBody
     private const string RepliesTo =
         "SELECT id, body_md FROM messages WHERE id > ? AND body_md LIKE ? AND writer_role <> ? ORDER BY id";
 
-    /// <summary>Текущий час UTC — единственное выражение «сейчас» в режимах чтения без ключа.</summary>
+    /// <summary>Текущий час UTC — единственное выражение «сейчас» в подкомандах чтения.</summary>
     private static DateTime Now() => DateTime.UtcNow;
 
     private static bool IsMarked(object? priority) => priority is "high" or "critical";

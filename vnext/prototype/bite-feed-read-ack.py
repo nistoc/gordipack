@@ -6,7 +6,8 @@ r"""bite-feed-read-ack.py — приёмка переноса подтвержд
     python vnext/prototype/bite-feed-read-ack.py --break <имя>    # случаи и одна нарочная поломка
 
 ЧТО СУДИТСЯ. Режим --ack тонкого клиента scripts/read-messages.py и подкоманда read-ack тела feed-write службы
-(vnext/service/GordiWall/FeedWriteBody.ReadAck.cs). Остальные режимы скрипта остаются на Python и здесь не судятся.
+(vnext/service/GordiWall/FeedWriteBody.ReadAck.cs). Остальные режимы здесь не судятся: обычное чтение —
+bite-feed-narrow-view.py (она берёт отсюда устройство стенда), чтение без ключа — bite-feed-read-nokey.py.
 База — своя, во временном каталоге mezo_stand: самый свежий schema/mezosync_v*.sql и все шаги STEPS из
 scripts/schema_step_order.py; роли HELM, OMEGA, KEEL и RUDDER посажены mezo_stand.seed_roles (живые, отметка
 прочитанного с нуля). Каждый случай кладёт отметку прочитанного, выдачи (read_batches) и погашенные ключи
@@ -1023,9 +1024,9 @@ def print_case(case: str, state_name: str, detail: str) -> None:
     print(f"   {plain(detail)}")
 
 
-def anchored_service() -> list:
+def anchored_service(switch_edits: list, breaks: dict) -> list:
     """Правки копии исходников службы — по очереди, как их кладёт build_broken_service. Образец не один — Refused."""
-    edits = list(SWITCH_EDITS) + [e for service_edits, _cases in SERVICE_BREAKS.values() for e in service_edits]
+    edits = list(switch_edits) + [e for service_edits, _cases in breaks.values() for e in service_edits]
     texts: dict = {}
     for name, anchor, replacement in edits:
         if name not in texts:
@@ -1039,8 +1040,8 @@ def anchored_service() -> list:
     return edits
 
 
-def anchored_client(name: str) -> str:
-    anchor, replacement, _cases = CLIENT_BREAKS[name]
+def anchored_client(name: str, breaks: dict) -> str:
+    anchor, replacement, _cases = breaks[name]
     path = SCRIPTS / CLIENT
     text = path.read_bytes().decode("utf-8").replace("\r\n", "\n") if path.is_file() else ""
     n = text.count(anchor)
@@ -1068,8 +1069,8 @@ def main() -> int:
     print(f"⚖️ испытуется: {CLIENT} --ack (копии из {SCRIPTS}), подкоманда read-ack тела {WRITE_BODY} службы "
           f"({SERVICE_DIR})")
     try:
-        service_edits = anchored_service()
-        client_texts = {name: anchored_client(name) for name in CLIENT_BREAKS}
+        service_edits = anchored_service(SWITCH_EDITS, SERVICE_BREAKS)
+        client_texts = {name: anchored_client(name, CLIENT_BREAKS) for name in CLIENT_BREAKS}
     except Refused as e:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {e}. Это не «провал» и не «принята».")
     print(f"   образцы поломок: {len(service_edits)} правок службы и {len(client_texts)} правок клиента — "

@@ -83,7 +83,7 @@ gordipack/
 │   ├── migrations/20261203-wall-write-guard.py    ← шаг: включить отказ записи в rules и owner_words мимо службы (--dry-run, --remove)
 │   ├── rules-from-pack.py                         ← сверить свод правил контура с пакетом, взять новое
 │   ├── schema_step_order.py · migrations/         ← порядок шагов схемы и сами шаги
-│   ├── read-messages.py · write-message.py        ← лента (read: разрезанный ACK-токен; подтверждение --ack, режимы без ключа --to-me, --index, --pass-by-index и запись — тело feed-write службы)
+│   ├── read-messages.py · write-message.py        ← лента (read: разрезанный ACK-токен; чтение, подтверждение --ack и запись — тело feed-write службы)
 │   ├── broadcast.py · read-broadcasts.py          ← общий канал
 │   ├── read-phoenix.py · save-phoenix.py          ← воскрешение роли из БД (7 секций)
 │   ├── guard-all.py (+ guard-utc/-scripts-drift/   ← ВСЕ гарды одним вызовом

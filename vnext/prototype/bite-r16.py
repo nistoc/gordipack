@@ -44,12 +44,14 @@ bite-r16.py — R16: «пока батч не подтверждён, ридер
     python bite-r16.py --target <путь к читающему>   # регрессия по чужой копии
     python bite-r16.py demo --baseline <до-версия read-messages.py>
 
-СЛУЖБА (выпуск 20.12). Подтверждение прочтения (--ack, свойство P2) делает служба — тело feed-write, подкоманда
-read-ack. Копия читающего на стенде находит её по адресу, который пишет mezo_stand.copy_tool от места читающего;
-копиям с поломкой в самопроверке адрес даёт mezo_stand.give_service. Службы у испытуемого читающего нет — код 2
-(ПРИЁМКА НЕ ПОСТАВЛЕНА): иначе P2 сравнивал бы одинаковые отказы кодом 69.
+СЛУЖБА. Выдачу и подтверждение прочтения делает служба: тело feed-write, подкоманды read-feed и read-ack. Копия читающего
+на стенде находит её по адресу, который пишет mezo_stand.copy_tool от места читающего. Службы у испытуемого читающего нет —
+код 2 (ПРИЁМКА НЕ ПОСТАВЛЕНА): без неё каждый вызов отвечает отказом, и мерить нечего. Самопроверка (selftest) портит
+КОПИЮ исходников службы: все поломки MUTANTS вложены в одну сборку (mezo_stand.build_broken_service), каждую включает
+переменная среды BITE_R16_BREAK; собрать нечем — тоже код 2.
 """
 import argparse
+import os
 import re
 import shutil
 import sqlite3
@@ -63,6 +65,9 @@ import mezo_target  # noqa: E402 — какая копия читающего и
 import mezo_paths  # noqa: E402 — путь живой базы для ОДНОГО снимка за весь прогон
 
 ROLE = "PROTO"
+SEED_NOTES = 45                 # P4 отматывает отметку прочитанного на 40 записок, P6 и P9 — на 30
+SWITCH_ENV = "BITE_R16_BREAK"   # какая поломка копии службы включена (selftest)
+BROKEN_EXE = None               # копия службы с поломками: стенды самопроверки получают её вместо настоящей
 
 
 def run(script, args, root, cwd=None):
@@ -116,7 +121,22 @@ def sample_db(root):
     db = mezo_stand.snapshot_db(mezo_paths.live_db(), root / "mezosync.db")
     # Роль приёмки сеем в СНЯТЫЙ ОБРАЗЕЦ: на свежем контуре её в составе нет. Уже посаженная роль не меняется
     mezo_stand.seed_roles(db, [ROLE])
+    seed_feed(db)
     return db
+
+
+def seed_feed(db):
+    """На свежем контуре лента пуста — стендам не из чего строиться. Записок в снятом образце меньше SEED_NOTES —
+    досеять до этого числа чужие; живая база не тронута."""
+    con = sqlite3.connect(str(db))
+    with con:
+        have = con.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        for i in range(have, SEED_NOTES):
+            con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority) "
+                        "VALUES ('COORD', datetime('now'), ?, '[]', 'normal')", (f"посев приёмки bite-r16: записка {i + 1}",))
+    con.close()
+    if have < SEED_NOTES:
+        print(f"⚠️ записок в ленте {have} — В СНЯТЫЙ ОБРАЗЕЦ досеяно чужих: {SEED_NOTES - have}; живая база не тронута")
 
 
 def workbench(sample):
@@ -134,12 +154,15 @@ def with_reader(target, tmp):
     """Читающий уезжает в стенд ВМЕСТЕ со всеми соседями-модулями — mezo_stand.copy_tool
     (транзитивный разбор импортов, без ручного перечня), в <корень>/.mezosync/scripts/ —
     той же раскладке, что у workbench() даёт базе."""
-    return mezo_stand.copy_tool(target, tmp / ".mezosync" / "scripts")
+    reader = mezo_stand.copy_tool(target, tmp / ".mezosync" / "scripts")
+    if BROKEN_EXE is not None:
+        mezo_stand.point_client_to(tmp / ".mezosync" / "scripts", BROKEN_EXE)
+    return reader
 
 
 def require_service(target):
-    """Подтверждение прочтения делает служба места читающего; её нет — опыт не поставлен (код 2). Нет mezo_wall.py
-    рядом с читающим — выпуск до службы: подтверждение в самом читающем, искать нечего."""
+    """Выдачу и подтверждение делает служба места читающего; её нет — опыт не поставлен (код 2). Нет mezo_wall.py
+    рядом с читающим — выпуск до службы: всё в самом читающем, искать нечего."""
     wall_py = target.parent / "mezo_wall.py"
     if not wall_py.is_file():
         return
@@ -151,8 +174,8 @@ def require_service(target):
     try:
         wall.locate(target)
     except wall.WallError as e:
-        die("подтверждение прочтения (--ack) делает служба, а у испытуемого читающего её нет",
-            str(e), "без службы каждый --ack отвечает кодом 69 — свойство P2 мерить нечем")
+        die("чтение ленты делает служба, а у испытуемого читающего её нет",
+            str(e), "без службы каждый вызов отвечает кодом 69 — мерить нечего")
 
 
 def read_twice(reader, db, root, limit=3):
@@ -314,23 +337,25 @@ def verify(target, sample):
         die("на стенде мало нот для P4", f"нужно >=12 после {back}, есть {len(ids)}")
     con.execute("UPDATE read_cursors SET last_read_id=? WHERE reader_role=?", (back, ROLE))
     con.execute("DELETE FROM read_batches WHERE role=?", (ROLE,))
+    # Часы выдачи — от «сейчас»: неподтверждённые выдачи старше 7 суток читающий стирает до выбора, и с прежней
+    # постоянной датой обе строки исчезали — свойство выполнялось на новом ключе, ничего не испытав
     con.executemany(
-        "INSERT INTO read_batches (token, role, last_id, issued_at) VALUES (?,?,?,?)",
-        [("full01-full02", ROLE, ids[-1], "2026-07-26 09:00:00"),
-         ("shrt01-shrt02", ROLE, ids[9], "2026-07-26 09:05:00")])
+        "INSERT INTO read_batches (token, role, last_id, issued_at) VALUES (?,?,?, datetime('now', ?))",
+        [("full01-full02", ROLE, ids[-1], "-2 hours"),
+         ("shrt01-shrt02", ROLE, ids[9], "-1 hours")])
     con.commit()
     con.close()
     print(f"   [P4 подготовка] отметка отмотана на {back} (непрочитано {len(ids)}); открыты ДВА "
-          f"актуальных батча: ПОЛНЫЙ last_id={ids[-1]} (09:00) и КОРОТКИЙ last_id={ids[9]} (09:05)")
+          f"актуальных батча: ПОЛНЫЙ last_id={ids[-1]} (выдан 2 ч назад) и КОРОТКИЙ last_id={ids[9]} (1 ч назад)")
     _, o4 = run(r4, ["--db", str(db4), "--role", ROLE, "--limit", "50"], tmp4)
     t4 = halves(o4)
     m4 = re.search(r"#(\d+)…#(\d+)", o4)
     shown = int(m4.group(2)) - back if m4 else -1
     warned = "УПЁРСЯ В ЛИМИТ" in o4
-    ok4 = (t4[0] != "shrt01") if readable(o4, "P4") else None
+    ok4 = (t4 == ("full01", "full02")) if readable(o4, "P4") else None
     print(f"P4 перевыдаётся самый ПОЛНЫЙ батч: токен {t4[0]}-{t4[1]} · показано {shown} "
           f"из {len(ids)} нот · предупреждение об укорочении {'есть' if warned else 'НЕТ'} "
-          f"→ {'✅' if ok4 else '🔴 отдан КОРОТКИЙ (выбор по времени выдачи, не по полноте)' if ok4 is False else '⚠️ не поставлено'}")
+          f"→ {'✅' if ok4 else '🔴 отдан КОРОТКИЙ (выбор по времени выдачи, не по полноте)' if t4[0] == 'shrt01' else '🔴 ключ НОВЫЙ — ни одна из двух выдач не перевыдана' if ok4 is False else '⚠️ не поставлено'}")
     verdicts.append(ok4)
 
     # ── P5…P8: свойства, которые @TAXO назвала НЕПРОВЕРЕННЫМИ (#2752, #2759).
@@ -496,52 +521,54 @@ def verify(target, sample):
 # Укус, который не умеет краснеть, — украшение. Прежняя версия этого укуса была
 # зелёной на пропатченном baseline и читалась как «боль не воспроизводится»;
 # лечим не обещанием, а проверкой: портим ридер известным способом и требуем красного.
+READFEED = "FeedWriteBody.ReadFeed.cs"
+# Помощник: поломка включена переменной среды; без неё копия службы ведёт себя как настоящая
+SWITCH_EDIT = (READFEED, "internal static partial class FeedWriteBody\n{\n",
+               "internal static partial class FeedWriteBody\n{\n"
+               "    private static bool BiteBroken(string name) => Environment.GetEnvironmentVariable(\"BITE_R16_BREAK\") "
+               "== name;\n\n")
 MUTANTS = {
-    # M1 — снять R16 целиком: перевыдачи нет, каждый вызов рождает новый токен.
-    # ⚠️ ПЕРЕПРИВЯЗАНО 2026-09-24 (находка PROTO): одной замены стало мало. С 2026-08-09
-    # (карточка #150) у идемпотентности появилась ВТОРАЯ, независимая опора — замок в
-    # базе (ux_batch_race: UNIQUE(role, last_id) WHERE acked_at IS NULL): при снятом
-    # `if not args.all:` второй вызов на ТОТ ЖЕ хвост всё равно получал ТОТ ЖЕ токен —
-    # не перевыдачей, а через `except sqlite3.IntegrityError` (там читается уже вставленный
-    # чужой токен, «кто-то опередил»). P1 честно не краснел: свойство «два вызова — один
-    # токен» и правда держалось, просто другой опорой, не той, которую снимает мутация.
-    # Добавлена вторая замена: INSERT → INSERT OR REPLACE — тогда снята и эта опора,
-    # второй вызов получает СВОЙ свежий токен, и P1 отличает «R16 снят» от «R16 держится».
+    # M1 — снять R16 целиком: перевыдачи нет, каждый вызов рождает новый токен. Опор у свойства P1 три, и снять надо
+    # все: поиск неподтверждённой выдачи, поиск выдачи с тем же верхом и запрет базы на вторую такую строку
+    # (ux_batch_race: UNIQUE(role, last_id) WHERE acked_at IS NULL; снимается INSERT OR REPLACE).
     "M1-нет-перевыдачи": ([
-        ("    reissue = None\n    if not args.all:",
-         "    reissue = None\n    if False:"),
-        ('"INSERT INTO read_batches (token, role, last_id, shown_max) "',
-         '"INSERT OR REPLACE INTO read_batches (token, role, last_id, shown_max) "'),
+        (READFEED, "        var issued = conn.One(OpenIssue, a.Role, mark);\n",
+         '        var issued = BiteBroken("M1-нет-перевыдачи") ? null : conn.One(OpenIssue, a.Role, mark);\n'),
+        (READFEED, "        if (token is null)\n",
+         '        if (BiteBroken("M1-нет-перевыдачи")) token = null;\n        if (token is null)\n'),
+        (READFEED, "            conn.Execute(InsertBatch, token,",
+         '            conn.Execute(BiteBroken("M1-нет-перевыдачи") ? InsertBatch.Replace("INSERT", "INSERT OR REPLACE") '
+         ": InsertBatch, token,"),
     ], "P1"),
-    # M2 — ПЕРВАЯ версия R16 у COORD: перевыдаём самый свежий открытый батч БЕЗ проверки
-    # «новее курсора». Именно это дало бы укороченный древний диапазон = тихую потерю видимости.
-    # ⚠️ ЗАМЕНЫ ДВЕ, и это само по себе находка (2026-07-26 09:10 UTC): первая версия мутанта
-    # снимала только условие `last_id > курсора` — и укус остался ЗЕЛЁНЫМ. Оказалось, ридер
-    # защищён ДВАЖДЫ: второй раз — фолбэком «прежний батч вне окна выборки ⇒ выдаём новый».
-    # Пока мутант не снимал обе защиты, самопроверка честно говорила «укус слеп» — она и
-    # заставила это найти. Порча, которую нельзя навести, — не доказательство прочности,
-    # пока не названа причина, по которой её нельзя навести.
+    # M2 — ПЕРВАЯ версия R16 у COORD: перевыдаём открытый батч БЕЗ проверки «новее отметки». Именно это дало бы
+    # укороченный древний диапазон = тихую потерю видимости. Замены две: второй раз читающий защищён правилом
+    # «прежний батч вне окна выборки ⇒ выдаём новый»; пока снята одна защита, P3 честно держится на другой.
     "M2-перевыдаёт-протухший": ([
-        ("WHERE role = ? AND last_id > ? ", "WHERE role = ? AND last_id > ? - 100000 "),
-        ("            if kept:\n                rows = kept\n            else:\n"
-         "                reissue = None",
-         "            if True:\n                rows = kept or rows\n            else:\n"
-         "                reissue = None"),
+        (READFEED, "conn.One(OpenIssue, a.Role, mark)",
+         'conn.One(OpenIssue, a.Role, BiteBroken("M2-перевыдаёт-протухший") ? mark - 100000 : mark)'),
+        (READFEED, "            if (kept.Count == 0) issued = null;\n",
+         '            if (kept.Count == 0 && BiteBroken("M2-перевыдаёт-протухший")) { }\n'
+         "            else if (kept.Count == 0) issued = null;\n"),
     ], "P3"),
-    # M3 — ОТКАТ ПОДАЧИ к дефекту, который COORD починил `83e8882`: ветка перевыдачи снята,
-    # и роль снова получает «упёрся в лимит» + совет `--limit N`, БЕСПОЛЕЗНЫЙ до ack (любой
-    # лимит вернёт тот же батч). Механика при этом честна — врёт ОДНА ветка подачи.
-    # Заведён 2026-07-27 вместе с рефайнментом P9: расширяя тест, обязан доказать, что он
-    # не расширен до всегда-зелёного. Свойство P9 краснеет по признаку `useless`.
+    # M3 — ОТКАТ ПОДАЧИ к дефекту, который COORD починил `83e8882`: ветка перевыдачи снята, и роль снова получает
+    # «упёрся в лимит» + совет `--limit N`, БЕСПОЛЕЗНЫЙ до ack (любой лимит вернёт тот же батч). Механика при этом
+    # честна — врёт ОДНА ветка подачи. P9 проваливается по признаку `useless`.
     "M3-совет-бесполезен-в-перевыдаче": ([
-        ('            if reissue:\n                print(f"⚠️  БАТЧ ПЕРЕВЫДАН (R16)',
-         '            if False:\n                print(f"⚠️  БАТЧ ПЕРЕВЫДАН (R16)'),
+        (READFEED, "            text.Add(held\n                ? $\"⚠️  БАТЧ ПЕРЕВЫДАН (R16)",
+         "            text.Add(held && !BiteBroken(\"M3-совет-бесполезен-в-перевыдаче\")\n"
+         "                ? $\"⚠️  БАТЧ ПЕРЕВЫДАН (R16)"),
     ], "P9"),
+    # M4 — из двух неподтверждённых выдач берётся последняя по часу, а не самая полная (дефект, найденный 26.07)
+    "M4-выбор-по-времени": ([
+        (READFEED, "conn.One(OpenIssue, ",
+         'conn.One(BiteBroken("M4-выбор-по-времени") ? OpenIssue.Replace("last_id DESC, issued_at DESC", "issued_at DESC") '
+         ": OpenIssue, "),
+    ], "P4"),
 }
 
 
 def selftest(target, sample):
-    """Проверяем ЧУВСТВИТЕЛЬНОСТЬ приёмки: на испорченном ридере она обязана провалиться,
+    """Проверяем ЧУВСТВИТЕЛЬНОСТЬ приёмки: на испорченной копии службы она обязана провалиться,
     и провалиться ИМЕННО тем свойством, которое сломано.
 
     Сперва — прогон БЕЗ поломки (с 18.12.2026). Суд ниже («код не 0 и ожидаемое свойство ложно»)
@@ -552,31 +579,18 @@ def selftest(target, sample):
         print(f"\n{'='*72}\n🔴 ПРИЁМКА НЕ ПРОХОДИТ БЕЗ ПОЛОМКИ — самопроверка невозможна: "
               "на таком прогоне каждая нарочная поломка выглядела бы пойманной")
         return 1
-    src = target.read_text(encoding="utf-8")
-    tmpdir = mezo_stand.new("bite-r16-mutants-")
-    # Соседи ИСХОДНОГО читающего — ВСЕ, транзитивно (mezo_stand.neighbours_of), а не один
-    # mezo_paths.py руками: у читающего их больше (sync_backoff, urgency, lease, …), и
-    # неполный список валит стенд на импорте — провал ЗАВИСИМОСТИ выглядит провалом
-    # СВОЙСТВА, а не порчей, которую испытываем.
-    for dep in mezo_stand.neighbours_of(target):
-        shutil.copy2(dep, tmpdir / dep.name)
-    # копиям с поломкой — адрес службы испытуемого места: подтверждение прочтения делает она
-    why = mezo_stand.give_service(target.parent, tmpdir)
-    if why:
-        die("копиям читающего с поломкой не подставить службу", why)
+    global BROKEN_EXE
+    edits = [SWITCH_EDIT, *(edit for changes, _expect in MUTANTS.values() for edit in changes)]
+    try:
+        BROKEN_EXE = mezo_stand.build_broken_service(target, edits, mezo_stand.new("bite-r16-mutants-"))
+    except mezo_stand.BrokenServiceRefused as e:
+        die("копия службы с нарочными поломками не построена", str(e))
     all_ok = True
-    for name, (edits, expect) in MUTANTS.items():
+    for name, (_changes, expect) in MUTANTS.items():
         print(f"\n{'='*72}\n[нарочная поломка {name}] ожидаем 🔴 по {expect}\n{'='*72}")
-        mutated = src
-        for needle, repl in edits:
-            if needle not in mutated:
-                die(f"нарочная поломка {name} не накладывается: якорь не найден в {target}",
-                    "читающий изменился — нарочную поломку надо перепривязать, иначе самопроверка лжёт",
-                    f"якорь: {needle.strip()[:70]}")
-            mutated = mutated.replace(needle, repl, 1)
-        mpath = tmpdir / f"read-messages-{name}.py"
-        mpath.write_text(mutated, encoding="utf-8")
-        rc = verify(mpath, sample)
+        os.environ[SWITCH_ENV] = name          # среду стенда mezo_stand.stand_env собирает из своей
+        rc = verify(target, sample)
+        del os.environ[SWITCH_ENV]
         got = getattr(verify, "last", {})
         good = rc != 0 and got.get(expect) is False
         all_ok &= good

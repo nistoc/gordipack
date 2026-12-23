@@ -166,7 +166,7 @@ check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py
 check	bite-pool-brief.py	файл=scripts/role-brief.py,broken_common_copy@scripts/mezo_paths.py
 check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3
 check	bite-r15a.py	файл=scripts/mezo_paths.py
-check	bite-r16.py	файл=scripts/read-messages.py
+check	bite-r16.py
 check	bite-read-batches-columns.py	файл=scripts/migrations/20261118-read-batches-columns.py,scripts/migrations/20260809-batch-race-lock.py
 check	bite-read-broadcasts.py	файл=vnext/service/GordiWall/FeedReadBody.cs
 check	bite-read-debt-visible.py	файл=scripts/guard-all.py
@@ -314,7 +314,7 @@ ci	bite-core-fixture.py	образцы всех трёх поломок свер
 ci	bite-db-ancestor.py	поломки (а)–(в) — константы ANCHOR_A–C, не реестр; broken() сверяет каждую на уровне модуля в каждом прогоне
 ci	bite-feed-broadcast.py	поломки службы вкладываются в одну копию, поломки печати знаков живут в помощниках SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
 ci	bite-feed-note.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки
-ci	bite-feed-narrow-view.py	поломки клиента — правки копии scripts/read-messages.py; broken_client сверяет образцы всех поломок до первого случая, служба не нужна
+ci	bite-feed-narrow-view.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
 ci	bite-feed-read-ack.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощники BiteBroken и BiteOwnScript — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
 ci	bite-feed-read-broadcasts.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
 ci	bite-feed-read-nokey.py	поломки службы вкладываются в одну копию и включаются переменной среды, помощник BiteBroken — правка BASE_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки и без службы
