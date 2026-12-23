@@ -889,6 +889,14 @@ def main():
     else:
         print(f"   ⚠️ Заготовки запуска в контуре НЕТ (ждали {landed}) — роль придётся"
               f" заводить своим текстом; это не «готово по умолчанию».")
+    # Внутренние слова в базе: счёт и роль, которая спросит владельца. На исход сборки не влияет.
+    counter = tools_dir / "clean-words.py"
+    if counter.exists():
+        r = subprocess.run([sys.executable, str(counter), "check", "--summary", "--record", "--db", str(db_path),
+                            "--role", coordinator or first],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env={k: v for k, v in step_env.items() if k != "MEZO_CONTAINER"})   # среда НОВОГО контура
+        print((r.stdout + r.stderr).strip())
 
 
 if __name__ == "__main__":

@@ -194,6 +194,10 @@
 #                bite-feed-read-ack.py 0 41 0 → 0 44 0 — 23 случая, 20 нарочных поломок (11 службы, 9 клиента) и
 #                строка итога: случай ㉓ (показанное заголовком — отрезками 'declared'), поломки heads-as-read и
 #                last-head-lost. Посчитано по устройству приёмки; число сверяется по журналу шага CI ветки.
+#                выпуск 23.12, внутренние слова в базе: добавлена bite-clean-words.py (своя: базу строит устройством
+#                bite-feed-read-ack.py). «Было» 0 64 0 — 31 случай, контрольный прогон, 31 нарочная поломка и строка
+#                итога; служба и модель не нужны, снято прогоном исполнителя. bite-memory-records.py 0 23 0 → 0 24 0:
+#                случай ⑱б — снятое названо словами «пометка о снятии».
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -208,6 +212,7 @@ bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
 bite-claim-second-hand.py                Г1     own  0 13 0
+bite-clean-words.py                      Г1     own  0 64 0
 bite-common-helpers.py                   Г1     own  0 10 0
 bite-copy-tool-neighbours.py             Г1     own  0 8 0
 bite-cursor-segment-fed.py               Г1     done  0 7 0
@@ -249,7 +254,7 @@ bite-local-paths.py                      Г1     own  0 63 0
 bite-loud-cleanup.py                     Г1     own  0 17 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-records.py                   Г3     done  0 23 0
+bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
 bite-memory-volume.py                    Г1     done  0 46 5
 bite-messages-archive.py                 Г1     done  0 8 0

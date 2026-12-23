@@ -477,6 +477,11 @@ def main() -> int:
                subj in ("план", "урок") and dispute is not None and "заголовок называет" in dispute,
                f"получено {subj!r}, спор {dispute!r}")
 
+        # ⑱б снятое названо обычными словами, без знака: предмет обязан быть тем же
+        subj, dispute = mr.subject_and_dispute("Пометка о снятии: порядок заменён другим.")
+        record_case("⑱б «пометка о снятии» без знака → тот же предмет, что у прежнего слова",
+               subj == "надгробие" and dispute is None, f"получено {subj!r}, спор {dispute!r}")
+
         # ⑲ ПОРЧА правила «заголовок решает» на КОПИИ инструмента → случай @CHROME обязан вернуться
         original = TOOL.read_text(encoding="utf-8")
         corrupted = original.replace("    if len(in_head) == 1:", "    if False:")

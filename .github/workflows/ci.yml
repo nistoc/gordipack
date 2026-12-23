@@ -243,7 +243,7 @@ jobs:
           MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
         run: python pack/vnext/prototype/bite-memory-archive.py
 
-      - name: Перечень прямых писателей rules и owner_words (guard-wall-writers.py и её приёмка)
+      - name: Перечень прямых писателей правил, слов владельца, записок и карточек (guard-wall-writers.py и её приёмка)
         working-directory: pack
         run: |
           python vnext/tools/guard-wall-writers.py
@@ -358,6 +358,11 @@ jobs:
       # отвечает подставная. Что служба пишет по заголовкам отрезками 'declared', судит приёмка шагом выше (случай ㉓).
       - name: Приёмка вида обычного чтения ленты (bite-feed-narrow-view.py)
         run: python pack/vnext/prototype/bite-feed-narrow-view.py
+
+      # Внутренние слова в базе контура: счёт, вопрос владельцу, план, запись и возврат. Модель не зовётся — её ответы
+      # лежат в файле случая. Базу строит сама из схемы и шагов пакета, служба не нужна.
+      - name: Приёмка замены внутренних слов в базе (bite-clean-words.py)
+        run: python pack/vnext/prototype/bite-clean-words.py
 
       # Перенос ленты в службу, выдачи без ключа: read-messages.py --to-me, --index, --pass-by-index и обе половины
       # --wake исполняет тело feed-write (подкоманды read-to-me и read-index), касание нового чата — в нём же; обычное

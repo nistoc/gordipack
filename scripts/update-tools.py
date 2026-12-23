@@ -659,6 +659,29 @@ def print_pack_rules_summary(db_path: pathlib.Path, tools_dir: pathlib.Path,
     print(f"сверка правил пакета: rules-from-pack.py отказал (код {r.returncode}) — {reason}")
 
 
+def print_words_summary(db_path: pathlib.Path, tools_dir: pathlib.Path, src_dir: pathlib.Path,
+                        *, record: bool) -> None:
+    """Счёт внутренних слов в базе контура и готовый вопрос владельцу — в конце плана и после --apply.
+    record — запомнить счёт и роль, которая спросит (только после --apply: план в базу не пишет).
+    Как и у сверки правил выше, код выхода обновления от этой печати не зависит."""
+    counter = tools_dir / "clean-words.py"
+    if not counter.exists():
+        if (src_dir / "scripts" / counter.name).exists():
+            print("🔤 внутренние слова в базе: их считает clean-words.py — он приедет этим обновлением")
+        return
+    env = dict(os.environ)
+    env.pop("MEZO_CONTAINER", None)   # своя среда — живой контур вызывающего сюда не путаем
+    r = subprocess.run([sys.executable, str(counter), "check", "--summary", "--db", str(db_path), "--source", str(src_dir),
+                        *(["--record"] if record else [])],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    said = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip()]
+    if r.returncode == 0:
+        print("\n".join(said))
+    else:
+        print(f"🔤 внутренние слова в базе не посчитаны: {counter.name} отказал (код {r.returncode}) — "
+              f"{said[0] if said else '(без сообщения)'}")
+
+
 # ── СВЕДЕНИЕ (карточка #609): --merge / --accept-merge ─────────────────────────────────
 # ЗАМЫСЕЛ (тот же, что у правил в карточке #608, rules-from-pack.py --merge/--adopt): три
 # текста, не два. Сравнить «ваш текст» с «текстом пакета» напрямую нельзя — не видно, кто
@@ -1412,6 +1435,7 @@ def main() -> int:
             print(f"{NEWLINE}[ПЛАН] В контур ничего не записано.{copy_note} Забрать: тот же вызов "
                   f"с --apply")
             print_pack_rules_summary(db, tools, src_dir)
+            print_words_summary(db, tools, src_dir, record=False)
             return 1 if wall["kind"] == "refuse" else 0
 
         # ⚖️ --release: прежний текст копируется и СВЕРЯЕТСЯ ДО того, как встанет хоть один файл
@@ -1532,6 +1556,7 @@ def main() -> int:
         print("👉 ОБЯЗАТЕЛЬНО СЛЕДОМ: прогони свои проверки (guard-all.py). Инструмент, "
               "приехавший и не прогнанный, — это не обновление, а надежда.")
         print_pack_rules_summary(db, tools, src_dir)
+        print_words_summary(db, tools, src_dir, record=True)
         return 0
     finally:
         if temporary:
