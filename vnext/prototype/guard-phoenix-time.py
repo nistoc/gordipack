@@ -49,6 +49,8 @@ guard-phoenix-time.py — ЛОКАЛЬНОЕ ВРЕМЯ ПОД СУФФИКСО�
     python <абсолютный путь>/guard-phoenix-time.py --selftest
 """
 import argparse
+import contextlib
+import io
 import re
 import sqlite3
 import sys
@@ -518,11 +520,15 @@ def selftest():
     con, tmp = stand_db("m.db")
     con.commit()
     con.close()
-    rc = run(tmp)
+    # Отказ здесь ожидаемый: его строку «⛔» общий прогон проверок назвал бы первой, и она читалась бы провалом.
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        rc = run(tmp)
     good = rc == 2
     ok &= good
     cases += 1
-    print(f"{'✅' if good else '🔴'} пустая БД (обе таблицы) → rc={rc} (ждём 2: отказ, а не «чисто»)")
+    print(f"{'✅' if good else '🔴'} пустая БД (обе таблицы) → rc={rc} (ждём 2: отказ, а не «чисто»)"
+          + ("" if good else f"\n{said.getvalue()}"))
     # messages видит СВОЙ класс отдельно от phoenix — не только «пришит к той же функции»
     con, tmp2 = stand_db("m2.db")
     con.execute("INSERT INTO phoenix VALUES ('X','state','чисто','2026-07-28 09:00:00')")
@@ -556,8 +562,6 @@ def selftest():
     # ── Карточка #449 (стенд ② TAXO): поправка БЕЗ стрелки и БЕЗ погашаемой цитаты
     # рядом краснеет — и обязана получить ГРАНИЦУ вместе с красным, а не остаться
     # без объяснения (прежде границу видел только тот, у кого гашение УДАЛОСЬ).
-    import contextlib
-    import io
     con, tmp4 = stand_db("m4.db")
     con.executemany(
         "INSERT INTO messages (id, writer_role, body_md, timestamp, tags) VALUES (?,?,?,?,?)",
