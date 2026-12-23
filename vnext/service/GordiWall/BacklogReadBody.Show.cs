@@ -17,7 +17,7 @@ internal static partial class BacklogReadBody
         return (long)n;
     }
 
-    private static void Show(CardsConn conn, BodyOutput io, string id)
+    private static void Show(CardsConn conn, BodyOutput io, string id, string? envRole)
     {
         var number = CardNumber(id);
         var found = conn.Execute(
@@ -68,6 +68,7 @@ internal static partial class BacklogReadBody
         // Приёмщик печатается всегда — имя или «не назначен»: молчание читалось как «приёмщика нет»
         var reviewerText = PyText.Truthy(reviewer) ? PyText.Strip(PyText.Show(reviewer)) : "";
         io.Print($"🫱 приёмщик: {(reviewerText.Length > 0 ? reviewerText : "не назначен")}");
+        io.Print(new CardsTurn(conn, number).Line(number, PyText.Upper(PyText.Strip(envRole ?? ""))));
         // Критерий печатается всегда — и когда он есть, и когда его нет
         if (PyText.Truthy(doneWhen))
         {
@@ -98,7 +99,10 @@ internal static partial class BacklogReadBody
         {
             var arrow = e[2] as string == "status_change" ? $" {PyText.Show(e[3])}→{PyText.Show(e[4])}" : "";
             var extra = PyText.Truthy(e[5]) ? $" — {PyText.Show(e[5])}" : "";
-            io.Print($"  {LocalTime.UtcToLocal(e[0])} [{PyText.Show(e[1])}] {PyText.Show(e[2])}{arrow}{extra}");
+            var what = e[2] as string == "turn" && CardsTurn.PassedTo(PyText.Show(e[5])) is { } to
+                ? $"передала ход: {to}"
+                : $"{PyText.Show(e[2])}{arrow}{extra}";
+            io.Print($"  {LocalTime.UtcToLocal(e[0])} [{PyText.Show(e[1])}] {what}");
         }
     }
 

@@ -946,6 +946,33 @@ def _write_by_service(request: dict) -> dict:
     sys.exit(UNKNOWN_OUTCOME_CODE)
 
 
+# Грубый отбор: называет ли записка карточку номером. Точный разбор ссылок — у службы (CardsTurn.cs)
+_CARD_REF = re.compile(r"карточ(?:к|ек)\w*[\s.]+#\d", re.IGNORECASE)
+_QUENCH_LIMIT_S = 30     # дольше подсказка ждать не вправе: подтверждение «OK #N» печатается после неё
+
+
+def _print_quenched(db_path, msg_id: int, body: str) -> None:
+    """Что эта записка погасила из «нового» на карточках своей роли. Записка уже отправлена: любой отказ здесь —
+    строка, а не код выхода."""
+    if not _CARD_REF.search(body or ""):
+        return
+    import subprocess
+    try:
+        import mezo_wall
+        code, out, err = mezo_wall.call_body(__file__, "backlog-read",
+                                             {"cmd": "quenched", "db": str(db_path), "env_role": None, "note": msg_id},
+                                             timeout=_QUENCH_LIMIT_S)
+    except subprocess.TimeoutExpired:
+        code, out, err = 1, "", f"служба не ответила за {_QUENCH_LIMIT_S} с"
+    except Exception as e:                 # noqa: BLE001 — отправленную записку сбой подсказки не портит
+        code, out, err = 1, "", str(e)
+    if code != 0:
+        said = " ".join((err or out).split())[:300]
+        print(f"что погашено — не посчитано: {said or f'служба ответила кодом {code}'}")
+    elif out.strip():
+        print(out.rstrip("\n"))
+
+
 def _reader_after_service(db_path, dry: bool):
     """Соединение для чтений ПОСЛЕ вызова службы — проверок адресатов. Настоящая отправка: обычное соединение, оно
     видит записанное службой. Холостой прогон: живой файл только на чтение — свою копию в памяти скрипт закрыл до
@@ -1477,6 +1504,9 @@ def main():
         else:
             print("   Записка ЗАПИСАНА. 👉 Скажи владельцу, чей чат разбудить; роль, проснувшись,")
             print("   записывает адрес своей рукой (signal-templates.py --set-address … --session-id …).")
+
+    if msg_id is not None and not dry:
+        _print_quenched(db_path, msg_id, args.body)
 
     if msg_id is not None and dry:
         # Номер из копии в памяти — не номер записки: без решётки, чтобы его не переписали ссылкой.

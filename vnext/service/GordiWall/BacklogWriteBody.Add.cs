@@ -228,7 +228,7 @@ internal static partial class BacklogWriteBody
             Body: m.Body, BodyFile: null, Priority: m.Priority, Tags: MeasureTag, Parent: null, Track: m.Track,
             DoneWhen: m.DoneWhen, DoneWhenFile: null, Text: null, TextFile: null, NewStatus: null, Foreign: null,
             Note: null, NoteFile: null, Interviewed: false, Reviewer: null, Minutes: null, Release: false, OffPool: null,
-            RefsChecker: m.RefsChecker, Python: m.Python, EnvRole: m.EnvRole, Events: null);
+            RefsChecker: m.RefsChecker, Python: m.Python, EnvRole: m.EnvRole, Events: null, Turn: null);
         var card = WriteCard(cards, io, a, fromMeasure: true);
         return (card.Id, card.Status);
     }
@@ -247,6 +247,7 @@ internal static partial class BacklogWriteBody
             // приём так же честен, как отказ: «критерий есть» — не «карточка в порядке»
             io.Print("   ⚖️ записан — проверяет ли он то, что нужно, машина не знает");
         }
+        CardsTurn.PrintAfter(cards, io, card.Id, a.Actor ?? a.Role!, long.MaxValue);     // гасить новой карточке нечего
 
         // Три вопроса разбора — подсказкой, после записи; текст зависит только от вида разбора
         var (kindName, questions) = KindAndQuestions(card.Tags);

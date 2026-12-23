@@ -21,8 +21,10 @@ internal static partial class BacklogWriteBody
             io.PrintErr("ERR: пустой комментарий");
             throw new CardsExit(1);
         }
+        var turn = CardsTurn.CheckTurn(cards, io, a.Turn, (long)id!, actor, null);
         RefsCheck.WarnDangling(io, body, "комментарий", PyText.Upper(actor), a.Full, a.Db, a.RefsChecker, a.Python);
         Event(cards, id, actor, "comment", body);
+        if (turn is not null) Event(cards, id, actor, "turn", turn);
         cards.Execute("UPDATE backlog SET updated_at = datetime('now') WHERE id = ?", id);
         cards.Commit();
         io.Print($"✅ комментарий добавлен к backlog #{number}");
