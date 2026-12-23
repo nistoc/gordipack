@@ -15,7 +15,7 @@ full-scan-every-tick. Отрезки 'read' и 'declared' после подтв�
 нет — строка «⛔ НЕ ЗАПУСТИЛАСЬ …» и код 2 (mezo_stand.refuse), ни один случай не гоняется. На подставной службе судится то,
 что клиент делает сам: номера заголовков в запросе --ack (⑨) и слова при исходе неизвестен (⑲).
 
-Случаи (строка итога на каждый, всего 21):
+Случаи (строка итога на каждый, всего 22):
   ①  записка роли (--to) — телом, пометка «вам»
   ②  копия роли (--cc) — телом, пометка «копия»
   ③  объявление с колонкой broadcast — телом, пометка «всем»
@@ -37,9 +37,10 @@ full-scan-every-tick. Отрезки 'read' и 'declared' после подтв�
   ⑰  конец вывода: записки → строка о новом с прошлого чтения → «[end-of-batch]» и вторая половина ключа последней
      строкой; читать нечего — строка о новом последняя, ключа нет
   ⑱  сбой посреди выдачи (метки записки — не JSON): код 70, ключ не напечатан и в базе его нет, слова об этом
-  ⑲  исход неизвестен — код 6 и та же команда с --tag и --db; служба прежнего выпуска — код 64 и подсказка; службы нет — 69
+  ⑲  исход неизвестен — код 6 и та же команда со всеми ключами; служба прежнего выпуска — код 64 и подсказка; службы нет — 69
   ⑳  неподтверждённая выдача старше 7 суток не перевыдаётся: ключ новый, и --ack его принимает
-  ㉑  --tag, чтение целиком и снова --tag без подтверждений — ключ первой выдачи, без сбоя
+  ㉑  --tag, чтение целиком и снова --tag без подтверждений — ключ первой выдачи, без сбоя; остаток держит --limit
+  ㉒  срочная записка вам: моложе 12 часов — пометка в шапке тела, старше — «снято» и возраст
 
 Нарочные поломки — каждая обязана провалить ровно случаи, названные в SERVICE_BREAKS и CLIENT_BREAKS. Поломки службы —
 правки одной копии её исходников (одна сборка mezo_stand.build_broken_service), каждая включается своим значением
@@ -150,6 +151,38 @@ SERVICE_BREAKS = {
                                  "        var token = conn.One(UnackedBatch, a.Role, confirmMax)?[0] as string ?? "
                                  "issued?[0] as string;\n"
                                  '        if (BiteBroken("same-top-forgotten")) token = issued?[0] as string;\n')], {"㉑"}),
+    # прежняя выдача не ищется вовсе: каждый вызов даёт новый ключ
+    "reissue-forgotten": ([swap("        var issued = conn.One(OpenIssue, a.Role, mark);\n",
+                                '        var issued = BiteBroken("reissue-forgotten") ? null : conn.One(OpenIssue, a.Role, '
+                                "mark);\n"),
+                           swap("        if (token is null)\n",
+                                '        if (BiteBroken("reissue-forgotten")) token = null;\n        if (token is null)\n'),
+                           swap("            conn.Execute(InsertBatch, token,",
+                                '            conn.Execute(BiteBroken("reissue-forgotten") ? InsertBatch.Replace("INSERT", '
+                                '"INSERT OR REPLACE") : InsertBatch, token,')], {"⑪", "㉑"}),
+    # остаток после --limit приписан прежней выдаче, хотя держит его --limit
+    "held-always": ([swap("(cut || token == issued[0] as string)",
+                          '(cut || BiteBroken("held-always") || token == issued[0] as string)')], {"㉑"}),
+    # остаток за выдачей не назван
+    "rest-forgotten": ([swap("        var restCount = (long)rest[0]!;\n",
+                             '        var restCount = BiteBroken("rest-forgotten") ? 0 : (long)rest[0]!;\n')], {"⑩", "㉑"}),
+    # прямой адресат принят за копию
+    "to-as-copy": ([swap('        if (to.Contains((role, "to"))) return "to";\n',
+                         '        if (to.Contains((role, "to")) && !BiteBroken("to-as-copy")) return "to";\n')],
+                   {"①", "⑦", "⑧"}),
+    # чужая записка печатается телом
+    "other-as-body": ([swap('        var heads = rows.Where(r => kinds[r.Id] is "own" or "other").ToList();\n'
+                            '        var bodies = rows.Where(r => kinds[r.Id] is not ("own" or "other")).ToList();\n',
+                            '        var heads = rows.Where(r => kinds[r.Id] is "own" || (kinds[r.Id] is "other" '
+                            '&& !BiteBroken("other-as-body"))).ToList();\n'
+                            "        var bodies = rows.Except(heads).ToList();\n")],
+                      {"⑥", "⑧", "⑨", "⑪", "⑫", "⑭", "⑮"}),
+    # в заголовке не назван адресат
+    "head-without-whom": ([swap('        var whom = to is null ? "" : ',
+                                '        var whom = to is null || BiteBroken("head-without-whom") ? "" : ')], {"⑥"}),
+    # срочность в шапке тела не печатается
+    "body-mark-lost": ([swap("{BodyMark(urgency[row.Id], row.Priority)}",
+                             '{(BiteBroken("body-mark-lost") ? "" : BodyMark(urgency[row.Id], row.Priority))}')], {"㉒"}),
 }
 # Поломка клиента: имя → (образец, замена, случаи)
 CLIENT_BREAKS = {
@@ -181,7 +214,7 @@ CLIENT_BREAKS = {
     "70-without-key-words": (
         '                    notes.append("   ключ подтверждения НЕ выдан — повтори ту же команду")\n',
         "                    pass\n", {"⑱"}),
-    "unknown-without-tag": ("ключом: {base}{tag}{db_part}\")\n", "ключом: {base}{db_part}\")\n", {"⑲"}),
+    "unknown-without-keys": ("ключом: {base}{same}{db_part}\")\n", "ключом: {base}{db_part}\")\n", {"⑲"}),
     "64-without-hint": ('        if code == 64 and cmd == "read-feed":\n', "        if False:\n", {"⑲"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
@@ -208,6 +241,7 @@ CASE_NAMES = {
     "⑲": "исход неизвестен, прежняя служба и нет службы — коды 6, 64, 69 и слова",
     "⑳": "неподтверждённая выдача старше 7 суток — ключ новый",
     "㉑": "--tag, целиком, снова --tag — ключ первой выдачи",
+    "㉒": "срочность в шапке тела: горит и погасла",
 }
 
 
@@ -499,8 +533,9 @@ def case_failure(run) -> tuple:
 def case_unknown(run) -> tuple:
     """Подставная служба: ответ не разобран · служба прежнего выпуска; и службы нет вовсе."""
     where, db = run.base("unknown")
-    again = f'{run.reader(run.scripts("fake"))} --tag "T" --db {db.resolve().as_posix()}'
-    r, v = feed(run, where, db, "--tag", "T", kind="fake", FEED_FAKE_REPLY=stand_kit.reply(0, "ответ оборван\n"))
+    again = f'{run.reader(run.scripts("fake"))} --register --tag "T" --limit 7 --db {db.resolve().as_posix()}'
+    r, v = feed(run, where, db, "--register", "--tag", "T", "--limit", "7", kind="fake",
+                FEED_FAKE_REPLY=stand_kit.reply(0, "ответ оборван\n"))
     old, _v = feed(run, where, db, kind="fake", FEED_FAKE_REPLY=stand_kit.reply(64, "", stand_kit.OLD_SERVICE_64))
     none, _v = feed(run, where, db, kind="none")
     first = (r.err.splitlines() or [""])[0]
@@ -524,14 +559,26 @@ def case_old_batch(run) -> tuple:
 
 
 def case_tag_again(run) -> tuple:
-    where, db, first, tagged = read(run, "tag-again", [note(1, "OMEGA", to=["KEEL"]), note(2, "OMEGA", to=[READER], tags='["T"]')],
-                                    "--tag", "T")
+    where, db, first, tagged = read(run, "tag-again", [note(1, "OMEGA", to=["KEEL"]), note(2, "OMEGA", to=[READER], tags='["T"]'),
+                                                       note(3, "OMEGA", to=[READER], tags='["T"]')], "--tag", "T", "--limit", "1")
     whole, everything = feed(run, where, db)
-    r, v = feed(run, where, db, "--tag", "T")
+    r, v = feed(run, where, db, "--tag", "T", "--limit", "1")
     return told(r, v, [(f"--tag и чтение целиком: коды {first.code} {whole.code}", (first.code, whole.code) == (0, 0)),
                        ("ключи двух выдач разные", None not in (tagged.key, everything.key) and tagged.key != everything.key),
                        ("снова --tag — ключ первой", v.key == tagged.key),
-                       ("пропуск назван", "ПОКАЗАНО НЕ ПОДРЯД: записка #1 " in r.out)])
+                       ("пропуск назван", "ПОКАЗАНО НЕ ПОДРЯД: записка #1 " in r.out),
+                       ("остаток держит --limit, а не прежняя выдача", "УПЁРСЯ В ЛИМИТ (--limit 1)" in r.out
+                        and "ПЕРЕВЫДАН" not in r.out)])
+
+
+def case_body_mark(run) -> tuple:
+    _w, _db, r, v = read(run, "body-mark", [note(1, "OMEGA", to=[READER], priority="critical"),
+                                            note(2, "OMEGA", to=[READER], priority="critical"), note(3, "OMEGA", to=[READER])],
+                         sql=["UPDATE messages SET timestamp = datetime('now', '-1 hours') WHERE id > 1"])
+    line = {mid: v.bodies.get(mid, "") + " " for mid in (1, 2, 3)}
+    return told(r, v, [("старше 12 часов: снято и возраст", " ⚠️critical·снято: старше 12 ч (" in line[1]),
+                       ("моложе: горит", " ⚠️critical · вам " in line[2]),
+                       ("обычная: без пометки", line[3] != " " and "⚠️" not in line[3])])
 
 
 PARTS = [stand_kit.Part(case, real, func) for case, real, func in (
@@ -540,7 +587,7 @@ PARTS = [stand_kit.Part(case, real, func) for case, real, func in (
     ("⑨", True, case_ack_request), ("⑩", True, case_limit), ("⑪", True, case_reissue), ("⑫", True, case_only_heads),
     ("⑬", True, case_no_table), ("⑭", True, case_command), ("⑮", True, case_head_line), ("⑯", False, case_all),
     ("⑰", True, case_end), ("⑱", True, case_failure), ("⑲", False, case_unknown), ("⑳", True, case_old_batch),
-    ("㉑", True, case_tag_again))]
+    ("㉑", True, case_tag_again), ("㉒", True, case_body_mark))]
 
 
 def refuse(why) -> None:

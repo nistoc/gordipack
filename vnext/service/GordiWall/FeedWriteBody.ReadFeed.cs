@@ -117,12 +117,17 @@ internal static partial class FeedWriteBody
         // Пока выдача не подтверждена, повторный вызов отдаёт её же: половинки ключа из двух выводов тогда сходятся.
         // Новое, пришедшее после неё, ждёт следующей
         var issued = conn.One(OpenIssue, a.Role, mark);
+        var cut = false;
         if (issued is not null)
         {
             var edge = issued[1];
             var kept = rows.Where(r => PyLess("<=", r.Id, edge)).ToList();
-            if (kept.Count > 0) rows = kept;
-            else issued = null;
+            if (kept.Count == 0) issued = null;
+            else
+            {
+                cut = kept.Count < rows.Count;
+                rows = kept;
+            }
         }
 
         // Подтверждается только показанное подряд: отбор --tag пропускает записки, и отметка встаёт перед первой
@@ -152,6 +157,8 @@ internal static partial class FeedWriteBody
             conn.Execute(SetBatchTop, confirmMax, confirmMax, token);
         }
         var (first, second) = Halves(token);
+        // Остаток держит прежняя выдача, если срезан её верхом или ключ — её же; иначе его держит --limit
+        var held = issued is not null && (cut || token == issued[0] as string);
 
         var names = AddresseesOf(conn, shown.Min(), batchMax);
         var kinds = rows.ToDictionary(r => r.Id, r => names is null ? "" : KindOf(r, a.Role, names));
@@ -179,7 +186,7 @@ internal static partial class FeedWriteBody
         if (restCount > 0)
         {
             // Причин остатка две, и совет у них разный: у перевыдачи --limit бесполезен до подтверждения
-            text.Add(issued is not null
+            text.Add(held
                 ? $"⚠️  БАТЧ ПЕРЕВЫДАН (R16): прежний батч роли НЕ подтверждён, поэтому отданы те же {rows.Count} нот и тот "
                   + "же токен. **--limit здесь ни при чём** — любой лимит вернёт этот же батч.\n"
                   + $"   За ним ещё {restCount} нот (последняя #{PyText.Show(rest[1])}).\n"
@@ -220,7 +227,7 @@ internal static partial class FeedWriteBody
         // Остаток называется и здесь: «я всё прочитал» роль решает у команды подтверждения, а не в начале вывода
         if (restCount > 0)
         {
-            var why = issued is not null
+            var why = held
                 ? "батч ПЕРЕВЫДАН (R16, прежний не подтверждён) — --limit ни при чём, ack откроет остаток"
                 : $"батч упёрся в --limit {a.Limit}";
             text.Add($"⚠️  И ПОМНИ: за этим батчем ещё {restCount} нот (последняя #{PyText.Show(rest[1])}) — {why}, "

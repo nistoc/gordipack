@@ -65,6 +65,7 @@ import mezo_target  # noqa: E402 — какая копия читающего и
 import mezo_paths  # noqa: E402 — путь живой базы для ОДНОГО снимка за весь прогон
 
 ROLE = "PROTO"
+SEED_NOTES = 45                 # P4 отматывает отметку прочитанного на 40 записок, P6 и P9 — на 30
 SWITCH_ENV = "BITE_R16_BREAK"   # какая поломка копии службы включена (selftest)
 BROKEN_EXE = None               # копия службы с поломками: стенды самопроверки получают её вместо настоящей
 
@@ -120,7 +121,22 @@ def sample_db(root):
     db = mezo_stand.snapshot_db(mezo_paths.live_db(), root / "mezosync.db")
     # Роль приёмки сеем в СНЯТЫЙ ОБРАЗЕЦ: на свежем контуре её в составе нет. Уже посаженная роль не меняется
     mezo_stand.seed_roles(db, [ROLE])
+    seed_feed(db)
     return db
+
+
+def seed_feed(db):
+    """На свежем контуре лента пуста — стендам не из чего строиться. Записок в снятом образце меньше SEED_NOTES —
+    досеять до этого числа чужие; живая база не тронута."""
+    con = sqlite3.connect(str(db))
+    with con:
+        have = con.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        for i in range(have, SEED_NOTES):
+            con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority) "
+                        "VALUES ('COORD', datetime('now'), ?, '[]', 'normal')", (f"посев приёмки bite-r16: записка {i + 1}",))
+    con.close()
+    if have < SEED_NOTES:
+        print(f"⚠️ записок в ленте {have} — В СНЯТЫЙ ОБРАЗЕЦ досеяно чужих: {SEED_NOTES - have}; живая база не тронута")
 
 
 def workbench(sample):
@@ -321,23 +337,25 @@ def verify(target, sample):
         die("на стенде мало нот для P4", f"нужно >=12 после {back}, есть {len(ids)}")
     con.execute("UPDATE read_cursors SET last_read_id=? WHERE reader_role=?", (back, ROLE))
     con.execute("DELETE FROM read_batches WHERE role=?", (ROLE,))
+    # Часы выдачи — от «сейчас»: неподтверждённые выдачи старше 7 суток читающий стирает до выбора, и с прежней
+    # постоянной датой обе строки исчезали — свойство выполнялось на новом ключе, ничего не испытав
     con.executemany(
-        "INSERT INTO read_batches (token, role, last_id, issued_at) VALUES (?,?,?,?)",
-        [("full01-full02", ROLE, ids[-1], "2026-07-26 09:00:00"),
-         ("shrt01-shrt02", ROLE, ids[9], "2026-07-26 09:05:00")])
+        "INSERT INTO read_batches (token, role, last_id, issued_at) VALUES (?,?,?, datetime('now', ?))",
+        [("full01-full02", ROLE, ids[-1], "-2 hours"),
+         ("shrt01-shrt02", ROLE, ids[9], "-1 hours")])
     con.commit()
     con.close()
     print(f"   [P4 подготовка] отметка отмотана на {back} (непрочитано {len(ids)}); открыты ДВА "
-          f"актуальных батча: ПОЛНЫЙ last_id={ids[-1]} (09:00) и КОРОТКИЙ last_id={ids[9]} (09:05)")
+          f"актуальных батча: ПОЛНЫЙ last_id={ids[-1]} (выдан 2 ч назад) и КОРОТКИЙ last_id={ids[9]} (1 ч назад)")
     _, o4 = run(r4, ["--db", str(db4), "--role", ROLE, "--limit", "50"], tmp4)
     t4 = halves(o4)
     m4 = re.search(r"#(\d+)…#(\d+)", o4)
     shown = int(m4.group(2)) - back if m4 else -1
     warned = "УПЁРСЯ В ЛИМИТ" in o4
-    ok4 = (t4[0] != "shrt01") if readable(o4, "P4") else None
+    ok4 = (t4 == ("full01", "full02")) if readable(o4, "P4") else None
     print(f"P4 перевыдаётся самый ПОЛНЫЙ батч: токен {t4[0]}-{t4[1]} · показано {shown} "
           f"из {len(ids)} нот · предупреждение об укорочении {'есть' if warned else 'НЕТ'} "
-          f"→ {'✅' if ok4 else '🔴 отдан КОРОТКИЙ (выбор по времени выдачи, не по полноте)' if ok4 is False else '⚠️ не поставлено'}")
+          f"→ {'✅' if ok4 else '🔴 отдан КОРОТКИЙ (выбор по времени выдачи, не по полноте)' if t4[0] == 'shrt01' else '🔴 ключ НОВЫЙ — ни одна из двух выдач не перевыдана' if ok4 is False else '⚠️ не поставлено'}")
     verdicts.append(ok4)
 
     # ── P5…P8: свойства, которые @TAXO назвала НЕПРОВЕРЕННЫМИ (#2752, #2759).
@@ -528,17 +546,24 @@ MUTANTS = {
     "M2-перевыдаёт-протухший": ([
         (READFEED, "conn.One(OpenIssue, a.Role, mark)",
          'conn.One(OpenIssue, a.Role, BiteBroken("M2-перевыдаёт-протухший") ? mark - 100000 : mark)'),
-        (READFEED, "            else issued = null;\n",
-         '            else if (!BiteBroken("M2-перевыдаёт-протухший")) issued = null;\n'),
+        (READFEED, "            if (kept.Count == 0) issued = null;\n",
+         '            if (kept.Count == 0 && BiteBroken("M2-перевыдаёт-протухший")) { }\n'
+         "            else if (kept.Count == 0) issued = null;\n"),
     ], "P3"),
     # M3 — ОТКАТ ПОДАЧИ к дефекту, который COORD починил `83e8882`: ветка перевыдачи снята, и роль снова получает
     # «упёрся в лимит» + совет `--limit N`, БЕСПОЛЕЗНЫЙ до ack (любой лимит вернёт тот же батч). Механика при этом
     # честна — врёт ОДНА ветка подачи. P9 проваливается по признаку `useless`.
     "M3-совет-бесполезен-в-перевыдаче": ([
-        (READFEED, "            text.Add(issued is not null\n                ? $\"⚠️  БАТЧ ПЕРЕВЫДАН (R16)",
-         "            text.Add(issued is not null && !BiteBroken(\"M3-совет-бесполезен-в-перевыдаче\")\n"
+        (READFEED, "            text.Add(held\n                ? $\"⚠️  БАТЧ ПЕРЕВЫДАН (R16)",
+         "            text.Add(held && !BiteBroken(\"M3-совет-бесполезен-в-перевыдаче\")\n"
          "                ? $\"⚠️  БАТЧ ПЕРЕВЫДАН (R16)"),
     ], "P9"),
+    # M4 — из двух неподтверждённых выдач берётся последняя по часу, а не самая полная (дефект, найденный 26.07)
+    "M4-выбор-по-времени": ([
+        (READFEED, "conn.One(OpenIssue, ",
+         'conn.One(BiteBroken("M4-выбор-по-времени") ? OpenIssue.Replace("last_id DESC, issued_at DESC", "issued_at DESC") '
+         ": OpenIssue, "),
+    ], "P4"),
 }
 
 

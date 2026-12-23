@@ -205,6 +205,7 @@ NO_SERVICE_CODE = 69
 # Код свой, как у записи записки (write-message.py) и подтверждения объявлений (read-broadcasts.py), чтобы его не
 # прочли ни как «сдвинуто», ни как «не сдвинуто».
 UNKNOWN_OUTCOME_CODE = 6
+FEED_LIMIT = 50           # записок в одной выдаче обычного чтения без --limit
 # Две строки предупреждения тела о несохранённом отрезке прочитанного: отметка при этом сдвинута — это «записано».
 # Вторая строка узнаётся по началу: кому сообщить, решает текст службы, а не клиент.
 SEGMENT_WARNING = re.compile(r"⚠️  отрезок \[-?\d+\.\.-?\d+\] НЕ записан в cursor_segments: [^\n]*\n"
@@ -470,9 +471,10 @@ def read_by_service(conn, args, role, wake_half=None):
         base = f"python {client} --role {role}"
         db_part = _db_part(args.db, db_option)
         if cmd == "read-feed":
-            tag = f' --tag "{args.tag}"' if args.tag else ""
+            same = (" --register" if args.register else "") + (f' --tag "{args.tag}"' if args.tag else "") \
+                + (f" --limit {args.limit}" if args.limit != FEED_LIMIT else "")
             notes.append(f"⛔ исход неизвестен — ключ подтверждения мог быть выдан. Повтори ту же команду — "
-                         f"неподтверждённая выдача вернётся с тем же ключом: {base}{tag}{db_part}")
+                         f"неподтверждённая выдача вернётся с тем же ключом: {base}{same}{db_part}")
         elif cmd == "read-to-me":
             notes.append(f"⛔ исход неизвестен — отметки «тело показано» могли записаться. Повтори отбор: "
                          f"{base} --to-me{db_part}")
@@ -684,7 +686,7 @@ def main(wake_half=None):
     #   указатель берёт ВЕСЬ долг. LIMIT -1 в SQLite = без предела.
     # ⚖️ Явный --limit по-прежнему уважается — но тогда обрез НАЗЫВАЕТСЯ вслух (ниже).
     if not limit_explicit:
-        args.limit = -1 if args.index else 50
+        args.limit = -1 if args.index else FEED_LIMIT
 
     # R15a: резолв от расположения СКРИПТА. Абсолютный --db как есть, относительный — от корня
     # мезосинка (а не от CWD), пустой — дефолт. Несуществующий даёт ГРОМКУЮ ошибку внутри

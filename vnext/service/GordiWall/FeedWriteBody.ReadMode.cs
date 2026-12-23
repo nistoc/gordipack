@@ -110,6 +110,8 @@ internal static partial class FeedWriteBody
             throw new BodyRequestException("при номере чата нужны ключи «reader_script», «db_option» и «dbq» (строки)");
         if (a.IsFeed && (a.DbOption is null || a.DbQ is null))
             throw new BodyRequestException("у read-feed нужны ключи «db_option» и «dbq» (строки)");
+        if (a.IsFeed && a.All)
+            throw new BodyRequestException("ключ «all»: у read-feed его нет — обычное чтение идёт от отметки прочитанного");
         return a;
     }
 
