@@ -42,7 +42,7 @@ def judge(conn, days):
     rows = conn.execute(
         "SELECT rule_key, expiry_kind, expiry_cond, "
         "CAST(julianday('now') - julianday(updated_at) AS INTEGER) "
-        "FROM rules WHERE status='active' ORDER BY updated_at, rule_key").fetchall()   # старейшие первыми: первую строку называет общий прогон
+        "FROM rules WHERE status='active' ORDER BY rule_key").fetchall()
     for key, kind, cond, age in rows:
         if kind in (None, "", "forever"):
             skipped["forever" if kind == "forever" else "пусто"] += 1
@@ -53,31 +53,34 @@ def judge(conn, days):
             card = conn.execute("SELECT status FROM backlog WHERE id=?",
                                 (int(m.group(1)),)).fetchone()
             if card is None:
-                yellow.append((key, f"условие ссылается на карточку #{m.group(1)}, "
-                                    f"которой НЕТ — условие не проверить"))
+                yellow.append((float("inf"), key, f"условие ссылается на карточку #{m.group(1)}, "
+                                                  f"которой НЕТ — условие не проверить"))
             elif card[0] in CLOSED:
                 red.append((key, f"СОБЫТИЕ НАСТУПИЛО: карточка #{m.group(1)} → {card[0]}, "
                                  f"а правило живёт ({kind})"))
             continue
         m = DEADLINE.search(cond)
         if m:
-            прошла = conn.execute("SELECT date('now') > ?", (m.group(1),)).fetchone()[0]
-            if прошла:
+            passed = conn.execute("SELECT date('now') > ?", (m.group(1),)).fetchone()[0]
+            if passed:
                 red.append((key, f"СРОК ПРОШЁЛ: «до {m.group(1)}» позади, "
                                  f"а правило живёт ({kind})"))
             continue
         m = MEASURED.search(cond)
         if m:
-            зам_age = conn.execute("SELECT CAST(julianday('now') - julianday(?) AS INTEGER)",
-                                   (m.group(1),)).fetchone()[0]
-            if зам_age is not None and зам_age >= days:
-                yellow.append((key, f"замер в условии от {m.group(1)} — ему {зам_age} дн, "
-                                    f"перемерь ({kind})"))
+            measured_age = conn.execute("SELECT CAST(julianday('now') - julianday(?) AS INTEGER)",
+                                        (m.group(1),)).fetchone()[0]
+            if measured_age is not None and measured_age >= days:
+                yellow.append((measured_age, key, f"замер в условии от {m.group(1)} — ему {measured_age} дн, "
+                                                  f"перемерь ({kind})"))
             continue
         if age is not None and age >= days:
-            yellow.append((key, f"условие не машинное и не проверялось {age} дн "
-                                f"({kind}: {cond[:60]}) — перечитай рукой"))
-    return red, yellow, skipped, len(rows)
+            yellow.append((age, key, f"условие не машинное и не проверялось {age} дн "
+                                     f"({kind}: {cond[:60]}) — перечитай рукой"))
+    # Самые давние первыми: общий прогон называет одну первую строку. Давность — та, что напечатана в строке:
+    # у замера с датой она считается от даты замера, а не от последней правки правила.
+    yellow.sort(key=lambda item: (-item[0], item[1]))
+    return red, [(key, why) for _, key, why in yellow], skipped, len(rows)
 
 
 def main():

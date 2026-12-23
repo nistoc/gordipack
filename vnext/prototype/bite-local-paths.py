@@ -15,6 +15,8 @@
                                                   с пустым файлом базы — тот же отказ (M9) · КОНТРОЛЬ: прежний
                                                   способ «база рядом со своим файлом» на том же каталоге
                                                   ПАДАЕТ на «no such table» (M10) — карточка #689
+  выбор испытуемого (tested_scripts)     M11    заём из живого запрещён, копия не названа — отказ с кодом 2;
+                                                  исход объявлен помощнику стендов, как и в M9
   поиск корня (mezo_root/container_root) M1–M7  файл путей — третий источник · MEZO_CONTAINER без базы —
                                                   громкий отказ · стенд со своей базой не уходит в чужую
   приложения правил (annex_dir)          A1–A3  ключ annex_dir · стандартная раскладка без литерала
@@ -238,6 +240,12 @@ BREAKS = {
     "db-for-check-empty-passes": ("mezo_paths.py", [(
         "    if not _is_db_file(db):", "    if False:")], {"M9"},
         "live_db_for_check принимает пустой файл базы за базу"),
+    "refusal-outcome-undeclared": ("mezo_paths.py", [(
+        "        declare(2)" + "\n", "        pass" + "\n")], {"M9", "M11"},
+        "отказ не объявляет исход помощнику стендов"),
+    "no-tested-advice-container": ("mezo_paths.py", [(
+        "container_read else \".\"))", "True else \".\"))")], {"M11"},
+        "отказ «заём запрещён» советует объявить контейнер, хотя контейнер там не читается"),
     # ── приложения правил ─────────────────────────────────────────────────────────────────────────
     "annex-file-ignored": ("mezo_paths.py", [(
         "    if res.outcome == LOCAL_DECLARED:" + "\n"
@@ -864,8 +872,8 @@ def group_root(run: Run):
     # «механизм сломан», тогда как он просто ещё не установлен (класс карточки #729).
     if "def live_db_for_check" not in (run.scripts / "mezo_paths.py").read_text(
             encoding="utf-8"):
-        SKIPPED.extend(["M8", "M9", "M10"])
-        print("⚪ не проверено M8 M9 M10: в испытуемом каталоге mezo_paths старше"
+        SKIPPED.extend(["M8", "M9", "M10", "M11"])
+        print("⚪ не проверено M8 M9 M10 M11: в испытуемом каталоге mezo_paths старше"
               " этой приёмки — live_db_for_check в нём нет. Поставь MEZO_SCRIPTS_ROOT"
               " на каталог пакета либо установи механизм (карточка #689)")
         return
@@ -886,10 +894,27 @@ def group_root(run: Run):
          and "bite-all.py" in out.split("Это ОТКАЗ проверки", 1)[-1], f"код {rc} · {out.strip()[-320:]}")
     # M9 объявленный контейнер, а базы по нему нет — пустой файл: тот же отказ, и он НАЗВАН
     c9, x9 = run.clone_like_dir("m9", inner=True)
-    rc, out = run.probe(c9, probe_body % repr(str(x9)), drop_container=False,
+    # помощник стендов подключён (подставной): отказ обязан объявить исход и ему, иначе после поднятого
+    # стенда тот печатал бы «исход прогона не объявлен»
+    helper = ("import sys, types\n"
+              "helper = types.ModuleType('mezo_stand')\n"
+              "helper.finish = lambda code: print('ИСХОД ОБЪЯВЛЕН', code)\n"
+              "sys.modules['mezo_stand'] = helper\n")
+    rc, out = run.probe(c9, helper + probe_body % repr(str(x9)), drop_container=False,
                         MEZO_CONTAINER=str(c9))
-    case("M9", "live_db_for_check: объявленный контейнер с пустым файлом базы — отказ, код 2",
-         rc == 2 and "ПУСТ (0 байт)" in out and "no such table" not in out,
+    case("M9", "live_db_for_check: объявленный контейнер с пустым файлом базы — отказ, код 2, исход объявлен "
+               "помощнику стендов",
+         rc == 2 and "ПУСТ (0 байт)" in out and "no such table" not in out and "ИСХОД ОБЪЯВЛЕН 2" in out,
+         f"код {rc} · {out.strip()[-320:]}")
+    # M11 выбор испытуемого каталога: заём из живого запрещён, копия не названа. Контейнер в этой ветке
+    # не читается вовсе — совет объявить его ничего бы не изменил и звучать не должен
+    c11, x11 = run.clone_like_dir("m11")
+    rc, out = run.probe(c11, helper + f"m.tested_scripts({str(x11)!r}, 'проба приёмки')\n",
+                        MEZO_FORBID_LIVE="1", MEZO_SCRIPTS_ROOT="")   # копия, названная зовущему, сюда не идёт
+    case("M11", "tested_scripts: заём из живого запрещён — отказ, код 2, исход объявлен помощнику стендов, "
+                "совет только назвать копию",
+         rc == 2 and "НЕ ЗАПУСТИЛАСЬ" in out and "ИСХОД ОБЪЯВЛЕН 2" in out and "MEZO_SCRIPTS_ROOT=<каталог>" in out
+         and "ключом container" not in out,
          f"код {rc} · {out.strip()[-320:]}")
     # M10 КОНТРОЛЬ, не различающий: прежний способ на ТОМ ЖЕ каталоге падает — этим и мерится,
     # что починка меняет исход, а не только слова. Нарочной поломкой он не краснеет: кода

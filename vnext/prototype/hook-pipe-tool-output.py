@@ -96,7 +96,7 @@ import sys
 ОБЁРТКА = {"env", "nohup", "time", "sudo", "exec", "command", "&", "uv", "run",
            "poetry", "pipenv", "npx", "winpty", "xargs"}
 # Ключи интерпретатора, чьё значение стоит ОТДЕЛЬНЫМ словом: «python -X utf8 …», «python -W ignore …»
-СО_ЗНАЧЕНИЕМ = {"-X", "-W"}
+VALUE_FLAGS = {"-X", "-W"}
 ПРИСВАИВАНИЕ = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
 
 
@@ -198,10 +198,10 @@ def вызван(звено: str) -> bool:
     путь инструмента → вызван · интерпретатор → ждём путь следующим · что угодно иное →
     это чужая команда, и путь в ней может быть только аргументом.
     """
-    ждём_путь = значение = False
+    ждём_путь = skip_value = False
     for слово in слова(звено):
-        if значение:            # значение ключа «-X utf8» — не путь и не чужая команда
-            значение = False
+        if skip_value:          # значение ключа «-X utf8» — не путь и не чужая команда
+            skip_value = False
             continue
         if ПРИСВАИВАНИЕ.match(слово):
             continue
@@ -211,7 +211,7 @@ def вызван(звено: str) -> bool:
             ждём_путь = True
             continue
         if ждём_путь and слово.startswith("-"):
-            значение = слово in СО_ЗНАЧЕНИЕМ
+            skip_value = слово in VALUE_FLAGS
             continue        # флаги интерпретатора и обёртки: -u, -I, -Xutf8
         return False
     return False

@@ -753,6 +753,16 @@ def run_local_checks(skip) -> None:
         sub_guard(full_name, None, set(), *args, script_path=str(target))
 
 
+def retold_refusal(code, hits, said):
+    """Сверка чисел в памяти ролей не состоялась → строка об этом; состоялась (код 0 или находки) → None.
+
+    Код сверки прежде не читался вовсе: «базы нет, сверять нечем» и трассировка выглядели как «расхождений нет»."""
+    if code == 0 or hits:
+        return None
+    first = next((l.strip() for l in said.splitlines() if l.strip()), "вывода нет")
+    return f"⚠️ пересказ измеримого: НЕ ПРОВЕРЕНО (код {code}) — {first[:150]}"
+
+
 def main():
     global DB, FULL
     ap = argparse.ArgumentParser()
@@ -1118,6 +1128,9 @@ def main():
         r = subprocess.run([sys.executable, str(yellow_probe)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         hits = [l for l in (r.stdout or "").splitlines() if l.startswith("🔴")]
+        refused = retold_refusal(r.returncode, hits, (r.stdout or "") + (r.stderr or ""))
+        if refused:
+            print(refused)
         if hits:
             print(f"⚠️ пересказ измеримого: {len(hits) - 1 if len(hits) > 1 else len(hits)} "
                   f"— число в памяти роли разошлось с тем, что база отвечает запросом")

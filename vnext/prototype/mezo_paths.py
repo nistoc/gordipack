@@ -723,16 +723,29 @@ def live_scripts(script_file=None) -> Path:
 # и рабочие инструменты (role-brief, update-tools, guard-*, measure-*, memory-archive и другие —
 # 23 файла пакета) зовут его именно за этим. Заставить его молча отдавать копию значило бы
 # сделать лживым имя — ровно тот класс, за который контур платит.
-def _refuse_no_tested(what: str, words: str) -> None:
-    """Отказ «испытывать нечего» — одними словами и одним кодом. Возврата из неё нет."""
+def _refusal() -> SystemExit:
+    """Код 2 — отказ мерить. Если приёмка подключила помощник стендов (mezo_stand), исход объявляется и ему:
+    иначе после поднятого стенда он печатал бы «исход прогона не объявлен»."""
+    declare = getattr(sys.modules.get("mezo_stand"), "finish", None)
+    if declare is not None:
+        declare(2)
+    return SystemExit(2)
+
+
+def _refuse_no_tested(what: str, words: str, container_read: bool = False) -> None:
+    """Отказ «испытывать нечего» — одними словами и одним кодом. Возврата из неё нет.
+
+    container_read — дошёл ли выбор до поиска контейнера. Копия названа неверно или заём из живого запрещён —
+    не дошёл, и совет объявить контейнер там ничего бы не изменил."""
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {what} не нашла испытуемого каталога — испытывать нечего.")
     if words:
         print(words.rstrip())
     print("     Это ОТКАЗ проверки, а не её провал: код 2. Назови копию явно"
-          " (MEZO_SCRIPTS_ROOT=<каталог>) либо объяви контейнер ключом container файла путей."
-          " MEZO_CONTAINER=<контейнер> помогает только одиночному запуску: общий прогон приёмок"
-          " (bite-all.py) её снимает (карточка #682).")
-    raise SystemExit(2)
+          " (MEZO_SCRIPTS_ROOT=<каталог>)"
+          + (" либо объяви контейнер ключом container файла путей."
+             " MEZO_CONTAINER=<контейнер> помогает только одиночному запуску: общий прогон приёмок"
+             " (bite-all.py) её снимает (карточка #682)." if container_read else "."))
+    raise _refusal()
 
 
 def tested_scripts(script_file=None, what: str = "проверка") -> Path:
@@ -760,7 +773,7 @@ def tested_scripts(script_file=None, what: str = "проверка") -> Path:
     try:
         return live_scripts(script_file)
     except SystemExit as refusal:
-        _refuse_no_tested(what, refusal.code if isinstance(refusal.code, str) else "")
+        _refuse_no_tested(what, refusal.code if isinstance(refusal.code, str) else "", container_read=True)
         raise                                    # сюда не доходит: отказ выше не возвращается
 
 
@@ -787,7 +800,7 @@ def _refuse_no_db(what: str, words: str) -> None:
     print("     Это ОТКАЗ проверки, а не её провал: код 2. Назови базу явно (--db <путь>)"
           " либо объяви контейнер ключом container файла путей. MEZO_CONTAINER=<контейнер> помогает"
           " только одиночному запуску: общий прогон приёмок (bite-all.py) её снимает (карточка #689).")
-    raise SystemExit(2)
+    raise _refusal()
 
 
 def live_db_for_check(script_file=None, what: str = "проверка") -> Path:

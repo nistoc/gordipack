@@ -154,14 +154,19 @@ def fake_subguard(lines, code_=0) -> pathlib.Path:
     return f_
 
 
-def via_common(subcheck: pathlib.Path, common: pathlib.Path = None) -> str:
-    """Зовём sub_guard живого общего прогона и ловим ВСЁ, что он напечатал."""
+def load_common(target_: pathlib.Path):
+    """Общий прогон как модуль — тот самый файл, без запуска main()."""
     import importlib.util
-    target_ = common or COMMON
     sys.path.insert(0, str(target_.parent))
     spec_ = importlib.util.spec_from_file_location(f"общий_{target_.parent.name}", target_)
     mod_ = importlib.util.module_from_spec(spec_)
     spec_.loader.exec_module(mod_)
+    return mod_
+
+
+def via_common(subcheck: pathlib.Path, common: pathlib.Path = None) -> str:
+    """Зовём sub_guard живого общего прогона и ловим ВСЁ, что он напечатал."""
+    mod_ = load_common(common or COMMON)
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         mod_.sub_guard("испытуемый", None, set(), script_path=str(subcheck))
@@ -311,6 +316,15 @@ def main() -> int:
     ok &= case("⑬ «пропущена, НЕ зелёная» и «базы нет» при коде 0 видны в общем прогоне",
                "НЕ зелёная" in seen13[0] and "БАЗА НЕ НАЙДЕНА" in seen13[1],
                "без этого несделанная проверка читалась бы как прошедшая", differ=True)
+    # ⑮ СВЕРКА ЧИСЕЛ НЕ СОСТОЯЛАСЬ. Её код общий прогон прежде не читал: «базы нет» и трассировка выглядели
+    #    как «расхождений нет». Судится функция живого общего прогона; встречные — чисто и настоящая находка
+    judged = load_common(COMMON).retold_refusal
+    said15 = [judged(2, [], "⛔ базы нет: x.db — сверять нечем"), judged(1, [], "Traceback (most recent call last):"),
+              judged(0, [], "✅ пересказ измеримого: 0"), judged(1, ["🔴 находка"], "🔴 находка")]
+    ok &= case("⑮ отказ сверки чисел назван «НЕ ПРОВЕРЕНО»; чистый итог и находка — нет",
+               all(s and "НЕ ПРОВЕРЕНО" in s for s in said15[:2]) and "базы нет" in said15[0]
+               and said15[2:] == [None, None],
+               f"сказано: {said15[0]}", differ=True)
     # ⑭ ОБРАТНЫЙ ХОД к ⑪: сводная строка снята — 24 строки снова пропадают без следа
     d14 = pathlib.Path(tempfile.mkdtemp(prefix="bite-subguard-unseen-"))
     if broken_common(d14, "        if unseen:\n", "        if False:\n"):

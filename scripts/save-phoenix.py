@@ -630,7 +630,7 @@ def expected_version_refusal(conn, role, section, expected, current=None):
         return [f"⛔ ОТКАЗ: тело раздела {role}/{section} не совпадает с версией id={expected}, которую "
                 f"ты назвала, — текст правили мимо инструмента. Тело НЕ записано.",
                 "   Версии этой правки не знают: номер из --history её не видит, а запись с ним затёрла бы её молча.",
-                f"   👉 Возьми текущее тело: save-phoenix.py --role {role} --section {section} --read --out <файл> "
+                f"   👉 Возьми текущее тело: python {Path(__file__).resolve().as_posix()} --role {role} --section {section} --read --out <файл> "
                 f"— правь этот файл и пиши без --expect-version (номера, равного телу, нет); "
                 f"расхождение разбери: --history."]
     if not newer:
@@ -649,7 +649,7 @@ def expected_version_refusal(conn, role, section, expected, current=None):
         out.append(f"      + {l[:110]}")
     if len(added_all) > 3:
         out.append(f"      … и ещё {len(added_all) - 3}")
-    out += [f"   👉 Перечитай раздел одним вызовом: save-phoenix.py --role {role} --section {section} "
+    out += [f"   👉 Перечитай раздел одним вызовом: python {Path(__file__).resolve().as_posix()} --role {role} --section {section} "
             f"--read --out <файл>, внеси правку в этот файл и повтори с номером из того же вызова "
             f"(сейчас новейшая — --expect-version {newer[-1][0]})."]
     return out
@@ -817,7 +817,7 @@ def old_version_refusal(role, section, version):
             "   ОДНОИМЁННЫЙ файл ПРОШЛОГО хода (карточка #792). Проверка целостности",
             "   текста этого не видит: старое тело непусто и разбирается, а возврат выглядит для неё",
             "   дописыванием, а не потерей.",
-            f"   👉 Возврат ЗАДУМАН — скажи это словом: save-phoenix.py --role {role} --section {section} "
+            f"   👉 Возврат ЗАДУМАН — скажи это словом: python {Path(__file__).resolve().as_posix()} --role {role} --section {section} "
             f"--restore {vid}",
             "   👉 Возврата не было — собери файл заново из нынешнего тела (--read --out <файл>) "
             "и повтори."]
