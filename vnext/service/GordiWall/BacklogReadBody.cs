@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace GordiWall;
 
 /// <summary>
-/// Тело «backlog-read»: читающие подкоманды инструмента карточек (scripts/backlog.py) — list, show и queue.
+/// Тело «backlog-read»: читающие подкоманды инструмента карточек (scripts/backlog.py) — list, show, queue и news; пятую,
+/// quenched («что погасила записка»), зовёт write-message.py. Ход карточки и «новое» считает CardsTurn.cs.
 /// Порядок запросов и печати — как у скрипта, тексты — дословно. Разбор командной строки, путь базы и предупреждение
 /// под чужим объявлением о правке остаются в тонком клиенте; сюда приходят готовые аргументы подкоманды.
 /// Подкоманды базу не меняют, кроме одной записи: list отмечает показ подсказки «backlog-list-full» (таблица hint_seen).
@@ -81,7 +82,7 @@ internal static partial class BacklogReadBody
             case "show":
             {
                 var id = OptInteger(request, "id") ?? throw new BodyRequestException("в запросе нужен ключ «id» (целое число)");
-                command = conn => Show(conn, io, id);
+                command = conn => Show(conn, io, id, envRole);
                 break;
             }
             case "queue":
@@ -90,8 +91,21 @@ internal static partial class BacklogReadBody
                 command = conn => Queue(conn, io, a);
                 break;
             }
+            case "news":
+            {
+                var role = Req(request, "role");
+                var full = Flag(request, "full");
+                command = conn => CardsTurn.PrintNews(conn, io, role, full);
+                break;
+            }
+            case "quenched":
+            {
+                var note = OptInteger(request, "note") ?? throw new BodyRequestException("в запросе нужен ключ «note» (целое число)");
+                command = conn => CardsTurn.PrintQuenchedByNote(conn, io, CardNumber(note));
+                break;
+            }
             default:
-                throw new BodyRequestException($"подкоманда «{cmd}» не читающая; есть: list, queue, show");
+                throw new BodyRequestException($"подкоманда «{cmd}» не читающая; есть: list, news, quenched, queue, show");
         }
 
         try
@@ -262,11 +276,18 @@ internal static partial class BacklogReadBody
             + $"WHERE {whereRole} AND {whereStatus} AND {whereAge}", parameters);
         // Порядок — как у list.sort с ключом pool_sort_key: карточки набора первыми, затем срочность, затем номер
         rows = rows.OrderBy(r => CardsCommon.PoolSortKey(pools, r[7], r[4], (long)r[0]!)).ToList();
+        var turns = new CardsTurn(conn);
+        // Чужие карточки с ходом этой роли — над своими; в перечне, суженном отбором, им не место
+        void PrintMyTurns()
+        {
+            if (a.Status is "open" or "all" && !a.OnlyMine && a.OlderThanDays is null) turns.PrintMyTurns(io, roleUpper, a.Full);
+        }
 
         if (rows.Count == 0)
         {
             io.Print($"📭 [{roleUpper}] backlog пуст (status={a.Status}{ageNote}).");
             PrintDroppedActivityLine(conn, io, a);
+            PrintMyTurns();
             return;
         }
 
@@ -285,6 +306,7 @@ internal static partial class BacklogReadBody
             : $"status={statusCounts[0].Status}";
         io.Print($"📋 backlog [{roleUpper}{(a.OnlyMine ? "" : " + SHARED")}] — {rows.Count} задач ({summaryLine}{ageNote})");
         PrintDroppedActivityLine(conn, io, a);
+        PrintMyTurns();
         io.Print();
 
         // Карточки активного набора стоят в начале списка; у роли без таких карточек это сказано словами
@@ -321,7 +343,8 @@ internal static partial class BacklogReadBody
             var mark = PyText.Truthy(doneWhen) ? "  " : " ✎";
             if (!PyText.Truthy(doneWhen) && CardsCommon.OpenStatuses.Contains(status)) noCriterion++;
             var poolMark = pools.Count > 0 && r[7] is string track && pools.Contains(track) ? "🎯" : "";
-            io.Print($"  {poolMark}#{bid} {StatusIcon(status)} {PriorityIcon(r[4])}{mark} {PyText.Show(r[2])}{shared}  {tg}");
+            io.Print($"  {poolMark}#{bid} {StatusIcon(status)} {PriorityIcon(r[4])}{mark} {PyText.Show(r[2])}{shared}  {tg}"
+                     + $"{(tg.Length > 0 ? " " : "")}· {turns.Short(bid, roleUpper)}");
             var digest = CriterionDigest(doneWhen);
             if (!string.IsNullOrEmpty(digest))
             {

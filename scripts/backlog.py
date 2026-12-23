@@ -18,6 +18,8 @@ live_and_overdue, pool_open_ids.
     python <КОНТУР>/.mezosync/scripts/backlog.py status 3 done --actor CORE --events none --note "сделано"
     python <КОНТУР>/.mezosync/scripts/backlog.py accept 3 --actor STUD --note "проверила, принято"
     python <КОНТУР>/.mezosync/scripts/backlog.py comment 3 --actor CORE --body-file update.md
+    python <КОНТУР>/.mezosync/scripts/backlog.py comment 3 --actor CORE --turn STUD --body "прими, пожалуйста"
+    python <КОНТУР>/.mezosync/scripts/backlog.py news --role CORE        # новое на моих карточках и мой ход на чужих
     python <КОНТУР>/.mezosync/scripts/backlog.py list --role CORE --status all   # включая закрытые
 
 Rich-md подаётся через --body/--body-file и --note/--note-file.
@@ -258,6 +260,8 @@ def build_write_request(a):
         "interviewed": flag("interviewed"), "reviewer": getattr(a, "reviewer", None),
         # Ответ «были ли события по ходу работы» (план 16, этап 2): yes | none | null — ключа не было
         "events": getattr(a, "events", None),
+        # Кому передать ход (comment и status): имя сверяет служба, событие turn ложится той же транзакцией
+        "turn": getattr(a, "turn", None),
         "minutes": getattr(a, "minutes", None), "release": flag("release"),
         "off_pool": getattr(a, "off_pool", None),
         # Проверка ссылок — подпроцесс Python: где она лежит и чем её звать, знает только скрипт.
@@ -267,7 +271,21 @@ def build_write_request(a):
     }
 
 
-READ_CMDS = {"show", "list", "queue"}
+def write_with_turn(mezo_wall, a) -> int:
+    """Пишущий вызов с --turn. Служба прежнего выпуска ключа не знает и пропускает его молча: запись на карточке есть,
+    а ход не передан. Новая служба после записи всегда печатает строку хода или причину, почему он не посчитан; нет ни
+    той, ни другой — говорим словами. Код остаётся кодом службы: по коду отказа роль повторила бы состоявшуюся запись."""
+    code, out, err = mezo_wall.call_body(__file__, "backlog-write", build_write_request(a))
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    if code == 0 and "\n   ход: " not in out and "ход и погашенное не посчитаны" not in err:
+        sys.stdout.flush()
+        sys.stderr.write(f"⚠️ ход НЕ передан: служба прежнего выпуска ключа --turn не знает. Остальное на карточке записано, "
+                         f"повторять вызов не нужно. Поставь службу этого выпуска, а пока скажи роли {a.turn} запиской.\n")
+    return code
+
+
+READ_CMDS = {"show", "list", "queue", "news"}
 # ═══ Карточка #391: читающее/пишущее — СПИСКОМ подкоманд, не эвристикой ══════════════
 # Под чужим объявлением о правке (lease.py) читающие подкоманды получают ПРЕДУПРЕЖДЕНИЕ
 # и работают: приёмщик обязан мочь читать ТЕЛА карточек во время чужой правки — замер
@@ -279,7 +297,7 @@ READ_CMDS = {"show", "list", "queue"}
 
 
 def build_read_request(a):
-    """Запрос телу «backlog-read» службы для читающих подкоманд (list, show, queue).
+    """Запрос телу «backlog-read» службы для читающих подкоманд (list, show, queue, news).
 
     В запросе — разобранные аргументы подкоманды как есть, путь базы (уже от resolve_db) и переменная
     среды MEZO_ROLE: по ней тело решает, какой роли засчитать показ подсказки (mezo_hints.кто_читает).
@@ -293,6 +311,8 @@ def build_read_request(a):
         request.update(id=a.id)
     elif a.cmd == "queue":
         request.update(role=a.role, since=a.since)
+    elif a.cmd == "news":
+        request.update(role=a.role, full=a.full)
     return request
 
 
@@ -310,7 +330,7 @@ def main():
                 "  backlog.py <подкоманда> --help    подробности и пример вызова\n"
                 "\n"
                 "два имени роли в флагах:\n"
-                "  --role   ЧЬЯ карточка (владелец); есть у add и list\n"
+                "  --role   ЧЬЯ карточка (владелец); есть у add, list и news\n"
                 "  --actor  КТО делает вызов; обязателен у criterion, status, claim, comment, edit,\n"
                 "           accept;\n"
                 "           у add и list необязателен\n"
@@ -447,6 +467,11 @@ def main():
                          "над карточкой»: yes — были, и каждое записано командой improve.py add (лучше с "
                          "--card <номер>); none — не было. Обязателен при done и failed; при прочих "
                          "состояниях не нужен и не записывается")
+    turn_help = ("передать ход другой роли: от неё нужен следующий шаг (принять, ответить, сделать). Имя "
+                 "сверяется с живыми ролями; ход вернётся хозяину карточки после её записи. ")
+    pt.add_argument("--turn", default=None, metavar="РОЛЬ",
+                    help=turn_help + "Только при open, in_progress и blocked; при in_review ход передаёт "
+                         "--reviewer, владельцу — состояние awaiting_word")
 
     # 🪤 «В РАБОТЕ» СТАВИЛИ ТРИ РАЗА ЗА МЕСЯЦ (замер 19.08: 3 перевода против 142 закрытий,
     # последний 07.08). Состояние существовало и было мертво: ставящий не получал НИЧЕГО,
@@ -481,12 +506,16 @@ def main():
         "comment", formatter_class=raw,
         help="добавить комментарий к карточке",
         description="Добавить комментарий к карточке (виден в её истории).\n"
-                    "Пример: backlog.py comment <номер> --actor <РОЛЬ> --body-file комментарий.md")
+                    "Пример: backlog.py comment <номер> --actor <РОЛЬ> --body-file комментарий.md\n"
+                    "Просишь принять или ответить: backlog.py comment <номер> --actor <РОЛЬ> --turn <РОЛЬ-кого-ждёшь> "
+                    "--body \"о чём просишь\"")
     dryrun.add_argument(pc)
     pc.add_argument("id", type=int, help="номер карточки (его показывает list)")
     pc.add_argument("--actor", required=True, help="кто пишет (роль руки)")
     pc.add_argument("--body", default="", help="текст комментария строкой; длинный лучше файлом")
     pc.add_argument("--body-file", dest="body_file", help="то же, что --body, но из файла")
+    pc.add_argument("--turn", default=None, metavar="РОЛЬ",
+                    help=turn_help + "Не для карточки закрытой, замороженной или ждущей слова владельца")
     pc.add_argument("--full", action="store_true",
                     help="печатать общие подсказки полностью, даже если уже показывались")
 
@@ -536,6 +565,15 @@ def main():
                     help="час прошлого запроса (скопируй из шапки прошлого вывода) — "
                          "сданное позже помечается 🆕")
 
+    pn = sub.add_parser(
+        "news", formatter_class=raw,
+        help="новое на карточках роли и чужие карточки, где ход у неё",
+        description="Два перечня для роли: чужие записи на её незакрытых карточках после её последнего следа\n"
+                    "(события карточки и записки с номером карточки — за 30 суток) и чужие карточки, где ход у неё.\n"
+                    "Пример: backlog.py news --role <РОЛЬ>")
+    pn.add_argument("--role", required=True, help="чьи карточки и чей ход")
+    pn.add_argument("--full", action="store_true", help="перечни целиком, а не по пять строк")
+
     # ═══ Карточка #409: один довод — два имени. Здесь исполнитель зовётся --actor,
     # у объявлений о правке (lease.py) — --role; рука копирует форму из соседнего
     # инструмента и теряет вызов (замер TAXO, записка #4212). Путь ③: отказ
@@ -546,7 +584,7 @@ def main():
     _subcommand = next((x for x in sys.argv[1:]
                         if not x.startswith("-") and x in
                         {"add", "list", "show", "status", "claim", "comment",
-                         "criterion", "edit", "queue", "accept"}), None)
+                         "criterion", "edit", "queue", "accept", "news"}), None)
     if _subcommand in _ACTOR_COMMANDS and "--role" in sys.argv:
         print(f"⛔ у подкоманды «{_subcommand}» исполнитель зовётся --actor, не --role.",
               file=sys.stderr)
@@ -567,7 +605,7 @@ def main():
     a = p.parse_args()
     # R15a: от расположения скрипта, не от CWD · #391: характер вызова назван списком выше
     a.db = str(resolve_db(a.db, __file__, readonly=(a.cmd in READ_CMDS)))
-    # ── Все подкоманды исполняет служба (vnext/service/GordiWall): читающие (list, show, queue) — тело
+    # ── Все подкоманды исполняет служба (vnext/service/GordiWall): читающие (READ_CMDS) — тело
     # «backlog-read», пишущие — тело «backlog-write». Здесь остались разбор аргументов, отказы до разбора
     # и расчёт путей. Служба не найдена — одна строка в stderr и код 69 (как у set-rule.py).
     try:
@@ -578,6 +616,8 @@ def main():
         sys.exit(69)
     if a.cmd in READ_CMDS:
         sys.exit(mezo_wall.run_body(__file__, "backlog-read", build_read_request(a)))
+    if getattr(a, "turn", None) is not None:
+        sys.exit(write_with_turn(mezo_wall, a))
     sys.exit(mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
 
 

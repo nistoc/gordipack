@@ -70,8 +70,9 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
 Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
-`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, и `backlog-write` — add, claim, status,
-comment, criterion, edit, accept (status при закрытии done и failed требует ответа `--events yes|none` о событиях по
+`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, news и внутренняя quenched, которую зовёт
+`write-message.py`, и `backlog-write` — add, claim, status, comment, criterion, edit, accept (ключ `--turn` у comment и status
+передаёт ход другой роли: событие `turn` той же транзакцией; status при закрытии done и failed требует ответа `--events yes|none` о событиях по
 ходу работы; accept пишет «принято» не автора событием карточки — план 16, этап 2; add с меткой, начинающейся на «improv»,
 отказывает: карточку-меру заводит только improve assess — план 16, этап 3); у `track.py` тело `track`, у `set-registry.py` — `set-registry`, у `role-rights.py` — `role-rights`: grant, spend,
 revoke, amend, list и пометка координатора coordinator; у `improve.py` — `improve`: add, list, show, assess, settle, guard, brief — события контура и их классы
