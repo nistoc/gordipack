@@ -194,6 +194,10 @@
 #                bite-feed-read-ack.py 0 41 0 → 0 44 0 — 23 случая, 20 нарочных поломок (11 службы, 9 клиента) и
 #                строка итога: случай ㉓ (показанное заголовком — отрезками 'declared'), поломки heads-as-read и
 #                last-head-lost. Посчитано по устройству приёмки; число сверяется по журналу шага CI ветки.
+#                выпуск 23.12, чей ход у карточек и новое на своих: добавлена bite-card-turn.py (своя: базу строит
+#                устройством bite-card-close-answer.py). «Было» 0 51 0 — 23 случая, 27 нарочных поломок (22 службы,
+#                5 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2. Посчитано по
+#                устройству приёмки, прогоном со службой не снято; число сверяется по журналу шага CI ветки.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -206,6 +210,7 @@ bite-call-form-counterexample.py         Г1     done  0 7 0
 bite-card-close-answer.py                Г1     own  0 39 0
 bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
+bite-card-turn.py                        Г1     own  0 51 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
 bite-claim-second-hand.py                Г1     own  0 13 0
 bite-common-helpers.py                   Г1     own  0 10 0

@@ -11,6 +11,8 @@ role-brief.py — СОБИРАЕМЫЙ НАКАЗ РОЛИ + ПАЁК ПУЛА (
   · реестр ролей (зона, жизненный цикл)      · права (role_rights, живые)
   · формы вызова — от каталога самого наказа    · пул: карточки + скиллы + объявления
   · умения роли (role_skill, протухшие по expired_at НЕ входят)
+  · новое на карточках роли и чужие карточки, где ход у неё, — backlog.py news, перечни службы как есть;
+    отказ — строка «раздел не построен: …»
   · улучшения — строка службы (improve.py brief): классы событий без оценки, меры с вышедшим сроком;
     при нулях раздела нет вовсе, службы нет — строка «служба недоступна (код 69)»
 
@@ -288,6 +290,26 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
                        f"--role {role} --waiting")
         out.append("   ⚖️ мерка ШИРОКАЯ: имя роли названо в карточке — это УПОМИНАНИЕ, "
                    "а не доказанное ожидание. Читай сама; отбор по словам отвергнут замером")
+
+    def news(out):
+        # Чужие записи на карточках роли после её последнего следа и чужие карточки, где ход у неё. Считает служба
+        # (backlog.py news), здесь её строки печатаются как есть. Отказ — своя строка: «новое не посчитано» не должно
+        # читаться как «нового нет». Клиент ищется так же, как improve.py ниже; база — та же, что у сводки
+        try:
+            client = next((folder / "backlog.py" for folder in (HERE, Path(mezo_hints.__file__).resolve().parent)
+                           if (folder / "backlog.py").is_file()), None)
+            if client is None or db_path is None:
+                raise RuntimeError(f"backlog.py нет рядом со сводкой ({S})" if client is None else "путь базы не передан")
+            r = subprocess.run([sys.executable, str(client), "--db", str(db_path), "news", "--role", role],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+            if r.returncode != 0:
+                raise RuntimeError(f"код {r.returncode}: {' '.join((r.stderr or r.stdout).split())[-200:] or 'без вывода'}")
+        except Exception as e:                         # noqa: BLE001 — любой отказ называется строкой раздела
+            out.append(f"🆕 НОВОЕ НА ТВОИХ КАРТОЧКАХ и чужие карточки с твоим ходом: раздел не построен: {e}")
+            return
+        out.extend(line for line in r.stdout.splitlines() if line.strip())
+    section("новое на твоих карточках", news, out)
     section("тебя ждут", waiting_on_you, out)
 
     def you_handed_in(out):

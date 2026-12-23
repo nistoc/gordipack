@@ -94,7 +94,7 @@ def test_help_exits_zero(circuit, script):
     assert "usage" in res.stdout.lower(), res.explain()
 
 
-@pytest.mark.parametrize("sub", ["add", "list", "show", "status", "claim", "comment"])
+@pytest.mark.parametrize("sub", ["add", "list", "show", "status", "claim", "comment", "news"])
 def test_backlog_subcommand_help_exits_zero(circuit, sub):
     res = circuit.run("backlog.py", sub, "--help")
     assert res.returncode == 0, res.explain()
