@@ -118,18 +118,26 @@ python <каталог scripts контура>/guard-all.py
 - не проверяет ссылки в заметке приёмщика и в комментарии заново: там проверка уже стояла. Заметки `claim` и
   `release` и причину правки карточки не проверяет никто, как и прежде;
 - не гасит предупреждение о сроке по перечитыванию: давность уходит, только когда правило правят по существу;
-- не переводит в код 1 все места, где не найден образец нарочной поломки. Кодом 2, как и прежде, отвечают
-  50 мест в 42 приёмках — под ключом `--break`, в режиме `selftest` и в обычном прогоне:
-  addressee-repeat, archive-move-records, bridge-letter-fields (мест: 5), check-wall-refusal, db-ancestor,
-  drift-no-mirror, dryrun-commit-paths, dryrun-confirmation, find-phoenix-layouts, install-lag, launcher-forms,
-  machine-paths, md-phase, memory-archive-nodate, memory-history-fold, memory-layers, neighbour-asks,
-  note-partial-outcome, pack-copy-paths, pack-rule-expiry (мест: 3), phoenix-body-equal, phoenix-dry-run,
-  phoenix-foreign-edit, r15a, r16, save-phoenix-dryrun-lease, scratch-folders, section-lag-change,
+- не переводит в код 1 все места, где не найден образец нарочной поломки. Кодом 2, как и прежде, на это отвечают
+  75 приёмок — под ключом `--break`, в режиме `selftest` или в обычном прогоне:
+  addressee-repeat, aia-e3-findings, all-verdict, archive-move-records, break-anchors, bridge-layouts,
+  bridge-letter-fields, card-close-answer, check-wall-refusal, db-ancestor, dotnet-builds, drift-no-mirror,
+  dryrun-commit-paths, dryrun-confirmation, export-source, feed-broadcast, feed-note, feed-read-ack,
+  feed-read-broadcasts, feed-read-nokey, find-phoenix-layouts, improve-baseline, improve-close,
+  improve-events, improve-guard, improve-measure, improve-pack, improve-pilot, install-lag, launcher-forms,
+  local-paths, machine-paths, md-phase, memory-archive-nodate, memory-history-fold, memory-layers,
+  neighbour-asks, note-partial-outcome, owner-word-source, pack-copy-paths, pack-pairs, pack-rule-expiry,
+  phoenix-body-equal, phoenix-dry-run, phoenix-foreign-edit, phoenix-lag-entrypoint, r15a, r16,
+  read-batches-columns, read-mark, read-phoenix-sections, refusal-exit, reviewed-own-letter, rights-registry,
+  role-rights, roles-from-data, save-phoenix-dryrun-lease, scratch-folders, section-lag-change,
   send-ban-pause, session-store-choice, set-rule-revoke, shift-end, signal-templates, stand-cleanup,
-  stand-keep-last, stand-needed-signs, stand-pressure, target-refusal-exit, transfer-roots,
-  unreachable-addressee, wall-install (мест: 3), wall-memory-check.
-  Имена — без `bite-` и `.py`. Прогон от этого не становится чистым: код 2 без строки в
-  `known-dead-bites.tsv` еженедельный набор считает непрошедшим, в шаге CI он тоже провал;
-- оставляет код 2 там, где не построена копия службы с поломкой: 18 мест в 15 приёмках. Помощник стендов отвечает
-  одним отказом и когда образца нет, и когда не вышла сборка, а вторая причина — среда;
+  stand-keep-last, stand-needed-signs, stand-pressure, target-refusal-exit, to-template, transfer-roots,
+  unreachable-addressee, wall-guard, wall-install, wall-memory-check.
+  Имена — без `bite-` и `.py`. Перечень собран чтением выходов кодом 2 в приёмках, а не поиском слов в тексте отказа.
+  У части приёмок выход общий: тем же кодом они отвечают и на негодную среду, причину называет строка отказа.
+  Прогон от этого не становится чистым: код 2 без строки в `known-dead-bites.tsv` еженедельный набор считает
+  непрошедшим, в шаге CI он тоже провал. Строка там есть у одной приёмки из перечня — `bite-r16.py`, и образец она
+  ищет только в режиме `selftest`, а набор запускает её без него;
+- оставляет код 2 там, где не построена копия службы с поломкой. Помощник стендов отвечает одним отказом и когда
+  образца нет, и когда не вышла сборка, а вторая причина — среда;
 - не проверяет команды, которые печатает сама служба на C#: проверка печатных форм читает только Python.
