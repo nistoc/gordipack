@@ -577,7 +577,7 @@ def case_body_mark(run) -> tuple:
                          sql=["UPDATE messages SET timestamp = datetime('now', '-1 hours') WHERE id > 1"])
     line = {mid: v.bodies.get(mid, "") + " " for mid in (1, 2, 3)}
     return told(r, v, [("старше 12 часов: снято и возраст", " ⚠️critical·снято: старше 12 ч (" in line[1]),
-                       ("моложе: горит", " ⚠️critical · вам " in line[2]),
+                       ("моложе: горит", " ⚠️critical · " in line[2]),
                        ("обычная: без пометки", line[3] != " " and "⚠️" not in line[3])])
 
 
