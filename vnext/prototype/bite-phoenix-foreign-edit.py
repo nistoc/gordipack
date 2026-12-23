@@ -84,7 +84,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -246,7 +245,7 @@ def run_cases(st):
         if code != 0:
             print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: подготовительное сохранение упало (код {code})")
             print(out)
-            sys.exit(2)
+            sys.exit(mezo_stand.finish(2))
     read_by_a = list(BASE)                       # роль A «прочитала» раздел
 
     # ① COORD дописывает, A сохраняет текст, собранный до правки
@@ -338,7 +337,7 @@ def run_cases_705(st, r):
         if code != 0:
             print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: подготовительное сохранение упало (код {code})")
             print(out)
-            sys.exit(2)
+            sys.exit(mezo_stand.finish(2))
     read_id = st.latest(ROLE_C)                      # рука COORD прочитала эту версию
     role_new = c_base + ["роль C дописала после чтения руки — строка один",
                          "роль C дописала после чтения руки — строка два"]
@@ -431,7 +430,7 @@ def run_cases_read(st, r):
         if code != 0:
             print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: подготовительное сохранение упало (код {code})")
             print(out)
-            sys.exit(2)
+            sys.exit(mezo_stand.finish(2))
 
     # ⑫ номер новейшей версии и тело знак в знак
     code, out, so = st.read(ROLE_E)
@@ -542,7 +541,7 @@ def run_cases_707(st, r):
         if code != 0:
             print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: подготовительное сохранение упало (код {code})")
             print(out)
-            sys.exit(2)
+            sys.exit(mezo_stand.finish(2))
 
     # ⑯ тело с «\r\n» — так в базе лежало бы тело, пришедшее через --body до карточки #707
     crlf = text(f_base).replace("\n", "\r\n")
@@ -583,7 +582,7 @@ def run_cases_707(st, r):
     if code != 0:
         print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: подготовительное сохранение роли {ROLE_I} упало (код {code})")
         print(out)
-        sys.exit(2)
+        sys.exit(mezo_stand.finish(2))
     crlf_i = text(i_base).replace("\n", "\r\n")
     sql(st, "UPDATE phoenix SET body=? WHERE role=? AND section=?", (crlf_i, ROLE_I, SECTION))
     sql(st, "UPDATE phoenix_history SET body=? WHERE id=?", (crlf_i, st.latest(ROLE_I)))
@@ -656,7 +655,7 @@ def main():
     if not tool.exists():
         print(f"⛔ ОПЫТ НЕ ПОСТАВЛЕН: инструмента нет — {tool}")
         return 2
-    workdir = tempfile.mkdtemp(prefix="bite701-")
+    workdir = mezo_stand.new("bite701-")
     env = mezo_stand.stand_env(workdir)
 
     if a.db:
@@ -697,7 +696,6 @@ def main():
     print("═" * 92)
     st = Stand(runner, db, workdir, env)
     results = run_cases_707(st, run_cases_read(st, run_cases_705(st, run_cases(st))))
-    mezo_stand.remove_tree(workdir)
 
     passed = sum(ok for _, ok in results)
     failed = [m.strip() for m, ok in results if not ok]
@@ -706,6 +704,7 @@ def main():
     if a.breakage:
         want = BREAKS[a.breakage][2]
         if set(failed) == want:
+            mezo_stand.expected_break()   # поломка поймана — хранить стенд незачем
             print(f"НАРОЧНАЯ ПОЛОМКА ПОЙМАНА: провалились ровно {', '.join(sorted(want))} — "
                   "случаи смотрят на предмет")
         else:
@@ -714,4 +713,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(mezo_stand.finish(main()))

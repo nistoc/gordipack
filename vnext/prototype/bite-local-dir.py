@@ -137,8 +137,9 @@ def broken_copy(tool: Path, dest_dir: Path, old: str, new: str) -> Path:
     """Копия испытуемого с нарочной поломкой; строка обязана найтись ровно один раз."""
     text = tool.read_text(encoding="utf-8")
     if text.count(old) != 1:
-        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
-                          f"(нужно ровно 1): {old!r}")
+        print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
+              f"(нужно ровно 1): {old!r}", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     dest_dir.mkdir(parents=True, exist_ok=True)
     mezo_stand.copy_tool(tool, dest_dir)
     (dest_dir / tool.name).write_text(text.replace(old, new), encoding="utf-8")
@@ -150,8 +151,9 @@ def broken_copy_many(tool: Path, dest_dir: Path, pairs) -> Path:
     text = tool.read_text(encoding="utf-8")
     for old, new in pairs:
         if text.count(old) != 1:
-            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
-                              f"(нужно ровно 1): {old!r}")
+            print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка поломки встречается {text.count(old)} раз в {tool} "
+                  f"(нужно ровно 1): {old!r}", file=sys.stderr)
+            sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
         text = text.replace(old, new)
     dest_dir.mkdir(parents=True, exist_ok=True)
     mezo_stand.copy_tool(tool, dest_dir)
@@ -421,7 +423,8 @@ for tag, old, new, runner in (
          "    skip = set(); run_local_checks(skip)  # ПОЛОМКА П14", run_c)):
     text = C_GUARD_TEXT.decode("utf-8")
     if text.count(old) != 1:
-        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз")
+        print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка поломки {tag} встречается {text.count(old)} раз", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     C_GUARD.write_bytes(text.replace(old, new).encode("utf-8"))
     try:
         broken_ok, _ = runner()

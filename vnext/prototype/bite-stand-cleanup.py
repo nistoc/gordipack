@@ -322,8 +322,10 @@ def broken_copy(holder, needle, replacement):
     sources = {name: (HERE / name).read_text(encoding="utf-8") for name in (JANITOR.name, "mezo_stand.py")}
     found = sum(text.count(needle) for text in sources.values())
     if found != 1:
-        mezo_stand.refuse(f"НЕ ЗАПУСТИЛАСЬ: место для нарочной поломки найдено {found} раз в {JANITOR.name} "
-                          f"и mezo_stand.py вместе (нужно ровно 1) — утилита менялась, правь приёмку:\n    {needle!r}")
+        print(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: место для нарочной поломки найдено {found} раз в {JANITOR.name} "
+              f"и mezo_stand.py вместе (нужно ровно 1) — утилита менялась, правь приёмку:\n    {needle!r}",
+              file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     folder = holder / f"broken-{abs(hash(needle)) % 10**6}"
     folder.mkdir(exist_ok=True)
     for name, text in sources.items():
@@ -540,8 +542,9 @@ def run_cases():
     src = (HERE / "mezo_stand.py").read_text(encoding="utf-8")
     needle = "    why = keep_reason()"
     if needle not in src:
-        mezo_stand.refuse("НЕ ЗАПУСТИЛАСЬ: место для нарочной поломки не найдено — "
-                          "помощник менялся, правь приёмку")
+        print("ПРИЁМКА НЕ СОСТОЯЛАСЬ: место для нарочной поломки не найдено — "
+              "помощник менялся, правь приёмку", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     broken = broken_dir / "mezo_stand.py"
     broken.write_text(src.replace(needle, "    why = None", 1), encoding="utf-8")
     st, out, rc = run_probe("sys.exit(mezo_stand.finish(1))", helper=broken)

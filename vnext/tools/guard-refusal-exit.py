@@ -10,6 +10,8 @@
 печатает текст в stderr и выходит кодом 1: отказ среды читается как провал. Отказ пишется так: mezo_stand.refuse(причина)
 (stderr и код 2), а где mezo_stand ещё не подключён — print(причина, file=sys.stderr) и sys.exit(2). Проверка находит
 новые выходы с текстом и приметой отказа разбором кода (модуль ast), ничего не запуская.
+Вторая половина предмета — исход стенда. sys.exit(2) мимо помощника стендов при поднятом стенде печатает «исход прогона
+не объявлен (падение или прерывание)», хотя приёмка отказалась мерить нарочно. Помощник узнаёт исход от finish(2).
 
 ЧТО СУДИТСЯ. Приёмки bite-*.py в scripts/, vnext/prototype/ и vnext/tools/ (только сами каталоги, без вложенных), обе
 копии mezo_stand.py (scripts/ и vnext/prototype/) и vnext/prototype/mezo_target.py. Прочие файлы не судятся.
@@ -18,6 +20,9 @@
 приметой «НЕ ЗАПУСТИЛ» или «НЕ ЗАПУЩЕН». Текст буквами — это строка; f-строка (её буквенные части: вставка буквами не
 считается); сложение «+» (буквы с любой стороны); оператор «%» (левая часть); "…".format(…) (строка, у которой зовут
 format). Текст без приметы — например «ПРИЁМКА НЕ СОСТОЯЛАСЬ» — не судится: это провал самой приёмки, ему код 1 и нужен.
+И такой же вызов с числом 2, стоящий НИЖЕ строки import mezo_stand: пишется mezo_stand.refuse(причина) либо
+sys.exit(mezo_stand.finish(2)). Поднят ли стенд к этой строке, проверка не судит: без стенда finish(2) ничего не печатает,
+поэтому правило одно и освобождений у него нет. Выше подключения и в файле без него sys.exit(2) законен.
 
 ОСВОБОЖДЕНИЕ. Выход с текстом, который ловит свой обработчик и ждёт в e.code именно ТЕКСТ, переводить на код 2 нельзя:
 обработчик сломается. Такой выход несёт комментарий «# выход текстом оставлен: <причина>» — на строке прямо над вызовом
@@ -28,6 +33,7 @@ format). Текст без приметы — например «ПРИЁМКА 
   · текст в переменной: msg = "…НЕ ЗАПУСТИЛАСЬ…"; sys.exit(msg) — аргумент не буквами;
   · текст из вызова: sys.exit("".join(части)), sys.exit(str(e)), t-строку;
   · выход через свою обёртку (def die(t): sys.exit(t)), quit(…), os._exit, raise от готового исключения;
+  · код 2 не числом: return 2 из main, который уходит в sys.exit(main()) мимо finish, или число в переменной;
   · примету другими словами (строчными буквами, «ОТКАЗ МЕРИТЬ»): смысл текста проверка не читает, только примету;
   · исполнится ли выход и правда ли его ловит обработчик, ждущий текст: освобождение ставит и подписывает человек.
 
@@ -49,6 +55,8 @@ BITE_DIRS = ("scripts", "vnext/prototype", "vnext/tools")
 BITE_GLOB = "bite-*.py"
 EXTRA_FILES = ("scripts/mezo_stand.py", "vnext/prototype/mezo_stand.py", "vnext/prototype/mezo_target.py")
 KEEP_MARK = "выход текстом оставлен:"
+STAND_MODULE = "mezo_stand"
+REFUSAL_CODE = 2
 SLOT = "{…}"                     # вставка f-строки или часть сложения не буквами
 
 
@@ -88,6 +96,21 @@ def static_text(node):
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
         return static_text(node.func.value)      # "…{}…".format(значения)
     return None
+
+
+def stand_import_line(tree):
+    """Строка первого подключения помощника стендов в файле; не подключён — None."""
+    rows = [node.lineno for node in ast.walk(tree)
+            if (isinstance(node, ast.Import) and any(a.name == STAND_MODULE for a in node.names))
+            or (isinstance(node, ast.ImportFrom) and node.module == STAND_MODULE)]
+    return min(rows, default=None)
+
+
+def past_the_stand(call, stand_line):
+    """Выход числом 2 ниже подключения помощника стендов: исход стенда останется необъявленным."""
+    code = call.args[0]
+    return (stand_line is not None and call.lineno > stand_line
+            and isinstance(code, ast.Constant) and type(code.value) is int and code.value == REFUSAL_CODE)
 
 
 def has_mark(text):
@@ -152,12 +175,17 @@ def judge_file(root, path):
     except SyntaxError as e:
         raise CannotMeasure(f"{rel}: файл не разбирается (SyntaxError, строка {e.lineno}) — судить его нельзя") from e
     comments = keep_comments(text, rel)
+    stand_line = stand_import_line(tree)
     findings, kept, n_text = [], [], 0
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and node.args):
             continue
         kind = exit_kind(node)
         if kind is None:
+            continue
+        if past_the_stand(node, stand_line):
+            findings.append((node.lineno, f"{rel}:{node.lineno} · {kind}({REFUSAL_CODE}) мимо помощника стендов · пиши "
+                                          f"{STAND_MODULE}.refuse(причина) либо sys.exit({STAND_MODULE}.finish({REFUSAL_CODE}))"))
             continue
         said = static_text(node.args[0])
         if said is None:
@@ -214,7 +242,7 @@ def main(argv=None):
         return 2
     counts = f"файлов {n_files}, выходов с текстом буквами {n_text}, из них оставлены текстом с причиной {len(kept)}"
     summary = (f"✅ отказ среды в приёмках выходит кодом 2: {counts}, находок нет" if not findings
-               else f"❌ выходы с текстом и приметой отказа среды: находок {len(findings)} ({counts})")
+               else f"❌ отказ среды идёт мимо общего пути: находок {len(findings)} ({counts})")
     say(summary)
     for line in kept:
         say(f"   ✓ {line}")

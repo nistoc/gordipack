@@ -151,8 +151,9 @@ class Stand:
             data = self.tool.read_bytes()
             found = data.count(BREAK_ANCHOR)
             if found != 1:
-                mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломка не построена — якорь найден {found} раз(а), "
-                                  "а нужен ровно один")
+                print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: поломка не построена — якорь найден {found} раз(а), "
+                      "а нужен ровно один", file=sys.stderr)
+                sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
             self.tool.write_bytes(data.replace(BREAK_ANCHOR, BREAK_REPLACEMENT))
         self.counter = 0
 

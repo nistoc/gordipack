@@ -150,7 +150,7 @@ import mezo_stand  # noqa: E402
 def refuse_old_helper(reason: str):
     """Отказ среды кодом 2 своей рукой: у mezo_stand старше этой приёмки может не быть и refuse."""
     print(reason, file=sys.stderr)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 if not hasattr(mezo_stand, "stand_env"):
@@ -296,7 +296,7 @@ if HISTORY_REASON:
     print(f"⚪ не проверено: {HISTORY_REASON}")
     print("   Это отказ мерить, а не находка: механизм не испытан, и «в порядке» о нём "
           "сказать нельзя.")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 def pack_state() -> tuple[str, str, str]:
@@ -985,8 +985,9 @@ broken7_tool = mezo_stand.copy_tool(TARGET, broken7_dir)
 broken7_src = broken7_tool.read_text(encoding="utf-8")
 anchor7 = '        old_pack = [rel for rel in unknown if (history.get(rel) or {}).get("found")]\n'
 if broken7_src.count(anchor7) != 1:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка разбора «найден в истории пакета» не найдена в испытуемом "
-                      "ровно один раз — поломка ⑫ бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка разбора «найден в истории пакета» не найдена в испытуемом "
+          "ровно один раз — поломка ⑫ бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken7_tool.write_text(broken7_src.replace(anchor7, "        old_pack = []\n"), encoding="utf-8")
 t12 = stand / "t12"
 db12_dir = unknown_pair_contour(t12, broken7_tool)
@@ -1016,8 +1017,9 @@ broken_tool = mezo_stand.copy_tool(TARGET, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
 broken_text = original_text.replace("return fetch(source, rev=rev)", "return fetch(source, rev=None)")
 if broken_text == original_text:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «return fetch(source, rev=rev)» не найдена в "
-                      "испытуемом — переименовали аргумент, поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка для поломки «return fetch(source, rev=rev)» не найдена в "
+          "испытуемом — переименовали аргумент, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken_tool.write_text(broken_text, encoding="utf-8")
 
 t3 = stand / "t3"
@@ -1069,8 +1071,9 @@ old_check_replacement = (
     "                                    else (None, \"источник не git-репозиторий "
     "(нарочная поломка ③-1)\"))\n")
 if old_check_anchor not in old_check_src:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка для поломки «git_history_root(probe_dir)» не найдена "
-                      "в испытуемом — переименовали переменную/функцию, поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка для поломки «git_history_root(probe_dir)» не найдена "
+          "в испытуемом — переименовали переменную/функцию, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken2_tool.write_text(old_check_src.replace(old_check_anchor, old_check_replacement),
                         encoding="utf-8")
 
@@ -1119,8 +1122,9 @@ prefix_check_anchor = (
     "        outer_root = (top.stdout or \"\").strip() or \"корень не определился\"\n"
     "        return None, f\"каталог внутри другого репозитория ({outer_root})\"\n")
 if prefix_check_anchor not in prefix_check_src:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки --show-prefix не найден в испытуемом дословно "
-                      "— переписали git_history_root, поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: блок проверки --show-prefix не найден в испытуемом дословно "
+          "— переписали git_history_root, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 # снимается ТОЛЬКО блок --show-prefix; проверка «нет ни одного коммита» ниже него остаётся
 broken3_tool.write_text(prefix_check_src.replace(prefix_check_anchor, ""), encoding="utf-8")
 
@@ -1176,8 +1180,9 @@ head_check_anchor = (
     "    if head.returncode != 0:\n"
     "        return None, \"в репозитории-источнике нет ни одного коммита\"\n")
 if head_check_anchor not in head_check_src:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки «нет ни одного коммита» не найден в испытуемом "
-                      "дословно — переписали git_history_root, поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: блок проверки «нет ни одного коммита» не найден в испытуемом "
+          "дословно — переписали git_history_root, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken4_tool.write_text(head_check_src.replace(head_check_anchor, ""), encoding="utf-8")
 
 t2d_broken = stand / "t2d-broken"
@@ -1270,8 +1275,9 @@ broken5_src = broken5_tool.read_text(encoding="utf-8")
 call_pattern = re.compile(r"[ \t]*print_pack_rules_summary\(db, tools, src_dir\)\n")
 occurrences = len(call_pattern.findall(broken5_src))
 if occurrences != 2:
-    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова print_pack_rules_summary встречена "
-                      f"{occurrences} раз (ждали 2) — испытуемое изменилось, поломка бьёт мимо")
+    print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка вызова print_pack_rules_summary встречена "
+          f"{occurrences} раз (ждали 2) — испытуемое изменилось, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken5_tool.write_text(call_pattern.sub("", broken5_src), encoding="utf-8")
 
 t10d = stand / "t10d"
@@ -1335,8 +1341,9 @@ anchor6 = (
     '        return\n'
 )
 if broken6_src.count(anchor6) != 1:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: якорь ветвления «приедет / нет нигде» в update-tools.py "
-                      "найден не ровно один раз — испытуемое изменилось, поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь ветвления «приедет / нет нигде» в update-tools.py "
+          "найден не ровно один раз — испытуемое изменилось, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 patched6 = broken6_src.replace(
     anchor6,
     '        print("сверка правил пакета: инструмента rules-from-pack.py у контура нет — он "\n'

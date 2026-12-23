@@ -450,8 +450,9 @@ ARCHIVE_HISTORY_BLOCK = (
     '            "actor, reason, prev_chars) VALUES (?,?,?,?,?,?,?,?)",\n'
 )
 if ARCHIVE_HISTORY_BLOCK not in archive_original_text:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка записи истории переноса не найдена в "
-                      "испытуемом memory-archive.py — переименовали, поломка ③д бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка записи истории переноса не найдена в "
+          "испытуемом memory-archive.py — переименовали, поломка ③д бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 archive_broken_text = archive_original_text.replace(
     ARCHIVE_HISTORY_BLOCK,
     # ПОРЧА: saved_at строки истории переноса детерминированно сдвинут на +1 сек
@@ -548,8 +549,9 @@ broken_tool = mezo_stand.copy_tool(READ, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
 TARGET_LINE = "            look = archive_move_look(conn, role, s, body, saved, confirmed)\n"
 if TARGET_LINE not in original_text:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова archive_move_look() не найдена в "
-                      "испытуемом read-phoenix.py — переименовали, поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка вызова archive_move_look() не найдена в "
+          "испытуемом read-phoenix.py — переименовали, поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 broken_text = original_text.replace(
     TARGET_LINE, "            look = None  # ПОРЧА bite-archive-move-look: проверка нарочно выключена\n")
 broken_tool.write_text(broken_text, encoding="utf-8")
@@ -597,8 +599,9 @@ CONTENT_CHECK_BLOCK = (
     "            return None                     # разрыв цепочки: содержимое разошлось\n"
 )
 if CONTENT_CHECK_BLOCK not in len_only_original:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок проверки содержимого не найден в испытуемом "
-                      "read-phoenix.py — переименовали, частичная поломка бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: блок проверки содержимого не найден в испытуемом "
+          "read-phoenix.py — переименовали, частичная поломка бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 len_only_broken = len_only_original.replace(
     CONTENT_CHECK_BLOCK,
     "        # ПОРЧА bite-archive-move-look (⑥б): проверка СОДЕРЖИМОГО нарочно выключена, "
@@ -651,8 +654,9 @@ ORIGIN_CHECK_BLOCK = (
     "        return None                         # разрыв цепочки: унесённые блоки не сошлись с окном (#605 ③в/③г)\n"
 )
 if ORIGIN_CHECK_BLOCK not in origin_only_original:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: блок сверки окном унесённых блоков не найден в "
-                      "испытуемом read-phoenix.py — переименовали, частичная поломка ⑥в бьёт мимо")
+    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: блок сверки окном унесённых блоков не найден в "
+          "испытуемом read-phoenix.py — переименовали, частичная поломка ⑥в бьёт мимо", file=sys.stderr)
+    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
 origin_only_broken = origin_only_original.replace(
     ORIGIN_CHECK_BLOCK,
     "    # ПОРЧА bite-archive-move-look (⑥в): сверка ОКНОМ унесённых блоков "

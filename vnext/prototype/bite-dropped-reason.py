@@ -238,5 +238,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--selftest", action="store_true")
     if ap.parse_args().selftest:
-        sys.exit(selftest())
-    sys.exit(main())
+        sys.exit(mezo_stand.finish(selftest()))
+    sys.exit(mezo_stand.finish(main()))

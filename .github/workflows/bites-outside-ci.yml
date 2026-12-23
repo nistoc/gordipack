@@ -34,9 +34,12 @@ jobs:
     steps:
       # Как в ci.yml: клон в pack/, контур рядом, в $GITHUB_WORKSPACE/.mezosync — приёмки находят его, поднимаясь
       # от себя вверх до .mezosync/mezosync.db.
+      # История целиком: bite-update-tools-rev.py берёт прежние версии файлов из неё, на клоне в один commit она
+      # отказывается мерить.
       - uses: actions/checkout@v6
         with:
           path: pack
+          fetch-depth: 0
 
       - uses: actions/setup-python@v6
         with:

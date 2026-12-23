@@ -48,7 +48,7 @@ for i, a in enumerate(sys.argv):
         CHECK = sys.argv[i + 1]
 if not os.path.exists(CHECK):
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {CHECK} — это отказ мерить, а не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 RULE_MD = "md-to-sqlite-phased-cutover"
 RULE_PUSH = "no-push-without-owner"

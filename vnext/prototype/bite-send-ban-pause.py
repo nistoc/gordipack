@@ -92,7 +92,7 @@ def build_stand(break_name, revoked):
                 # mezo_stand взят из испытуемого каталога, в его выпуске refuse может не быть — отказ кодом 2 своей рукой
                 print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку «{break_name}» вложить некуда "
                       f"(образец найден {text.count(old)} раз)", file=sys.stderr)
-                sys.exit(2)
+                sys.exit(mezo_stand.finish(2))
             text = text.replace(old, new)
         tool.write_text(text, encoding="utf-8")
     return container, db, tool

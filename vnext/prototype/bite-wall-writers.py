@@ -41,7 +41,7 @@ TOOL = PACK / "vnext" / "tools" / "guard-wall-writers.py"
 LIST = PACK / "vnext" / "tools" / "wall-writers.txt"
 if not TOOL.is_file() or not LIST.is_file():
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет {TOOL.name} или {LIST.name} в {PACK / 'vnext' / 'tools'} — мерить нечем")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 FAILED = 0
 CASES = 0

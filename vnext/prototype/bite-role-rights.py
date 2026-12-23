@@ -144,7 +144,7 @@ def case(title, ok, detail, differ=False):
 def refuse_to_measure(message):
     """Третий исход: приёмка не смогла начаться. Это НЕ «сломано» и НЕ «в порядке»."""
     print(f"⛔ НЕ ПРОВЕРЕНО: {message}")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 def roles_ddl():

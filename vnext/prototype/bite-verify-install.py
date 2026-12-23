@@ -82,7 +82,7 @@ if not hasattr(mezo_stand, "stand_env"):
     print(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {mezo_stand.__file__} нет stand_env (общий помощник среды стенда) — "
           "приёмка работает только на стенде; возьми помощник из той же версии пакета. Код 2 — отказ.",
           file=sys.stderr)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 ROOT = mezo_target.scripts_root()
 UPDATE_TOOLS = mezo_target.script("update-tools.py")

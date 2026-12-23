@@ -248,7 +248,7 @@ build = subprocess.run(["dotnet", "build", "-v", "q", "--nologo"], cwd=str(PROJE
 if build.returncode != 0:
     print("[FAIL] сборка службы не прошла — приёмка НЕ ЗАПУСТИЛАСЬ (третий исход, не зелёный)")
     print((build.stdout or "")[-2000:])
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 proc, port, ready, health = serve(db_a)
 try:
@@ -257,7 +257,7 @@ try:
          f"порт {port} · статус {health.get('status') if isinstance(health, dict) else health}")
     if not ready:
         print("[FAIL] дальше судить нечего: службы нет. Это НЕ «зелёный» и НЕ «сломано» — она не запустилась")
-        raise SystemExit(2)
+        raise SystemExit(mezo_stand.finish(2))
 
     code, tracks = get(port, "/tracks")
     items = {t["trackId"]: t for t in tracks.get("items", [])} if code == 200 else {}

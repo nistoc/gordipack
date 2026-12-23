@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CHECK = os.path.join(HERE, "check-retold-numbers.py")
 if not os.path.exists(CHECK):
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {CHECK} — отказ мерить, не «чисто»")
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 CASES = 0
 DIFFER = 0

@@ -91,7 +91,7 @@ def die(reason, *details):
     print(f"⛔ ПРИЁМКА НЕ ПОСТАВЛЕНА: {reason}")
     for d in details:
         print("   ·", d)
-    sys.exit(2)
+    sys.exit(mezo_stand.finish(2))
 
 
 def state(db, role):
@@ -113,7 +113,10 @@ def state(db, role):
 def sample_db(root):
     """ОДИН снимок живой базы на весь прогон (находка PROTO 24.09): 74 МБ не снимаем
     девять раз — стенды свойств берут копию уже снятого образца, см. workbench()."""
-    return mezo_stand.snapshot_db(mezo_paths.live_db(), root / "mezosync.db")
+    db = mezo_stand.snapshot_db(mezo_paths.live_db(), root / "mezosync.db")
+    # Роль приёмки сеем в СНЯТЫЙ ОБРАЗЕЦ: на свежем контуре её в составе нет. Уже посаженная роль не меняется
+    mezo_stand.seed_roles(db, [ROLE])
+    return db
 
 
 def workbench(sample):

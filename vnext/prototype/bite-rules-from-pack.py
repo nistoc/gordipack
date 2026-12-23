@@ -2613,8 +2613,9 @@ def main() -> int:
     broken_src = tool_broken.read_text(encoding="utf-8")
     anchor = 'GORDI_ISSUE_PY = HERE / "gordi-issue.py"\n'
     if broken_src.count(anchor) != 1:
-        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: якорь GORDI_ISSUE_PY найден {broken_src.count(anchor)} "
-                          f"раз (ждали 1) — испытуемое изменилось, поломка бьёт мимо")
+        print(f"⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь GORDI_ISSUE_PY найден {broken_src.count(anchor)} "
+              f"раз (ждали 1) — испытуемое изменилось, поломка бьёт мимо", file=sys.stderr)
+        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
     tool_broken.write_text(broken_src.replace(
         anchor,
         f'GORDI_ISSUE_PY = Path(r"{OWN_ROOT}/.mezosync/scripts/gordi-issue.py")  '
