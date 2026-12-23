@@ -681,13 +681,15 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
     picked = None
     for role in ("PROTO", "COORD", "CORE", "ING", "STUD", "TAXO", "OPSSRE", "RCC"):
         s7, t7 = w7.call("feed_read", {carg: CONTOUR_STAND, "role": role})
-        # партия короче предела в одну часть и ложится: делить нечего, судить не на ней
-        if "[begin-of-batch]" in s7.get("text", "") and s7.get("outcome") == "partial":
+        # партия целиком в первой части — делить нечего, судить не на ней: и когда часть одна, и когда во вторую ушла
+        # только строка с ключом, а метка конца осталась в первой
+        text7 = s7.get("text", "")
+        if "[begin-of-batch]" in text7 and "[end-of-batch]" not in text7 and s7.get("outcome") == "partial":
             picked = (role, s7)
             break
     if picked is None:
         v3.add("791-К7", False, "лента через стену на малом пределе: ключ подтверждения собирается из двух половин и подтверждается",
-               "ПРОВЕРЯТЬ НЕЧЕМ: ни у одной проверенной роли на копии базы непрочитанное не длиннее %d знаков — случай не может пройти молча"
+               "ПРОВЕРЯТЬ НЕЧЕМ: ни у одной проверенной роли на копии базы партия не делится на части при пределе %d знаков — случай не может пройти молча"
                % STUB_LIMIT)
         w7.close()
     else:
