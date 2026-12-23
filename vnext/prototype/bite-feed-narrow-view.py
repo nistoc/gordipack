@@ -12,7 +12,7 @@ r"""bite-feed-narrow-view.py — приёмка вида обычного чте
 и RUDDER, отметки прочитанного с нуля. Читатель — HELM. Настоящая служба не нужна: чтение исполняет Python, а --ack
 отвечает подставная.
 
-Случаи (строка итога на каждый, всего 15):
+Случаи (строка итога на каждый, всего 16):
   ①  записка роли (--to) — телом, пометка «вам»
   ②  копия роли (--cc) — телом, пометка «копия»
   ③  объявление с колонкой broadcast — телом, пометка «всем»
@@ -25,10 +25,11 @@ r"""bite-feed-narrow-view.py — приёмка вида обычного чте
   ⑩  --limit считает тела и заголовки вместе; остаток назван
   ⑪  перевыдача до подтверждения: тот же ключ, те же тела и заголовки
   ⑫  выдача из одних заголовков несёт обе половины ключа
-  ⑬  таблицы адресатов нет — всё телами и строка об этом
+  ⑬  таблицы адресатов нет — всё телами и строка об этом; нет ещё и колонки broadcast — то же
   ⑭  команда «Тело — по номеру» исполнима как напечатана: база в другом месте — с --db, по умолчанию — без него
   ⑮  строка заголовка: обрез на 240 знаках, «вы названы» — только по целому слову, «ваша карточка #N» — хозяину и
-     приёмщику карточки
+     приёмщику карточки; critical старше 12 часов названа словом, старая high — нет
+  ⑯  --all печатает телами всё, ключа нет
 
 Нарочные поломки (правки копии read-messages.py) — каждая обязана провалить ровно названные случаи:
   tag-forgotten ........ метка ALL не считается объявлением                    → ④
@@ -44,6 +45,9 @@ r"""bite-feed-narrow-view.py — приёмка вида обычного чте
   command-without-db ... команда «Тело — по номеру» без --db                    → ⑭
   head-uncut ........... первая строка не обрезается                            → ⑮
   name-inside-word ..... имя роли внутри другого слова считается обращением     → ⑮
+  critical-faded ....... погасшая critical в заголовке не названа               → ⑮
+  all-with-heads ....... --all делит записки на тела и заголовки                → ⑯
+  column-required ...... колонка broadcast спрашивается, даже когда её нет       → ⑬
 
 ⚖️ ГРАНИЦЫ. Поле адресата судится как записано: верно ли его поставил автор, приёмка не видит. Прежние базы, где адресат
 разобран из текста (linked_by='backfill'), отдельно не проверяются — чтение на linked_by не смотрит.
@@ -100,6 +104,13 @@ BREAKS = {
     "name-inside-word": (
         '        if re.search(rf"(?<!\\w){re.escape(role)}(?!\\w)", body or ""):\n', '        if role in (body or ""):\n',
         {"⑮"}),
+    "critical-faded": (
+        '        if priority == "critical" and not state[0]:\n', '        if False:\n', {"⑮"}),
+    "all-with-heads": (
+        "(None, {}) if args.all else note_kinds(conn, role, rows)\n", "note_kinds(conn, role, rows)\n", {"⑯"}),
+    "column-required": (
+        '    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")\n',
+        "    return NOTE_COLUMNS\n", {"⑬"}),
 }
 
 CASE_NAMES = {
@@ -117,13 +128,14 @@ CASE_NAMES = {
     "⑫": "выдача из одних заголовков несёт ключ",
     "⑬": "таблицы адресатов нет — всё телами и строка об этом",
     "⑭": "команда «Тело — по номеру» исполнима как напечатана",
-    "⑮": "строка заголовка: обрез, «вы названы», «ваша карточка»",
+    "⑮": "строка заголовка: обрез, «вы названы», «ваша карточка», погасшая critical",
+    "⑯": "--all печатает телами всё, ключа нет",
 }
 
 
 def note(mid: int, writer: str, *, to=(), cc=(), first: str | None = None, tags: str = "[]", broadcast: int = 0,
-         task: int | None = None) -> dict:
-    return {"id": mid, "writer": writer, "to": to, "cc": cc, "tags": tags, "broadcast": broadcast, "task": task,
+         task: int | None = None, priority: str = "normal") -> dict:
+    return {"id": mid, "priority": priority, "writer": writer, "to": to, "cc": cc, "tags": tags, "broadcast": broadcast, "task": task,
             "body": f"{first if first is not None else f'суть записки {mid}'}\n\n{SECOND} {mid}"}
 
 
@@ -133,9 +145,9 @@ def seed_notes(db: Path, notes, sql=()) -> None:
         with con:
             for n in notes:
                 con.execute("INSERT INTO messages (id, writer_role, timestamp, body_md, tags, priority, resolved, "
-                            "broadcast) VALUES (?, ?, ?, ?, ?, 'normal', 0, ?)",
+                            "broadcast) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
                             (n["id"], n["writer"], f"2026-06-15 09:{n['id']:02d}:00", n["body"], n["tags"],
-                             n["broadcast"]))
+                             n["priority"], n["broadcast"]))
                 for kind in ("to", "cc"):
                     con.executemany("INSERT INTO message_addressee (message_id, role, kind, linked_by) "
                                     "VALUES (?, ?, ?, 'field')", [(n["id"], who, kind) for who in n[kind]])
@@ -279,11 +291,19 @@ def case_only_heads(run) -> tuple:
                        ("два заголовка", sorted(v.heads) == [1, 2]), ("обе половины ключа", v.key is not None)])
 
 
+def no_column_checks(run) -> list:
+    """База ранней схемы: нет ни таблицы адресатов, ни колонки broadcast."""
+    _w, _db, r, v = read(run, "no-column", [n for n in MIXED if not n["broadcast"]],
+                         sql=["DROP TABLE message_addressee", "ALTER TABLE messages DROP COLUMN broadcast"])
+    return [(f"без колонки broadcast: код 0 и телами ({r.code})", r.code == 0 and sorted(v.bodies) == [1, 2, 3, 5, 6])]
+
+
 def case_no_table(run) -> tuple:
     _w, _db, r, v = read(run, "no-table", MIXED, sql=["DROP TABLE message_addressee"])
     return told(r, v, [("все записки телами", sorted(v.bodies) == [1, 2, 3, 4, 5, 6] and not v.heads),
                        ("строка об этом", "⚠️ поле адресата не прочитано (таблицы message_addressee в базе нет) — "
-                                          "показано всё целиком." in r.out.splitlines())])
+                                          "показано всё целиком." in r.out.splitlines()),
+                       *no_column_checks(run)])
 
 
 def case_command(run) -> tuple:
@@ -308,23 +328,33 @@ def case_head_line(run) -> tuple:
     notes = [note(1, "OMEGA", to=["KEEL"], first=long), note(2, "OMEGA", to=["KEEL"], first=f"просьба к {READER}: гляньте"),
              note(3, "OMEGA", to=["KEEL"], first=f"про {READER}ET и ничего больше"),
              note(4, "OMEGA", to=["KEEL"], task=901), note(5, "OMEGA", to=["KEEL"], task=902),
-             note(6, "OMEGA", to=["KEEL"], task=903)]
+             note(6, "OMEGA", to=["KEEL"], task=903), note(7, "OMEGA", to=["KEEL"], priority="critical"),
+             note(8, "OMEGA", to=["KEEL"], priority="high")]
     cards = [f"INSERT INTO backlog (id, role, title, body_md, status, created_by, reviewer) VALUES "
              f"({cid}, '{owner}', 'карточка приёмки', 'тело', 'open', 'OMEGA', '{reviewer}')"
              for cid, owner, reviewer in ((901, READER, "OMEGA"), (902, "KEEL", READER), (903, "KEEL", "OMEGA"))]
     _w, _db, r, v = read(run, "head-line", notes, sql=cards)
-    line = {mid: v.heads.get(mid, "") for mid in range(1, 7)}
+    line = {mid: v.heads.get(mid, "") for mid in range(1, 9)}
     return told(r, v, [("обрез на 240 знаках", line[1].endswith(": " + long.strip()[:240] + "…")),
                        ("«вы названы» по слову", line[2].endswith(" · вы названы")),
                        ("не внутри слова", line[3] != "" and "вы названы" not in line[3]),
                        ("карточка хозяина", line[4].endswith(" · ваша карточка #901")),
                        ("карточка приёмщика", line[5].endswith(" · ваша карточка #902")),
-                       ("чужая карточка без пометки", line[6] != "" and "ваша карточка" not in line[6])])
+                       ("чужая карточка без пометки", line[6] != "" and "ваша карточка" not in line[6]),
+                       ("погасшая critical названа", " critical·снято [OMEGA ]" in line[7]),
+                       ("погасшая high без слова", line[8] != "" and "снято" not in line[8])])
+
+
+def case_all(run) -> tuple:
+    _w, _db, r, v = read(run, "all", MIXED, "--all")
+    return told(r, v, [("все записки телами", sorted(v.bodies) == [1, 2, 3, 4, 5, 6] and not v.heads),
+                       ("ключа нет", v.key is None and "[--all] разведка" in r.out)])
 
 
 CASES = {"①": case_to, "②": case_cc, "③": case_everyone_column, "④": case_everyone_other, "⑤": case_nobody,
          "⑥": case_foreign, "⑦": case_own, "⑧": case_summary, "⑨": case_ack_request, "⑩": case_limit,
-         "⑪": case_reissue, "⑫": case_only_heads, "⑬": case_no_table, "⑭": case_command, "⑮": case_head_line}
+         "⑪": case_reissue, "⑫": case_only_heads, "⑬": case_no_table, "⑭": case_command, "⑮": case_head_line,
+         "⑯": case_all}
 
 
 def run_case(func, run) -> tuple:

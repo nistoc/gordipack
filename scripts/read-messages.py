@@ -22,7 +22,8 @@ read-messages.py — CLI для агента: прочитать непрочи�
 (--cc), объявление всем и записку без адресата в поле; остальное, и свои записки тоже, — заголовками, отдельным разделом
 ниже тел. В строке заголовка — кому записка, первая строка, срочность и пометки «вы названы» и «ваша карточка».
 Диапазон, ключ и подтверждение от вида не зависят: --limit считает записки, а не тела, и --ack подтверждает весь
-показанный диапазон. Показанное заголовком --ack записывает в cursor_segments видом 'declared' со своим основанием.
+показанный диапазон. Чужое, показанное заголовком, --ack записывает в cursor_segments видом 'declared' со своим основанием.
+--all (разведка без ключа) печатает телами всё.
 ГРАНИЦЫ (честно, обе названы вслух):
 · Из #2073: закрывает СЛУЧАЙНУЮ промотку. Роль, которая сознательно перепишет отметку прочитанного
   своим SQL, не остановит ничто — это не защита от злого умысла.
@@ -52,8 +53,8 @@ read-messages.py — CLI для агента: прочитать непрочи�
 «feed-write»:
 · --ack — подкоманда read-ack (FeedWriteBody.ReadAck.cs), это запись. Всё подтверждение — одна транзакция, начатая
   BEGIN IMMEDIATE: погашенный ключ → выдача по ключу и роли → отказы → сдвиг отметки → час подтверждения у выдачи →
-  отрезки в cursor_segments: показанное заголовком — видом 'declared', остальное — 'read' (номера показанного
-  заголовком считает и присылает этот скрипт). Событие «подтверждение прочтения отклонено» (класс tool:read-messages:ack-refused) пишет
+  отрезки в cursor_segments: чужое, показанное заголовком, — видом 'declared', остальное — 'read' (номера чужих
+  заголовков считает и присылает этот скрипт). Событие «подтверждение прочтения отклонено» (класс tool:read-messages:ack-refused) пишет
   этот скрипт после ответа службы — только на три отказа тела (ключ погашен · не найден · уже подтверждён).
 · --to-me — подкоманда read-to-me, --index и --pass-by-index — подкоманда read-index (FeedWriteBody.ReadMode.cs и
   соседние файлы FeedWriteBody.Read*.cs). Порядок внутри: проверка нового чата своей транзакцией и её строки (сразу
@@ -136,6 +137,13 @@ HEAD_CHARS = 240
 NOTE_COLUMNS = "id, writer_role, timestamp, body_md, tags, priority, broadcast"
 
 
+def note_columns(conn):
+    """→ NOTE_COLUMNS для запроса. В базе, рождённой на ранней схеме, колонки broadcast нет, и шага схемы на неё нет:
+    объявления колонкой там не записаны, вместо неё — ноль."""
+    there = any(row[1] == "broadcast" for row in conn.execute("PRAGMA table_info(messages)"))
+    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")
+
+
 def note_kinds(conn, role, rows):
     """→ ({номер: вид}, {номер: [кому, …]}). Виды: own — своя · to — вам · cc — копия · all — всем · none — адресат
     не назван · other — чужая; первый подошедший сверху вниз. Телом печатаются виды из BODY_KINDS.
@@ -157,7 +165,7 @@ def note_kinds(conn, role, rows):
             kinds[mid] = "own"
         elif mine:
             kinds[mid] = "to" if "to" in mine else "cc"
-        elif (broadcast or EVERYONE_TAGS & set(json.loads(tags) if tags else ())
+        elif (broadcast or EVERYONE_TAGS.intersection(map(str, json.loads(tags or "[]") or ()))
               or any(who in EVERYONE_NAMES for who, _kind in names.get(mid, ()))):
             kinds[mid] = "all"
         else:
@@ -184,13 +192,15 @@ def head_line(row, state, addressees, role, card):
     if len(first) > HEAD_CHARS:
         first = first[:HEAD_CHARS] + "…"
     whom = f" → {', '.join(addressees)}" if addressees else ""
-    marks = ""
+    marks, urgent = "", urgency.mark_for(state, priority)
     if (writer or "").upper() != role:
+        if priority == "critical" and not state[0]:
+            urgent = "critical·снято"   # правило велит открывать critical и тогда, когда пометка уже погасла
         if re.search(rf"(?<!\w){re.escape(role)}(?!\w)", body or ""):
             marks += " · вы названы"
         if card is not None:
             marks += f" · ваша карточка #{card}"
-    return f"  #{mid} {str(ts)[:16]} {urgency.mark_for(state, priority)} [{writer:<6}]{whom}: {first}{marks}"
+    return f"  #{mid} {str(ts)[:16]} {urgent} [{writer:<6}]{whom}: {first}{marks}"
 
 
 def shown_as_heads(conn, role, token):
@@ -200,7 +210,7 @@ def shown_as_heads(conn, role, token):
         batch = conn.execute("SELECT COALESCE(shown_max, last_id) FROM read_batches WHERE token = ? AND role = ?",
                              (token, role)).fetchone()
         mark = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role = ?", (role,)).fetchone()
-        rows = conn.execute(f"SELECT {NOTE_COLUMNS} FROM messages WHERE id > ? AND id <= ? ORDER BY id",
+        rows = conn.execute(f"SELECT {note_columns(conn)} FROM messages WHERE id > ? AND id <= ? ORDER BY id",
                             (mark[0] if mark else 0, batch[0])).fetchall() if batch else []
         kinds = note_kinds(conn, role, rows)[0] if rows else None
     except (sqlite3.Error, ValueError):   # учёт способа не вправе помешать подтверждению; причину отказа назовёт служба
@@ -786,7 +796,7 @@ def main(wake_half=None):
         conditions.append("tags LIKE ?")
         params.append(f'%"{args.tag}"%')
 
-    sql = f"SELECT {NOTE_COLUMNS} FROM messages"
+    sql = f"SELECT {note_columns(conn)} FROM messages"
     if conditions:
         sql += " WHERE " + " AND ".join(conditions)
     # Порядок — по ВРЕМЕНИ, не по позиции (находка STUD #1960, вариант ①).
@@ -967,8 +977,9 @@ def main(wake_half=None):
         rest_count, rest_last = conn.execute(rest_sql, [batch_max] + params[1:]).fetchone()
         rest_count = rest_count or 0
 
-    # Кому записка: тела — адресованному роли, копиям, объявлениям и запискам без адресата, остальному — заголовки
-    kinds, addressees = note_kinds(conn, role, rows)
+    # Кому записка: тела — адресованному роли, копиям, объявлениям и запискам без адресата, остальному — заголовки.
+    # Разведка --all печатает телами всё: она ищет в ленте, а не читает её.
+    kinds, addressees = (None, {}) if args.all else note_kinds(conn, role, rows)
     bodies = [r for r in rows if kinds is None or kinds[r[0]] in BODY_KINDS]
     heads = [r for r in rows if kinds is not None and kinds[r[0]] not in BODY_KINDS]
 
@@ -1061,7 +1072,7 @@ def main(wake_half=None):
             print(f"⚠️  ПОКАЗАНО НЕ ПОДРЯД: записка #{first_unshown} в этот вывод не попала"
                   + (f" (отбор --tag {args.tag})" if args.tag else "")
                   + f". Подтверждение {where}: через непоказанное отметка не перескакивает, "
-                  f"остальное придёт чтением ленты целиком.")
+                  f"остальное придёт обычным чтением без отбора.")
         if rest_count:
             # ⚠️ ПРИЧИНА УСЕЧЕНИЯ НАЗЫВАЕТСЯ ЧЕСТНО — их ДВЕ, и совет у них РАЗНЫЙ.
             # Находка воскресшей канарейки @STUD #2861 (поймана свежей инкарнацией — она копирует
