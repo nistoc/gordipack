@@ -757,7 +757,7 @@ def main() -> int:
     broken_stand_b = mezo_stand.new("bite-brief-views-broken-backlog-")
     broken_b = mezo_stand.copy_tool(Path(BACKLOG), broken_stand_b)
     ANCHOR_B = ('            io.Print($"  {poolMark}#{bid} {StatusIcon(status)} {PriorityIcon(r[4])}{mark} '
-                '{PyText.Show(r[2])}{shared}  {tg}");\n')
+                '{PyText.Show(r[2])}{shared}  {tg}"\n')
     built_b = False
     try:
         wall_b = mezo_stand.build_broken_service(

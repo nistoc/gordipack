@@ -37,11 +37,7 @@ internal static partial class FeedWriteBody
     /// <summary>Путь тел для отбора --to-me (и --to-me --all). Код — 0.</summary>
     private static int ShowToMe(BodyOutput io, CardsConn conn, ReadModeArgs a, List<NoteRow> rows, object? lastRead)
     {
-        // Хронология номеров: номер — носитель отметки, а порядок показа — по времени; разрыв между ними называется
-        var broken = (long)conn.One(BrokenChronology)![0]!;
-        if (broken != 0)
-            io.Print($"⚠️  ВНИМАНИЕ: хронология id сломана ({broken} разрывов) — отметка может перепрыгнуть непрочитанное. "
-                     + "Не доверяй хвосту, читай по дате. Сообщи COORD.\n");
+        if (BrokenChronologyLine(conn) is { } warning) io.Print(warning);
 
         if (rows.Count == 0)
         {
@@ -75,14 +71,9 @@ internal static partial class FeedWriteBody
         var urgency = Annotate(conn, rows, a.RoleArg);
         foreach (var row in rows)
         {
-            var (burn, why) = urgency[row.Id];
-            var prioMark = burn
-                ? $" ⚠️{PyText.Show(row.Priority)}"
-                : IsMarked(row.Priority) && !string.IsNullOrEmpty(why)
-                    ? $" ⚠️{PyText.Show(row.Priority)}·снято: {why}"
-                    : "";
             var tags = TagsText(row.Tags);
-            io.Print($"--- #{row.Id} [{PyText.Show(row.Writer)}] {LocalTime.UtcToLocal(row.Ts)}{prioMark} {tags}");
+            io.Print($"--- #{row.Id} [{PyText.Show(row.Writer)}] {LocalTime.UtcToLocal(row.Ts)}"
+                     + $"{BodyMark(urgency[row.Id], row.Priority)} {tags}");
             io.Print(PyText.Show(row.Body));
             io.Print();
         }
@@ -114,6 +105,25 @@ internal static partial class FeedWriteBody
         return 0;
     }
 
+    /// <summary>Номер записки — носитель отметки, а порядок показа — по времени: разрыв между ними называется строкой;
+    /// разрывов нет — null.</summary>
+    private static string? BrokenChronologyLine(CardsConn conn)
+    {
+        var broken = (long)conn.One(BrokenChronology)![0]!;
+        if (broken == 0) return null;
+        return $"⚠️  ВНИМАНИЕ: хронология id сломана ({broken} разрывов) — отметка может перепрыгнуть непрочитанное. "
+               + "Не доверяй хвосту, читай по дате. Сообщи COORD.\n";
+    }
+
+    /// <summary>Срочность в шапке тела: горит, погасла с причиной или пометки не было.</summary>
+    private static string BodyMark((bool Burn, string? Why) state, object? priority)
+    {
+        if (state.Burn) return $" ⚠️{PyText.Show(priority)}";
+        return IsMarked(priority) && !string.IsNullOrEmpty(state.Why)
+            ? $" ⚠️{PyText.Show(priority)}·снято: {state.Why}"
+            : "";
+    }
+
     /// <summary>Показанные записки, у которых ещё нет отрезка 'read' по одной записке за этой ролью, — в порядке показа.</summary>
     private static List<long> FreshReadMarks(CardsConn conn, string role, List<long> shown)
     {
@@ -126,15 +136,17 @@ internal static partial class FeedWriteBody
     /// её знаки; элемент печатается как str() у Python. Пустое поле — пусто; непустое число — TypeError json.loads;
     /// число, булево и null после разбора — TypeError обхода; текст не JSON — сбой, как падение скрипта.
     /// </summary>
-    private static string TagsText(object? tags)
+    private static string TagsText(object? tags) =>
+        PyText.Truthy(tags) ? string.Join(" ", TagItems(TagsRoot(tags)).Select(t => $"[{t}]")) : "";
+
+    /// <summary>json.loads(непустое поле tags): число — TypeError, текст не JSON — сбой.</summary>
+    private static object? TagsRoot(object? tags)
     {
-        if (!PyText.Truthy(tags)) return "";
         if (tags is not string text)
             throw new PyError("TypeError", $"the JSON object must be str, bytes or bytearray, not {PyText.TypeName(tags)}");
-        object? root;
         try
         {
-            root = BacklogReadBody.PyJsonReader.Loads(text);
+            return BacklogReadBody.PyJsonReader.Loads(text);
         }
         catch (BacklogReadBody.JsonTextError)
         {
@@ -145,6 +157,11 @@ internal static partial class FeedWriteBody
         {
             throw new InvalidOperationException("поле tags записки вложено глубже 400 уровней: такой разбор здесь не повторяется");
         }
+    }
+
+    /// <summary>map(str, разобранное поле tags): что именно обходится — в описании TagsText.</summary>
+    private static List<string> TagItems(object? root)
+    {
         var items = new List<string>();
         switch (root)
         {
@@ -165,6 +182,6 @@ internal static partial class FeedWriteBody
             default:
                 throw new PyError("TypeError", $"'{BacklogReadBody.PyTypeName(root)}' object is not iterable");
         }
-        return string.Join(" ", items.Select(t => $"[{t}]"));
+        return items;
     }
 }

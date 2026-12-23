@@ -447,7 +447,7 @@ def table_digests(db_path, only=None):
 
 def strip_credentials(url):
     import re
-    return re.sub(r"^([a-zA-Z+]+://)[^/@]+@", r"\1", url.strip())
+    return re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@", r"\1", url.strip())
 
 
 def git_out(cwd, *argv):
@@ -681,12 +681,14 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
     picked = None
     for role in ("PROTO", "COORD", "CORE", "ING", "STUD", "TAXO", "OPSSRE", "RCC"):
         s7, t7 = w7.call("feed_read", {carg: CONTOUR_STAND, "role": role})
-        if "[begin-of-batch]" in s7.get("text", ""):
+        # партия короче предела в одну часть и ложится: делить нечего, судить не на ней
+        if "[begin-of-batch]" in s7.get("text", "") and s7.get("outcome") == "partial":
             picked = (role, s7)
             break
     if picked is None:
         v3.add("791-К7", False, "лента через стену на малом пределе: ключ подтверждения собирается из двух половин и подтверждается",
-               "ПРОВЕРЯТЬ НЕЧЕМ: ни у одной проверенной роли на копии базы нет непрочитанного — случай не может пройти молча")
+               "ПРОВЕРЯТЬ НЕЧЕМ: ни у одной проверенной роли на копии базы непрочитанное не длиннее %d знаков — случай не может пройти молча"
+               % STUB_LIMIT)
         w7.close()
     else:
         role, first = picked
@@ -705,16 +707,18 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
             ack, _ = w7.call("feed_ack", {carg: CONTOUR_STAND, "role": role, "key": key})
             ack_outcome = ack.get("outcome")
         w7.close()
-        ok7 = (len(got7) >= 2 and "[begin-of-batch]" in texts7[0] and "[end-of-batch]" in texts7[-1]
+        # граница части может пройти между меткой конца и строкой с ключом: конец судит вторая половина ключа, метка — в любой части, кроме первой
+        end7 = any("[end-of-batch]" in t for t in texts7[1:])
+        ok7 = (len(got7) >= 2 and "[begin-of-batch]" in texts7[0] and end7
                and "[end-of-batch]" not in texts7[0]
                and all(x.get("outcome") == "partial" for x, _ in got7[:-1])
                and last7.get("outcome") == "passed" and key is not None and ack_outcome == "passed")
         v3.add("791-К7", ok7, "лента через стену на малом пределе: первая часть несёт начало партии, последняя — конец со второй половиной ключа; склеенный ключ подтверждается",
                "роль %s · предел знаков %d · частей %d · исходы первой и последней: %s и %s\n"
-               "начало партии в первой части: %s · конец партии в последней: %s · половины ключа найдены: %s\n"
+               "начало партии в первой части: %s · метка конца не в первой части: %s · вторая половина ключа в последней: %s · обе найдены: %s\n"
                "подтверждение склеенным ключом на копии базы: %s"
                % (role, STUB_LIMIT, len(got7), got7[0][0].get("outcome"), last7.get("outcome"),
-                  "[begin-of-batch]" in texts7[0], "[end-of-batch]" in texts7[-1], key is not None, ack_outcome))
+                  "[begin-of-batch]" in texts7[0], end7, m_second is not None, key is not None, ack_outcome))
 
     # ═══════════ часть II карточки 791
 
@@ -880,7 +884,7 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
     v3.add("791-К8", not problems8, "читающий вызов меняет только служебные таблицы, перечисленные у него в service_writes (сводка по ВСЕМ таблицам до и после)",
            "\n".join(rows8) + "\n"
            + "запись в sync_backoff делают функции установленной копии %s: %s\n"
-             "цепочка при чтении ленты: read-messages.py → sync_backoff.reader_line → %s\n"
+             "цепочка при чтении ленты: read-messages.py (клиент; ленту читает тело feed-write) → sync_backoff.reader_line → %s\n"
              "отбор to_me чтения ленты измерен отдельной строкой: он записывает в cursor_segments, что тела показаны, отметку прочитанного не двигает"
              % (sb_path, writers_text, who)
            + ("\nПРОБЛЕМЫ:\n" + "\n".join(problems8) if problems8 else ""))

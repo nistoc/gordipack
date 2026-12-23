@@ -20,7 +20,7 @@ r"""bite-lease-release-tells-waiters.py — приёмка карточки #488
 
 Случаи:
   ① отказ пишущему САМ записывает ожидание
-  ② ВСТРЕЧНЫЙ: читающему отказа нет ⇒ ожидание НЕ записывается
+  ② ВСТРЕЧНЫЙ: читающему отказа нет (чтение отвечает кодом 0) ⇒ ожидание НЕ записывается
   ③ имя роли берётся из --actor, когда MEZO_ROLE не задан
   ④ имя роли берётся из MEZO_ROLE, когда он задан
   ⑤ безымянный вызов записывается БЕЗ имени и считается отдельно
@@ -34,6 +34,8 @@ r"""bite-lease-release-tells-waiters.py — приёмка карточки #488
      сводка его НЕ показывает. Рецепт приёмщика @CHROME, закрыт 2026-08-30
   ⑭ ВСТРЕЧНЫЙ к ⑬: ожидание ВНУТРИ окна показано — порог отсекает старое, а не всё
   ⑫ контроль: своих следов в ЖИВОЙ базе нет
+
+Карточки пишет и ленту читает служба. Её у испытуемого места нет — отказ мерить кодом 2, а не провал.
 """
 import os
 import shutil
@@ -61,6 +63,26 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand  # noqa: E402
 sys.path.pop(0)
+
+
+def refuse_without_service():
+    """Служба ищется от испытуемого чтения ленты, как её найдёт и он сам. Нет mezo_wall.py рядом — выпуск до службы."""
+    wall_py = Path(FEED).parent / "mezo_wall.py"
+    if not wall_py.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_wall_tested", wall_py)
+    wall = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = wall
+    spec.loader.exec_module(wall)
+    try:
+        wall.locate(FEED)
+    except wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: карточки пишет и ленту читает служба, а у {FEED} её нет: {e}\n"
+                          "   Это отказ мерить, а не провал: код 2.")
+
+
+refuse_without_service()
 
 OK = FAIL = 0
 WAITER = "ZZW"          # упирается в чужое объявление
@@ -132,6 +154,8 @@ con.execute("DELETE FROM tool_lease_waits")
 for r in (WAITER, OTHER, OWNER):
     con.execute("INSERT INTO roles (role, lifecycle, zone) "
                 "VALUES (?,'alive','проба ожиданий')", (r,))
+# Без отметки прочитанного чтение ленты отказало бы «роли нет среди читателей», и случай ② судил бы отказ
+con.execute("INSERT INTO read_cursors (reader_role, last_read_id) VALUES (?, 0)", (OTHER,))
 cur = con.execute(
     "INSERT INTO backlog (role, title, body_md, status, priority, tags, created_by, done_when)"
     " VALUES (?,?,'тело','open','normal','[]',?,'критерий')",
@@ -170,7 +194,7 @@ was_before = len(waits(db))
 rc2, _ = run([sys.executable, str(FEED), "--db", str(db), "--role", OTHER, "--limit", "1"])
 became_after = len(waits(db))
 case("② ВСТРЕЧНЫЙ: читающему инструменту отказа нет ⇒ ожидание НЕ прибавилось",
-     became_after == was_before, f"было {was_before} → стало {became_after}")
+     rc2 == 0 and became_after == was_before, f"код {rc2} · было {was_before} → стало {became_after}")
 
 # ═══ ④ имя из MEZO_ROLE, когда он задан (довода --actor в вызове нет)
 run([sys.executable, str(CARDS), "--db", str(db), "status", str(CARD), "in_review",

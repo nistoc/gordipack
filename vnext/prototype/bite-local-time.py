@@ -101,7 +101,7 @@ else:
     print("   " + (r.stdout or r.stderr).strip()[-400:])
 
 # ⑧ пять инструментов зовут ОБЩИЙ модуль, своих конвертаций не держат.
-# Э4 (карточка 806): инструмент, ставший тонким клиентом (зовёт службу через run_body), сам ничего не
+# Э4 (карточка 806): инструмент, ставший тонким клиентом (зовёт службу через run_body или call_body), сам ничего не
 # печатает, и импорт local_time ему не нужен: час переводит тело службы. Требовать от него импорт значило бы
 # держать в клиенте неисполняемый код ради приёмки — так она и сломалась, когда из backlog.py убрали прежний
 # Python. Тонкий клиент судится по телу: хотя бы одно тело, которое он зовёт, обязано звать
@@ -120,7 +120,7 @@ else:
 # названо вслух.
 FIVE = ["read-messages.py", "backlog.py", "read-broadcasts.py", "stats.py", "check-errors.py"]
 SERVICE_SRC = Path(__file__).resolve().parent.parent / "service" / "GordiWall"
-BODY_CALL = re.compile(r'run_body\(\s*__file__\s*,\s*"([\w-]+)"')
+BODY_CALL = re.compile(r'(?:run|call)_body\(\s*__file__\s*,\s*"([\w-]+)"')
 BODY_CLASS = re.compile(r'\["([\w-]+)"\]\s*=\s*(\w+)\.Run')
 STRAY_ZONE = re.compile(r"TimeZoneInfo|TimeZone\.CurrentTimeZone\b|ToLocalTime\s*\(|DateTime(?:Offset)?\.Now\b"
                         r"|DateTime\.Today\b|\.LocalDateTime\b")

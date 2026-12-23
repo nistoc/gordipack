@@ -161,9 +161,10 @@ def _window_lines(conn, role, low, high):
 def first_touch(conn, role, source):
     """Проверка нового чата роли. → строки для печати (пустой список — ничего не случилось).
 
-    Зовут: read-messages.py (каждый вызов, кроме --ack и --register) и save-phoenix.py (своя
-    рука, до записи). Своему новому чату строка chat_seen пишется ВСЕГДА, даже без снимка:
-    без неё remember() не запишет снимок никогда (находка 5 второго круга)."""
+    Зовёт save-phoenix.py (своя рука, до записи). Чтение ленты касается чата в службе
+    (FeedWriteBody.ReadTouch.cs): строки и таблицы те же, их сверяет приёмка bite-feed-read-nokey.py —
+    она и зовёт функцию с source="read-messages". Своему новому чату строка chat_seen пишется
+    ВСЕГДА, даже без снимка: без неё remember() не запишет снимок никогда (находка 5 второго круга)."""
     chat = chat_id()
     if chat is None or not tables_ready(conn):
         return []

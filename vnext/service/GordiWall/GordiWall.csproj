@@ -20,9 +20,11 @@
   </PropertyGroup>
 
   <!-- Отметка сборки: из какого commit собрана стена. Вшивается атрибутами сборки, читает её contour_info.
-       Источники по порядку: git (commit, признак незакоммиченных правок, адрес origin) → файл ../build-stamp.txt,
-       в который git archive подставляет commit (export-subst, см. ../.gitattributes). Нет ни того ни другого —
-       commit остаётся пустым, и contour_info так и говорит: «НЕИЗВЕСТЕН — собрано не из git».
+       Источники по порядку: git (commit, признак незакоммиченных правок, адрес origin) → файлы ../build-stamp.txt
+       (commit: его пишет установка службы, mezo_wall.py, либо подставляет git archive — export-subst, см.
+       ../.gitattributes) и ../build-source-url.txt (адрес исходника: его пишет та же установка). Нет ни того ни другого —
+       commit остаётся пустым, и contour_info так и говорит: «НЕИЗВЕСТЕН — собрано не из git»; нет только адреса —
+       «адрес origin неизвестен».
        Сбой git сборку НЕ роняет: IgnoreExitCode и ContinueOnError, а годность значения проверяет разбор ниже. -->
   <Target Name="GordiBuildStamp" BeforeTargets="CreateGeneratedAssemblyInfoInputsCacheFile">
     <PropertyGroup>
@@ -74,11 +76,20 @@
     <PropertyGroup Condition="'$(GordiGitHeadText)' == '$(GordiCommit)' And '$(GordiCommit)' != ''">
       <GordiDirty Condition="'$(GordiStatusExit)' == '0' And '@(GordiGitStatusLine)' == ''">no</GordiDirty>
       <GordiDirty Condition="'$(GordiStatusExit)' == '0' And '@(GordiGitStatusLine)' != ''">yes</GordiDirty>
-      <!-- Учётные данные из адреса не уносим: оставляем схему и хозяина -->
-      <GordiOriginRaw>@(GordiGitOrigin)</GordiOriginRaw>
-      <GordiOrigin Condition="'$(GordiOriginExit)' == '0'">$([System.Text.RegularExpressions.Regex]::Replace('$(GordiOriginRaw)', '^([a-zA-Z+]+://)[^/@]+@', '$1'))</GordiOrigin>
+      <GordiOriginRaw Condition="'$(GordiOriginExit)' == '0'">@(GordiGitOrigin)</GordiOriginRaw>
       <GordiPrefixText>@(GordiGitPrefix)</GordiPrefixText>
       <GordiSourcePath Condition="'$(GordiPrefixExit)' == '0' And '$(GordiPrefixText)' != ''">$(GordiPrefixText.TrimEnd('/'))</GordiSourcePath>
+    </PropertyGroup>
+
+    <!-- commit взят из файла — адрес тоже из файла. Сюда попадают, только когда git не назвал commit: иначе и commit, и
+         адрес берутся у него, даже если каталог лежит внутри чужого репозитория. Установку от этого бережёт потолок git,
+         который ставит mezo_wall.py; ручную сборку в чужом репозитории не бережёт ничего -->
+    <PropertyGroup Condition="'$(GordiGitHeadText)' != '$(GordiCommit)' And '$(GordiCommit)' != '' And Exists('$(GordiServiceDir)/build-source-url.txt')">
+      <GordiOriginRaw>$([System.IO.File]::ReadAllText('$(GordiServiceDir)/build-source-url.txt').Trim())</GordiOriginRaw>
+    </PropertyGroup>
+    <!-- Логин и пароль из адреса не уносим: оставляем схему и хозяина. Установка убирает их раньше, тем же правилом -->
+    <PropertyGroup Condition="'$(GordiOriginRaw)' != ''">
+      <GordiOrigin>$([System.Text.RegularExpressions.Regex]::Replace('$(GordiOriginRaw)', '^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@', '$1'))</GordiOrigin>
     </PropertyGroup>
 
     <ItemGroup>

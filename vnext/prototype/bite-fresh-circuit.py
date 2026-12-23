@@ -482,9 +482,9 @@ def main() -> int:
                              "--role", "COORD"],
                             capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
         ok &= case("④ первая команда первой роли отвечает (регистр имени)",
-                   "не в реестре" not in (rd.stdout or "") + (rd.stderr or ""),
-                   "сборка заводила отметку прочитанного «coord», читалка ждёт «COORD» — контур рождался"
-                   " сломанным", differ=True)
+                   rd.returncode == 0 and "не в реестре" not in (rd.stdout or "") + (rd.stderr or ""),
+                   f"код {rd.returncode} (ждём 0: ленту читает служба, без неё был бы код 69); сборка заводила "
+                   "отметку прочитанного «coord», читалка ждёт «COORD» — контур рождался сломанным", differ=True)
 
         # ④б РОЛЬ СБОРКИ — ЗАКОННЫЙ АДРЕСАТ. Заявка контура dominal (2026-09-26 00:34 UTC):
         #    сборка заводила роль читателем (read_cursors), но не строкой реестра (roles), а

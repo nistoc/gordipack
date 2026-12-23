@@ -12,9 +12,9 @@ r"""bite-feed-read-nokey.py — приёмка переноса режимов �
 
 ЧТО СУДИТСЯ. Тонкий клиент scripts/read-messages.py в режимах --to-me, --index, --pass-by-index и --wake и подкоманды
 read-to-me и read-index тела feed-write службы (vnext/service/GordiWall/FeedWriteBody.Read{Mode,Touch,Index,ToMe}.cs,
-FeedWriteBody.Urgency.cs, LocalTime.cs, PyText.cs). Обычное чтение, --ack, save-phoenix.py и касание на Python
-(scripts/read_mark.py) здесь — соседи: случаи зовут их, чтобы сверить, что две реализации касания нового чата понимают
-друг друга. База — своя, во временном каталоге mezo_stand: самый свежий schema/mezosync_v*.sql и все шаги STEPS из
+FeedWriteBody.Urgency.cs, LocalTime.cs, PyText.cs). Обычное чтение (подкоманда read-feed, её судит
+bite-feed-narrow-view.py), save-phoenix.py и касание на Python (scripts/read_mark.py) здесь — соседи: случаи зовут их,
+чтобы сверить, что две реализации касания нового чата понимают друг друга. База — своя, во временном каталоге mezo_stand: самый свежий schema/mezosync_v*.sql и все шаги STEPS из
 scripts/schema_step_order.py; роли HELM, OMEGA, KEEL и RUDDER посажены mezo_stand.seed_roles. Каждый случай кладёт
 записки, отметки прочитанного, снимки, выдачи и реестр чатов прямо в свою копию базы. Испытуемое зовётся из КОПИИ
 каталога scripts пакета. Живой базы приёмка не касается.
@@ -47,7 +47,7 @@ build_broken_service); иначе — «НЕ ЗАПУСТИЛАСЬ», код 2.
   Н1  номер чата только от клиента: служба запущена с другим номером и без номера, у клиента номер заглавными и
       с пробелами по краям — одна строка chat_seen с номером клиента строчными, один возврат, второй вызов без возврата
   Н2  тело коснулось первым (--index), затем обычное чтение и save-phoenix.py — второго возврата нет; таблицы
-  Н3  Python коснулся первым (обычное чтение), затем --index — второго возврата нет
+  Н3  Python коснулся первым (save-phoenix.py), затем обычное чтение и --index — второго возврата нет
   Н4  два процесса одного нового чата разом под чужим замком записи — один возврат, одна строка журнала, без сбоя
   Н5  обе реализации касания на одинаковых стендах, 10 ветвей — строки и таблицы совпадают
   Н6  проход под замком: держатель замка поднял отметку выше показанного — «уже дальше показанного», отметка его
@@ -84,7 +84,8 @@ build_broken_service); иначе — «НЕ ЗАПУСТИЛАСЬ», код 2.
   Н38 проход вокруг прочитанных телами записок; известная неточность «-1 записок»
   Н39 роль без строки отметки прочитанного — код 1, роль не заведена
   Н40 --index --register — касания нет
-  Н41 --to-me --all — отметок нет
+  Н41 --all снят: --to-me --all — код 2, служба не звалась; запрос прежнего клиента с all=true служба исполняет, и
+      отметок «тело показано» нет
   Н42 --to-me дважды — второй раз новых отметок 0
 
 Нарочные поломки — каждая обязана провалить ровно названные в SERVICE_BREAKS и CLIENT_BREAKS случаи. Поломки службы —
@@ -143,8 +144,8 @@ KEEP_MEZO_ENV = ("MEZO_KEEP_STANDS",)
 
 READER = "HELM"
 GROUP = ("HELM", "OMEGA", "KEEL", "RUDDER")
-# Выдачи заводятся часом раньше настоящего времени, а не постоянной датой: обычное чтение на Python при выдаче ключа
-# убирает выдачи старше 7 суток (scripts/read-messages.py, уборка read_batches), и постоянная дата через неделю после
+# Выдачи заводятся часом раньше настоящего времени, а не постоянной датой: обычное чтение при выдаче ключа
+# убирает выдачи старше 7 суток (FeedWriteBody.ReadFeed.cs, DropOldBatches), и постоянная дата через неделю после
 # себя роняла бы случаи с обычным чтением (Н2, Н3) на любой машине: погашенная выдача исчезала до проверки.
 _ISSUED_AT = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(hours=1)
 ISSUED = _ISSUED_AT.strftime("%Y-%m-%d %H:%M:%S")
@@ -411,8 +412,8 @@ SERVICE_BREAKS = {
                             '        if (rows.Count < inScope && !BiteBroken("cut-line-lost"))\n')], {"Н31", "Н32"}),
     "tag-ignored": ([swap(READMODE, "        if (PyText.Truthy(a.Tag))\n",
                           '        if (PyText.Truthy(a.Tag) && !BiteBroken("tag-ignored"))\n')], {"Н31", "Н32"}),
-    "chronology-silent": ([swap(READTOME, "        if (broken != 0)\n",
-                                '        if (broken != 0 && !BiteBroken("chronology-silent"))\n')], {"Н33"}),
+    "chronology-silent": ([swap(READTOME, "        if (broken == 0) return null;\n",
+                                '        if (broken == 0 || BiteBroken("chronology-silent")) return null;\n')], {"Н33"}),
     "unread-flipped": ([swap(READTOME, "            if (unread != 0)\n",
                              '            if ((unread != 0) != BiteBroken("unread-flipped"))\n')], {"Н34", "Н35"}),
     "basis-utf16": ([swap(READINDEX, "PyText.Length(PyText.Strip(a.Basis!)) < MinBasisLength)",
@@ -441,9 +442,9 @@ SERVICE_BREAKS = {
 # Нарочные поломки клиента: имя → (образец, замена, ровно какие случаи обязаны провалиться)
 CLIENT_BREAKS = {
     "service-line-shape-only": (
-        '    if (not isinstance(line, dict) or set(line) != SERVICE_LINE_KEYS or line["nonce"] != nonce\n'
+        '    if (not isinstance(line, dict) or set(line) != keys or line["nonce"] != nonce\n'
         '            or line["cmd"] != cmd\n',
-        "    if (not isinstance(line, dict) or set(line) != SERVICE_LINE_KEYS\n", {"Н12"}),
+        "    if (not isinstance(line, dict) or set(line) != keys\n", {"Н12"}),
     "drop-shaped-lines": (
         "    return head + sep, line\n",
         "    return \"\".join(x for x in (head + sep).splitlines(True) if not x.startswith('{\"nonce\"')), line\n",
@@ -496,6 +497,7 @@ CLIENT_BREAKS = {
                           {"Н30"}),
     "pass-without-index-ignored": ("    if args.pass_by_index:\n        args.index = True\n",
                                    "    if args.pass_by_index:\n        pass\n", {"Н37"}),
+    "all-not-refused": ("    if args.all:\n", "    if False:\n", {"Н41"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -503,7 +505,7 @@ BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 CASE_NAMES = {
     "Н1": "номер чата только от клиента (служба с другим номером и без номера)",
     "Н2": "тело коснулось первым, затем обычное чтение и save-phoenix.py — второго возврата нет",
-    "Н3": "Python коснулся первым, затем указатель — второго возврата нет",
+    "Н3": "Python коснулся первым, затем обычное чтение и указатель — второго возврата нет",
     "Н4": "два процесса одного нового чата разом — один возврат",
     "Н5": "обе реализации касания на одинаковых стендах — строки и таблицы совпадают",
     "Н6": "проход под замком: отметка держателя выше показанного не понижается",
@@ -541,7 +543,7 @@ CASE_NAMES = {
     "Н38": "проход вокруг прочитанных телами; «-1 записок»",
     "Н39": "роль без отметки прочитанного — код 1",
     "Н40": "--index --register — касания нет",
-    "Н41": "--to-me --all — отметок нет",
+    "Н41": "--to-me --all — отказ кодом 2; all=true прежнего клиента — отметок нет",
     "Н42": "--to-me дважды — новых отметок 0",
 }
 
@@ -954,15 +956,15 @@ def no_return_lines(text: str) -> bool:
     return not any(line.startswith("↩") for line in text.splitlines())
 
 
-def check_return_tables(c: Checks, db: Path, mark_id: int, chat: str = CHAT) -> None:
+def check_return_tables(c: Checks, db: Path, mark_id: int, chat: str = CHAT, source: str = "read-messages") -> None:
     """Таблицы после возврата 6 → 3 новым чатом с погашенной T1 — какая бы реализация ни касалась первой."""
     c.eq("chat_seen", read_rows(db, "SELECT role, chat_id, cursor_before, cursor_after, mark_id, source FROM chat_seen"),
-         [(READER, chat, 6, 3, mark_id, "read-messages")])
+         [(READER, chat, 6, 3, mark_id, source)])
     c.eq("read_batch_voids", read_rows(db, "SELECT token, role, chat_id, cursor_before, cursor_after, batch_last_id "
                                            "FROM read_batch_voids"), [("T1", READER, chat, 6, 3, 6)])
     c.eq("журнал возврата", read_rows(db, "SELECT actor_role, target, diff_md FROM audit_log "
                                           "WHERE action = 'read_mark_return'"),
-         [(READER, f"read_cursors.{READER}", f"новый чат {chat} (read-messages): отметка #6 → #3 по снимку "
+         [(READER, f"read_cursors.{READER}", f"новый чат {chat} ({source}): отметка #6 → #3 по снимку "
                                              f"id={mark_id} ({SNAP_AT} UTC, save); погашено выдач: 1")])
     c.eq("выдача T1 погашена", read_rows(db, "SELECT acked_at IS NOT NULL FROM read_batches WHERE token = 'T1'"), [(1,)])
     c.eq("отметка прочитанного", mark_of(db), 3)
@@ -1188,24 +1190,24 @@ def case_body_first(run: Run) -> tuple:
 
 
 def case_python_first(run: Run) -> tuple:
-    """Н3: Python коснулся первым (обычное чтение), затем --index и save-phoenix.py."""
+    """Н3: Python коснулся первым (save-phoenix.py), затем обычное чтение и --index."""
     c = Checks()
     where, db = seeded(run, "n3", RETURN_SEED)
     mark_id = last_snapshot(db)
     chat = {CHAT_ENV: CHAT_RAW}
-    first = run.client(where, "--role", READER, "--db", db, **chat)
-    c.eq("код обычного чтения", first.code, 0)
-    c.eq("строк возврата в обычном чтении", returned_count(first.out), 1)
-    second = run.client(where, "--role", READER, "--index", "--db", db, **chat)
-    c.eq("код указателя", second.code, 0)
-    c.ok("указатель без строк «↩»", no_return_lines(second.out), second.out[:300])
-    c.ok("шапка указателя: отметка не сдвинута",
-         any(line.startswith("📇") and NOTE_UNMOVED in line for line in second.out.splitlines()), second.out[:300])
-    third = run.tool(where, "save-phoenix.py", "--db", db, "--role", READER, "--section", "state", "--body",
+    first = run.tool(where, "save-phoenix.py", "--db", db, "--role", READER, "--section", "state", "--body",
                      "память HELM: раздел state стенда", **chat)
-    c.eq("код save-phoenix.py", third.code, 0)
-    c.ok("save-phoenix.py без строк «↩»", no_return_lines(third.out + third.err), (third.out + third.err)[:300])
-    check_return_tables(c, db, mark_id)
+    c.eq("код save-phoenix.py", first.code, 0)
+    c.eq("строк возврата в save-phoenix.py", returned_count(first.out), 1)
+    second = run.client(where, "--role", READER, "--db", db, **chat)
+    c.eq("код обычного чтения", second.code, 0)
+    c.ok("обычное чтение без строк «↩»", no_return_lines(second.out), second.out[:300])
+    third = run.client(where, "--role", READER, "--index", "--db", db, **chat)
+    c.eq("код указателя", third.code, 0)
+    c.ok("указатель без строк «↩»", no_return_lines(third.out), third.out[:300])
+    c.ok("шапка указателя: отметка не сдвинута",
+         any(line.startswith("📇") and NOTE_UNMOVED in line for line in third.out.splitlines()), third.out[:300])
+    check_return_tables(c, db, mark_id, source="save-phoenix")
     return c.result()
 
 
@@ -1847,13 +1849,23 @@ def case_register_no_touch(run: Run) -> tuple:
 
 
 def case_to_me_all(run: Run) -> tuple:
-    """Н41: --to-me --all — отметок «тело показано» нет."""
+    """Н41: --all снят у клиента; клиент прежнего выпуска шлёт all=true — служба показывает, отметок не пишет."""
     c = Checks()
     where, db = seeded(run, "n41", notes(1, 2, 3) + [to_me(2)])
     r = run.client(where, "--role", READER, "--to-me", "--all", "--db", db)
-    c.eq("код", r.code, 0)
-    c.ok("строка разведки", "[--all] разведка без отметки прочитанного: 1 нот, токен не выдан" in r.out.splitlines(),
-         r.out[-300:])
+    c.eq("код клиента", r.code, 2)
+    c.ok("отказ клиента", r.out.startswith("⛔ --all снят: "), r.out[:300])
+    request = {"cmd": "read-to-me", "db": str(db), "role": READER, "role_arg": READER, "chat": None, "register": False,
+               "all": True, "tag": None, "limit": "50", "client": "read-messages.py", "reader_script": None,
+               "db_option": None, "dbq": None, "mark_returned": False, "nonce": "0", "reminder": []}
+    path = where / "request.json"
+    path.write_text(json.dumps(request), encoding="utf-8")
+    done = subprocess.run([str(run.exe("real")), "body", WRITE_BODY, "--request", str(path)], capture_output=True,
+                          env=run.env(where), stdin=subprocess.DEVNULL, timeout=60)
+    out = done.stdout.decode("utf-8", errors="replace")
+    c.eq("код службы на all=true", done.returncode, 0)
+    c.ok("строка разведки", "[--all] разведка без отметки прочитанного: 1 нот, токен не выдан" in out.splitlines(),
+         out[-300:])
     c.eq("отметки «тело показано»", read_marks(db), [])
     return c.result()
 

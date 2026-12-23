@@ -49,6 +49,12 @@ def section(title, fn, out):
                    f"наказ НЕПОЛОН, это не «пусто»")
 
 
+def refusal_text(done, limit=400):
+    """Отказ вызванной программы одной строкой. Длинный режется в середине: начало называет причину, конец — команду."""
+    text = " ".join((done.stderr or done.stdout or "").split()) or "без вывода"
+    return text if len(text) <= limit else f"{text[:limit // 2]} … {text[-limit // 2:]}"
+
+
 def find_coordinator(conn):
     """(имя_или_None, пояснение) — кто в этом контуре назван координатором, ИЗ ДАННЫХ.
 
@@ -304,7 +310,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
                                capture_output=True, text=True, encoding="utf-8", errors="replace",
                                stdin=subprocess.DEVNULL, timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
             if r.returncode != 0:
-                raise RuntimeError(f"код {r.returncode}: {' '.join((r.stderr or r.stdout).split())[-200:] or 'без вывода'}")
+                raise RuntimeError(f"код {r.returncode}: {refusal_text(r)}")
         except Exception as e:                         # noqa: BLE001 — любой отказ называется строкой раздела
             out.append(f"🆕 НОВОЕ НА ТВОИХ КАРТОЧКАХ и чужие карточки с твоим ходом: раздел не построен: {e}")
             return
@@ -366,8 +372,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             out.append("🔧 УЛУЧШЕНИЯ: служба недоступна (код 69)")
             return
         if r.returncode != 0:
-            raise RuntimeError(f"improve.py brief вернул код {r.returncode}: "
-                               f"{(r.stderr or r.stdout).strip()[-200:] or 'без вывода'}")
+            raise RuntimeError(f"improve.py brief вернул код {r.returncode}: {refusal_text(r)}")
         out.extend(line for line in r.stdout.splitlines() if line.strip())
     section("улучшения", improvements, out)
 
