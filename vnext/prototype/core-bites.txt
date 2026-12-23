@@ -189,8 +189,8 @@
 #                сверяется по журналу шага CI ветки. bite-brief-views.py и bite-local-paths.py счёта не меняют:
 #                расширены условия случаев ⑪ и M8.
 #                выпуск 23.12, обычное чтение ленты — своё телами, остальное заголовками: добавлена
-#                bite-feed-narrow-view.py (своя: базу строит устройством bite-feed-read-ack.py). «Было» 0 29 0 —
-#                15 строк случаев, 13 нарочных поломок и строка итога; служба не нужна, снято прогоном исполнителя.
+#                bite-feed-narrow-view.py (своя: базу строит устройством bite-feed-read-ack.py). «Было» 0 33 0 —
+#                16 строк случаев, 16 нарочных поломок и строка итога; служба не нужна, снято прогоном исполнителя.
 #                bite-feed-read-ack.py 0 41 0 → 0 44 0 — 23 случая, 20 нарочных поломок (11 службы, 9 клиента) и
 #                строка итога: случай ㉓ (показанное заголовком — отрезками 'declared'), поломки heads-as-read и
 #                last-head-lost. Посчитано по устройству приёмки; число сверяется по журналу шага CI ветки.
@@ -228,7 +228,7 @@ bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
 bite-feed-note.py                        Г1     own  0 36 0
-bite-feed-narrow-view.py                 Г1     own  0 29 0
+bite-feed-narrow-view.py                 Г1     own  0 33 0
 bite-feed-read-ack.py                    Г1     own  0 44 0
 bite-feed-read-broadcasts.py             Г1     own  0 56 0
 bite-feed-read-nokey.py                  Г1     own  0 90 0

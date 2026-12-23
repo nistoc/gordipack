@@ -180,9 +180,9 @@ def load_module(path: Path, name: str):
 
 GUARD_FUNCS = ("check", "sub_guard", "local_checks", "run_local_checks")
 GUARD_CONSTS = ("LOCAL_CHECK_KEYS", "LOCAL_CHECK_PREFIX")
-# Сверка имени с --skip в самих check()/counted() (карточка #691): у guard-all.py старее неё этих
-# функций нет — берём, если есть; глобальные пропуска подставляются пустыми.
-GUARD_FUNCS_OPTIONAL = ("_known", "skipped")
+# Чего у guard-all.py постарше нет — берём, если есть: сверка имени с --skip в самих check()/counted()
+# (карточка #691; глобальные пропуска подставляются пустыми) и перечень знаков, который читает sub_guard().
+GUARD_OPTIONAL = ("_known", "skipped", "UNSEEN_MARKS")
 
 
 def guard_namespace(source_file: Path, db: Path, full: bool = False) -> dict:
@@ -197,11 +197,11 @@ def guard_namespace(source_file: Path, db: Path, full: bool = False) -> dict:
           "SKIP": set(), "KNOWN": [], "_SKIP_SAID": set()}
     found = set()
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in GUARD_FUNCS + GUARD_FUNCS_OPTIONAL:
+        if isinstance(node, ast.FunctionDef) and node.name in GUARD_FUNCS + GUARD_OPTIONAL:
             exec(ast.get_source_segment(source, node), ns)  # noqa: S102 — исходник испытуемого
             found.add(node.name)
         elif isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id in GUARD_CONSTS for t in node.targets):
+                isinstance(t, ast.Name) and t.id in GUARD_CONSTS + GUARD_OPTIONAL for t in node.targets):
             exec(ast.get_source_segment(source, node), ns)  # noqa: S102
             found.update(t.id for t in node.targets if isinstance(t, ast.Name))
     missing = set(GUARD_FUNCS + GUARD_CONSTS) - found
