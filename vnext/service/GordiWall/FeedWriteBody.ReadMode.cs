@@ -5,13 +5,13 @@ using System.Text.RegularExpressions;
 namespace GordiWall;
 
 /// <summary>
-/// Подкоманды read-to-me и read-index тела «feed-write»: режимы чтения ленты БЕЗ выдачи ключа подтверждения, перенесённые
-/// из scripts/read-messages.py. read-to-me — отбор «только обращённое ко мне» телами (вызов с --to-me); read-index —
-/// указатель заголовками (вызов с --index, в том числе вместе с --to-me) и проход заголовками с основанием
-/// (--pass-by-index --basis). Обзор пробуждения --wake клиент собирает из двух вызовов: read-to-me, затем read-index.
-/// Обычное чтение ленты с выдачей ключа и --all без этих ключей остаются у клиента на Python.
+/// Подкоманды чтения ленты тела «feed-write», перенесённые из scripts/read-messages.py. read-feed — обычное чтение
+/// с выдачей ключа подтверждения (вызов без режимов; FeedWriteBody.ReadFeed.cs — там и свой порядок шагов после касания).
+/// Без ключа — две: read-to-me — отбор «только обращённое ко мне» телами (вызов с --to-me); read-index — указатель
+/// заголовками (вызов с --index, в том числе вместе с --to-me) и проход заголовками с основанием (--pass-by-index --basis).
+/// Обзор пробуждения --wake клиент собирает из двух вызовов: read-to-me, затем read-index.
 ///
-/// Порядок внутри вызова — по шагам, и в коде ниже он читается так же:
+/// Порядок внутри вызова без ключа — по шагам, и в коде ниже он читается так же:
 ///   ① касание нового чата своей записывающей транзакцией (FeedWriteBody.ReadTouch.cs); --register касания не делает;
 ///   ② печать строк касания — после фиксации и сразу за ней;
 ///   ③ чтение отметки прочитанного; роли нет — прежний отказ кодом 1 (или явное заведение отметки с --register);
@@ -24,17 +24,18 @@ namespace GordiWall;
 ///
 /// Служебная строка — один объект JSON: nonce (случайное число из запроса), cmd, done (true при кодах 0, 1, 2), touched
 /// (транзакция касания зафиксирована в этом вызове), mark_returned (возврат отметки был в первой половине --wake или в этом
-/// вызове). Клиент считает служебной только последнюю строку stdout и только со своим числом. Сбой после касания —
-/// служебная строка с done=false и настоящими touched и mark_returned, затем исключение уходит в Bodies.Run: строка
-/// «тело feed-write: причина» в stderr и код 70, незафиксированное откатывается закрытием соединения. Сбой до касания
-/// (база не открылась) — без служебной строки: тогда не записано ничего.
+/// вызове); у read-feed ещё tail — конец вывода, который клиент печатает последним. Клиент считает служебной только
+/// последнюю строку stdout и только со своим числом. Сбой после касания — служебная строка с done=false и настоящими
+/// touched и mark_returned, затем исключение уходит в Bodies.Run: строка «тело feed-write: причина» в stderr и код 70,
+/// незафиксированное откатывается закрытием соединения. Сбой до касания (база не открылась) — без служебной строки: тогда
+/// не записано ничего.
 ///
 /// Клиент считает и присылает готовым: путь базы, имя роли верхним регистром и как набрано, номер чата (значение
 /// CLAUDE_CODE_SESSION_ID как есть или null — из своей среды тело номер не читает никогда), --register, --all, --tag,
 /// --limit (десятичной строкой: её вид проверяется здесь, а в запрос она вставляется текстом, как у скрипта), --basis,
 /// полный путь клиента, пути read-messages.py и db-q.py рядом с read_mark.py и ключ «--db» печатаемых команд
-/// (read_mark._db_option), строки списка открытых карточек (только read-to-me) и признак возврата отметки первой половиной
-/// --wake. Событий об отказе эти режимы не пишут.
+/// (read_mark._db_option), строки списка открытых карточек (read-feed и read-to-me) и признак возврата отметки первой
+/// половиной --wake. Событий об отказе чтение не пишет.
 /// </summary>
 internal static partial class FeedWriteBody
 {
@@ -61,9 +62,9 @@ internal static partial class FeedWriteBody
     private static readonly Regex LimitForm = new(@"^-?[0-9]+\z", RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Запрос read-to-me и read-index. ToMe у read-to-me всегда true; Pass и Basis — только у read-index; Reminder (строки
-    /// списка открытых карточек) — только у read-to-me. ReaderScript, DbOption и DbQ нужны строкам касания и есть, когда
-    /// известен номер чата.
+    /// Запрос подкоманд чтения. ToMe у read-to-me всегда true, у read-feed — false; Pass и Basis — только у read-index;
+    /// Reminder (строки списка открытых карточек) — у read-feed и read-to-me. ReaderScript, DbOption и DbQ нужны строкам
+    /// касания и есть, когда известен номер чата; DbOption и DbQ у read-feed есть всегда: ими печатаются его команды.
     /// </summary>
     private sealed record ReadModeArgs(
         string Cmd, string Db, string Role, string RoleArg, string? Chat, bool Register, bool All, string? Tag,
@@ -71,20 +72,24 @@ internal static partial class FeedWriteBody
         string Nonce, bool ToMe, bool Pass, string? Basis, List<string>? Reminder)
     {
         public bool IsIndex => Cmd == "read-index";
+
+        public bool IsFeed => Cmd == "read-feed";
     }
 
-    /// <summary>Строка отбора: номер записки — целое всегда (первичный ключ messages), остальное — как пришло из базы.</summary>
-    private sealed record NoteRow(long Id, object? Writer, object? Ts, object? Body, object? Tags, object? Priority)
+    /// <summary>Строка отбора: номер записки — целое всегда (первичный ключ messages), остальное — как пришло из базы.
+    /// Broadcast (объявление колонкой) читает только read-feed.</summary>
+    private sealed record NoteRow(long Id, object? Writer, object? Ts, object? Body, object? Tags, object? Priority,
+        bool Broadcast = false)
     {
         public static NoteRow Of(SqliteRow r) =>
             new(r[0] is long id ? id : throw new InvalidOperationException("номер записки в messages не целое"),
                 r[1], r[2], r[3], r[4], r[5]);
     }
 
-    /// <summary>Запрос подкоманд read-to-me и read-index: у них свой состав полей, разбор broadcast их не касается.</summary>
+    /// <summary>Запрос подкоманд чтения: у них свой состав полей, разбор broadcast их не касается.</summary>
     private static bool IsReadMode(JsonElement r) =>
         r.ValueKind == JsonValueKind.Object && r.TryGetProperty("cmd", out var c)
-        && c.ValueKind == JsonValueKind.String && c.GetString() is "read-to-me" or "read-index";
+        && c.ValueKind == JsonValueKind.String && c.GetString() is "read-feed" or "read-to-me" or "read-index";
 
     private static ReadModeArgs ParseReadMode(JsonElement r)
     {
@@ -97,12 +102,14 @@ internal static partial class FeedWriteBody
             cmd, Req(r, "db"), Req(r, "role"), Req(r, "role_arg"), OptText(r, "chat"), Flag(r, "register"),
             Flag(r, "all"), OptText(r, "tag"), limit, Req(r, "client"), OptText(r, "reader_script"),
             OptText(r, "db_option"), OptText(r, "dbq"), Flag(r, "mark_returned"), Req(r, "nonce"),
-            index ? Flag(r, "to_me") : true,
+            index ? Flag(r, "to_me") : cmd == "read-to-me",
             index && Flag(r, "pass"),
             index ? OptText(r, "basis") : null,
             index ? null : Texts(r, "reminder"));
         if (a.Chat is not null && (a.ReaderScript is null || a.DbOption is null || a.DbQ is null))
             throw new BodyRequestException("при номере чата нужны ключи «reader_script», «db_option» и «dbq» (строки)");
+        if (a.IsFeed && (a.DbOption is null || a.DbQ is null))
+            throw new BodyRequestException("у read-feed нужны ключи «db_option» и «dbq» (строки)");
         return a;
     }
 
@@ -119,7 +126,8 @@ internal static partial class FeedWriteBody
         }
     }
 
-    /// <summary>Шаги ①–⑧ из описания класса.</summary>
+    /// <summary>Касание — общее; дальше read-feed идёт своим порядком (ShowFeed), остальные — шагами ②–⑧ из описания
+    /// класса.</summary>
     private static int ReadMode(BodyOutput io, ReadModeArgs a)
     {
         CardsConn conn;
@@ -142,6 +150,8 @@ internal static partial class FeedWriteBody
             var touch = a.Register ? TouchResult.None : TouchNewChat(conn, a);
             // признак возврата — из исхода касания, а не из текста его строк
             var markReturned = a.MarkReturned || touch.Returned;
+            // у обычного чтения первая строка — с половиной ключа, поэтому строки касания печатает оно само
+            if (a.IsFeed) return ShowFeed(io, conn, a, touch, markReturned);
             int code;
             try
             {
@@ -162,8 +172,9 @@ internal static partial class FeedWriteBody
         }
     }
 
-    /// <summary>Служебная строка для клиента: один объект JSON последней строкой stdout.</summary>
-    private static void PrintServiceLine(BodyOutput io, ReadModeArgs a, bool done, bool touched, bool markReturned)
+    /// <summary>Служебная строка для клиента: один объект JSON последней строкой stdout; tail — только у read-feed.</summary>
+    private static void PrintServiceLine(BodyOutput io, ReadModeArgs a, bool done, bool touched, bool markReturned,
+        string tail = "")
     {
         var line = new JsonObject
         {
@@ -173,6 +184,7 @@ internal static partial class FeedWriteBody
             ["touched"] = touched,
             ["mark_returned"] = markReturned,
         };
+        if (a.IsFeed) line["tail"] = tail;
         io.Print(line.ToJsonString(AnswerJson));
     }
 
@@ -180,22 +192,19 @@ internal static partial class FeedWriteBody
     /// без основания).</summary>
     private static int ReadSelected(BodyOutput io, CardsConn conn, ReadModeArgs a, bool markReturned)
     {
-        // ③ отметка прочитанного. Незнакомая роль — ошибка, а не тихое заведение: отметку новой роли заводит только явный
-        // --register (иначе опечатка в --role заводила бы призрака, а закрытую роль воскрешал бы первый же вызов)
+        // ③ отметка прочитанного
         var cursorRow = conn.One(CursorRow, a.Role);
         object? lastRead;
         if (cursorRow is null)
         {
             if (!a.Register)
             {
-                var known = PyText.JoinStr(", ", conn.Execute(KnownReaders).Select(r => r[0]));
-                io.PrintErr($"ERR: роли {a.Role} нет среди читателей (есть: {known}).\n"
-                            + "     Новая роль? Заведи явно: --register. Опечатка? Поправь --role.");
+                PrintUnknownRole(io, conn, a.Role);
                 return 1;
             }
             conn.Execute(RegisterReader, a.Role);
             conn.Commit();
-            io.Print($"[register] отметка прочитанного роли {a.Role} заведена с 0 (явный --register)");
+            io.Print(RegisteredLine(a.Role));
             lastRead = 0L;
         }
         else
@@ -220,6 +229,18 @@ internal static partial class FeedWriteBody
             ? ShowIndex(io, conn, a, rows, conditions, parameters, markReturned)
             : ShowToMe(io, conn, a, rows, lastRead);
     }
+
+    /// <summary>Незнакомая роль — ошибка, а не тихое заведение: отметку новой роли заводит только явный --register (иначе
+    /// опечатка в --role заводила бы призрака, а закрытую роль воскрешал бы первый же вызов).</summary>
+    private static void PrintUnknownRole(BodyOutput io, CardsConn conn, string role)
+    {
+        var known = PyText.JoinStr(", ", conn.Execute(KnownReaders).Select(r => r[0]));
+        io.PrintErr($"ERR: роли {role} нет среди читателей (есть: {known}).\n"
+                    + "     Новая роль? Заведи явно: --register. Опечатка? Поправь --role.");
+    }
+
+    private static string RegisteredLine(string role) =>
+        $"[register] отметка прочитанного роли {role} заведена с 0 (явный --register)";
 
     /// <summary>Условия отбора и их значения — как у скрипта: без --all — после отметки; --tag — подстрокой поля tags;
     /// --to-me — адресат полем, роль верхним регистром.</summary>

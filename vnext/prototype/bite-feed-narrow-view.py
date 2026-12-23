@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-r"""bite-feed-narrow-view.py — приёмка вида обычного чтения ленты: своё телами, остальное заголовками.
+r"""bite-feed-narrow-view.py — приёмка обычного чтения ленты: своё телами, остальное заголовками, ключ и отказы.
 
     python vnext/prototype/bite-feed-narrow-view.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-feed-narrow-view.py --break <имя>    # случаи и одна нарочная поломка
 
-ЧТО СУДИТСЯ. Обычное чтение scripts/read-messages.py (без --to-me, --index и --wake): какая записка печатается телом,
-какая — заголовком, и какие номера клиент называет службе при --ack. Правило — full-scan-every-tick. Подтверждение
-настоящей службой (отрезки 'read' и 'declared') судит bite-feed-read-ack.py, случай ㉓.
-Базу и копии scripts строит устройство bite-feed-read-ack.py: самый свежий файл схемы и все шаги, роли HELM, OMEGA, KEEL
-и RUDDER, отметки прочитанного с нуля. Читатель — HELM. Настоящая служба не нужна: чтение исполняет Python, а --ack
-отвечает подставная.
+ЧТО СУДИТСЯ. Обычное чтение: клиент scripts/read-messages.py без --to-me, --index и --wake и подкоманда read-feed тела
+feed-write службы (vnext/service/GordiWall/FeedWriteBody.ReadFeed.cs): какая записка печатается телом, какая — заголовком,
+где в выводе половины ключа, что записано при сбое — и какие номера клиент называет службе при --ack. Правило —
+full-scan-every-tick. Отрезки 'read' и 'declared' после подтверждения судит bite-feed-read-ack.py, случай ㉓; строки
+нового чата в обычном чтении — bite-read-mark.py; перевыдачу до подтверждения — и bite-r16.py.
+Базу, копии scripts, настоящую и подставную службу строит устройство bite-feed-read-ack.py: самый свежий файл схемы и все
+шаги, роли HELM, OMEGA, KEEL и RUDDER, отметки прочитанного с нуля. Читатель — HELM. Службу приёмка НЕ собирает: сборки
+нет — строка «⛔ НЕ ЗАПУСТИЛАСЬ …» и код 2 (mezo_stand.refuse), ни один случай не гоняется. На подставной службе судится то,
+что клиент делает сам: номера заголовков в запросе --ack (⑨) и слова при исходе неизвестен (⑲).
 
-Случаи (строка итога на каждый, всего 16):
+Случаи (строка итога на каждый, всего 21):
   ①  записка роли (--to) — телом, пометка «вам»
   ②  копия роли (--cc) — телом, пометка «копия»
   ③  объявление с колонкой broadcast — телом, пометка «всем»
@@ -21,7 +24,8 @@ r"""bite-feed-narrow-view.py — приёмка вида обычного чте
   ⑥  записка другой роли — заголовком: автор, адресат и первая строка есть, второй строки тела нет
   ⑦  своя записка — заголовком, и объявление всем от себя тоже
   ⑧  строка «📖 Телами …» называет ровно то, что напечатано ниже
-  ⑨  --ack: клиент называет службе номера чужих заголовков, и только их; таблицы адресатов нет — пусто
+  ⑨  --ack: клиент называет службе номера чужих заголовков, и только их — на записках всех видов это ровно те, что
+     служба показала заголовком; колонки broadcast нет — то же; таблицы адресатов нет — пусто
   ⑩  --limit считает тела и заголовки вместе; остаток назван
   ⑪  перевыдача до подтверждения: тот же ключ, те же тела и заголовки
   ⑫  выдача из одних заголовков несёт обе половины ключа
@@ -29,28 +33,22 @@ r"""bite-feed-narrow-view.py — приёмка вида обычного чте
   ⑭  команда «Тело — по номеру» исполнима как напечатана: база в другом месте — с --db, по умолчанию — без него
   ⑮  строка заголовка: обрез на 240 знаках, «вы названы» — только по целому слову, «ваша карточка #N» — хозяину и
      приёмщику карточки; critical старше 12 часов названа словом, старая high — нет
-  ⑯  --all печатает телами всё, ключа нет
+  ⑯  --all снят: код 2 при обычном чтении, --to-me и --index; готовая команда db-q.py исполнима как напечатана, выдачи нет
+  ⑰  конец вывода: записки → строка о новом с прошлого чтения → «[end-of-batch]» и вторая половина ключа последней
+     строкой; читать нечего — строка о новом последняя, ключа нет
+  ⑱  сбой посреди выдачи (метки записки — не JSON): код 70, ключ не напечатан и в базе его нет, слова об этом
+  ⑲  исход неизвестен — код 6 и та же команда с --tag и --db; служба прежнего выпуска — код 64 и подсказка; службы нет — 69
+  ⑳  неподтверждённая выдача старше 7 суток не перевыдаётся: ключ новый, и --ack его принимает
+  ㉑  --tag, чтение целиком и снова --tag без подтверждений — ключ первой выдачи, без сбоя
 
-Нарочные поломки (правки копии read-messages.py) — каждая обязана провалить ровно названные случаи:
-  tag-forgotten ........ метка ALL не считается объявлением                    → ④
-  name-forgotten ....... слово «ВСЕМ» в поле адресата не считается объявлением  → ④
-  column-forgotten ..... колонка broadcast не читается                          → ③ ⑧
-  copy-forgotten ....... копия считается чужой запиской                         → ②
-  own-after-everyone ... своё объявление печатается телом                       → ⑦
-  nobody-as-head ....... записка без адресата печатается заголовком             → ⑤
-  own-named-as-head .... клиент называет службе и свои записки                  → ⑨
-  heads-not-sent ....... клиент номеров не называет                             → ⑨
-  no-table-silent ...... таблицы адресатов нет, а строки об этом нет            → ⑬
-  count-of-bodies ...... счёт в строке «📖» — только по телам                   → ⑧
-  command-without-db ... команда «Тело — по номеру» без --db                    → ⑭
-  head-uncut ........... первая строка не обрезается                            → ⑮
-  name-inside-word ..... имя роли внутри другого слова считается обращением     → ⑮
-  critical-faded ....... погасшая critical в заголовке не названа               → ⑮
-  all-with-heads ....... --all делит записки на тела и заголовки                → ⑯
-  column-required ...... колонка broadcast спрашивается, даже когда её нет       → ⑬
+Нарочные поломки — каждая обязана провалить ровно случаи, названные в SERVICE_BREAKS и CLIENT_BREAKS. Поломки службы —
+правки одной копии её исходников (одна сборка mezo_stand.build_broken_service), каждая включается своим значением
+переменной среды; без переменной копия обязана пройти все случаи, как чистая служба («контроль»). Поломки клиента —
+правки копии read-messages.py. Образец, который не нашёлся или нашёлся не один раз, — «НЕ ЗАПУСТИЛАСЬ», код 2.
 
 ⚖️ ГРАНИЦЫ. Поле адресата судится как записано: верно ли его поставил автор, приёмка не видит. Прежние базы, где адресат
-разобран из текста (linked_by='backfill'), отдельно не проверяются — чтение на linked_by не смотрит.
+разобран из текста (linked_by='backfill'), отдельно не проверяются — чтение на linked_by не смотрит. Замок записи против
+второго чтения той же роли в тот же миг не судится.
 """
 from __future__ import annotations
 
@@ -67,51 +65,126 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
-stand_kit = importlib.import_module("bite-feed-read-ack")   # база, копии scripts и подставная служба — одним устройством
+stand_kit = importlib.import_module("bite-feed-read-ack")   # база, копии scripts и обе службы — одним устройством
 
 READER = stand_kit.READER
 CLIENT = stand_kit.CLIENT
 HEAD_SECTION = "── ЗАГОЛОВКАМИ ("
 SECOND = "вторая строка записки"   # есть у каждой записки: по ней видно, что напечатано тело, а не заголовок
 
-BREAKS = {
-    "tag-forgotten": (
-        'EVERYONE_TAGS = {"ALL", "CTA"}\n', 'EVERYONE_TAGS = {"CTA"}\n', {"④"}),
-    "name-forgotten": (
-        'EVERYONE_NAMES = {"ALL", "ВСЕ", "ВСЕМ"}\n', 'EVERYONE_NAMES = set()\n', {"④"}),
-    "column-forgotten": (
-        "        elif (broadcast or EVERYONE_TAGS", "        elif (EVERYONE_TAGS", {"③", "⑧"}),
-    "copy-forgotten": (
-        'kinds[mid] = "to" if "to" in mine else "cc"\n', 'kinds[mid] = "to" if "to" in mine else "other"\n', {"②"}),
-    "own-after-everyone": (
-        '        if (writer or "").upper() == role:\n', '        if (writer or "").upper() == role and not broadcast:\n',
-        {"⑦"}),
-    "nobody-as-head": (
-        'kinds[mid] = "other" if mid in names else "none"\n', 'kinds[mid] = "other"\n', {"⑤"}),
+READFEED = "FeedWriteBody.ReadFeed.cs"
+SWITCH_EDITS = [(READFEED, stand_kit.HELPER_ANCHOR,
+                 stand_kit.HELPER_ANCHOR
+                 + "    /// <summary>Нарочная поломка приёмки bite-feed-narrow-view.py: включена переменной среды.</summary>\n"
+                   "    private static bool BiteBroken(string name) =>\n"
+                 + f'        Environment.GetEnvironmentVariable("{stand_kit.SWITCH_ENV}") == name;\n\n')]
+
+
+def swap(anchor: str, replacement: str) -> tuple:
+    return READFEED, anchor, replacement
+
+
+# Поломка службы: имя → (правки копии исходников, случаи)
+SERVICE_BREAKS = {
+    # метка ALL не считается объявлением
+    "tag-forgotten": ([swap('TagItems(root).Any(t => t is "ALL" or "CTA");\n',
+                            'TagItems(root).Any(t => t is "CTA" || (t is "ALL" && !BiteBroken("tag-forgotten")));\n')],
+                      {"④", "⑨"}),
+    # слово «ВСЕМ» в поле адресата не считается объявлением
+    "name-forgotten": ([swap('to.Any(n => n.Who is "ALL" or "ВСЕ" or "ВСЕМ")) return "all";\n',
+                             'to.Any(n => !BiteBroken("name-forgotten") && n.Who is "ALL" or "ВСЕ" or "ВСЕМ")) '
+                             'return "all";\n')], {"④", "⑨"}),
+    # колонка broadcast не читается
+    "column-forgotten": ([swap("        if (row.Broadcast || IsTaggedForAll",
+                               '        if (row.Broadcast && !BiteBroken("column-forgotten") || IsTaggedForAll')],
+                         {"③", "⑧", "⑨"}),
+    # копия считается чужой запиской
+    "copy-forgotten": ([swap('        if (to.Any(n => n.Who == role)) return "cc";\n',
+                             '        if (to.Any(n => n.Who == role) && !BiteBroken("copy-forgotten")) return "cc";\n')],
+                       {"②", "⑨"}),
+    # своё объявление печатается телом
+    "own-after-everyone": ([swap('        if (IsWrittenBy(row, role)) return "own";\n',
+                                 '        if (IsWrittenBy(row, role) && !(row.Broadcast && BiteBroken("own-after-everyone"))) '
+                                 'return "own";\n')], {"⑦", "⑨"}),
+    # записка без адресата печатается заголовком
+    "nobody-as-head": ([swap('        return to.Count > 0 ? "other" : "none";\n',
+                             '        return to.Count > 0 || BiteBroken("nobody-as-head") ? "other" : "none";\n')],
+                       {"⑤", "⑨"}),
+    # таблицы адресатов нет, а строки об этом нет
+    "no-table-silent": ([swap('            ? "⚠️ поле адресата не прочитано (таблицы message_addressee в базе нет) — показано всё '
+                              'целиком."\n',
+                              '            ? BiteBroken("no-table-silent") ? "" : "⚠️ поле адресата не прочитано (таблицы '
+                              'message_addressee в базе нет) — показано всё целиком."\n')], {"⑬"}),
+    # счёт заголовков в строке «📖» — по телам
+    "count-of-bodies": ([swap('$". Заголовками {heads.Count}: ',
+                              '$". Заголовками {(BiteBroken("count-of-bodies") ? bodies.Count : heads.Count)}: ')], {"⑧"}),
+    # команда «Тело — по номеру» без --db
+    "command-without-db": ([swap("Тело — по номеру: python {a.DbQ}{a.DbOption} ",
+                                 'Тело — по номеру: python {a.DbQ}{(BiteBroken("command-without-db") ? "" : a.DbOption)} ')],
+                           {"⑭"}),
+    # первая строка не обрезается
+    "head-uncut": ([swap("        if (PyText.Length(first) > HeadChars) first",
+                         '        if (PyText.Length(first) > HeadChars && !BiteBroken("head-uncut")) first')], {"⑮"}),
+    # имя роли внутри другого слова считается обращением
+    "name-inside-word": ([swap("            if (row.Body is string body && NamesRole(body, role)) ",
+                               '            if (row.Body is string body && (NamesRole(body, role) || BiteBroken('
+                               '"name-inside-word") && body.Contains(role, StringComparison.Ordinal))) ')], {"⑮"}),
+    # погасшая critical в заголовке не названа
+    "critical-faded": ([swap('            if (row.Priority is "critical" && !state.Burn) urgent',
+                             '            if (row.Priority is "critical" && !state.Burn && !BiteBroken("critical-faded")) '
+                             'urgent')], {"⑮"}),
+    # колонка broadcast спрашивается, даже когда её нет
+    "column-required": ([swap('.Any(c => c[1] is "broadcast") ? "broadcast" : "0";\n',
+                              '.Any(c => c[1] is "broadcast") || BiteBroken("column-required") ? "broadcast" : "0";\n')],
+                        {"⑨", "⑬"}),
+    # ключ фиксируется до того, как собран вывод
+    "key-before-text": ([swap("        var (first, second) = Halves(token);\n",
+                              "        var (first, second) = Halves(token);\n"
+                              '        if (BiteBroken("key-before-text")) conn.Commit();\n')], {"⑱"}),
+    # выдачи старше 7 суток не убираются
+    "old-batch-kept": ([swap("        conn.Execute(DropOldBatches, a.Role);\n",
+                             '        if (!BiteBroken("old-batch-kept")) conn.Execute(DropOldBatches, a.Role);\n')], {"⑳"}),
+    # неподтверждённая выдача с тем же верхом не ищется
+    "same-top-forgotten": ([swap("        var token = conn.One(UnackedBatch, a.Role, confirmMax)?[0] as string ?? "
+                                 "issued?[0] as string;\n",
+                                 "        var token = conn.One(UnackedBatch, a.Role, confirmMax)?[0] as string ?? "
+                                 "issued?[0] as string;\n"
+                                 '        if (BiteBroken("same-top-forgotten")) token = issued?[0] as string;\n')], {"㉑"}),
+}
+# Поломка клиента: имя → (образец, замена, случаи)
+CLIENT_BREAKS = {
+    "client-tag-forgotten": (
+        'EVERYONE_TAGS = {"ALL", "CTA"}\n', 'EVERYONE_TAGS = {"CTA"}\n', {"⑨"}),
+    "client-name-forgotten": (
+        'EVERYONE_NAMES = {"ALL", "ВСЕ", "ВСЕМ"}\n', 'EVERYONE_NAMES = set()\n', {"⑨"}),
+    "client-column-forgotten": (
+        "        elif (broadcast or EVERYONE_TAGS", "        elif (EVERYONE_TAGS", {"⑨"}),
+    "client-copy-forgotten": (
+        'kinds[mid] = "to" if "to" in mine else "cc"\n', 'kinds[mid] = "to" if "to" in mine else "other"\n', {"⑨"}),
+    "client-nobody-as-head": (
+        'kinds[mid] = "other" if mid in names else "none"\n', 'kinds[mid] = "other"\n', {"⑨"}),
+    "client-column-required": (
+        '    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")\n',
+        "    return NOTE_COLUMNS\n", {"⑨"}),
     "own-named-as-head": (
         '(kinds or {}).items() if kind == "other"]\n', '(kinds or {}).items() if kind in ("other", "own")]\n', {"⑨"}),
     "heads-not-sent": (
         '"client": client, "heads": heads}\n', '"client": client, "heads": []}\n', {"⑨"}),
-    "no-table-silent": (
-        "        return None, {}\n    kinds = {}\n", "        names = {}\n    kinds = {}\n", {"⑬"}),
-    "count-of-bodies": (
-        "count = collections.Counter(kinds[r[0]] for r in rows)\n",
-        "count = collections.Counter(kinds[r[0]] for r in bodies)\n", {"⑧"}),
-    "command-without-db": (
-        'python {dbq}{_db_part(args.db, None)} "\n', 'python {dbq} "\n', {"⑭"}),
-    "head-uncut": (
-        "    if len(first) > HEAD_CHARS:\n", "    if False:\n", {"⑮"}),
-    "name-inside-word": (
-        '        if re.search(rf"(?<!\\w){re.escape(role)}(?!\\w)", body or ""):\n', '        if role in (body or ""):\n',
-        {"⑮"}),
-    "critical-faded": (
-        '        if priority == "critical" and not state[0]:\n', '        if False:\n', {"⑮"}),
-    "all-with-heads": (
-        "(None, {}) if args.all else note_kinds(conn, role, rows)\n", "note_kinds(conn, role, rows)\n", {"⑯"}),
-    "column-required": (
-        '    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")\n',
-        "    return NOTE_COLUMNS\n", {"⑬"}),
+    "all-ignored": ("    if args.all:\n", "    if False:\n", {"⑯"}),
+    "all-command-without-db": (
+        "👉 python {dbq}{_db_part(args.db, None)} ", "👉 python {dbq} ", {"⑯"}),
+    "key-before-news": (
+        "            print(sync_backoff.reader_line(args.db, role))\n            if line[\"tail\"]:\n"
+        "                print(line[\"tail\"])     # вторая половина ключа — последней строкой вывода, как обещает первая\n",
+        "            if line[\"tail\"]:\n                print(line[\"tail\"])\n"
+        "            print(sync_backoff.reader_line(args.db, role))\n", {"⑰"}),
+    "70-without-key-words": (
+        '                    notes.append("   ключ подтверждения НЕ выдан — повтори ту же команду")\n',
+        "                    pass\n", {"⑱"}),
+    "unknown-without-tag": ("ключом: {base}{tag}{db_part}\")\n", "ключом: {base}{db_part}\")\n", {"⑲"}),
+    "64-without-hint": ('        if code == 64 and cmd == "read-feed":\n', "        if False:\n", {"⑲"}),
 }
+BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
 CASE_NAMES = {
     "①": "записка роли — телом, «вам»",
@@ -122,14 +195,19 @@ CASE_NAMES = {
     "⑥": "записка другой роли — заголовком, тела нет",
     "⑦": "своя записка и своё объявление — заголовками",
     "⑧": "строка «📖» называет ровно напечатанное",
-    "⑨": "--ack называет службе номера чужих заголовков, и только их",
+    "⑨": "--ack называет службе номера чужих заголовков, и только их, — те же, что показала служба",
     "⑩": "--limit считает тела и заголовки вместе",
     "⑪": "перевыдача — тот же ключ и тот же вид",
     "⑫": "выдача из одних заголовков несёт ключ",
     "⑬": "таблицы адресатов нет — всё телами и строка об этом",
     "⑭": "команда «Тело — по номеру» исполнима как напечатана",
     "⑮": "строка заголовка: обрез, «вы названы», «ваша карточка», погасшая critical",
-    "⑯": "--all печатает телами всё, ключа нет",
+    "⑯": "--all снят — код 2 и готовая команда db-q.py",
+    "⑰": "вторая половина ключа — последней строкой, перед ней строка о новом",
+    "⑱": "сбой посреди выдачи — код 70, ключа нет ни в выводе, ни в базе",
+    "⑲": "исход неизвестен, прежняя служба и нет службы — коды 6, 64, 69 и слова",
+    "⑳": "неподтверждённая выдача старше 7 суток — ключ новый",
+    "㉑": "--tag, целиком, снова --tag — ключ первой выдачи",
 }
 
 
@@ -183,19 +261,28 @@ class View:
         return mid in self.heads and mid not in self.bodies and f"{SECOND} {mid}" not in self.text
 
 
+def feed(run, where: Path, db: Path, *extra, **how):
+    """Одно обычное чтение: (вызов, разобранный вывод)."""
+    r = run.client(where, "--db", db, "--role", READER, *extra, **how)
+    return r, View(r.out)
+
+
 def read(run, tag: str, notes, *extra, sql=()):
     """Свежая база случая с записками и одно обычное чтение: (каталог, база, вызов, разобранный вывод)."""
     where, db = run.base(tag)
     seed_notes(db, notes, sql)
-    r = run.client(where, "--db", db, "--role", READER, *extra, kind="fake")
-    return where, db, r, View(r.out)
+    return where, db, *feed(run, where, db, *extra)
 
 
-def told(r, view: View, checks) -> tuple:
+def unacked(db: Path) -> list:
+    return [t for t, in stand_kit.read_rows(db, "SELECT token FROM read_batches WHERE acked_at IS NULL ORDER BY token")]
+
+
+def told(r, view: View, checks, code: int = 0) -> tuple:
     """Исход случая по списку (что проверено, верно ли)."""
     wrong = [name for name, ok in checks if not ok]
-    if r.code != 0:
-        wrong.insert(0, f"код {r.code}: {(r.err or r.out).strip()[-200:]}")
+    if r.code != code:
+        wrong.insert(0, f"код {r.code}, ждали {code}: {(r.err or r.out).strip()[-200:]}")
     return not wrong, ("; ".join(name for name, _ok in checks) if not wrong else
                        "НЕ ТАК: " + "; ".join(wrong) + f" · тела {sorted(view.bodies)}, заголовки {sorted(view.heads)}")
 
@@ -254,18 +341,29 @@ def case_summary(run) -> tuple:
                        ("заголовков напечатано 4", len(v.heads) == 4 == v.section_count)])
 
 
+# Записки всех видов; у объявлений назван и адресат — иначе забытый признак «всем» не отличить от «адресат не назван»
+EVERY_KIND = [note(1, "OMEGA", to=[READER]), note(2, "OMEGA", to=["KEEL"], cc=[READER]), note(3, "OMEGA", to=["KEEL"]),
+              note(4, "OMEGA", to=["KEEL"], tags='["ALL"]'), note(5, "OMEGA", to=["KEEL"], tags='["CTA"]'),
+              note(6, "OMEGA", to=["KEEL", "ВСЕМ"]), note(7, "OMEGA"), note(8, READER, to=["KEEL"]),
+              note(9, "RUDDER", cc=["OMEGA"]), note(10, "KEEL", to=["OMEGA"])]
+WITH_COLUMN = [*EVERY_KIND, note(11, "OMEGA", to=["KEEL"], broadcast=1), note(12, READER, broadcast=1)]
+
+
 def case_ack_request(run) -> tuple:
     """Подтверждение на подставной службе: запрос клиента, до записи дело не доходит."""
     checks = []
-    for tag, sql, want in (("ack-request", (), [2, 5, 6]),
-                           ("ack-no-table", ["DROP TABLE message_addressee"], [])):
-        where, db, r, v = read(run, tag, MIXED, sql=sql)
-        answer = stand_kit.reply(0, f"[ack] {READER}: 0 → 6\n")
+    for tag, notes, sql, foreign, own in (
+            ("ack-request", WITH_COLUMN, (), [3, 9, 10], [8, 12]),
+            ("ack-no-column", EVERY_KIND, ["ALTER TABLE messages DROP COLUMN broadcast"], [3, 9, 10], [8]),
+            ("ack-no-table", WITH_COLUMN, ["DROP TABLE message_addressee"], [], [])):
+        where, db, r, v = read(run, tag, notes, sql=sql)
         done = run.client(where, "--db", db, "--role", READER, "--ack", v.key or "нет", kind="fake",
-                          FEED_FAKE_REPLY=answer)
+                          FEED_FAKE_REPLY=stand_kit.reply(0, f"[ack] {READER}: 0 → {len(notes)}\n"))
         calls = [c["request"] for c in stand_kit.fake_log(where) if c["argv"] == [stand_kit.WRITE_BODY]]
         got = calls[-1].get("heads") if calls else None
-        checks += [(f"{tag}: код 0 ({done.code})", done.code == 0), (f"{tag}: номера {got}, ждали {want}", got == want)]
+        checks += [(f"{tag}: код 0 ({done.code})", done.code == 0),
+                   (f"{tag}: служба показала заголовками {sorted(v.heads)}", sorted(v.heads) == sorted(foreign + own)),
+                   (f"{tag}: клиент назвал {got}, ждали {foreign}", got == foreign)]
     return told(r, v, checks)
 
 
@@ -278,8 +376,7 @@ def case_limit(run) -> tuple:
 
 def case_reissue(run) -> tuple:
     where, db, _first, was = read(run, "reissue", MIXED)
-    r = run.client(where, "--db", db, "--role", READER, kind="fake")
-    v = View(r.out)
+    r, v = feed(run, where, db)
     return told(r, v, [("тот же ключ", v.key is not None and v.key == was.key),
                        ("те же тела", v.bodies.keys() == was.bodies.keys() == {1, 4}),
                        ("те же заголовки", v.heads == was.heads and len(v.heads) == 4)])
@@ -310,7 +407,7 @@ def case_command(run) -> tuple:
     """Команда берётся из вывода и исполняется как напечатана — обе раскладки базы."""
     where, db, r, v = read(run, "command", [note(1, "OMEGA", to=["KEEL"])])
     checks = []
-    scripts, home_db = run.home("fake")
+    scripts, home_db = run.home("real")
     seed_notes(home_db, [note(1, "OMEGA", to=["KEEL"])])
     near = run.client(where, "--role", READER, scripts=scripts)
     for label, text, has_db in (("база в другом месте", r.out, True), ("база по умолчанию", near.out, False)):
@@ -345,62 +442,163 @@ def case_head_line(run) -> tuple:
                        ("погасшая high без слова", line[8] != "" and "снято" not in line[8])])
 
 
+def printed_command(text: str, mark: str, run, where: Path):
+    """Команда из строки с пометкой mark, исполненная как напечатана: (слова команды, исход)."""
+    line = next((x for x in text.splitlines() if mark in x), "")
+    words = shlex.split(line.partition("python ")[2]) or ["нет"]
+    if not Path(words[0]).is_file():
+        return words, stand_kit.Ran(-1, "", "команды нет")
+    return words, stand_kit.run_py(Path(words[0]), words[1:], env=run.env(where), cwd=where)
+
+
 def case_all(run) -> tuple:
-    _w, _db, r, v = read(run, "all", MIXED, "--all")
-    return told(r, v, [("все записки телами", sorted(v.bodies) == [1, 2, 3, 4, 5, 6] and not v.heads),
-                       ("ключа нет", v.key is None and "[--all] разведка" in r.out)])
+    where, db = run.base("all")
+    seed_notes(db, MIXED)
+    checks = []
+    for mode in ([], ["--to-me"], ["--index"]):
+        r, v = feed(run, where, db, "--all", *mode)
+        name = " ".join(["--all", *mode])
+        checks += [(f"{name}: код 2 ({r.code})", r.code == 2), (f"{name}: отказ", r.out.startswith("⛔ --all снят: "))]
+    words, ran = printed_command(r.out, "👉 python ", run, where)
+    return told(r, v, [*checks, (f"команда с --db исполнима ({ran.code})",
+                                 "--db" in words and ran.code == 0 and "суть записки 1" in ran.out),
+                       ("выдачи нет", not unacked(db))], code=2)
 
 
-CASES = {"①": case_to, "②": case_cc, "③": case_everyone_column, "④": case_everyone_other, "⑤": case_nobody,
-         "⑥": case_foreign, "⑦": case_own, "⑧": case_summary, "⑨": case_ack_request, "⑩": case_limit,
-         "⑪": case_reissue, "⑫": case_only_heads, "⑬": case_no_table, "⑭": case_command, "⑮": case_head_line,
-         "⑯": case_all}
+NEWS = "📬 с прошлого чтения"
 
 
-def run_case(func, run) -> tuple:
-    try:
-        return func(run)
-    except Exception as e:  # noqa: BLE001 — сбой самого случая называется его провалом, а не трассой
-        return False, f"сбой случая: {e.__class__.__name__}: {str(e)[:200]}"
+def case_end(run) -> tuple:
+    where, db, r, v = read(run, "end", MIXED)
+    lines = r.out.rstrip("\n").split("\n")
+    news = [i for i, x in enumerate(lines) if x.startswith(NEWS)]
+    ends = [i for i, x in enumerate(lines) if x.startswith("[end-of-batch] ")]
+    heads = max((i for i, x in enumerate(lines) if x.startswith("  #")), default=len(lines))
+    command = f"{run.reader(run.scripts('real'), db)} --ack <первая>-{(v.key or '-').split('-')[1]}"
+    with sqlite3.connect(str(db)) as con:
+        con.execute("UPDATE read_cursors SET last_read_id = 6 WHERE reader_role = ?", (READER,))
+    con.close()
+    empty, nothing = feed(run, where, db)
+    rest = empty.out.rstrip("\n").split("\n")
+    return told(r, v, [("первая строка — с первой половиной", lines[0].startswith("[begin-of-batch] 6 нот, #1…#6")),
+                       ("записки → строка о новом → конец", len(news) == len(ends) == 1 and heads < news[0] < ends[0]),
+                       ("последняя строка — команда --ack", ends == [len(lines) - 2] and lines[-1] == "  " + command),
+                       (f"читать нечего: код {empty.code}, ключа нет", empty.code == 0 and nothing.key is None),
+                       ("читать нечего: две строки", len(rest) == 2 and "Нет непрочитанных" in rest[0]
+                        and rest[1].startswith(NEWS))])
 
 
-def broken_client(name: str) -> str:
-    """Копия читающего с одной поломкой. Образец обязан встретиться ровно один раз — иначе мерить нечем."""
-    anchor, replacement, _cases = BREAKS[name]
-    text = (stand_kit.SCRIPTS / CLIENT).read_bytes().decode("utf-8").replace("\r\n", "\n")
-    n = text.count(anchor)
-    if n != 1:
-        raise stand_kit.Refused(f"поломку «{name}» вложить некуда: образец встретился в {CLIENT} {n} раз, а нужно "
-                                f"ровно 1 — {anchor.strip()[:90]!r}")
-    return text.replace(anchor, replacement)
+def case_failure(run) -> tuple:
+    _w, db, r, v = read(run, "failure", [note(1, "OMEGA", to=[READER]), note(2, "OMEGA", to=["KEEL"], tags="не JSON")])
+    return told(r, v, [("ни строки вывода", r.out == ""), ("ключа в базе нет", unacked(db) == []),
+                       ("строка службы", r.err.startswith("тело feed-write: ")),
+                       ("слова о ключе", "   ключ подтверждения НЕ выдан — повтори ту же команду" in r.err.splitlines())],
+                code=70)
+
+
+def case_unknown(run) -> tuple:
+    """Подставная служба: ответ не разобран · служба прежнего выпуска; и службы нет вовсе."""
+    where, db = run.base("unknown")
+    again = f'{run.reader(run.scripts("fake"))} --tag "T" --db {db.resolve().as_posix()}'
+    r, v = feed(run, where, db, "--tag", "T", kind="fake", FEED_FAKE_REPLY=stand_kit.reply(0, "ответ оборван\n"))
+    old, _v = feed(run, where, db, kind="fake", FEED_FAKE_REPLY=stand_kit.reply(64, "", stand_kit.OLD_SERVICE_64))
+    none, _v = feed(run, where, db, kind="none")
+    first = (r.err.splitlines() or [""])[0]
+    return told(r, v, [("исход неизвестен: та же команда", first == "⛔ исход неизвестен — ключ подтверждения мог быть выдан. "
+                        f"Повтори ту же команду — неподтверждённая выдача вернётся с тем же ключом: {again}"),
+                       (f"прежняя служба: код 64 ({old.code}), её строка и подсказка", old.code == 64
+                        and old.err.startswith(stand_kit.OLD_SERVICE_64) and "служба старше скриптов" in old.err),
+                       (f"службы нет: код 69 ({none.code})", none.code == 69
+                        and none.err.startswith(stand_kit.NO_SERVICE_START))], code=6)
+
+
+def case_old_batch(run) -> tuple:
+    stale = "aaaaaa-bbbbbb"
+    where, db, r, v = read(run, "old-batch", MIXED, sql=[
+        f"INSERT INTO read_batches (token, role, last_id, shown_max, issued_at) VALUES ('{stale}', '{READER}', 6, 6, "
+        "datetime('now', '-8 days'))"])
+    left = unacked(db)
+    ack = run.client(where, "--db", db, "--role", READER, "--ack", v.key or "нет")
+    return told(r, v, [("ключ новый", v.key not in (None, stale)), (f"в базе только он ({left})", left == [v.key]),
+                       (f"--ack принят: {ack.out.strip()}", ack.code == 0 and ack.out == stand_kit.moved_line(READER, 0, 6))])
+
+
+def case_tag_again(run) -> tuple:
+    where, db, first, tagged = read(run, "tag-again", [note(1, "OMEGA", to=["KEEL"]), note(2, "OMEGA", to=[READER], tags='["T"]')],
+                                    "--tag", "T")
+    whole, everything = feed(run, where, db)
+    r, v = feed(run, where, db, "--tag", "T")
+    return told(r, v, [(f"--tag и чтение целиком: коды {first.code} {whole.code}", (first.code, whole.code) == (0, 0)),
+                       ("ключи двух выдач разные", None not in (tagged.key, everything.key) and tagged.key != everything.key),
+                       ("снова --tag — ключ первой", v.key == tagged.key),
+                       ("пропуск назван", "ПОКАЗАНО НЕ ПОДРЯД: записка #1 " in r.out)])
+
+
+PARTS = [stand_kit.Part(case, real, func) for case, real, func in (
+    ("①", True, case_to), ("②", True, case_cc), ("③", True, case_everyone_column), ("④", True, case_everyone_other),
+    ("⑤", True, case_nobody), ("⑥", True, case_foreign), ("⑦", True, case_own), ("⑧", True, case_summary),
+    ("⑨", True, case_ack_request), ("⑩", True, case_limit), ("⑪", True, case_reissue), ("⑫", True, case_only_heads),
+    ("⑬", True, case_no_table), ("⑭", True, case_command), ("⑮", True, case_head_line), ("⑯", False, case_all),
+    ("⑰", True, case_end), ("⑱", True, case_failure), ("⑲", False, case_unknown), ("⑳", True, case_old_batch),
+    ("㉑", True, case_tag_again))]
+
+
+def refuse(why) -> None:
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}. Это не «провал» и не «принята».")
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="приёмка вида обычного чтения ленты: своё телами, остальное заголовками")
-    ap.add_argument("--break", dest="break_name", choices=list(BREAKS),
+    ap = argparse.ArgumentParser(description="приёмка обычного чтения ленты: своё телами, остальное заголовками")
+    ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES,
                     help="только одна нарочная поломка (без ключа — все случаи и все поломки)")
     a = ap.parse_args()
-    names = [a.break_name] if a.break_name else list(BREAKS)
-    print(f"⚖️ испытуется: обычное чтение {CLIENT} (копии из {stand_kit.SCRIPTS})")
+    names = [a.break_name] if a.break_name else BREAK_NAMES
+    print(f"⚖️ испытуется: обычное чтение {CLIENT} (копии из {stand_kit.SCRIPTS}), подкоманда read-feed тела "
+          f"{stand_kit.WRITE_BODY} службы")
     try:
-        texts = {name: broken_client(name) for name in BREAKS}
-        stand = stand_kit.Stand(mezo_stand.new("bite-feed-narrow-view-"), None)
+        edits = stand_kit.anchored_service(SWITCH_EDITS, SERVICE_BREAKS)
+        texts = {name: stand_kit.anchored_client(name, CLIENT_BREAKS) for name in CLIENT_BREAKS}
+    except stand_kit.Refused as e:
+        refuse(e)
+    print(f"   образцы поломок: {len(edits)} правок службы и {len(texts)} правок клиента — каждый найден ровно один раз")
+    exe, why = stand_kit.find_real_service()
+    if exe is None:
+        refuse(f"{why}. Приёмка службу не собирает: сборка — python scripts/mezo_wall.py build")
+    stand = stand_kit.Stand(mezo_stand.new("bite-feed-narrow-view-"), exe)
+    try:
         stand.build_base()
     except stand_kit.Refused as e:
-        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {e}. Это не «провал» и не «принята».")
+        refuse(e)
 
-    clean = stand_kit.Run(stand, "clean", {}, None)
-    results = {case: run_case(func, clean) for case, func in CASES.items()}
-    for case, (ok, detail) in results.items():
-        print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {stand_kit.plain(detail)}")
+    clean = stand_kit.Run(stand, "clean", {}, exe)
+    results = {p.case: stand_kit.run_part(p, clean) for p in PARTS}
+    for case, (state, detail) in results.items():
+        print(f"{'✅' if state == 'pass' else '🔴'} {case} {CASE_NAMES[case]}\n   {stand_kit.plain(detail)}")
     print()
+
+    # Копия службы со всеми поломками — одна сборка; без переключателя она обязана вести себя как чистая
+    copy_exe, strayed = None, []
+    if any(name in SERVICE_BREAKS for name in names):
+        try:
+            copy_exe = mezo_stand.build_broken_service(stand_kit.SCRIPTS / CLIENT, edits, stand.root / "runs" / "copy")
+        except mezo_stand.BrokenServiceRefused as e:
+            refuse(f"копия службы с нарочными поломками не построена: {stand_kit.plain(e)[:300]}")
+        control = stand_kit.Run(stand, "control", {}, copy_exe, exe_is_copy=True)
+        for p in PARTS:
+            state, detail = stand_kit.run_part(p, control) if p.real else ("pass", "")
+            if state != "pass":
+                strayed.append(p.case)
+                print(f"🔴 контроль: копия с поломками без переключателя провалила {p.case} — {stand_kit.plain(detail)}")
 
     caught = 0
     for name in names:
-        expected = BREAKS[name][2]
-        run = stand_kit.Run(stand, f"break-{name}", {CLIENT: texts[name]}, None)
-        broken = {case: run_case(func, run) for case, func in CASES.items()}
-        red = {case for case, (ok, _d) in broken.items() if not ok}
+        in_service = name in SERVICE_BREAKS
+        expected = SERVICE_BREAKS[name][1] if in_service else CLIENT_BREAKS[name][2]
+        run = (stand_kit.Run(stand, f"break-{name}", {}, copy_exe, exe_is_copy=True, switch=name) if in_service
+               else stand_kit.Run(stand, f"break-{name}", {CLIENT: texts[name]}, exe))
+        # случаи без настоящей службы поломка службы задеть не может
+        broken = {p.case: stand_kit.run_part(p, run) for p in PARTS if p.real or not in_service}
+        red = {case for case, (state, _d) in broken.items() if state != "pass"}
         caught += red == expected
         print(f"{'✅' if red == expected else '🔴'} нарочная поломка «{name}»: провалились "
               f"{' '.join(sorted(red)) or 'никто'} · ждали ровно {' '.join(sorted(expected))}")
@@ -408,10 +606,11 @@ def main() -> int:
             for case in sorted(red | expected):
                 print(f"   {case}: {stand_kit.plain(broken[case][1])}")
 
-    failed = [case for case, (ok, _d) in results.items() if not ok]
-    good = not failed and caught == len(names)
-    print(f"\n{'✅ ПРИНЯТА' if good else '🔴 НЕ ПРИНЯТА'} — ИТОГ: случаев пройдено {len(CASES) - len(failed)} из {len(CASES)}"
+    failed = [case for case, (state, _d) in results.items() if state != "pass"]
+    good = not failed and not strayed and caught == len(names)
+    print(f"\n{'✅ ПРИНЯТА' if good else '🔴 НЕ ПРИНЯТА'} — ИТОГ: случаев пройдено {len(PARTS) - len(failed)} из {len(PARTS)}"
           + (f", провалено {' '.join(failed)}" if failed else "")
+          + (f" · контроль копии с поломками провалил {' '.join(strayed)}" if strayed else "")
           + f" · нарочных поломок провалили ровно свои случаи {caught} из {len(names)}")
     return mezo_stand.finish(0 if good else 1)
 

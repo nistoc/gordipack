@@ -23,7 +23,7 @@ read-messages.py — CLI для агента: прочитать непрочи�
 ниже тел. В строке заголовка — кому записка, первая строка, срочность и пометки «вы названы» и «ваша карточка».
 Диапазон, ключ и подтверждение от вида не зависят: --limit считает записки, а не тела, и --ack подтверждает весь
 показанный диапазон. Чужое, показанное заголовком, --ack записывает в cursor_segments видом 'declared' со своим основанием.
---all (разведка без ключа) печатает телами всё.
+--all (разведка телами по всей ленте) снят: отказ кодом 2 и готовая команда db-q.py.
 ГРАНИЦЫ (честно, обе названы вслух):
 · Из #2073: закрывает СЛУЧАЙНУЮ промотку. Роль, которая сознательно перепишет отметку прочитанного
   своим SQL, не остановит ничто — это не защита от злого умысла.
@@ -49,8 +49,12 @@ read-messages.py — CLI для агента: прочитать непрочи�
     python <КОНТУР>/.mezosync/scripts/read-messages.py --role CORE --limit 20
     python <КОНТУР>/.mezosync/scripts/read-messages.py --role STUD --tag TRACK-NEWUX
 
-ТЕЛО В СЛУЖБЕ — У --ack, --to-me, --index И --pass-by-index. Их исполняет служба (vnext/service/GordiWall), тело
-«feed-write»:
+ТЕЛО В СЛУЖБЕ — У ВСЕХ РЕЖИМОВ. Их исполняет служба (vnext/service/GordiWall), тело «feed-write»:
+· обычное чтение — подкоманда read-feed (FeedWriteBody.ReadFeed.cs). Проверка нового чата — своей транзакцией, как у
+  соседних режимов; выдача — одна транзакция BEGIN IMMEDIATE: отметка прочитанного → отбор → чистка выдач старше семи
+  суток → неподтверждённая выдача → ключ → весь текст вывода. Печать — после фиксации: код 70 значит «ключа не было».
+  Конец вывода со второй половиной ключа приходит полем tail служебной строки: этот скрипт печатает вывод, свою строку о
+  новом с прошлого чтения (sync_backoff) и последним — tail.
 · --ack — подкоманда read-ack (FeedWriteBody.ReadAck.cs), это запись. Всё подтверждение — одна транзакция, начатая
   BEGIN IMMEDIATE: погашенный ключ → выдача по ключу и роли → отказы → сдвиг отметки → час подтверждения у выдачи →
   отрезки в cursor_segments: чужое, показанное заголовком, — видом 'declared', остальное — 'read' (номера чужих
@@ -61,21 +65,21 @@ read-messages.py — CLI для агента: прочитать непрочи�
   после фиксации) → отметка прочитанного → отбор → печать → запись режима своей транзакцией (отметки «тело показано»
   у --to-me; проход заголовками — одна транзакция от чтения отметки до её сдвига) → итоговые строки. Последней строкой
   stdout тело печатает служебную строку — один JSON-объект (nonce этого вызова, подкоманда, done, touched,
-  mark_returned); скрипт её отделяет и не печатает. Событий об отказе эти режимы не пишут.
-Здесь остались разбор аргументов (--limit, --tag, --basis), --wake (зовёт две половины по очереди), отказ
---limit <= 0, путь базы (от расположения скрипта, с проверкой объявления о правке), имя роли верхним регистром,
-проверка колонок read_batches (batches_table_gap), напоминание об открытых карточках для --to-me и печатаемые команды:
-путь этого скрипта, команда чтения ленты с --db по правилу read_mark._reader_cmd и команда проверки касания нового
-чата (db-q.py, только чтение). Соединение с базой закрывается ДО вызова службы. Службу находит mezo_wall.py.
+  mark_returned; у read-feed ещё tail); скрипт её отделяет и не печатает. Событий об отказе чтение не пишет.
+Здесь остались разбор аргументов (--limit, --tag, --basis), --wake (зовёт две половины по очереди), отказы
+--limit <= 0 и --all, путь базы (от расположения скрипта, с проверкой объявления о правке), имя роли верхним регистром,
+проверка колонок read_batches (batches_table_gap), номера чужих записок, показанных заголовком, для --ack (note_kinds),
+напоминание об открытых карточках и печатаемые команды: путь этого скрипта, команда чтения ленты с --db по правилу
+read_mark._reader_cmd и команда проверки касания нового чата (db-q.py, только чтение). Соединение с базой закрывается ДО
+вызова службы. Службу находит mezo_wall.py.
 Исходов у вызова три. Упорядоченный — вывод и код тела. Не записано — службы нет (одна строка в stderr и код 69),
 служба прежнего выпуска без подкоманды (её строка и код 64), служба упала и откатила свою транзакцию (одна строка
 «тело feed-write: <причина>» и код 70 там, где прежний код падал трассировкой Python): вывод тела как есть и его код;
 при 70 после проверки нового чата скрипт называет, что записано до сбоя. Иначе исход неизвестен (служба запускалась,
-а ответ не разобран) — код 6 и слова, что повторить и чем проверить. Обычное чтение с ключом и --all — здесь, на Python.
+а ответ не разобран) — код 6 и слова, что повторить и чем проверить.
 """
 
 import argparse
-import collections
 import json
 import os
 import re
@@ -85,7 +89,6 @@ import sys
 from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
-import urgency                      # срочность ВЫЧИСЛЯЕТСЯ (ход Г), предикат в одном месте
 import sync_backoff                 # новое с прошлого чтения (и сон, пока правило ритма живо)
 
 # ⚠️ Импорт ОБЁРНУТ намеренно — норма @TAXO (её замер живой эксплуатации 07.08 13:18 UTC):
@@ -99,42 +102,22 @@ except Exception:                                 # noqa: BLE001
         return ["⚠️ список открытых карточек НЕ ПОКАЗАН: модуль backlog_view недоступен"]
 
 
-# карточка #384 (слово владельца 29.08.2026): показ «UTC (местное)» вернулся — но ОДНИМ
-# местом, модулем local_time.py (зона host OS на дату записи; хранение — только UTC).
-# Прежнее надгробие «конвертации больше нет» снято тем же словом; разбор — в модуле.
-try:
-    from local_time import utc_to_local
-except Exception:  # noqa: BLE001 — без модуля читалка живёт: прежний показ «только UTC»
-    def utc_to_local(s, tz=None):
-        return f"{s} UTC" if s else "—"
-
-# карточка #466, пункт ①: возврат отметки прочитанного при новом чате роли. Обёрнут по той же
-# норме @TAXO: отказ модуля не вправе сломать чтение ленты — без него читалка работает по-прежнему.
+# Отметку прочитанного новому чату роли возвращает служба; модуль даёт номер чата и команды для её строк. Обёрнут по той
+# же норме: отказ модуля не вправе сломать чтение ленты — без него чтение идёт без проверки нового чата.
 try:
     import read_mark
 except Exception:  # noqa: BLE001
     read_mark = None
 
 
-def read_mark_touch(conn, role):
-    """→ строки возврата отметки; сбой модуля — одна строка, чтение идёт дальше."""
-    if read_mark is None:
-        return []
-    try:
-        return read_mark.first_touch(conn, role, "read-messages")
-    except Exception as e:  # noqa: BLE001
-        return [f"⚠️ проверка нового чата НЕ выполнилась ({e}) — отметка прочитанного не тронута"]
-
-
-# ── КОМУ ЗАПИСКА: что обычное чтение печатает телом, а что заголовком ─────────────────────────────────────────────
-# Разбор — одним местом: по нему печатает чтение и по нему же --ack записывает, что показано заголовком.
-BODY_KINDS = {"to": "вам", "cc": "копия", "all": "всем", "none": "адресат не назван"}
+# ── КОМУ ЗАПИСКА: по виду --ack называет службе, что показано заголовком ──────────────────────────────────────────
+# Печатает записки служба (KindOf в FeedWriteBody.ReadFeed.cs): правило здесь и там обязано совпадать, его сверяет
+# приёмка bite-feed-narrow-view.py, случай ⑨.
 # «Всем» пишут по-разному: write-message.py ставит колонку broadcast, broadcast.py — метку ALL (и CTA при призыве),
 # прежние выпуски клали слово «всем» в поле адресата.
 EVERYONE_TAGS = {"ALL", "CTA"}
 EVERYONE_NAMES = {"ALL", "ВСЕ", "ВСЕМ"}
-HEAD_CHARS = 240
-NOTE_COLUMNS = "id, writer_role, timestamp, body_md, tags, priority, broadcast"
+NOTE_COLUMNS = "id, writer_role, tags, broadcast"
 
 
 def note_columns(conn):
@@ -145,9 +128,9 @@ def note_columns(conn):
 
 
 def note_kinds(conn, role, rows):
-    """→ ({номер: вид}, {номер: [кому, …]}). Виды: own — своя · to — вам · cc — копия · all — всем · none — адресат
-    не назван · other — чужая; первый подошедший сверху вниз. Телом печатаются виды из BODY_KINDS.
-    Поля адресата в базе нет — (None, {}): различить нечем, и вызывающий показывает всё телами. rows — строки NOTE_COLUMNS."""
+    """→ {номер: вид}. Виды: own — своя · to — вам · cc — копия · all — всем · none — адресат не назван · other — чужая;
+    первый подошедший сверху вниз. Заголовками печатаются own и other, остальные — телами.
+    Поля адресата в базе нет — None: различить нечем, и показано всё телами. rows — строки NOTE_COLUMNS."""
     names = {}
     try:
         for mid, who, kind in conn.execute(
@@ -157,9 +140,9 @@ def note_kinds(conn, role, rows):
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e):
             raise
-        return None, {}
+        return None
     kinds = {}
-    for mid, writer, _ts, _body, tags, _priority, broadcast in rows:
+    for mid, writer, tags, broadcast in rows:
         mine = {kind for who, kind in names.get(mid, ()) if who == role}
         if (writer or "").upper() == role:
             kinds[mid] = "own"
@@ -170,37 +153,7 @@ def note_kinds(conn, role, rows):
             kinds[mid] = "all"
         else:
             kinds[mid] = "other" if mid in names else "none"
-    return kinds, {mid: [who for who, _kind in pairs] for mid, pairs in names.items()}
-
-
-def own_cards(conn, role, rows):
-    """→ {номер записки: номер карточки}: записка приложена к карточке, у которой роль — хозяин или приёмщик.
-    Таблиц или колонки приёмщика нет — пусто: пометка вспомогательная, вид записки от неё не зависит."""
-    try:
-        return dict(conn.execute(
-            "SELECT t.message_id, MIN(t.task_id) FROM message_task t JOIN backlog b ON b.id = t.task_id "
-            "WHERE t.message_id BETWEEN ? AND ? AND ? IN (UPPER(b.role), UPPER(b.reviewer)) GROUP BY t.message_id",
-            (min(r[0] for r in rows), max(r[0] for r in rows), role)))
-    except sqlite3.OperationalError:
-        return {}
-
-
-def head_line(row, state, addressees, role, card):
-    """Строка заголовка: номер · час · срочность · автор → кому: первая непустая строка · пометки."""
-    mid, writer, ts, body, _tags, priority, _broadcast = row
-    first = next((line.strip() for line in (body or "").splitlines() if line.strip()), "").lstrip("#*> ").strip()
-    if len(first) > HEAD_CHARS:
-        first = first[:HEAD_CHARS] + "…"
-    whom = f" → {', '.join(addressees)}" if addressees else ""
-    marks, urgent = "", urgency.mark_for(state, priority)
-    if (writer or "").upper() != role:
-        if priority == "critical" and not state[0]:
-            urgent = "critical·снято"   # правило велит открывать critical и тогда, когда пометка уже погасла
-        if re.search(rf"(?<!\w){re.escape(role)}(?!\w)", body or ""):
-            marks += " · вы названы"
-        if card is not None:
-            marks += f" · ваша карточка #{card}"
-    return f"  #{mid} {str(ts)[:16]} {urgent} [{writer:<6}]{whom}: {first}{marks}"
+    return kinds
 
 
 def shown_as_heads(conn, role, token):
@@ -212,7 +165,7 @@ def shown_as_heads(conn, role, token):
         mark = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role = ?", (role,)).fetchone()
         rows = conn.execute(f"SELECT {note_columns(conn)} FROM messages WHERE id > ? AND id <= ? ORDER BY id",
                             (mark[0] if mark else 0, batch[0])).fetchall() if batch else []
-        kinds = note_kinds(conn, role, rows)[0] if rows else None
+        kinds = note_kinds(conn, role, rows) if rows else None
     except (sqlite3.Error, ValueError):   # учёт способа не вправе помешать подтверждению; причину отказа назовёт служба
         return []
     return [mid for mid, kind in (kinds or {}).items() if kind == "other"]
@@ -233,7 +186,8 @@ def batches_table_gap(conn):
                   без него расхождение «показано ≠ подтверждено» видит только читающий,
                   и починку чтения нечем проверить на данных;
       acked_at  — час подтверждения вместо удаления строки: прежде строка стиралась ровно
-                  в тот момент, когда расхождение возникает. Уборка через 7 суток — ниже.
+                  в тот момент, когда расхождение возникает. Уборка через 7 суток — при выдаче
+                  ключа, у службы.
     """
     have = [r[1] for r in conn.execute("PRAGMA table_info(read_batches)")]
     if not have:
@@ -360,12 +314,13 @@ def ack_by_service(conn, db, role, token):
     return code if known else UNKNOWN_OUTCOME_CODE
 
 
-# ── ОТБОР --to-me, УКАЗАТЕЛЬ --index И ПРОХОД ЗАГОЛОВКАМИ --pass-by-index ИСПОЛНЯЕТ СЛУЖБА: тело feed-write,
-# подкоманды read-to-me и read-index. Порядок шагов и тексты — прежние, до знака; здесь — запрос, отделение служебной
-# строки ответа и слова при исходе, который из ответа не следует.
+# ── ЧТЕНИЕ ИСПОЛНЯЕТ СЛУЖБА: тело feed-write, подкоманды read-feed (обычное чтение), read-to-me (--to-me) и read-index
+# (--index, --pass-by-index). Здесь — запрос, отделение служебной строки ответа и слова при исходе, который из ответа
+# не следует.
 # Коды, которые обзор --wake не глотает: исход неизвестен, запрос не принят, службы нет, служба упала.
 WAKE_LOUD_CODES = (UNKNOWN_OUTCOME_CODE, 64, NO_SERVICE_CODE, 70)
 SERVICE_LINE_KEYS = {"nonce", "cmd", "done", "touched", "mark_returned"}
+FEED_LINE_KEYS = SERVICE_LINE_KEYS | {"tail"}       # tail — конец вывода обычного чтения, со второй половиной ключа
 # Номер чата подставляется в команду проверки касания, только если после strip и lower он из 0-9, a-z и «-» и не длиннее
 # 64 знаков: кавычки и знаки оболочки в номере сделали бы печатаемую команду неисполнимой или опасной. Иначе команда
 # отбирает строки по одной роли, а под ней — строка ODD_CHAT_NOTE
@@ -376,7 +331,8 @@ ODD_CHAT_NOTE = ("   номер чата в команду проверки не
 
 def _split_service_line(out, nonce, cmd):
     """→ (вывод без служебной строки, служебная строка словарём), если последняя строка stdout — служебная строка
-    ЭТОГО вызова: один JSON-объект ровно с пятью ключами, свой nonce, своя подкоманда, три признака — истина или ложь.
+    ЭТОГО вызова: один JSON-объект ровно со своим перечнем ключей, свой nonce, своя подкоманда, три признака — истина
+    или ложь, tail у обычного чтения — строка.
     Иначе → (вывод как есть, None): чужая или битая строка служебной не считается."""
     if not out.endswith("\n"):
         return out, None
@@ -385,9 +341,11 @@ def _split_service_line(out, nonce, cmd):
         line = json.loads(last)
     except (ValueError, RecursionError):
         return out, None
-    if (not isinstance(line, dict) or set(line) != SERVICE_LINE_KEYS or line["nonce"] != nonce
+    keys = FEED_LINE_KEYS if cmd == "read-feed" else SERVICE_LINE_KEYS
+    if (not isinstance(line, dict) or set(line) != keys or line["nonce"] != nonce
             or line["cmd"] != cmd
-            or not all(isinstance(line[key], bool) for key in ("done", "touched", "mark_returned"))):
+            or not all(isinstance(line[key], bool) for key in ("done", "touched", "mark_returned"))
+            or not isinstance(line.get("tail", ""), str)):
         return out, None
     return head + sep, line
 
@@ -420,17 +378,18 @@ def _touch_check_cmd(dbq, db_part, role, chat):
 
 
 def read_by_service(conn, args, role, wake_half=None):
-    """--to-me, --index и --pass-by-index: отбор, указатель и проход делает тело feed-write службы (подкоманды
-    read-to-me и read-index). Ключа подтверждения ни одна из них не выдаёт.
+    """Чтение ленты делает тело feed-write службы: обычное — подкоманда read-feed (она одна выдаёт ключ подтверждения),
+    --to-me — read-to-me, --index и --pass-by-index — read-index.
     Поля запроса считаются по conn до закрытия: номер чата (как есть, из среды; без read_mark — нет), путь этого
     скрипта, путь читалки и db-q.py рядом с read_mark и « --db <путь>» по правилу read_mark._db_option. Соединение
     закрывается ДО вызова службы: тело берёт замок записи.
-    Исходов три. Упорядоченный — код 0, 1 или 2 и своя служебная строка с done: вывод без неё и код тела. Не записано —
-    64, 69, или 70 со строкой «тело feed-write: …» первой: вывод тела как есть и его код, а при 70 — что записано до
-    сбоя и команда проверки касания. Иначе исход неизвестен — слова по режиму и код 6.
+    Исходов три. Упорядоченный — код 0, 1 или 2 и своя служебная строка с done: вывод без неё и код тела; у обычного
+    чтения за выводом — строка о новом с прошлого чтения и конец вывода со второй половиной ключа, последним. Не
+    записано — 64, 69, или 70 со строкой «тело feed-write: …» первой: вывод тела как есть и его код, а при 70 — что
+    записано до сбоя и команда проверки касания. Иначе исход неизвестен — слова по режиму и код 6.
     wake_half — общее состояние обзора --wake: вернул ли отметку новый чат в первой половине (уходит во вторую полем
     mark_returned) и команда проверки касания — обзор печатает её один раз в конце."""
-    cmd = "read-index" if args.index else "read-to-me"
+    cmd = "read-index" if args.index else "read-to-me" if args.to_me else "read-feed"
     client = Path(__file__).resolve().as_posix()
     chat = reader_script = db_option = dbq = None
     if read_mark is not None:
@@ -442,6 +401,9 @@ def read_by_service(conn, args, role, wake_half=None):
         except Exception:  # noqa: BLE001 — без модуля проверки нового чата нет, как прежде без него
             chat = reader_script = db_option = dbq = None
     conn.close()
+    if cmd == "read-feed":              # у обычного чтения эти команды печатаются и без номера чата
+        db_option = _db_part(args.db, db_option)
+        dbq = dbq or (Path(__file__).resolve().parent / "db-q.py").as_posix()
     nonce = secrets.token_hex(16)
     request = {"cmd": cmd, "db": str(Path(args.db)), "role": role, "role_arg": args.role, "chat": chat,
                "register": args.register, "all": args.all, "tag": args.tag, "limit": str(args.limit),
@@ -450,7 +412,7 @@ def read_by_service(conn, args, role, wake_half=None):
     if args.index:
         request.update({"to_me": args.to_me, "pass": args.pass_by_index, "basis": args.basis})
     else:
-        # Напоминание об открытых карточках печатается под телами; считается здесь, своим соединением только для чтения
+        # Напоминание об открытых карточках печатается под записками; считается здесь, своим соединением только для чтения
         request["reminder"] = [str(line) for line in reminder_block(str(Path(args.db)), role)]
     try:
         import mezo_wall
@@ -470,6 +432,10 @@ def read_by_service(conn, args, role, wake_half=None):
 
     if code in (0, 1, 2) and line is not None and line["done"]:
         sys.stdout.write(shown)
+        if cmd == "read-feed" and code == 0:
+            print(sync_backoff.reader_line(args.db, role))
+            if line["tail"]:
+                print(line["tail"])     # вторая половина ключа — последней строкой вывода, как обещает первая
         sys.stderr.write(err)
         sys.stdout.flush()
         sys.stderr.flush()
@@ -479,13 +445,18 @@ def read_by_service(conn, args, role, wake_half=None):
         sys.stdout.write(shown)
         sys.stderr.write(err)
         sys.stdout.flush()
+        if code == 64 and cmd == "read-feed":
+            notes.append("   лента не прочитана, отметка прочитанного не тронута. Обычная причина — служба старше "
+                         "скриптов: поставь службу этого выпуска")
         if code == 70:
             if line is None:
                 notes.append("   сбой до проверки нового чата — не записано ничего")
             else:
                 if line["touched"]:
                     notes.append("   касание нового чата записано (строки выше) и повторно не придёт")
-                if cmd == "read-to-me":
+                if cmd == "read-feed":
+                    notes.append("   ключ подтверждения НЕ выдан — повтори ту же команду")
+                elif cmd == "read-to-me":
                     notes.append("   отметки «тело показано» НЕ записаны — следующий проход заголовками объявит "
                                  "эти записки непрочитанными")
                 elif args.pass_by_index:
@@ -498,7 +469,11 @@ def read_by_service(conn, args, role, wake_half=None):
         sys.stdout.flush()
         base = f"python {client} --role {role}"
         db_part = _db_part(args.db, db_option)
-        if cmd == "read-to-me":
+        if cmd == "read-feed":
+            tag = f' --tag "{args.tag}"' if args.tag else ""
+            notes.append(f"⛔ исход неизвестен — ключ подтверждения мог быть выдан. Повтори ту же команду — "
+                         f"неподтверждённая выдача вернётся с тем же ключом: {base}{tag}{db_part}")
+        elif cmd == "read-to-me":
             notes.append(f"⛔ исход неизвестен — отметки «тело показано» могли записаться. Повтори отбор: "
                          f"{base} --to-me{db_part}")
         elif args.pass_by_index:
@@ -636,7 +611,8 @@ def main(wake_half=None):
     parser.add_argument("--to-me", action="store_true",
                         help="только записки, где роль названа ОБРАЩЕНИЕМ (не «в копию»). "
                              "Отметка прочитанного НЕ двигается: это отбор, а не чтение ленты")
-    parser.add_argument("--all", action="store_true", help="Все сообщения (не смотреть на отметку прочитанного)")
+    parser.add_argument("--all", action="store_true",
+                        help="снят: отказ кодом 2 и готовая команда db-q.py — искать в ленте запросом")
     parser.add_argument("--index", action="store_true",
                         help="УКАЗАТЕЛЬ вместо тел: id · время · автор · срочность · первая "
                              "строка. Отметку прочитанного НЕ двигает и ключа НЕ выдаёт — прочитать "
@@ -716,6 +692,14 @@ def main(wake_half=None):
     args.db = str(resolve_db(args.db, __file__))
     db_path = Path(args.db)
 
+    if args.all:
+        dbq = (Path(__file__).resolve().parent / "db-q.py").as_posix()
+        print("⛔ --all снят: искать по всей ленте — запросом, а не чтением. Лента не читалась, отметка прочитанного "
+              "не тронута.")
+        print(f"   👉 python {dbq}{_db_part(args.db, None)} \"SELECT id, timestamp, writer_role, substr(body_md, 1, 200) "
+              f"AS head FROM messages_all ORDER BY id DESC LIMIT 50\"")
+        sys.exit(2)
+
     # Регистр роли нормализуется ЗДЕСЬ: reader_role — PRIMARY KEY без COLLATE NOCASE,
     # и «--role eye» до 16.07 молча заводил ВТОРУЮ отметку прочитанного с нуля (EYE #2063,
     # 8 мёртвых lowercase-строк в read_cursors были именно этим).
@@ -740,446 +724,9 @@ def main(wake_half=None):
         # без sys.exit — поэтому код выхода отдаётся здесь явно
         sys.exit(ack_by_service(conn, args.db, role, args.ack))
 
-    # --to-me, --index и --pass-by-index делает служба (read_by_service выше); соединение закрывается внутри до её
-    # вызова. wake_half — общее состояние половин обзора --wake
-    if args.to_me or args.index:
-        sys.exit(read_by_service(conn, args, role, wake_half))
-
-    # ── КАРТОЧКА #466: НОВЫЙ ЧАТ РОЛИ — ОТМЕТКА ВОЗВРАЩАЕТСЯ К СНИМКУ ПРИ СОХРАНЕНИИ ПАМЯТИ.
-    # ДО чтения отметки: возврат и выдача окна идут одним вызовом. Строки печатаются там, где
-    # их увидят, не ломая разрезанный ключ: при выдаче ключа — сразу ПОД первой строкой
-    # (первая обязана нести первую половину), в выдачах без ключа — первыми.
-    return_lines = [] if args.register else read_mark_touch(conn, role)
-    if return_lines and (args.all or args.to_me or args.index):
-        for line in return_lines:
-            print(line)
-        return_lines = []
-
-    # Получить отметку прочитанного
-    cursor_row = conn.execute(
-        "SELECT last_read_id FROM read_cursors WHERE reader_role = ?", (role,)
-    ).fetchone()
-
-    if cursor_row is None:
-        # Незнакомая роль — ОШИБКА, не тихий INSERT. Старый читатель заводил отметку прочитанного с нуля
-        # самим фактом вызова (INSERT стоял ДО проверки флагов) — посмертная находка EYE
-        # #2149: он удалил свою строку при закрытии роли, ПРОВЕРИЛ смерть вызовом ридера —
-        # и этим вызовом ВОСКРЕСИЛ себя. Роль нельзя было удалить из контура, пока ридер
-        # воссоздавал её первым же обращением; опечатка в --role заводила призрака.
-        # Новую роль заводит только ЯВНЫЙ --register. Проверять «роли нет» — SELECT'ом.
-        if not args.register:
-            known = ", ".join(r for r, in conn.execute(
-                "SELECT reader_role FROM read_cursors ORDER BY reader_role"))
-            print(f"ERR: роли {role} нет среди читателей (есть: {known}).\n"
-                  f"     Новая роль? Заведи явно: --register. Опечатка? Поправь --role.",
-                  file=sys.stderr)
-            conn.close()
-            sys.exit(1)
-        conn.execute(
-            "INSERT INTO read_cursors (reader_role, last_read_id) VALUES (?, 0)", (role,)
-        )
-        conn.commit()
-        print(f"[register] отметка прочитанного роли {role} заведена с 0 (явный --register)")
-        last_read = 0
-    else:
-        last_read = cursor_row[0]
-
-    # Запрос
-    if args.all:
-        params = []
-        conditions = []
-    else:
-        conditions = ["id > ?"]
-        params = [last_read]
-
-    if args.tag:
-        conditions.append("tags LIKE ?")
-        params.append(f'%"{args.tag}"%')
-
-    sql = f"SELECT {note_columns(conn)} FROM messages"
-    if conditions:
-        sql += " WHERE " + " AND ".join(conditions)
-    # Порядок — по ВРЕМЕНИ, не по позиции (находка STUD #1960, вариант ①).
-    # id вторичен: он лишь тай-брейк внутри одной секунды и носитель отметки прочитанного.
-    sql += f" ORDER BY timestamp ASC, id ASC LIMIT {args.limit}"
-
-    rows = conn.execute(sql, params).fetchall()
-
-    # ⚠️ ОСТАТОК ЗА ЛИМИТОМ — считаем ТЕМ ЖЕ предикатом, что и батч (иначе с --tag соврём).
-    #
-    # ЗАЧЕМ (запрос CORE #2264 ①, 17.07): «батч, пришедший РОВНО в размер лимита, — это не
-    # "всё", это "упёрлось"». Цена уже заплачена: слово STUD по browse лежало в ленте 13 минут,
-    # CORE прочитал `--limit 10`, получил ровно 10, за границей осталось 8 — и чуть не
-    # отчитался «слова в ленте НЕТ». Каталог простоял 21 минуту.
-    #
-    # 🔴 И ЭТО ДЕФЕКТ МОЕЙ КОНСТРУКЦИИ, А НЕ РОЛИ — два гарда тянули в разные стороны:
-    # правило «читай ЦЕЛИКОМ, не конвейерь» толкает роль СУЖАТЬ лимит (узкий вывод легче
-    # дочитать и не потерять половинку токена), а узкий лимит МОЛЧА режет хвост. Роль между
-    # ними — единственный арбитр, и арбитраж ей никто не дал.
-    # ⚠️ Разрезанный токен здесь НЕ ЗАЩИЩАЕТ: он ловит обрезку КОНВЕЙЕРОМ (половинки прячутся
-    # от head/tail), а обрезку ЛИМИТОМ не ловит вовсе — батч прочитан целиком, и `--ack`
-    # честен. Зазор лежал РОВНО МЕЖДУ двумя гардами, и потому его не видел ни один.
-    #
-    # Механизм, а не дисциплина: `SELECT count(*) WHERE <тот же предикат>` знает ответ —
-    # молчал только вывод. Роли не надо ничего помнить и не надо считать в уме.
-    # Счёт остатка ПЕРЕНЕСЁН НИЖЕ — считаем ПОСЛЕ возможной урезки батча под R16-перевыдачу,
-    # по РЕАЛЬНОМУ верху показанного (batch_max), а не по исходной выборке. Находка PROTO
-    # #2757: до переноса укороченный перевыдачей батч МОЛЧАЛ о хвосте — остаток считался по
-    # предурезочным rows (len(rows) != limit ⇒ rest_count=0), и «упёрлось в лимит» не срабатывало.
-    # Единый предикат «за батчем» = (id > batch_max) покрывает ОБА усечения — лимитом и перевыдачей.
-    rest_count = 0
-    rest_last = None
-
-    # ГАРД ХРОНОЛОГИИ: отметка прочитанного — это id, поэтому «id растёт ⇒ время растёт» должно
-    # держаться, иначе шаг отметки перепрыгнет непрочитанное. Ретро-импорт 16.07
-    # сломал ровно это (TAXO #1952: 11 июля получило id выше сегодняшнего;
-    # EYE #1957: дельта-скан отдал 1428 старых нот как «новые»). История с тех пор
-    # живёт в отдельной таблице messages_history — читать её ORDER BY timestamp.
-    chk = conn.execute(
-        "SELECT COUNT(*) FROM (SELECT id, timestamp, "
-        "  LAG(timestamp) OVER (ORDER BY id) AS prev FROM messages) "
-        "WHERE prev IS NOT NULL AND timestamp < prev").fetchone()[0]
-    if chk:
-        print(f"⚠️  ВНИМАНИЕ: хронология id сломана ({chk} разрывов) — "
-              f"отметка может перепрыгнуть непрочитанное. Не доверяй хвосту, "
-              f"читай по дате. Сообщи COORD.\n")
-
-    if not rows:
-        # 🔴 ОТБОР ОТВЕЧАЕТ ПРО СВОЁ ПОДМНОЖЕСТВО, А НЕ ПРО ЛЕНТУ.
-        # Находка @opssre (#3442, 2026-08-08 16:52): в пустой ветке отбор `--to-me` печатал
-        # «Нет непрочитанных сообщений» — утверждение о ВСЕЙ ЛЕНТЕ, глядя в узкий отбор.
-        # У него в тот момент непрочитанных было ДВЕ, и одна из них — записка, которой я
-        # за восемь минут до этого объявил правило `full-scan-every-tick` v5: «витрина задаёт
-        # лишь ПОРЯДОК чтения и не заменяет его». Свод и механизм разошлись за восемь минут.
-        # 🎯 Ветка, где механизм молчит ПО ДЕЛУ, — единственная, где он говорил неправду,
-        #    и приходит она ровно тогда, когда роль склонна решить, что дочитала.
-        # ⚖️ Отказ ② (печать охвата) эту дыру НЕ закрывал: охват печатался ВЫШЕ, а ниже шла
-        #    строка сильнее — не про поле, а про ленту, и звучала как итог. Читатель берёт
-        #    последнюю строку. Родня класса @CORE #3436: «успех и провал одним выводом,
-        #    и последним напечатан не тот».
-        # 📌 Не хватало не данных, а ВОПРОСА: различитель (`args.to_me`) лежал строкой ниже
-        #    всё это время — им уже решалось, печатать ли разгон сна.
-        # 🎯 ДОЛГ ПО ЛЕНТЕ СЧИТАЕТСЯ ОДИН РАЗ И ДО РАЗБОРА ТОГО, КАКИМ СУЖЕНИЕМ ВЫШЛА ПУСТОТА
-        # (карточка #171, 2026-08-10). Прежде это число добывалось ВНУТРИ плеча `--to-me`,
-        # и оттого честным было ровно одно плечо: `--limit 0` давал пустой отбор и печатал
-        # «Нет непрочитанных» при 85 непрочитанных у @STUD. Надгробие выше называет класс
-        # верно — «отбор отвечает про своё подмножество» — но лечение применили точечно
-        # к ОДНОМУ сужению, и остаток дожил два дня, выглядя зелёным.
-        # ⚖️ Теперь ни одна ветка ниже не вправе сказать «непрочитанного нет», пока это число
-        #    не ноль: любое СЛЕДУЮЩЕЕ сужение отбора (новый экран, новый фильтр) наследует
-        #    правду даром, не требуя третьей заплаты.
-        unread = conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE id > ?", (last_read,)).fetchone()[0]
-        for line in return_lines:      # карточка #466: ключа не будет — строки возврата первыми
-            print(line)
-        if unread:
-            # Пусто, а долг есть ⇒ виновато СУЖЕНИЕ ОТБОРА, и сказать надо про него,
-            # а не про ленту. Строка про долг стоит ПОСЛЕДНЕЙ намеренно: решение «читать
-            # дальше или нет» роль принимает по последней строке вывода (класс @CORE #3436).
-            # `--limit` действует ВСЕГДА (у него есть значение по умолчанию), поэтому он
-            # называется без условия: печатать надо ПРИМЕНЁННОЕ сужение, а не только то,
-            # которое роль набрала руками — она пришла сюда именно потому, что не увидела
-            # разницы между «окно пустое» и «лента пуста».
-            narrow = [f"--limit {args.limit}"]
-            if args.tag:
-                narrow.insert(0, f"--tag {args.tag}")
-            why = " · ".join(narrow)
-            print(f"[{role}] В ЭТОМ ОТБОРЕ пусто ({why}) — но это НЕ значит, "
-                  f"что лента дочитана.")
-            print(f"   ⚠️ В ЛЕНТЕ непрочитанных: {unread} (cursor={last_read}) — "
-                  f"лента не дочитана.")
-            print(f"   👉 читать: python "
-                  f"{Path(__file__).resolve().as_posix()} --role {role}")
-        else:
-            print(f"[{role}] Нет непрочитанных сообщений (cursor={last_read})")
-        # 🎯 РАЗГОН СНА ЛЕЖИТ НА ПУТИ, А НЕ ОТДЕЛЬНОЙ КНОПКОЙ (слово владельца 2026-08-08
-        # 19:06 UTC). Это и есть ТИШИНА — самое место сказать, сколько спать дальше.
-        # 📌 24.09: сон печатается, пока правило sync-sleep-backoff действует; снято —
-        #    только счёт нового (план «убрать будильники», записка #5312).
-        # ⚖️ Отдельную команду, которую надо ВСПОМНИТЬ, у нас не зовут: четыре механизма
-        #    умерли с нулём вызовов. Строка печатается там, где роль и так смотрит.
-        if not args.all and not args.to_me:
-            print(sync_backoff.reader_line(db_path, role))
-        conn.close()
-        return
-
-    # ── R16: ПОКА БАТЧ НЕ ПОДТВЕРЖДЁН — ТОТ ЖЕ БАТЧ И ТОТ ЖЕ ТОКЕН ────────────────────
-    # Полевой счёт 2026-07-25/26: класс укусил ПЯТЬ ролей — opssre (#2670, подстановка
-    # `$(…)` внутри ack сама позвала ридер), ING, COORD, PROTO (через час после того, как
-    # написал фикс против него же), STUD (#2729 — на паттерне, который сам двумя часами
-    # ранее описал как штатный). Знание не защитило НИ РАЗУ.
-    # Корень: второй вызов ридера порождал НОВЫЙ батч с НОВЫМ токеном ⇒ половинки от разных
-    # выводов не склеиваются. Причём «второй вызов» — не ошибка, а ШТАТНАЯ практика:
-    # разведочный (узнать размер хвоста) → боевой. Инструмент сам её и подсказывает.
-    # ⇒ Лечим не правилом «не зови дважды», а свойством: пока прежний батч роли не
-    # подтверждён, ридер ПЕРЕВЫДАЁТ его — тот же диапазон и те же половинки. Разведочный
-    # и боевой вызовы схлопываются в один (STUD #2729: «одна болезнь, R16 закрывает обе»).
-    # ⚠️ ПЕРЕВЫДАЁМ ТОЛЬКО АКТУАЛЬНЫЙ БАТЧ: `last_id > отметки прочитанного`. Замер живой БД перед применением
-    # (COORD 2026-07-26) показал 62 открытых батча, большинство ДРЕВНИЕ: у COORD last_id=2425
-    # при отметке прочитанного 2741, у STUD — двадцать штук от 19–23.07. Они не «незакрытые чтения», а
-    # штатный след разведочных вызовов (STUD #2698: маленький вызов → полный → ack полного;
-    # первый висит by design). Без этого условия ридер перевыдал бы УКОРОЧЕННЫЙ старый
-    # диапазон, и роль решила бы, что новых нот меньше, чем есть — тихая потеря видимости.
-    reissue = None
-    if not args.all:
-        # Из нескольких АКТУАЛЬНЫХ открытых батчей перевыдаём самый ПОЛНЫЙ (max last_id),
-        # а НЕ самый свежий по времени. Находка PROTO #2757: `ORDER BY issued_at DESC`
-        # отдавало бы КОРОТКИЙ батч, если он выдан позже полного — роль показала бы 10 нот
-        # из 40 и не узнала бы, что это не всё. В норме батч один ⇒ поведение не меняется;
-        # issued_at оставлен тай-брейком при равном last_id (детерминизм).
-        reissue = conn.execute(
-            "SELECT token, last_id FROM read_batches WHERE role = ? AND last_id > ? AND acked_at IS NULL "
-            "ORDER BY last_id DESC, issued_at DESC LIMIT 1", (role, last_read)).fetchone()
-        if reissue:
-            # Тот же батч — значит тот же НАБОР нот: пришедшее позже в него не входит и
-            # ждёт следующего. Иначе ack сдвинул бы отметку прочитанного на prev_last, а на экране было
-            # бы больше — роль подтвердила бы не то, что прочитала.
-            kept = [r for r in rows if r[0] <= reissue[1]]
-            if kept:
-                rows = kept
-            else:
-                reissue = None   # прежний батч уже вне окна выборки — выдаём новый
-
-    batch_max = max(r[0] for r in rows)
-    # 🔴 ПОДТВЕРЖДАЕТСЯ ТОЛЬКО ПОКАЗАННОЕ ПОДРЯД (находка тестов PR #44). Отбор --tag — ПОДМНОЖЕСТВО
-    # ленты: ключ он выдаёт (остаток ниже считается тем же предикатом), но прежде --ack поднимал
-    # отметку прочитанного на верх ПОКАЗАННОГО и молча перешагивал записки без тега, лежавшие ниже.
-    # Теперь верх подтверждения — записка перед первой НЕПОКАЗАННОЙ. Проверка общая, не только для
-    # --tag: дыру в показанном даст и порядок по времени, если он разошёлся с порядком номеров.
-    # Показанные выше этого верха остаются непрочитанными и придут следующим чтением ленты:
-    # перечитать дешевле, чем потерять.
-    shown_set = {r[0] for r in rows}
-    first_unshown = None
-    if not args.all:
-        for (mid,) in conn.execute(
-                "SELECT id FROM messages WHERE id > ? AND id <= ? ORDER BY id",
-                (last_read, batch_max)):
-            if mid not in shown_set:
-                first_unshown = mid
-                break
-    confirm_max = batch_max if first_unshown is None else first_unshown - 1
-
-    # 🔴 ЭКРАН ОТБОРА НЕ ВЫДАЁТ КЛЮЧА ПОДТВЕРЖДЕНИЯ. Отбор «только обращённое ко мне» — это
-    # ПОДМНОЖЕСТВО ленты. Выдай ей токен — и роль, подтвердив его, перескочит отметкой
-    # ЧЕРЕЗ всё, что в подмножество не попало, будучи уверенной, что «прочитала до сюда».
-    # ⇒ Ровно тот класс, за который контур платил 28 записками: подтверждено больше,
-    # чем показано. Здесь он был бы хуже: там расходились ПОКАЗАННОЕ и ОТМЕЧЕННОЕ,
-    # а тут расходились бы ОТОБРАННОЕ и ЛЕНТА — и роль не заметила бы никогда.
-    issue = not args.all and not args.to_me and batch_max > last_read
-
-    # ⚠️ ОСТАТОК ЗА БАТЧЕМ — ЗДЕСЬ, когда batch_max уже финальный (после урезки под перевыдачу).
-    # Тем же предикатом, что и батч (иначе с --tag соврём). batch_max — реальный верх показанного:
-    # при усечении лимитом это лимит-верх, при перевыдаче R16 — last_id прежнего батча. Так
-    # укороченный ЛЮБОЙ причиной батч сам называет свой хвост (находка PROTO #2757, свойство P4).
-    if issue:
-        rest_sql = "SELECT COUNT(*), MAX(id) FROM messages WHERE " + " AND ".join(
-            ["id > ?"] + [c for c in conditions if not c.startswith("id > ")])
-        rest_count, rest_last = conn.execute(rest_sql, [batch_max] + params[1:]).fetchone()
-        rest_count = rest_count or 0
-
-    # Кому записка: тела — адресованному роли, копиям, объявлениям и запискам без адресата, остальному — заголовки.
-    # Разведка --all печатает телами всё: она ищет в ленте, а не читает её.
-    kinds, addressees = (None, {}) if args.all else note_kinds(conn, role, rows)
-    bodies = [r for r in rows if kinds is None or kinds[r[0]] in BODY_KINDS]
-    heads = [r for r in rows if kinds is not None and kinds[r[0]] not in BODY_KINDS]
-
-    # Токен РАЗРЕЗАН на две половины: первая — в ПЕРВОЙ строке вывода, вторая — в
-    # ПОСЛЕДНЕЙ, --ack требует склейку. Цельный токен в конце ловил только потерю
-    # хвоста; `| tail` отдавал его, не дав текста (TAXO #2152/#2159 — дважды за
-    # 10 минут, зная зазор; дизайн половинок — RCC #2155). head прячет вторую
-    # половину, tail — первую; обе видны только в ПОЛНОМ выводе.
-    if issue:
-        # Гигиена: токены старше 7 суток этой роли — мусор от неподтверждённых батчей.
-        conn.execute("DELETE FROM read_batches WHERE role = ? "
-                     "AND issued_at < datetime('now', '-7 days')", (role,))
-        if reissue:
-            # ПЕРЕВЫДАЧА: те же половинки, новой записи в read_batches НЕ создаём.
-            half1, half2 = reissue[0].split("-", 1)
-            # 🔴 НО last_id ОБНОВЛЯЕМ НА ФАКТИЧЕСКИ ПОКАЗАННОЕ (дефект @PROTO #3120,
-            # воспроизведён его приёмкой bite-r16-reissue.py на копии живой базы).
-            # Было: запись хранила last_id ПРЕЖНЕГО батча, а показать могли МЕНЬШЕ —
-            # если роль позвала с уменьшенным --limit. `ack` берёт число из записи ⇒
-            # подтверждалось больше, чем показано. У @PROTO так ушли за отметку прочитанного 28 записок,
-            # и узнал он об этом, только заметив прыжок отметки прочитанного ГЛАЗАМИ.
-            # Почему прежний код был неверен, хотя выглядел защитой: фильтр `kept` режет
-            # набор СВЕРХУ (r[0] <= reissue[1]), а --limit режет СНИЗУ — они не встречаются.
-            # Защита строилась от случая «на экране БОЛЬШЕ», реальным оказался «на экране МЕНЬШЕ».
-            # Остаток не теряется: он придёт следующим вызовом, предикат тот же.
-            # Верх — confirm_max, а не batch_max: перевыданный ключ полной ленты, поданный
-            # к отбору --tag, иначе снова перешагнул бы непоказанное (находка тестов PR #44).
-            conn.execute("UPDATE read_batches SET shown_max = ? WHERE token = ?",
-                         (confirm_max, reissue[0]))
-            if confirm_max < reissue[1]:
-                conn.execute("UPDATE read_batches SET last_id = ? WHERE token = ?",
-                             (confirm_max, reissue[0]))
-        else:
-            # ── ГОНКА ПРИ ВЫДАЧЕ БАТЧА (карточка #150, слово владельца 2026-08-09 12:49) ──
-            # Прежде здесь было «спросили, есть ли батч → вставили новый» БЕЗ исключающей
-            # транзакции. Два процесса, стартовавшие одновременно, оба видели «батча нет»
-            # и оба вставляли ⇒ роль получала половинки токена ОТ РАЗНЫХ ВЫВОДОВ и не могла
-            # подтвердить прочитанное. Это не теория: приёмка bite-r16 (свойство P7) ловила
-            # отказ в 4 прогонах из 13 — и НИ РАЗУ в одиночку, потому что на свободной
-            # машине вызовы успевают разойтись во времени.
-            # 🎯 Лечим СВОЙСТВОМ, а не аккуратностью: замок стоит В БАЗЕ
-            # (ux_batch_race: UNIQUE(role, last_id) WHERE acked_at IS NULL), и второй
-            # вставки не может быть по построению. Здесь — вторая половина: проигравший
-            # гонку НЕ падает и НЕ выдумывает свой токен, а БЕРЁТ ЧУЖОЙ, уже записанный.
-            # ⚖️ Почему замок не строже («один неподтверждённый батч на роль»): такой
-            #    вариант проверен на копии живой базы и НЕ ВСТАЛ — он запретил бы законное,
-            #    брошенный вчера батч рядом с сегодняшним. Замерено ДО кода.
-            half1 = half2 = None
-            for attempt in (1, 2):
-                try:
-                    h1, h2 = secrets.token_hex(3), secrets.token_hex(3)
-                    conn.execute(
-                        "INSERT INTO read_batches (token, role, last_id, shown_max) "
-                        "VALUES (?, ?, ?, ?)", (f"{h1}-{h2}", role, confirm_max, confirm_max))
-                    half1, half2 = h1, h2
-                    break
-                except sqlite3.IntegrityError:
-                    # Кто-то опередил нас на тот же хвост — читаем ЕГО токен и работаем им.
-                    row = conn.execute(
-                        "SELECT token FROM read_batches WHERE role = ? AND last_id = ? "
-                        "AND acked_at IS NULL", (role, confirm_max)).fetchone()
-                    if row:
-                        half1, half2 = row[0].split("-", 1)
-                        break
-                    # ⚠️ Строки нет — значит соперник её уже подтвердил и убрал. Пробуем
-                    #    ещё раз: тогда вставка законна. Второго круга не даём, чтобы
-                    #    молчаливый цикл не заменил собой отказ.
-            if half1 is None:
-                conn.rollback()
-                conn.close()
-                sys.exit("⛔ НЕ ВЫДАНО: батч на этот хвост заводится кем-то ещё прямо сейчас.\n"
-                         "   Это НЕ поломка и НЕ «нечего читать» — позови ту же команду снова.")
-        conn.commit()
-        print(f"[begin-of-batch] {len(rows)} нот, #{rows[0][0]}…#{batch_max} (cursor={last_read}). "
-              f"Токен разрезан: ПЕРВАЯ половина {half1}, вторая — в ПОСЛЕДНЕЙ строке.")
-        for line in return_lines:      # карточка #466: под первой строкой, а не над ней
-            print(line)
-        return_lines = []
-        if kinds is None:
-            print("⚠️ поле адресата не прочитано (таблицы message_addressee в базе нет) — показано всё целиком.")
-        else:
-            count = collections.Counter(kinds[r[0]] for r in rows)
-            print("📖 Телами " + f"{len(bodies)}: " + " · ".join(f"{word} {count[k]}" for k, word in BODY_KINDS.items())
-                  + f". Заголовками {len(heads)}: чужих {count['other']} · своих {count['own']}.")
-        if first_unshown is not None:
-            # Верх подтверждения ниже верха показанного — говорим это ДО тел, а не только у --ack.
-            where = (f"не сдвинет отметку прочитанного (она на #{last_read})"
-                     if confirm_max <= last_read else
-                     f"поднимет отметку прочитанного только до #{confirm_max}")
-            print(f"⚠️  ПОКАЗАНО НЕ ПОДРЯД: записка #{first_unshown} в этот вывод не попала"
-                  + (f" (отбор --tag {args.tag})" if args.tag else "")
-                  + f". Подтверждение {where}: через непоказанное отметка не перескакивает, "
-                  f"остальное придёт обычным чтением без отбора.")
-        if rest_count:
-            # ⚠️ ПРИЧИНА УСЕЧЕНИЯ НАЗЫВАЕТСЯ ЧЕСТНО — их ДВЕ, и совет у них РАЗНЫЙ.
-            # Находка воскресшей канарейки @STUD #2861 (поймана свежей инкарнацией — она копирует
-            # то, что читает, и не знает «как принято»): при R16-перевыдаче батч усечён НЕ лимитом
-            # (1 нота при --limit 12), а неподтверждённым батчем прошлой сессии. Прежний текст всё
-            # равно говорил «упёрся в лимит» и советовал `--limit N` — совет БЕСПОЛЕЗЕН до ack:
-            # любой лимит отдаст тот же батч. Роль, поверившая тексту, зовёт снова, получает то же
-            # самое и делает вывод «инструмент врёт» — там, где механика как раз честна (остаток
-            # назван верно). ⇒ подача обесценивала верный механизм. Тот же класс, что P9: ответ
-            # выглядел не тем, чем был.
-            if reissue:
-                print(f"⚠️  БАТЧ ПЕРЕВЫДАН (R16): прежний батч роли НЕ подтверждён, поэтому отданы "
-                      f"те же {len(rows)} нот и тот же токен. **--limit здесь ни при чём** — любой "
-                      f"лимит вернёт этот же батч.\n"
-                      f"   За ним ещё {rest_count} нот (последняя #{rest_last}).\n"
-                      f"   ⇒ ПОДТВЕРДИ ack (ниже) — отметка встанет на #{confirm_max}, и СЛЕДУЮЩИЙ "
-                      f"вызов отдаст остаток. Менять --limit до ack бессмысленно.")
-            else:
-                print(f"⚠️  БАТЧ УПЁРСЯ В ЛИМИТ (--limit {args.limit}): за ним ещё {rest_count} нот "
-                      f"(последняя #{rest_last}). Это НЕ «всё» — это «упёрлось».\n"
-                      f"   Подтвердишь этот батч — отметка встанет на #{confirm_max}, остаток НЕ пропадёт: "
-                      f"зови ридер снова. Нужен весь хвост сразу — --limit {rest_count + len(rows)}.")
-        print()
-
-    for line in return_lines:          # карточка #466: ключ не выдан — строки не теряются
-        print(line)
-    # Тот же предикат, что и в указателе — ОДИН модуль, не вторая копия рядом.
-    # 07.08 две копии проверки разъехались молча, и роль поверила той, что мягче.
-    urg = urgency.annotate(conn, rows, reader=args.role)
-    for row in bodies:
-        msg_id, writer, ts, body, tags, priority, _broadcast = row
-        burn, why = urg[msg_id]
-        prio_mark = (f" ⚠️{priority}" if burn else
-                     (f" ⚠️{priority}·снято: {why}" if priority in urgency.MARKED and why else ""))
-        tags_list = json.loads(tags) if tags else []
-        tags_str = " ".join(f"[{t}]" for t in tags_list)
-        whom = f" · {BODY_KINDS[kinds[msg_id]]}" if kinds is not None else ""
-        print(f"--- #{msg_id} [{writer}] {utc_to_local(ts)}{prio_mark}{whom} {tags_str}")
-        print(body)
-        print()
-    if heads:
-        cards = own_cards(conn, role, heads)
-        print(f"── ЗАГОЛОВКАМИ ({len(heads)}): записки не вам, не в копии и не всем; свои — тоже ──")
-        for row in heads:
-            print(head_line(row, urg[row[0]], addressees.get(row[0]), role, cards.get(row[0])))
-        some = ", ".join(str(r[0]) for r in heads[:3])
-        dbq = (Path(__file__).resolve().parent / "db-q.py").as_posix()
-        print(f"   Тело — по номеру: python {dbq}{_db_part(args.db, None)} "
-              f"\"SELECT id, writer_role, body_md FROM messages_all WHERE id IN ({some})\"")
-        print()
-
-    # ── ④ КАРТОЧКИ РОЛИ — ТАМ, ГДЕ ИХ И ТАК ЧИТАЮТ (#112 ④) ───────────────────────────
-    # Замер 07.08: 23 открытых карточки старше суток, старшей 26 дней, и НИКТО их не
-    # показывал — список жил в команде `backlog.py list`, которую надо ВСПОМНИТЬ. Ровно
-    # так же умерла ручка `--task`: существовала всегда, не позвана ни разу за 1724 записки.
-    # ⇒ Место выбрано не «где удобно печатать», а ГДЕ РОЛЬ И ТАК СМОТРИТ — конец батча ленты.
-    # ⚠️ СТОИТ ДО end-of-batch НАМЕРЕННО: половинка токена обязана остаться в ПОСЛЕДНЕЙ
-    # строке вывода. Экран отбора, сдвинувший её, сломал бы механизм, ради которого он там.
-    if rows:
-        for line in reminder_block(str(db_path), role):
-            print(line)
-        print()
-
-    if issue:
-        # Остаток печатаем и ЗДЕСЬ, у самой команды --ack: ack — это момент решения «я всё
-        # прочитал». Сигнал в начале батча роль увидит ДО чтения тел и к концу забудет —
-        # а забыть здесь стоило контуру 21 минуту (CORE #2264 ①).
-        why = (f"батч ПЕРЕВЫДАН (R16, прежний не подтверждён) — --limit ни при чём, ack откроет остаток"
-               if reissue else f"батч упёрся в --limit {args.limit}")
-        # 🔴 ЭТО НАПОМИНАНИЕ ПЕЧАТАЕТСЯ ПЕРЕД КОМАНДОЙ --ack, А НЕ ПОСЛЕ НЕЁ. Прежде оно
-        # приклеивалось хвостом К СТРОКЕ С ПОЛОВИНКОЙ ТОКЕНА — и первая строка вывода,
-        # обещавшая «вторая половина — в ПОСЛЕДНЕЙ строке», при непустом остатке ЛГАЛА:
-        # последней была эта самая ⚠️-строка. Дыры не было (tail всё равно не отдаёт
-        # половинку), но роль, поверившая надписи и взявшая последнюю строку, получала
-        # предупреждение вместо токена. Класс дня @CORE: механизм честен, а текст рядом
-        # с ним лжёт — и чинится он правкой ТЕКСТА ИЛИ ПОРЯДКА, здесь порядка.
-        if rest_count:
-            print(f"⚠️  И ПОМНИ: за этим батчем ещё {rest_count} нот (последняя #{rest_last}) — "
-                  f"{why}, это НЕ конец ленты. "
-                  f"ACK честен (показанное прочитано), но хвост НЕ прочитан.")
-        if first_unshown is not None:
-            print(f"⚠️  И ПОМНИ: показано не подряд (первая непоказанная — #{first_unshown}); "
-                  f"ack поднимет отметку прочитанного не выше #{max(confirm_max, last_read)}.")
-        # ⚠️ КОМАНДА ПЕЧАТАЕТСЯ АБСОЛЮТНЫМ ПУТЁМ И БЕЗ `--db`, пока база та, что рядом со скриптом; у другой базы --db
-        # печатается, иначе подтверждение ушло бы не в ту базу. Находка канарейки @STUD #2861:
-        # прежняя строка печатала `python <КОНТУР>/.mezosync/scripts/read-messages.py — то есть РАБОЧИЙ вывод,
-        # который роль читает КАЖДЫЙ цикл ленты (чаще, чем шапку read-phoenix!), учил СРАЗУ ДВУМ
-        # отозванным формам: относительному вызову скрипта (F20: при уехавшем CWD молча пишет в
-        # другую живую БД) и снятому `--db` (R15a, норма владельца 26.07). И выглядел авторитетно —
-        # абсолютный путь к БД делал строку «официальной», её копировали буквально.
-        # 🔴 Гард «форма вызова» этого НЕ видел по построению: он смотрит CLAUDE.md и read-phoenix.py
-        # регуляркой `python\s+\.mezosync[\\/]scripts` — форма ВООБЩЕ БЕЗ ПУТИ под неё не подпадает.
-        # ⇒ вершина учащих поверхностей была не одна; рабочий вывод важнее docstring (ранжир @STUD).
-        # ⛔ РАЗГОН СНА ПЕЧАТАЕТСЯ ЗДЕСЬ, ДО СТРОКИ С ТОКЕНОМ, А НЕ ПОСЛЕ НЕЁ.
-        # Вторая половина ключа подтверждения обязана остаться В ПОСЛЕДНЕЙ строке вывода —
-        # так обещает первая строка. Моя строка после токена сломала бы чужой контракт ради
-        # своего удобства, и ровно этот класс уже чинили выше по коду (@CORE: механизм честен,
-        # а текст рядом лжёт). Удобство не имеет права двигать чужой инвариант.
-        print(sync_backoff.reader_line(db_path, role))
-        me = Path(__file__).resolve().as_posix()
-        print(f"[end-of-batch] Прочитал ЦЕЛИКОМ — подтверди СКЛЕЙКОЙ обеих половин "
-              f"(первая — в ПЕРВОЙ строке вывода):\n"
-              f"  python {me} --role {role}{_db_part(args.db, None)} --ack <первая>-{half2}")
-    elif args.all:
-        print(f"[--all] разведка без отметки прочитанного: {len(rows)} нот, токен не выдан")
-
-    conn.close()
+    # Читает служба (read_by_service выше); соединение закрывается внутри до её вызова. wake_half — общее состояние
+    # половин обзора --wake
+    sys.exit(read_by_service(conn, args, role, wake_half))
 
 
 if __name__ == "__main__":

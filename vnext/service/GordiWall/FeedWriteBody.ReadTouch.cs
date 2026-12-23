@@ -1,9 +1,9 @@
 namespace GordiWall;
 
 /// <summary>
-/// Касание нового чата роли в режимах чтения без ключа (read-to-me, read-index): перенос read_mark.first_touch
-/// (scripts/read_mark.py) с источником 'read-messages' вместе с обёрткой read_mark_touch клиента. Обычное чтение ленты,
-/// --all и save-phoenix.py касаются нового чата прежним кодом Python; две реализации пишут одни и те же строки и таблицы.
+/// Касание нового чата роли при чтении ленты (read-feed, read-to-me, read-index): перенос read_mark.first_touch
+/// (scripts/read_mark.py) с источником 'read-messages'. save-phoenix.py касается нового чата прежним кодом Python; две
+/// реализации пишут одни и те же строки и таблицы.
 ///
 /// Новый чат — номер чата (значение CLAUDE_CODE_SESSION_ID, присланное клиентом; strip и lower, пустое — нет номера),
 /// которого ещё нет в chat_seen за этой ролью и который не записан в реестре чатов за другой ролью. Своему новому чату
@@ -71,7 +71,7 @@ internal static partial class FeedWriteBody
         public static readonly TouchResult None = new([], false, false);
     }
 
-    /// <summary>read_mark_touch: касание; сбой — одна строка ⚠️, чтение идёт дальше.</summary>
+    /// <summary>Касание; сбой — одна строка ⚠️, чтение идёт дальше.</summary>
     private static TouchResult TouchNewChat(CardsConn conn, ReadModeArgs a)
     {
         var committed = false;
