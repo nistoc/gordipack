@@ -16,8 +16,10 @@ namespace GordiWall;
 ///      откат, код 1;
 ///   ④ новая отметка = max(прежняя, показано выдачей, а если показанное не записано — край выдачи); сдвиг отметки;
 ///   ⑤ час подтверждения у выдачи;
-///   ⑥ отрезок [прежняя + 1 .. новая] в cursor_segments, если отметка выросла; сбой записи отрезка — две строки
-///      предупреждения, отметку и час выдачи он НЕ откатывает;
+///   ⑥ отрезки [прежняя + 1 .. новая] в cursor_segments, если отметка выросла: записки, показанные заголовком (их
+///      номера присылает клиент полем heads), — видом 'declared' со своим основанием, всё между ними — видом 'read';
+///      номеров нет — один отрезок 'read'. Сбой записи — две строки предупреждения, отметку и час выдачи он НЕ
+///      откатывает;
 ///   фиксация и одна строка «[ack] …».
 /// События об отказе тело не пишет: его пишет клиент после ответа тела (служба тогда не ждёт замка этой транзакции).
 /// Разбор командной строки, имя роли верхним регистром, путь базы, проверку колонок read_batches и печатаемые команды
@@ -49,9 +51,16 @@ internal static partial class FeedWriteBody
     private const string InsertSegment =
         "INSERT INTO cursor_segments (role, from_id, to_id, kind, at) VALUES (?, ?, ?, 'read', datetime('now'))";
 
+    /// <summary>Основание отрезка, показанного заголовком. От прохода --pass-by-index отличается текстом: там роль
+    /// отказалась читать тела, здесь записка обращена не к ней.</summary>
+    private const string HeadsBasis = "обычное чтение: показано заголовком — записка не роли, не в копии и не всем";
+
+    private const string HeadsAuthorized = "правило full-scan-every-tick";
+
     /// <summary>Запрос read-ack: путь базы, роль (уже верхним регистром), ключ как набран, команда чтения ленты или null,
-    /// полный путь клиента.</summary>
-    private sealed record ReadAckArgs(string Db, string Role, string Token, string? Reader, string Client);
+    /// полный путь клиента, номера записок, показанных заголовком (прежний клиент поля не шлёт — пусто).</summary>
+    private sealed record ReadAckArgs(string Db, string Role, string Token, string? Reader, string Client,
+        List<long> Heads);
 
     /// <summary>Запрос подкоманды read-ack: у неё свой состав полей, разбор broadcast её не касается.</summary>
     private static bool IsReadAck(JsonElement r) =>
@@ -59,7 +68,23 @@ internal static partial class FeedWriteBody
         && c.ValueKind == JsonValueKind.String && c.GetString() == "read-ack";
 
     private static ReadAckArgs ParseReadAck(JsonElement r) =>
-        new(Req(r, "db"), Req(r, "role"), Req(r, "token"), OptText(r, "reader"), Req(r, "client"));
+        new(Req(r, "db"), Req(r, "role"), Req(r, "token"), OptText(r, "reader"), Req(r, "client"),
+            r.TryGetProperty("heads", out var heads) && heads.ValueKind == JsonValueKind.Array
+                ? heads.EnumerateArray().Select(e => e.GetInt64()).ToList()
+                : []);
+
+    /// <summary>Диапазон, разрезанный на куски подряд: показанное заголовком и всё остальное.</summary>
+    private static IEnumerable<(long Low, long High, bool ByHead)> AckPieces(long low, long high, List<long> heads)
+    {
+        var passed = heads.ToHashSet();
+        var start = low;
+        for (var id = low; id <= high; id++)
+        {
+            if (id < high && passed.Contains(id + 1) == passed.Contains(id)) continue;
+            yield return (start, id, passed.Contains(id));
+            start = id + 1;
+        }
+    }
 
     private static int RunReadAck(JsonElement request, BodyOutput io)
     {
@@ -128,14 +153,18 @@ internal static partial class FeedWriteBody
         // ⑤ час подтверждения у выдачи (строка остаётся следом, а не стирается)
         conn.Execute(MarkBatch, a.Token);
 
-        // ⑥ отрезок прочитанного: здесь и только здесь известно, что прочитано телом записок — диапазон между прежней
-        // отметкой и новой. Сбой записи не глотается молча (тихий пропуск — ровно тот дефект, ради которого отрезок
+        // ⑥ отрезки прочитанного: здесь и только здесь известно, что показано, — диапазон между прежней отметкой и
+        // новой. Сбой записи не глотается молча (тихий пропуск — ровно тот дефект, ради которого отрезок
         // пишется), но и главного не рушит: подтверждение чтения важнее учёта
         if (next > before)
         {
             try
             {
-                conn.Execute(InsertSegment, a.Role, before + 1, next);
+                foreach (var (low, high, byHead) in AckPieces(before + 1, next, a.Heads))
+                {
+                    if (byHead) conn.Execute(InsertDeclared, a.Role, low, high, HeadsBasis, HeadsAuthorized);
+                    else conn.Execute(InsertSegment, a.Role, low, high);
+                }
             }
             catch (SqliteException e)
             {

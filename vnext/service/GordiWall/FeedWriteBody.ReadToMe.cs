@@ -49,8 +49,8 @@ internal static partial class FeedWriteBody
             io.Print($"[{a.Role}] Обращённого ЛИЧНО к тебе среди непрочитанных НЕТ (cursor={PyText.Show(lastRead)})");
             if (unread != 0)
             {
-                io.Print($"   ⚠️ В ЛЕНТЕ непрочитанных: {unread} — обязанность читать ВСЁ НЕ СНЯТА, "
-                         + "отбор задаёт лишь ПОРЯДОК (full-scan-every-tick v5).");
+                io.Print($"   ⚠️ В ЛЕНТЕ непрочитанных: {unread} — лента не дочитана: копии, объявления всем и "
+                         + "заголовки остального покажет обычное чтение.");
                 io.Print($"   👉 читать: python {a.Client} --role {a.Role}");
             }
             else

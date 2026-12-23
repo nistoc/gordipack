@@ -24,7 +24,7 @@ wall-origin.txt рядом с копией scripts называет интерп
 запроса (служба «записала и ответила мусором»). На подставной судится то, что клиент делает сам: событие об отказе,
 разбор ответа, исход неизвестен, отказ до службы и запрос службе.
 
-Случаи (строка итога на каждый, всего 22). Читатель — HELM, база в другом месте, если не сказано иное:
+Случаи (строка итога на каждый, всего 23). Читатель — HELM, база в другом месте, если не сказано иное:
   ①  показано меньше края выдачи (отметка 10, край 30, показано 20) — «[ack] HELM: 10 → 20», отрезок [11..20],
      выдача отмечена
   ②  показанное не записано (край 25) — отметка по краю: «10 → 25», отрезок [11..25]
@@ -44,7 +44,8 @@ wall-origin.txt рядом с копией scripts называет интерп
   ⑪  подставная служба: код 70 без строки отказа службы (чужая первая строка, поток пуст) — код 6 и две строки
      с советом перечитать ленту; со строкой «тело feed-write: …» — код 70 как есть; событий нет, рядом — есть
   ⑫  подставная служба записала (поле sql) и ответила мусором — код 6, отметка сдвинута, события нет, рядом — есть;
-     запрос клиента — тело feed-write, подкоманда read-ack, база, роль, ключ, команда чтения ленты с --db, путь клиента
+     запрос клиента — тело feed-write, подкоманда read-ack, база, роль, ключ, команда чтения ленты с --db, путь
+     клиента, номера показанного заголовком (здесь пусто)
   ⑬  ключ не найден, база по умолчанию — две строки целиком, путь клиента без --db
   ⑭  ключ не найден (ключ чужой роли), база в другом месте — две строки целиком, путь клиента без --db; событие
   ⑮  погашенный ключ, база по умолчанию — три строки целиком, команда чтения ленты без --db
@@ -57,6 +58,8 @@ wall-origin.txt рядом с копией scripts называет интерп
   ㉑  у роли нет строки в read_cursors (KEEL) — «[ack] KEEL: 0 → 5», отрезок [1..5], строка отметки не появилась
   ㉒  подставная служба, база по умолчанию: запрос без --db в команде чтения ленты; ответ «записано» с двумя
      строками предупреждения об отрезке — как есть, код 0
+  ㉓  чтение и подтверждение подряд, без посева выдачи: чужие записки показаны заголовками — отрезки 'declared' с
+     основанием, свои и адресованные — 'read', края отрезков встык; повторное чтение пусто
 
 Нарочные поломки — каждая обязана провалить ровно названные случаи:
   last-id-only ......... отметка — край выдачи, а не показанное                                    → ①
@@ -68,6 +71,8 @@ wall-origin.txt рядом с копией scripts называет интерп
   body-own-path ........ тело печатает путь своего каталога, а не присланный клиентом              → ⑥ ⑬ ⑭ ⑮ ⑳
   edge-ignored ......... показанное не записано, а край выдачи не берётся                          → ②
   no-row-from-one ...... у роли нет строки отметки — счёт с единицы, а не с нуля                   → ㉑
+  heads-as-read ........ показанное заголовком пишется прочитанным                                 → ㉓
+  last-head-lost ....... отрезок, на котором кончается диапазон, не пишется, если он — заголовок   → ㉓
   event-on-70 .......... событие пишется и на код 70 с текстом отказа                               → ⑩
   event-dropped ........ событие об отказе не пишется                                               → ⑥ ⑧ ⑨ ⑩ ⑪ ⑫ ⑭ ⑱
   70-bare-refused ...... код 70 без строки отказа службы принят за отказ                            → ⑩ ⑪
@@ -77,7 +82,7 @@ wall-origin.txt рядом с копией scripts называет интерп
   role-not-uppercased .. клиент не поднимает имя роли в верхний регистр                             → ⑲
   empty-key-reads ...... пустой ключ уводит в чтение ленты                                          → ⑳
   warning-as-unknown ... «записано» с предупреждением об отрезке принято за неразобранный ответ    → ⑦ ㉒
-Первые девять — правки копии исходников службы; остальные — правки копии read-messages.py.
+Первые одиннадцать — правки копии исходников службы; остальные — правки копии read-messages.py.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ. Копию исходников с поломками собирает mezo_stand.build_broken_service, копии клиента её
 подставляет mezo_stand.point_client_to. Все поломки службы вложены в одну копию, и каждая включается своим значением
@@ -105,6 +110,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -240,6 +246,15 @@ SERVICE_BREAKS = {
         (READACK, "        var prev = cursor is null ? 0L : cursor[0];\n",
          "        var prev = cursor is null ? (BiteBroken(\"no-row-from-one\") ? 1L : 0L) : cursor[0];\n"),
     ], {"㉑"}),
+    "heads-as-read": ([
+        (READACK, "                    if (byHead) conn.Execute(",
+         "                    if (byHead && !BiteBroken(\"heads-as-read\")) conn.Execute("),
+    ], {"㉓"}),
+    "last-head-lost": ([
+        (READACK, "            yield return (start, id, passed.Contains(id));\n",
+         "            if (id < high || !passed.Contains(id) || !BiteBroken(\"last-head-lost\"))\n"
+         "                yield return (start, id, passed.Contains(id));\n"),
+    ], {"㉓"}),
 }
 # Поломка клиента: правится копия read-messages.py, служба — настоящая (или подставная в своих случаях)
 CLIENT_BREAKS = {
@@ -298,6 +313,7 @@ CASE_NAMES = {
     "⑳": "пустой ключ — «не найден», код 1",
     "㉑": "у роли нет строки отметки — «0 → 5», строка не появилась",
     "㉒": "база по умолчанию на подставной службе — запрос без --db; «записано» с предупреждением как есть",
+    "㉓": "показанное заголовком — отрезки 'declared', остальное — 'read'; повторное чтение пусто",
 }
 
 
@@ -835,7 +851,7 @@ def case_written_then_garbage(run: Run) -> tuple:
     mark = state(db).cursors.get(READER)
     calls = [c for c in fake_log(where) if c["argv"] == [WRITE_BODY]]
     want_request = {"cmd": "read-ack", "db": str(db.resolve()), "role": READER, "token": "K12", "reader": reread,
-                    "client": client}
+                    "client": client, "heads": []}
     asked = bool(calls) and calls[0]["request"] == want_request
     return ok and mark == 20 and asked, (
         f"{detail} · отметка после записи службы: {mark} (ждали 20) · запрос как ждали: {said(asked)}"
@@ -932,11 +948,43 @@ def case_request_default(run: Run) -> tuple:
     ok, detail = verdict(r, out, err=err)
     calls = [c for c in fake_log(where) if c["argv"] == [WRITE_BODY]]
     want_request = {"cmd": "read-ack", "db": str(db.resolve()), "role": READER, "token": "K22",
-                    "reader": run.reader(scripts), "client": client}
+                    "reader": run.reader(scripts), "client": client, "heads": []}
     asked = len(calls) == 1 and calls[0]["request"] == want_request
     return ok and asked, (f"{detail} · вызовов тела {len(calls)}, запрос как ждали: {said(asked)}"
                           + ("" if asked else
                              f" ({plain(json.dumps(calls[0]['request'] if calls else {}, ensure_ascii=False))[:300]})"))
+
+
+def case_heads_declared(run: Run) -> tuple:
+    """Лента из восьми записок: 1 вам · 2 и 3 чужие · 4 своя · 5 копия · 6 чужая · 7 всем · 8 чужая."""
+    where, db = run.base("heads-declared")
+    whom = {1: ("OMEGA", [(READER, "to")]), 2: ("OMEGA", [("KEEL", "to")]), 3: ("KEEL", [("OMEGA", "to")]),
+            4: (READER, [("KEEL", "to")]), 5: ("KEEL", [("OMEGA", "to"), (READER, "cc")]),
+            6: ("RUDDER", [("KEEL", "to")]), 7: ("OMEGA", []), 8: ("OMEGA", [("RUDDER", "to")])}
+    con = sqlite3.connect(str(db))
+    with con:
+        for mid, (writer, names) in whom.items():
+            con.execute("INSERT INTO messages (id, writer_role, timestamp, body_md, tags, priority, resolved, broadcast) "
+                        "VALUES (?, ?, ?, ?, '[]', 'normal', 0, ?)",
+                        (mid, writer, f"2026-06-15 09:0{mid}:00", f"записка {mid}", int(mid == 7)))
+            con.executemany("INSERT INTO message_addressee (message_id, role, kind, linked_by) "
+                            "VALUES (?, ?, ?, 'field')", [(mid, who, kind) for who, kind in names])
+    con.close()
+    shown = run.client(where, "--db", db, "--role", READER)
+    halves = (re.search(r"ПЕРВАЯ половина ([0-9a-f]{6})", shown.out),
+              re.search(r"--ack\s+<первая>-([0-9a-f]{6})", shown.out))
+    if not all(halves):
+        return False, f"чтение не дало ключа: код {shown.code}, {plain(shown.err or shown.out)[-200:]}"
+    r = run.client(where, "--db", db, "--role", READER, "--ack", "-".join(h[1] for h in halves))
+    ok, detail = verdict(r, moved_line(READER, 0, 8))
+    got = read_rows(db, "SELECT from_id, to_id, kind, basis IS NOT NULL AND authorized IS NOT NULL FROM cursor_segments "
+                        "WHERE role = ? ORDER BY from_id", READER)
+    want = [(1, 1, "read", 0), (2, 3, "declared", 1), (4, 5, "read", 0), (6, 6, "declared", 1), (7, 7, "read", 0),
+            (8, 8, "declared", 1)]
+    again = run.client(where, "--db", db, "--role", READER)
+    empty = again.code == 0 and "[begin-of-batch]" not in again.out
+    return ok and got == want and empty, (f"{detail} · отрезки {got}" + ("" if got == want else f" (ждали {want})")
+                                          + f" · повторное чтение пусто: {said(empty)}")
 
 
 @dataclass
@@ -954,7 +1002,8 @@ PARTS = [Part("①", True, case_shown_below_last), Part("②", True, case_shown_
          Part("⑭", True, case_missing_elsewhere), Part("⑮", True, case_void_default),
          Part("⑯", False, case_no_batch_columns), Part("⑰", False, case_no_service),
          Part("⑱", False, case_old_service), Part("⑲", True, case_lower_role), Part("⑳", True, case_empty_key),
-         Part("㉑", True, case_no_cursor_row), Part("㉒", False, case_request_default)]
+         Part("㉑", True, case_no_cursor_row), Part("㉒", False, case_request_default),
+         Part("㉓", True, case_heads_declared)]
 
 
 def run_part(part: Part, run: Run) -> tuple:

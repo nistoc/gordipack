@@ -3582,7 +3582,7 @@ def cases_e3p2(args, work, manifest, contract_doc, carg, v6):
 E3P4_DIR = "e3-p4"
 E3P4_BASE_COMMIT = "cb8a730"           # main пакета до этого предмета: от него берётся «прежний договор» (случай Ч7)
 E3P4_STAGE = "E3"                      # значение поля stage после этого предмета — РУКОЙ, из договора его не берём
-E3P4_VERSION = "2.3.0"                 # версия договора после шага 8а карточки 806: поля judge.write_guard и judge.rules_status (прежде 2.2.1) — РУКОЙ
+E3P4_VERSION = "2.3.1"                 # версия договора: после 2.3.0 (поля judge.write_guard и judge.rules_status) — новые слова вызова feed_read — РУКОЙ
 E3P4_OLD_VERSION = "2.1.0"             # версия договора в commit cb8a730
 E3P4_NAMES = ["--contract", "--contours", "--read-only", "GORDI_CONTRACT", "GORDI_CONTOURS"]   # что обязана назвать справка (Ч2)
 E3P4_BLOCK_HEADER = "общие ключи службы:"
@@ -3911,6 +3911,31 @@ def e3p4_c6(ctx):
 E3P4_GROWN = (("answer_shape", "tooling_version", "note"),       # раздел договора · имя словаря в нём · поле-текст, которому разрешён рост слов
               ("tools", "contour_info", "description"))
 
+# Описания, переписанные по смыслу (договор 2.3.1): норма чтения ленты сменилась, и прежние слова стали бы неправдой.
+# вызов · аргумент (None — описание самого вызова) · слова, которые обязаны стоять в новом описании — РУКОЙ
+E3P4_REWRITTEN = (("feed_read", None, "телами — адресованные роли, копии ей, объявления всем"),
+                  ("feed_read", "limit", "считая и показанные заголовком"),
+                  ("feed_read", "to_me", "не показывает копий, объявлений и заголовков"))
+
+
+def e3p4_accept_rewritten(old_tools, new_tools):
+    """Кладёт в прежние вызовы переписанные описания — только названные в E3P4_REWRITTEN и только с их новыми словами.
+    Всё остальное сличается как было. Отдаёт замечания."""
+    notes = []
+    for tool, arg, words in E3P4_REWRITTEN:
+        nodes = []
+        for tools in (old_tools, new_tools):
+            node = next((t for t in tools or [] if t.get("name") == tool), {})
+            if arg is not None:
+                node = next((x for x in node.get("args") or [] if x.get("name") == arg), {})
+            nodes.append(node)
+        text = nodes[1].get("description") or ""
+        if "description" not in nodes[0] or words not in text:
+            notes.append("переписанное описание %s%s: нет прежнего текста или новых слов «%s»" % (tool, "/" + arg if arg else "", words))
+        else:
+            nodes[0]["description"] = text
+    return notes
+
 
 def e3p4_path_of(node, name, path):
     """Путь (в записи e3p4_subset) первого словаря, у которого поле name равно названному; нет такого — None."""
@@ -3947,7 +3972,7 @@ def e3p4_subset(old, new, path="", grown=()):
         for i, v in enumerate(old):
             out += e3p4_subset(v, new[i], "%s[%d]" % (path, i), grown)
     elif old != new:
-        # дописывать слова в конец можно только текстам, названным поимённо (договор 2.2.1, карточка 823; договор 2.3.0 новых имён не добавил); любая другая правка текста — не аддитивна
+        # дописывать слова в конец можно только текстам, названным поимённо (договор 2.2.1, карточка 823; договор 2.3.0 новых имён не добавил); любая другая правка текста — не аддитивна (переписанные по смыслу названы в E3P4_REWRITTEN)
         appended = path in grown and isinstance(old, str) and isinstance(new, str) and new.startswith(old)
         if not appended:
             out.append("%s: было %r, стало %r" % (path, old, new))
@@ -3990,6 +4015,7 @@ def e3p4_c7(ctx):
             notes.append("в прежнем договоре, в разделе %s, нет «%s»: разрешённый рост слов привязать не к чему" % (top, name))
         else:
             grown.append("%s/%s" % (at, leaf))
+    notes += e3p4_accept_rewritten(old_doc.get("tools"), new_doc.get("tools"))
     missing = []
     for k in ("outcomes", "answer_shape", "common_args", "tools"):
         missing += e3p4_subset(old_doc.get(k), new_doc.get(k), "/" + k, grown)
@@ -4023,6 +4049,7 @@ def e3p4_c7(ctx):
         fps.get("прежний"), fps.get("новый"), old_doc["contract"].get("version"), new_doc["contract"].get("version"),
         len(old_doc.get("tools", [])), len(new_doc.get("tools", [])))
     detail += "рост слов разрешён только дописыванием в конец и только текстам: %s\n" % (" · ".join(grown) or "—")
+    detail += "переписаны по смыслу: %s\n" % " · ".join("%s%s" % (t, "/" + a if a else "") for t, a, _w in E3P4_REWRITTEN)
     detail += "\n".join(notes) if notes else "отпечаток перечня прежний, прежние вызовы, аргументы и поля формы ответа на месте; встречные сработали"
     return not notes, detail
 
@@ -4034,7 +4061,7 @@ E3P4_CASES = [
     ("Ч4", "④: под заголовком «договор:» первая строка не начинается словом «договор»; строки режима tools прежние", e3p4_c4),
     ("Ч5", "⑤: ответ читающего инструмента без числа строк — у contour_info «нечем проверить» по всем зависимым полям, версия пустая", e3p4_c5),
     ("Ч6", "⑥: служба жива, запись установки сменилась — оба поля версии одного ответа равны между собой и новому значению", e3p4_c6),
-    ("Ч7", "⑧: договор 2.3.0 (сличается с 2.1.0 из commit cb8a730) — отпечаток перечня вызовов прежний, прежние вызовы, аргументы и поля формы ответа на месте", e3p4_c7),
+    ("Ч7", "⑧: договор 2.3.1 (сличается с 2.1.0 из commit cb8a730) — отпечаток перечня вызовов прежний, прежние вызовы, аргументы и поля формы ответа на месте", e3p4_c7),
 ]
 
 
