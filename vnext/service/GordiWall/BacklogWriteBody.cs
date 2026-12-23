@@ -30,7 +30,7 @@ internal static partial class BacklogWriteBody
         string? BodyFile, string? Priority, string? Tags, BigInteger? Parent, string? Track, string? DoneWhen, string? DoneWhenFile,
         string? Text, string? TextFile, string? NewStatus, string? Foreign, string? Note, string? NoteFile, bool Interviewed,
         string? Reviewer, BigInteger? Minutes, bool Release, string? OffPool, string? RefsChecker, string Python, string? EnvRole,
-        string? Events);
+        string? Events, string? Turn);
 
     private static readonly string[] Commands = ["claim", "status", "comment", "add", "criterion", "edit", "accept"];
 
@@ -46,7 +46,9 @@ internal static partial class BacklogWriteBody
             Opt(r, "track"), Opt(r, "done_when"), Opt(r, "done_when_file"), Opt(r, "text"), Opt(r, "text_file"),
             Opt(r, "new_status"), Opt(r, "foreign"), Opt(r, "note"), Opt(r, "note_file"), Flag(r, "interviewed"),
             Opt(r, "reviewer"), Int(r, "minutes"), Flag(r, "release"), Opt(r, "off_pool"), Opt(r, "refs_checker"),
-            Req(r, "python"), Opt(r, "env_role"), Opt(r, "events"));
+            Req(r, "python"), Opt(r, "env_role"), Opt(r, "events"),
+            // Прежний клиент ключа не шлёт: служба ставится раньше скриптов, и до их обновления карточки должны писаться
+            r.TryGetProperty("turn", out _) ? Opt(r, "turn") : null);
         if (Array.IndexOf(Commands, a.Cmd) < 0)
             throw new BodyRequestException($"ключ «cmd»: подкоманда «{a.Cmd}» не из перечня ({string.Join(", ", Commands)})");
         // То, что разбор аргументов скрипта требует сам (required, значения по умолчанию, перечень choices): тонкий клиент
@@ -234,6 +236,8 @@ internal static partial class BacklogWriteBody
 
     private static void Dispatch(CardsConn cards, BodyOutput io, Args a)
     {
+        // Ход и погашенное «новое» — одним местом на все пишущие подкоманды; у add номер появляется только после записи
+        var last = CardsTurn.LastEvent(cards);
         switch (a.Cmd)
         {
             case "claim": Claim(cards, io, a); break;
@@ -244,6 +248,7 @@ internal static partial class BacklogWriteBody
             case "accept": Accept(cards, io, a); break;
             default: Edit(cards, io, a); break;
         }
+        if (a.Id is { } id) CardsTurn.PrintAfter(cards, io, (long)id, a.Actor!, last);
     }
 
     /// <summary>

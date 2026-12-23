@@ -8,19 +8,27 @@
 # Код не 0 — запуск провален.
 # ⚖️ ГРАНИЦА: провал запуска по расписанию никого не будит — его надо прочитать нарочно: вкладка Actions →
 # «Приёмки вне CI» → последний запуск → артефакт bites-outside-ci-summary (файл итога пишется при любом исходе).
+# Поле calls кнопки: вместо набора — названные приёмки с ключами. Для нарочных поломок, которым нужна служба и которых не
+# запускают ни ci.yml, ни набор. Название такого запуска — «Приёмки по списку»: за прогон набора его принять нельзя.
 name: Приёмки вне CI
+run-name: ${{ inputs.calls && 'Приёмки по списку' || 'Приёмки вне CI' }}
 
 on:
   schedule:
     # понедельник, 03:17 UTC: не в начале часа, когда очередь расписаний GitHub самая длинная
     - cron: "17 3 * * 1"
   workflow_dispatch:
+    inputs:
+      calls:
+        description: "Вместо набора — приёмки с ключами через «;»: путь от корня пакета и ключи"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.calls && 'calls' || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -68,7 +76,31 @@ jobs:
           --path "$GITHUB_WORKSPACE/.mezosync"
           --domain data-platform --roles coord core stud taxo
 
+      # У приёмки с ключом --break код 1 и тогда, когда поломка поймана: это говорит её строка «ПОЙМАНА РОВНО СВОИМИ».
+      - name: Приёмки по списку из поля calls
+        if: ${{ inputs.calls }}
+        env:
+          CALLS: ${{ inputs.calls }}
+        run: |
+          failed=0
+          while read -ra call; do
+            [ "${#call[@]}" -gt 0 ] || continue
+            code=0
+            python "pack/${call[0]}" "${call[@]:1}" > "$RUNNER_TEMP/call.txt" 2>&1 || code=$?
+            echo "::group::${call[*]}"
+            cat "$RUNNER_TEMP/call.txt"
+            echo "::endgroup::"
+            if [ "$code" -eq 0 ] || { [ "$code" -eq 1 ] && grep -q "ПОЙМАНА РОВНО СВОИМИ" "$RUNNER_TEMP/call.txt"; }; then
+              echo "✅ ${call[*]} — код $code"
+            else
+              echo "🔴 ${call[*]} — код $code"
+              failed=1
+            fi
+          done < <(printf '%s' "$CALLS" | tr ';' '\n'; echo)
+          exit "$failed"
+
       - name: Все приёмки вне шагов CI (bite-all.py --outside-ci)
+        if: ${{ !inputs.calls }}
         run: >-
           python pack/vnext/prototype/bite-all.py --outside-ci
           --budget-minutes 170
@@ -76,7 +108,7 @@ jobs:
 
       # При любом исходе, и при провале: файл итога пишется и при отказе начинать, и после каждой приёмки.
       - name: Файл итога — в артефакт
-        if: always()
+        if: ${{ always() && !inputs.calls }}
         uses: actions/upload-artifact@v6
         with:
           name: bites-outside-ci-summary

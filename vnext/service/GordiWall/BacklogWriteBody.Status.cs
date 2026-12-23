@@ -135,6 +135,7 @@ internal static partial class BacklogWriteBody
         EventsAnswer? answer = null;
         if (newStatus is "done" or "failed")
             answer = CheckEventsAnswer(cards, io, a, id, number, actorArg, newStatus);
+        var turn = CardsTurn.CheckTurn(cards, io, a.Turn, (long)id!, actorArg, newStatus);
 
         // Ссылки «#N» в заметке — до первой записи: проверка идёт отдельным процессом и сама отмечает в этой же базе
         // показанную подсказку, под замком записи она ждала бы и отказала. Без заметки проверять нечего
@@ -162,6 +163,7 @@ internal static partial class BacklogWriteBody
             Event(cards, id, actorArg, "reviewer_set",
                 $"приёмщик: {reviewerName}"
                 + (previousReviewer.Length > 0 ? $" (прежде: {previousReviewer})" : ""));
+        if (turn is not null) Event(cards, id, actorArg, "turn", turn);
         cards.Commit();
         // Заголовок и владелец печатаются и в подтверждении, не только в отказе
         var ownerSuffix = string.Equals(actor, ownerUpper, StringComparison.Ordinal) ? "" : $" [карточка {PyText.Show(owner)}]";

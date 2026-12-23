@@ -194,8 +194,25 @@
 #                bite-feed-read-ack.py 0 41 0 → 0 44 0 — 23 случая, 20 нарочных поломок (11 службы, 9 клиента) и
 #                строка итога: случай ㉓ (показанное заголовком — отрезками 'declared'), поломки heads-as-read и
 #                last-head-lost. Посчитано по устройству приёмки; число сверяется по журналу шага CI ветки.
+#                выпуск 23.12, перенос ленты в службу (обычное чтение): bite-feed-narrow-view.py судит службу — «было»
+#                0 33 0 → 0 60 0: 22 строки случаев, 37 нарочных поломок (23 службы, 14 клиента) и строка итога; без
+#                службы — отказ мерить кодом 2 до первого случая. Новые случаи ⑰–㉒: место строки о новом, сбой до
+#                выдачи ключа (код 70), коды 6, 64 и 69, перевыдача старше 7 суток, выдача по --tag до и после полной,
+#                срочность в шапке тела.
+#                bite-feed-read-nokey.py 0 90 0 → 0 91 0 — 42 случая, 48 нарочных поломок (26 службы, 22 клиента) и
+#                строка итога: добавлена поломка all-not-refused. Посчитано по устройству приёмок; числа сверяются по
+#                журналам шагов CI ветки. Тем же выпуском bite-lease-release-tells-waiters.py без службы у испытуемого
+#                места отказывает мерить кодом 2; число знаков со службой прежнее, как и у bite-reader-empty-honesty.py
+#                (случай ⑤ судит теперь вывод, а не текст читающего) и bite-fresh-circuit.py (случай ④ ждёт код 0).
+#                выпуск 23.12, чей ход у карточек и новое на своих: добавлена bite-card-turn.py (своя: базу строит
+#                устройством bite-card-close-answer.py). «Было» 0 51 0 — 23 случая, 27 нарочных поломок (22 службы,
+#                5 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2. Посчитано по
+#                устройству приёмки, прогоном со службой не снято; число сверяется по журналу шага CI ветки.
+#                выпуск 23.12, час слова владельца: добавлена bite-owner-word-hour.py (своя: базу строит устройством
+#                bite-card-close-answer.py). «Было» 0 104 0 — 42 случая, 61 нарочная поломка (49 проверки, 12 записи) и
+#                строка итога; без службы — отказ, код 2. Снято прогоном исполнителя.
 #                выпуск 23.12, внутренние слова в базе: добавлена bite-clean-words.py (своя: базу строит устройством
-#                bite-feed-read-ack.py). «Было» 0 64 0 — 31 случай, контрольный прогон, 31 нарочная поломка и строка
+#                bite-feed-read-ack.py). «Было» 0 106 0 — 44 случая, контрольный прогон, 60 нарочных поломок и строка
 #                итога; служба и модель не нужны, снято прогоном исполнителя. bite-memory-records.py 0 23 0 → 0 24 0:
 #                случай ⑱б — снятое названо словами «пометка о снятии».
 bite-actor-role-hint.py                  Г1     own  0 30 0
@@ -210,9 +227,10 @@ bite-call-form-counterexample.py         Г1     done  0 7 0
 bite-card-close-answer.py                Г1     own  0 39 0
 bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
+bite-card-turn.py                        Г1     own  0 51 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
 bite-claim-second-hand.py                Г1     own  0 13 0
-bite-clean-words.py                      Г1     own  0 64 0
+bite-clean-words.py                      Г1     own  0 106 0
 bite-common-helpers.py                   Г1     own  0 10 0
 bite-copy-tool-neighbours.py             Г1     own  0 8 0
 bite-cursor-segment-fed.py               Г1     done  0 7 0
@@ -228,10 +246,10 @@ bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
 bite-feed-note.py                        Г1     own  0 36 0
-bite-feed-narrow-view.py                 Г1     own  0 33 0
+bite-feed-narrow-view.py                 Г1     own  0 60 0
 bite-feed-read-ack.py                    Г1     own  0 44 0
 bite-feed-read-broadcasts.py             Г1     own  0 56 0
-bite-feed-read-nokey.py                  Г1     own  0 90 0
+bite-feed-read-nokey.py                  Г1     own  0 91 0
 bite-find-owner-word.py                  Г1     own  0 49 0
 bite-find-phoenix-layouts.py             Г1     own  0 6 0
 bite-fresh-circuit.py                    Г2     own   0 45 1
@@ -261,6 +279,7 @@ bite-messages-archive.py                 Г1     done  0 8 0
 bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0
 bite-overdue-claim.py                    Г1     done  0 15 0
+bite-owner-word-hour.py                  Г1     own  0 104 0
 bite-pass-by-index.py                    Г1     done  0 8 0
 bite-phoenix-block-metric.py             Г1     own  0 12 0
 bite-phoenix-confirm.py                  Г1     done  0 12 0

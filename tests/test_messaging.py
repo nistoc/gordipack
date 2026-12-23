@@ -25,13 +25,14 @@ write-message.py (запись ноты в ленту):
 read-messages.py (чтение не двигает отметку прочитанного):
   · чтение печатает батч и выдаёт токен из ДВУХ половин (первая — в первой строке вывода,
     вторая — в последней); отметку двигает только --ack <первая>-<вторая>, один раз;
-  · --ack, --to-me, --index (с ним --pass-by-index) и обе половины --wake исполняет тело feed-write службы
-    (подкоманды read-ack, read-to-me, read-index), обычное чтение и --all — сам скрипт; службу он находит в контуре
-    circuit, как остальные тонкие клиенты; проверку колонок read_batches делает клиент до вызова;
+  · обычное чтение, --ack, --to-me, --index (с ним --pass-by-index) и обе половины --wake исполняет тело feed-write
+    службы (подкоманды read-feed, read-ack, read-to-me, read-index); службу скрипт находит в контуре circuit, как
+    остальные тонкие клиенты; проверку колонок read_batches и отказ --all делает клиент до вызова;
   · обычное чтение печатает телами адресованное роли, копии ей, объявления всем и записки без адресата, остальное и
     свои — заголовками (судит vnext/prototype/bite-feed-narrow-view.py; записки этих проверок — без адресата);
   · пока батч не подтверждён, ридер перевыдаёт тот же батч и тот же токен;
-  · --all, --index, --to-me, --wake токена не выдают и отметку не двигают;
+  · --index, --to-me, --wake токена не выдают и отметку не двигают;
+  · --all снят: отказ кодом 2 с готовой командой db-q.py, лента не читается;
   · незнакомая роль — ошибка, новая роль заводится только явным --register;
   · --limit 0 и отрицательный — отказ кодом 2.
 
@@ -670,19 +671,17 @@ def test_limit_not_a_number_is_argparse_error(circuit):
     assert res.returncode == 2, res.explain()
 
 
-# ── Режимы без токена: --all, --index, --to-me, --wake ───────────────────────────
+# ── Снятый --all и режимы без токена: --index, --to-me, --wake ───────────────────
 
 
-def test_all_lists_everything_without_token_or_cursor_move(circuit):
-    ids = [seed(circuit, "COORD", f"history-note-{i}") for i in range(2)]
-    _, token = read_batch(circuit, "STUD")
-    assert ack(circuit, "STUD", token).returncode == 0
-    batches_before = count(circuit, "read_batches")
+def test_all_is_refused_with_ready_db_q_command(circuit):
+    seed(circuit, "COORD", "history-note")
     res = circuit.run("read-messages.py", "--role", "STUD", "--all")
-    assert res.returncode == 0, res.explain()
-    assert "history-note-0" in res.stdout and "history-note-1" in res.stdout
-    assert count(circuit, "read_batches") == batches_before
-    assert cursor(circuit, "STUD") == ids[-1]
+    assert res.returncode == 2, res.explain()
+    assert "--all" in res.stdout and "db-q.py" in res.stdout, res.explain()
+    assert "history-note" not in res.stdout
+    assert count(circuit, "read_batches") == 0
+    assert cursor(circuit, "STUD") == 0
 
 
 def test_index_lists_ids_without_token_or_cursor_move(circuit):
