@@ -101,7 +101,7 @@ def run():
           "(иначе долг гасится пробелом)", 3 in debt)
     check("P9 закрытая карточка в долг открытых не попадает", 4 not in debt)
     check("P9b критерий из ТАБУЛЯЦИИ тоже не критерий "
-          "(голый TRIM в SQLite снимает только пробел — поймано укусом)", 5 in debt)
+          "(голый TRIM в SQLite снимает только пробел — поймано приёмкой)", 5 in debt)
 
     # ── ③ ПРОВЕРКА ЗАКРЫТИЯ ────────────────────────────────────────────────────
     con3 = fresh()
@@ -113,13 +113,13 @@ def run():
     check("P11 ⛔ пустая строка критерием не считается",
           rejects(lambda: con3.execute("UPDATE backlog SET status='done' WHERE id=11")))
     card(con3, 12, title="критерий из пробелов", done_when="  \t ")
-    check("P12 ⛔ пробелы критерием не считаются (различающий: сторож смотрит В строку, "
+    check("P12 ⛔ пробелы критерием не считаются (различающий: проверка смотрит В строку, "
           "а не на её наличие)",
           rejects(lambda: con3.execute("UPDATE backlog SET status='done' WHERE id=12")))
 
     card(con3, 13, title="с критерием", done_when="укус 15/15 и 6 нарочных поломок поймано")
     con3.execute("UPDATE backlog SET status='done' WHERE id=13")
-    check("P13 закрыть С критерием — проходит (сторож не запрещает работу)",
+    check("P13 закрыть С критерием — проходит (проверка не запрещает работу)",
           con3.execute("SELECT status FROM backlog WHERE id=13").fetchone()[0] == "done")
 
     # ④ Сторож не мешает остальному — граница, которую называю сам
@@ -129,7 +129,7 @@ def run():
 
     con3.execute("UPDATE backlog SET status='done' WHERE id=13")
     check("P15 повторное сохранение УЖЕ закрытой карточки не падает "
-          "(сторож ловит ПЕРЕХОД, а не состояние)",
+          "(проверка ловит ПЕРЕХОД, а не состояние)",
           con3.execute("SELECT status FROM backlog WHERE id=13").fetchone()[0] == "done")
 
     # 🔴 РАЗЛИЧАЮЩИЙ ТЕСТ, добавленный после выжившего мутанта. Прежний P15 ничего не
@@ -158,17 +158,17 @@ def run():
 MUTANTS = {
     # Сторож смотрит только на NULL — и пустая строка становится «критерием».
     # Ровно тот способ, которым живое поле превращается в украшение.
-    "M1-сторож-не-видит-пустую-строку": (SCHEMA_FILE, lambda s: s.replace(
+    "M1-проверка-не-видит-пустую-строку": (SCHEMA_FILE, lambda s: s.replace(
         "     AND (NEW.done_when IS NULL\n"
         "          OR TRIM(NEW.done_when, ' ' || char(9) || char(10) || char(13)) = '')",
         "     AND NEW.done_when IS NULL")),
     # Голый TRIM снимает только пробел — критерий из ОДНОЙ ТАБУЛЯЦИИ снова пройдёт
     # за настоящий. Это не выдуманная мутация: ровно так и было до 14:46 UTC.
-    "M2-сторож-верит-табуляции": (SCHEMA_FILE, lambda s: s.replace(
+    "M2-проверка-верит-табуляции": (SCHEMA_FILE, lambda s: s.replace(
         "          OR TRIM(NEW.done_when, ' ' || char(9) || char(10) || char(13)) = '')",
         "          OR TRIM(NEW.done_when) = '')")),
     # То же в витрине долга: долг гасится табуляцией.
-    "M3-витрина-долга-верит-табуляции": (SCHEMA_FILE, lambda s: s.replace(
+    "M3-выборка-долга-верит-табуляции": (SCHEMA_FILE, lambda s: s.replace(
         "       OR TRIM(done_when, ' ' || char(9) || char(10) || char(13)) = '');",
         "       OR TRIM(done_when) = '');")),
     # Витрина берёт и закрытые — долг раздувается и перестаёт быть списком работы.
@@ -176,7 +176,7 @@ MUTANTS = {
         "WHERE status = 'open'\n  AND (done_when IS NULL",
         "WHERE status IN ('open','done')\n  AND (done_when IS NULL")),
     # Сторож срабатывает на любое сохранение закрытой карточки — работа встаёт.
-    "M4-сторож-ловит-состояние-а-не-переход": (SCHEMA_FILE, lambda s: s.replace(
+    "M4-проверка-ловит-состояние-а-не-переход": (SCHEMA_FILE, lambda s: s.replace(
         "WHEN NEW.status = 'done' AND OLD.status <> 'done'",
         "WHEN NEW.status = 'done'")),
     # Ключ только по записке — одна записка не сможет ссылаться на несколько карточек.

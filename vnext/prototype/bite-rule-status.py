@@ -110,7 +110,7 @@ def main():
     intentional = ['⛔ ОТОЗВАНО владельцем', 'ОТОЗВАНО владельцем 09.08',
                    '⛔ ОТМЕНЁНО владельцем', '⛔ ОТОЗВАН приказ', 'ОТМЕНЕНО решением']
     caught = [t for t in intentional if RS.is_revoked_body(t)]
-    ok &= case("① намеренное надгробие ловится во ВСЕХ живых написаниях",
+    ok &= case("① намеренная пометка о снятии ловится во ВСЕХ живых написаниях",
                len(caught) == len(intentional),
                f"поймано {len(caught)} из {len(intentional)}", differ=True)
 
@@ -127,9 +127,9 @@ def main():
     # ③ ПОЛЕ СИЛЬНЕЕ ТЕКСТА.
     con = stand(with_status=True)
     got = {r['rule_key']: r['revoked'] for r in RS.read_rules(con)}
-    ok &= case("③ поле статуса СИЛЬНЕЕ текста: надгробие в теле при status='active' не отзыв",
+    ok &= case("③ поле статуса СИЛЬНЕЕ текста: пометка о снятии в теле при status='active' не отзыв",
                got['tomb'] is False and got['tomb2'] is True and got['alive'] is False,
-               f"tomb(текст-надгробие, поле active) → {got['tomb']} · "
+               f"tomb(текст с пометкой о снятии, поле active) → {got['tomb']} · "
                f"tomb2(поле revoked) → {got['tomb2']}", differ=True)
 
     # ④ БЕЗ ПОЛЯ — читается текст, и источник НАЗВАН. «Не отозвано» не значит 'active'.
@@ -177,7 +177,7 @@ def main():
     #    Проверка, привязанная к написанию фразы, ловит написание, а не смысл, — и краснеет
     #    на исправном механизме. Это тот же класс, что три разных признака одного отзыва.
     src = open(mezo_target.script('rule_status.py'), encoding='utf-8').read().lower()
-    ok &= case("⑥ надгробие в СЕРЕДИНЕ не ловится — предел признака, и он НАЗВАН в модуле",
+    ok &= case("⑥ пометка о снятии в СЕРЕДИНЕ не ловится — предел признака, и он НАЗВАН в модуле",
                (not RS.is_revoked_body(mid)) and 'узк' in src and 'якорь' in src,
                "узость признака — решение: широкий поиск давал 14 против 10, "
                "то есть 4 ложных (28 %)", differ=True)

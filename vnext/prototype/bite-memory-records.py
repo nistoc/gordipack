@@ -480,8 +480,9 @@ def main() -> int:
         withdrawn = [mr.subject_and_dispute(text)[0] for text in
                      ("У правила стоит пометка о снятии.", "Правило несёт пометку о снятии.",
                       "Порядок отменён пометкой о снятии.")]
+        by_old_word = mr.subject_and_dispute("Правило несёт надгробие.")[0]
         record_case("⑱б «пометка о снятии» узнана во всех падежах, как прежнее слово",
-               withdrawn == [mr.subject_and_dispute("Правило несёт надгробие.")[0]] * 3 and "разное" not in withdrawn,
+               withdrawn == [by_old_word] * 3 and "разное" not in withdrawn,
                f"получено {withdrawn}")
 
         # ⑲ ПОРЧА правила «заголовок решает» на КОПИИ инструмента → случай @CHROME обязан вернуться
@@ -497,8 +498,8 @@ def main() -> int:
             # не поднимется, и порча упадёт ДО суда: поймано первым прогоном 20:29 UTC
             shutil.copy(TOOL.parent / "memory-archive.py", patched_copy.parent)
             subj2, _ = _load_module(patched_copy).subject_and_dispute(chrome_case)
-            record_case("⑲ ПОРЧА правила заголовка → «🪤 УРОКИ…» снова становится «надгробие»",
-                   subj2 == "надгробие",
+            record_case("⑲ ПОРЧА правила заголовка → «🪤 УРОКИ…» снова становится «пометка о снятии»",
+                   subj2 == "пометка о снятии",
                    f"порченый инструмент дал {subj2!r} ⇒ ⑭ проходил не по правилу заголовка")
 
     print("\n" + "=" * 88)

@@ -55,19 +55,19 @@ def main() -> int:
 
     r = stand(tmp, "one", {"doc.md": "пример:\n    python .mezosync/scripts/x.py --role A\n"})
     out, code = run(r, tmp)
-    case("① относительная форма в команде БЕЗ надгробия → 🔴 поимённо",
+    case("① относительная форма в команде БЕЗ пометки о снятии → 🔴 поимённо",
          code == 1 and "doc.md:2" in out and "относительная форма" in out)
 
     r = stand(tmp, "two", {"doc.md":
               "⛔ раньше звали `python .mezosync/scripts/x.py` — отменено каноном 26.07\n"})
     out, code = run(r, tmp)
-    case("② надгробие В ТОЙ ЖЕ строке гасит — история, не учение",
+    case("② пометка о снятии В ТОЙ ЖЕ строке гасит — история, не учение",
          code == 0 and "учат снятому: 0" in out)
 
     r = stand(tmp, "three", {"doc.md":
               "    python .mezosync/scripts/x.py --role A\n⛔ строкой выше — отменённая форма\n"})
     out, code = run(r, tmp)
-    case("③ надгробие СТРОКОЙ НИЖЕ не гасит → 🔴 (роль копирует по строке)",
+    case("③ пометка о снятии СТРОКОЙ НИЖЕ не гасит → 🔴 (роль копирует по строке)",
          code == 1 and "doc.md:1" in out)
 
     r = stand(tmp, "four", {"doc.md":

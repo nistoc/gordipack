@@ -1132,7 +1132,7 @@ def test_revoke_apply_marks_field_and_text_logs_and_rebuilds_mirror(circuit):
     assert "ОТОЗВАНО" in heading_of(mirror_text(circuit), NEW_KEY)
     listed = circuit.run("set-rule.py", "--list")
     line = next(l for l in listed.stdout.splitlines() if NEW_KEY in l)
-    assert "⚰" in line, "список помечает снятое правило надгробием"
+    assert "⚰" in line, "список ставит снятому правилу пометку о снятии"
     shown = circuit.run("set-rule.py", "--key", NEW_KEY, "--show")
     assert "СНЯТО" in shown.stdout, shown.explain()
 

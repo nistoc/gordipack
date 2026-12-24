@@ -289,7 +289,7 @@ def step3_cursor_segments(con: sqlite3.Connection, dry: bool) -> dict:
 
     for role, cur in con.execute("SELECT reader_role, last_read_id FROM read_cursors ORDER BY reader_role"):
         if not cur or cur < 1:
-            made.append((role, "пропущен: курсор 0 — переносить нечего"))
+            made.append((role, "пропущен: отметка прочитанного 0 — переносить нечего"))
             continue
         if not dry:
             exists = con.execute("SELECT 1 FROM cursor_segments WHERE role=? AND from_id=1",
@@ -434,7 +434,7 @@ def step5_task_criterion(con: sqlite3.Connection, dry: bool) -> dict:
             "карточек всего": total, "открытых": open_n,
             "🔴 открытых БЕЗ критерия (весь долг сразу виден)": no_crit,
             "связей записка↔задача записано": links,
-            "сторож закрытия": "НЕ включён — меняет поведение живых инструментов, нужно слово"}
+            "проверка закрытия": "НЕ включена — меняет поведение живых инструментов, нужно слово"}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -501,11 +501,11 @@ def step6_schema_version(con: sqlite3.Connection, dry: bool) -> dict:
         con.commit()
 
     return {"было в meta.schema_version": old_val,
-            "стало в meta.schema_version": "надгробие с датой, причиной и указателем"
+            "стало в meta.schema_version": "пометка о снятии с датой, причиной и указателем"
                                            if not dry else "(сухой прогон)",
-            "рубеж v3 в журнале был": had_milestone,
-            "витрина schema_version": "создана; рубеж объявляется в конце прогона",
-            "как читать": "«шагов после рубежа» больше нуля ⇒ версия объявлена не до конца, "
+            "отметка версии v3 в журнале была": had_milestone,
+            "выборка schema_version": "создана; отметка версии объявляется в конце прогона",
+            "как читать": "«шагов после отметки версии» больше нуля ⇒ версия объявлена не до конца, "
                           "и это видно без чьей-либо сверки"}
 
 
@@ -558,13 +558,13 @@ def step7_criterion_view(con: sqlite3.Connection, dry: bool) -> dict:
            if not dry and con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='view' "
                                       "AND name='backlog_without_criterion'").fetchone()[0]
            else None)
-    return {"витрина была": bool(before),
-            "витрина есть": (not dry),
+    return {"выборка была": bool(before),
+            "выборка есть": (not dry),
             "открытых карточек": open_n,
             "подсвечено (без критерия)": lit if lit is not None else "(сухой прогон)",
-            "⛔ запрет НЕ включён": "сторож закрытия остаётся выключенным — слово владельца "
+            "⛔ запрет НЕ включён": "проверка закрытия остаётся выключенной — слово владельца "
                                    "«подсветить, а не блокировать»",
-            "⚠️ чего витрина не делает": "её надо ПОЗВАТЬ. Подсветка сильнее там, куда роль "
+            "⚠️ чего выборка не делает": "её надо ПОЗВАТЬ. Подсветка сильнее там, куда роль "
                                         "и так смотрит — в выводе списка карточек; это зона COORD"}
 
 
@@ -579,18 +579,18 @@ def declare_milestone(con: sqlite3.Connection) -> str:
     расхождение, которого нет.
     """
     if not table_exists(con, "schema_migrations"):
-        return "журнала шагов нет — рубеж не объявлен"
+        return "журнала шагов нет — отметка версии не объявлена"
     missing = [v for v, _, _ in STEPS if not is_done(con, v)]
     if missing:
-        return f"рубеж НЕ объявлен: не применены шаги {missing}"
+        return f"отметка версии НЕ объявлена: не применены шаги {missing}"
     con.execute("DELETE FROM schema_migrations WHERE version = ?", (MILESTONE,))
     con.execute("INSERT INTO schema_migrations (version, note) VALUES (?,?)",
-                (MILESTONE, f"рубеж: версия {MILESTONE} = шаги "
+                (MILESTONE, f"отметка версии: версия {MILESTONE} = шаги "
                             f"{STEPS[0][0][:3]}…{STEPS[-1][0][:3]}"))
     con.commit()
     row = con.execute("SELECT version, steps_total, steps_after_milestone "
                       "FROM schema_version").fetchone()
-    return f"версия {row[0]} · шагов {row[1]} · сверх рубежа {row[2]}"
+    return f"версия {row[0]} · шагов {row[1]} · сверх отметки версии {row[2]}"
 
 
 STEPS = [
@@ -599,7 +599,7 @@ STEPS = [
     (STEP3, "честная отметка прочитанного отрезками", step3_cursor_segments),
     (STEP4, "треды: ответ связан с вопросом полем", step4_message_thread),
     (STEP5, "критерий «готово» + связь записки с задачей", step5_task_criterion),
-    (STEP6, "номер версии вычисляется, старый снят надгробием", step6_schema_version),
+    (STEP6, "номер версии вычисляется, у старого — пометка о снятии", step6_schema_version),
     (STEP7, "подсветка карточек без критерия приёмки", step7_criterion_view),
 ]
 

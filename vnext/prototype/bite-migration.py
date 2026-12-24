@@ -130,7 +130,7 @@ def run():
         # ── ② ВИТРИНЫ v3 ЕСТЬ ОБОИМИ ПУТЯМИ — ЭТО И ЕСТЬ ОПЛАЧЕННЫЙ СЛУЧАЙ ───
         for v in V3_VIEWS:
             in_ref, in_mgr = v in ref_v, v in mgr_v
-            check(f"🔴 витрина «{v}» есть в эталоне И после миграции "
+            check(f"🔴 выборка «{v}» есть в эталоне И после миграции "
                   f"(эталон={in_ref}, миграция={in_mgr})", in_ref and in_mgr)
 
         # ── ③ ОПРЕДЕЛЕНИЯ ВИТРИН СОВПАДАЮТ ПО СМЫСЛУ ─────────────────────────
@@ -139,7 +139,7 @@ def run():
         # когда я починил сравнение в сценарии и не тронул схему.
         for v in V3_VIEWS:
             if v in ref_v and v in mgr_v:
-                check(f"определение витрины «{v}» совпадает по смыслу",
+                check(f"определение выборки «{v}» совпадает по смыслу",
                       norm(ref_v[v]) == norm(mgr_v[v]))
 
         # ── ④ КОЛОНКИ v3 ─────────────────────────────────────────────────────
@@ -149,14 +149,14 @@ def run():
 
         # ── ⑤ РАЗЛИЧАЮЩИЙ: витрины РАБОТАЮТ, а не только объявлены ───────────
         n = mgr.execute("SELECT COUNT(*) FROM backlog_without_criterion").fetchone()[0]
-        check("витрина подсветки после миграции ОТВЕЧАЕТ и видит задачу без критерия", n == 1)
+        check("выборка подсветки после миграции ОТВЕЧАЕТ и видит задачу без критерия", n == 1)
         ver = mgr.execute("SELECT version, steps_after_milestone FROM schema_version").fetchone()
-        check(f"витрина версии после миграции отвечает: версия={ver[0]}, "
-              f"сверх рубежа={ver[1]}", ver[0] == "v3" and ver[1] == 0)
+        check(f"выборка версии после миграции отвечает: версия={ver[0]}, "
+              f"сверх отметки версии={ver[1]}", ver[0] == "v3" and ver[1] == 0)
 
         # ── ⑥ РАЗЛИЧАЮЩИЙ: старое значение версии СНЯТО НАДГРОБИЕМ, не стёрто ─
         old = mgr.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        check("прежний номер версии не удалён, а помечен надгробием с причиной",
+        check("прежний номер версии не удалён, а снабжён пометкой о снятии с причиной",
               old is not None and old[0].startswith("⛔") and "1.0" in old[0])
 
         mgr.close()
@@ -169,11 +169,11 @@ def run():
 MUTANTS = {
     # Ровно оплаченный случай: витрина есть в эталоне, из шага миграции убрана.
     # Раньше это прожило до чьей-то ссылки на неё в разговоре.
-    "M1-витрина-подсветки-выпала-из-миграции": (MIGRATE_FILE, lambda s: s.replace(
+    "M1-выборка-подсветки-выпала-из-миграции": (MIGRATE_FILE, lambda s: s.replace(
         "            CREATE VIEW backlog_without_criterion AS",
         "            CREATE VIEW IF NOT EXISTS unused_stub AS SELECT 1 AS x; -- ")),
     # Витрина есть обоими путями, но означает РАЗНОЕ: расхождение двух копий механизма.
-    "M2-витрина-версии-разошлась-по-смыслу": (MIGRATE_FILE, lambda s: s.replace(
+    "M2-выборка-версии-разошлась-по-смыслу": (MIGRATE_FILE, lambda s: s.replace(
         "                (SELECT COUNT(*) FROM schema_migrations WHERE version NOT GLOB 'v[0-9]*') AS steps_total,",
         "                (SELECT COUNT(*) FROM schema_migrations) AS steps_total,")),
     # Колонка критерия не добавлена — подсветке нечего показывать.

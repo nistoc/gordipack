@@ -179,9 +179,9 @@ export function TaskTile({
         <div
           className="tile__dropped-reason"
           data-group={`tile-dropped-reason-${task.id}`}
-          title={task.droppedReason ?? 'НЕ ЗАПИСАНА (устарела до ворот 14.08)'}
+          title={task.droppedReason ?? 'НЕ ЗАПИСАНА (карточка закрыта до того, как причину стали требовать, 14.08)'}
         >
-          ✗ причина: {task.droppedReason ?? 'НЕ ЗАПИСАНА (устарела до ворот 14.08)'}
+          ✗ причина: {task.droppedReason ?? 'НЕ ЗАПИСАНА (карточка закрыта до того, как причину стали требовать, 14.08)'}
         </div>
       )}
 

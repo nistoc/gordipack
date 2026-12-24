@@ -424,7 +424,7 @@ def line(db_path, role: str) -> str:
     except Exception as exc:                                       # noqa: BLE001
         return (f"⚠️ следующий сон НЕ ПОСЧИТАН ({exc.__class__.__name__}: {exc}). "
                 "Это НЕ «спи сколько хочешь» — позови sync-backoff.py руками")
-    return (f"⏱ СЛЕДУЮЩИЙ СИНК ЧЕРЕЗ {r['minutes']} МИН — {r['reason']}. "
+    return (f"⏱ СЛЕДУЮЩАЯ СВЕРКА ЧЕРЕЗ {r['minutes']} МИН — {r['reason']}. "
             f"[начало {r['start_min']} · шаг {r['step_min']} · потолок {r['max_min']} мин]")
 
 

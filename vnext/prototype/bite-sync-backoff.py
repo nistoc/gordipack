@@ -60,9 +60,9 @@ sys.path.insert(0, str(mezo_target.scripts_root()))
 import sync_backoff as sb  # noqa: E402
 
 CASES = DIFFER = 0
-# Образцы поиска прежней строки сна в выводе механизма — не текст для человека.
-SLEEP_LINE_RE = re.compile(r"СЛЕДУЮЩИЙ\s+СИНК")
-SLEEP_WORD_RE = re.compile(r"СИНК")
+# Образцы поиска строки сна в выводе механизма — не текст для человека.
+SLEEP_LINE_RE = re.compile(r"СЛЕДУЮЩАЯ\s+СВЕРКА")
+SLEEP_WORD_RE = re.compile(r"СВЕРКА")
 
 
 def case(title, ok, detail, differ=False):

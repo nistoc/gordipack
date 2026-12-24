@@ -26,10 +26,10 @@ export function RolesPage({ overview, refreshMs }: { overview: Overview | null; 
             <th style={{ width: '8rem' }}>роль</th>
             <th style={{ width: '8rem' }}>состояние</th>
             <th style={{ width: '6rem' }}>в реестре</th>
-            <th style={{ width: '7rem' }}>курсор</th>
+            <th style={{ width: '7rem' }}>прочитано до</th>
             <th style={{ width: '7rem' }}>записок</th>
             <th style={{ width: '13rem' }}>последняя записка</th>
-            <th style={{ width: '7rem' }}>секций памяти</th>
+            <th style={{ width: '7rem' }}>разделов памяти</th>
             <th>заметка о состоянии</th>
           </tr>
         </thead>

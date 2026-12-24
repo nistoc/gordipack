@@ -200,6 +200,16 @@ def _match_query_phrase_prefix(tokens: list[str], stems: list[str]) -> str:
     return '"' + " ".join(parts) + '"*'
 
 
+def _with_both_subject_names(match_query: str, tokens: list[str]) -> str:
+    """Запрос, который сам — имя предмета записи: к нему добавляются записи под обоими именами,
+    прежним и нынешним. Поле предмета меняет имя, только когда роль сохраняет раздел заново."""
+    asked = " ".join(tokens).casefold()
+    for old, new in _memory_archive.OLD_SUBJECT_NAMES.items():
+        if asked in (old, new):
+            return f'({match_query}) OR subject : ("{old}" OR "{new}")'
+    return match_query
+
+
 def _fetch_records(conn, role, match_query, section, revoked_only, limit, layer=None):
     where_clauses = ["phoenix_records_fts MATCH ?", "pr.role = ?"]
     params: list = [match_query, role]
@@ -324,7 +334,7 @@ def _print_record(row, *, full_body: bool, match_note: str | None = None,
                   layer: str | None = None):
     (record_id, section, subject, happened_at, alive, revoked_at, revoked_note,
      source, body, snippet) = row
-    header = f"#{record_id} · {SECTION_LABELS.get(section, section)} · {happened_at or '—'} · {subject}"
+    header = f"#{record_id} · {SECTION_LABELS.get(section, section)} · {happened_at or '—'} · {_memory_archive.current_subject(subject)}"
     if layer:
         header += f" · слой {layer}"
     if match_note:
@@ -432,6 +442,7 @@ def _search(conn, role, args, tokens) -> tuple[int, int]:
 
     # ── УРОВЕНЬ 1, ступень A: ЗАПИСИ, точный AND ────────────────────────────────
     match_query = _match_query_phrase(tokens) if args.phrase else _match_query(tokens)
+    match_query = _with_both_subject_names(match_query, tokens)
     rows = _fetch_records(conn, role, match_query, args.section, args.revoked, args.limit,
                           args.layer)
     match_notes: list[str | None] = [None] * len(rows)

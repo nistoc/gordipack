@@ -68,7 +68,7 @@ def revoked_of(body, status=None, has_field=False):
         rev = (status or '').strip().lower() in REVOKED_VALUES
         return rev, (f"поле статуса: '{status}'" if rev else None)
     if is_revoked_body(body):
-        return True, 'шапка надгробия в начале текста (поля статуса в этой базе нет)'
+        return True, 'пометка о снятии в начале текста (поля статуса в этой базе нет)'
     return False, None
 
 

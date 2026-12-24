@@ -193,7 +193,7 @@ def machine_block(db_path, role: str) -> list:
                     for k, v, st in fresh[:8])
                 more = f" · …ещё {len(fresh) - 8}" if len(fresh) > 8 else ""
                 dead_note = (f"\n   ⚰️ из них СНЯТЫХ: {dead_count} — идти по ним незачем, там "
-                             f"надгробие, а не действующее требование" if dead_count else "")
+                             f"пометка о снятии, а не действующее требование" if dead_count else "")
                 out.append(f"📜 ПРАВИЛА, ПРАВЛЕННЫЕ ПОСЛЕ САМОГО СТАРОГО РАЗДЕЛА ПАМЯТИ: "
                            f"{len(fresh)}\n   {names}{more}{dead_note}")
             else:

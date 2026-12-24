@@ -274,7 +274,7 @@ def run(migrations_dir, milestone_file, flags=("--dry-run",)):
 def steps_after(after_version):
     c = sqlite3.connect("file:" + str(LIVE_DB) + "?mode=ro", uri=True)
     r = c.execute("SELECT rowid FROM schema_migrations WHERE version=?", (after_version,)).fetchone()
-    assert r, "в живом журнале нет рубежа " + after_version + " — стенд ③ строить не от чего"
+    assert r, "в живом журнале нет отметки версии " + after_version + " — стенд ③ строить не от чего"
     steps = [v for (v,) in c.execute(
         "SELECT version FROM schema_migrations WHERE rowid > ? AND version NOT GLOB 'v[0-9]*' "
         "ORDER BY rowid", (r[0],))]

@@ -79,7 +79,7 @@ def advance(con, role, to_id, kind, basis=None, authorized=None, note_id=None):
     h = head(con)
     if to_id > h:
         return False, (f"⛔ ОТКАЗ ③: за горизонт ленты (голова #{h}, просят {to_id}). "
-                       f"Курсор не может знать про ноты, которых нет.")
+                       f"Отметка прочитанного не может знать про записки, которых нет.")
     # ④ перекрытие
     ov = con.execute("SELECT id, from_id, to_id, kind FROM cursor_segments "
                      "WHERE role = ? AND NOT (to_id < ? OR from_id > ?)",

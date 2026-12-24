@@ -168,7 +168,7 @@ def main() -> int:
 # Условие заменяется на такое, которое не выполняется никогда, но не постоянно: постоянное «ложь»
 # сборка службы не пропускает (недостижимый код у неё — ошибка).
 MUTANTS = {
-    "M1-ворота-dropped-сняты": [(
+    "M1-требование-причины-dropped-снято": [(
         "BacklogWriteBody.Status.cs",
         'if (newStatus == "dropped" && PyText.Strip(note).Length == 0)',
         'if (newStatus == "поломка: проверка причины снята" && PyText.Strip(note).Length == 0)')],
