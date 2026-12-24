@@ -208,6 +208,9 @@
 #                устройством bite-card-close-answer.py). «Было» 0 51 0 — 23 случая, 27 нарочных поломок (22 службы,
 #                5 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2. Посчитано по
 #                устройству приёмки, прогоном со службой не снято; число сверяется по журналу шага CI ветки.
+#                выпуск 23.12, час слова владельца: добавлена bite-owner-word-hour.py (своя: базу строит устройством
+#                bite-card-close-answer.py). «Было» 0 104 0 — 42 случая, 61 нарочная поломка (49 проверки, 12 записи) и
+#                строка итога; без службы — отказ, код 2. Снято прогоном исполнителя.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -271,6 +274,7 @@ bite-messages-archive.py                 Г1     done  0 8 0
 bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0
 bite-overdue-claim.py                    Г1     done  0 15 0
+bite-owner-word-hour.py                  Г1     own  0 104 0
 bite-pass-by-index.py                    Г1     done  0 8 0
 bite-phoenix-block-metric.py             Г1     own  0 12 0
 bite-phoenix-confirm.py                  Г1     done  0 12 0

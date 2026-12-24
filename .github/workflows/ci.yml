@@ -288,6 +288,12 @@ jobs:
       - name: Приёмка чьего хода и нового на карточках (bite-card-turn.py)
         run: python pack/vnext/prototype/bite-card-turn.py
 
+      # Час слова владельца: check-owner-word-hour.py отличает час ответа от часа вопроса, write-message.py с часом
+      # вопроса записку не пишет. Записи чатов — свои, в домашней папке случая; базу строит сама, программы зовёт из
+      # копий; поломки — замена в копии, служба под ними не меняется. Без службы — отказ, код 2.
+      - name: Приёмка сверки часа слова владельца (bite-owner-word-hour.py)
+        run: python pack/vnext/prototype/bite-owner-word-hour.py
+
       # План 16, этап 3: первая оценка класса событий — improve.py assess (--skip с причиной или мера: карточка с
       # меткой improve, способ проверки, срок, строка improve_measures) и отказ backlog.py add по метке improv*; с
       # выпуска 19.12 — слово о цене разбора (ровно один из --tokens N и --own-hand) и шаг 20261219-improve-cost-kind.
