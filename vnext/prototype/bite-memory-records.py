@@ -477,10 +477,12 @@ def main() -> int:
                subj in ("план", "урок") and dispute is not None and "заголовок называет" in dispute,
                f"получено {subj!r}, спор {dispute!r}")
 
-        # ⑱б снятое названо обычными словами, без знака: предмет обязан быть тем же
-        subj, dispute = mr.subject_and_dispute("Пометка о снятии: порядок заменён другим.")
-        record_case("⑱б «пометка о снятии» без знака → тот же предмет, что у прежнего слова",
-               subj == "надгробие" and dispute is None, f"получено {subj!r}, спор {dispute!r}")
+        withdrawn = [mr.subject_and_dispute(text)[0] for text in
+                     ("У правила стоит пометка о снятии.", "Правило несёт пометку о снятии.",
+                      "Порядок отменён пометкой о снятии.")]
+        record_case("⑱б «пометка о снятии» узнана во всех падежах, как прежнее слово",
+               withdrawn == [mr.subject_and_dispute("Правило несёт надгробие.")[0]] * 3 and "разное" not in withdrawn,
+               f"получено {withdrawn}")
 
         # ⑲ ПОРЧА правила «заголовок решает» на КОПИИ инструмента → случай @CHROME обязан вернуться
         original = TOOL.read_text(encoding="utf-8")
