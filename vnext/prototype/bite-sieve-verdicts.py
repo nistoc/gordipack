@@ -118,7 +118,7 @@ def main() -> int:
         wrongly = [l[:60] for l in want_ok if any(l[:60].startswith(f[:40]) or f.startswith(l[:40])
                                                   for f in flagged)]
         case(f"① все {len(want_ok)} прощаемых форм прощены", not wrongly,
-             f"ложно покраснели: {wrongly or '—'}")
+             f"ложно объявлены ошибкой: {wrongly or '—'}")
 
         # ② КАЖДОЕ ЖИВОЕ УТВЕРЖДЕНИЕ ОСТАЛОСЬ КРАСНЫМ — прибор не ослеп. Различающий случай:
         #    без него приёмку прошло бы решето, прощающее ВСЁ.

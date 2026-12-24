@@ -295,7 +295,7 @@ def main() -> int:
         report_a = mow_a.in_comments(roots=roots, kept_path=kept_path)
         c3a, c4a = find_item(report_a, "case3.py"), find_item(report_a, "case4.py")
         ok &= case("⑨ ПОЛОМКА (а) «сверка только по имени файла, фраза не нужна» "
-                   "красит случаи ③ и ④",
+                   "проваливает случаи ③ и ④",
                    len(c3a) == 0 and len(c4a) == 0,
                    f"под поломкой (а): case3.py «не разобрано» {len(c3a)} (было {len(c3)} — "
                    f"«прибор» ушёл в «разобрано» по ошибке), case4.py «не разобрано» "
@@ -304,7 +304,7 @@ def main() -> int:
         # ⑩ ПОЛОМКА (б) обязана покрасить случай ②
         mow_b = load_mow(patch=patch_b, name="mow_bite_owk_b")
         report_b = mow_b.in_comments(roots=roots, kept_path=kept_path)
-        ok &= case("⑩ ПОЛОМКА (б) «протухшая запись засчитывается» красит случай ②: "
+        ok &= case("⑩ ПОЛОМКА (б) «протухшая запись засчитывается» проваливает случай ②: "
                    "общее «не разобрано» занижено на число протухших",
                    report_b.unreviewed == report.unreviewed - len(report.stale_records)
                    and report_b.unreviewed != report.unreviewed,
@@ -317,7 +317,7 @@ def main() -> int:
         report_v = mow_v.in_comments(roots=roots, kept_path=kept_path)
         c3v, c4v = find_item(report_v, "case3.py"), find_item(report_v, "case4.py")
         ok &= case("⑪ ПОЛОМКА (в) «фраза где угодно в строке, без покрытия слова» "
-                   "красит случай ③, но НЕ случай ④ (там фразы нет на самой строке)",
+                   "проваливает случай ③, но НЕ случай ④ (там фразы нет на самой строке)",
                    len(c3v) == 0 and len(c4v) == 1,
                    f"под поломкой (в): case3.py «не разобрано» {len(c3v)} (было {len(c3)} — "
                    f"ушло в «разобрано» по ошибке), case4.py «не разобрано» {len(c4v)} "

@@ -340,7 +340,7 @@ def scan_py(path, known, scripts=None, observed=False):
     lits, err, proven = literals(src)
     if err:
         return [(0, "R1", "⚠️ НЕ РАЗОБРАН (SyntaxError) — файл НЕ проверен, "
-                          "зелёное на него не распространяется", str(err)[:80])]
+                          "успех на него не распространяется", str(err)[:80])]
     hits = []
     for lineno, text, rank in lits:
         # РАЗБИВАЕМ ПО СТРОКАМ ЛИТЕРАЛА: многострочный docstring — один узел, и без этого
@@ -837,9 +837,9 @@ def selftest():
     canon_cases = [
         ("канон: сокращение объявлено и живо — чисто", 0,
          f"Зови так (`<s>` = `{live_root}`):\n    python <s>/read-messages.py --role X\n"),
-        ("канон: сокращение НЕ объявлено — красное (читатель получит мёртвую команду)", 1,
+        ("канон: сокращение НЕ объявлено — ошибка (читатель получит мёртвую команду)", 1,
          "Зови так:\n    python <s>/read-messages.py --role X\n"),
-        ("канон: определение ведёт в НЕСУЩЕСТВУЮЩЕЕ место — красное (протухший ключ)", 1,
+        ("канон: определение ведёт в НЕСУЩЕСТВУЮЩЕЕ место — ошибка (протухший ключ)", 1,
          f"Зови так (`<s>` = `{live_root}-нет-такого`):\n    python <s>/read-messages.py --role X\n"),
     ]
     for j, (title, want, body) in enumerate(canon_cases):
@@ -852,7 +852,7 @@ def selftest():
         print(f"{'✅' if good else '🔴'} {title}  находок {got}, ожидалось {want}"
               + ("" if good else "  ⇐ " + "; ".join(k for _, _, k, _ in chits)))
 
-    print(f"\n{'✅ ГАРД ЧУВСТВИТЕЛЕН' if ok else '🔴 ГАРД СЛЕП ИЛИ ШУМИТ'} — краснеет на "
+    print(f"\n{'✅ ГАРД ЧУВСТВИТЕЛЕН' if ok else '🔴 ГАРД СЛЕП ИЛИ ШУМИТ'} — срабатывает на "
           f"{sum(1 for v in EXPECT.values() if v)} грязных образцах, молчит на чистом и на пометке о снятии")
     print(f"   образцы оставлены: {tmp}")
     return 0 if ok else 1
@@ -860,7 +860,7 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--selftest", action="store_true", help="доказать, что гард умеет краснеть")
+    ap.add_argument("--selftest", action="store_true", help="доказать, что гард умеет проваливаться")
     ap.add_argument("--scripts", default=str(LIVE_SCRIPTS))
     ap.add_argument("--artifacts", default=None,
                     help="каталог готовых файлов каналов; без него — ключ generated_dir файла "
@@ -889,7 +889,7 @@ def main():
     if not any(Path(a.scripts).glob("*.py")):
         raise SystemExit(
             f"⛔ СУД НЕ СОСТОЯЛСЯ: в каталоге инструментов ({a.scripts}) нет ни одного "
-            f".py — словарь известных имён ПУСТ, зелёное на нём было бы ложным алиби. "
+            f".py — словарь известных имён ПУСТ, успех на нём был бы ложным алиби. "
             f"Сузил --scripts — сузь и суждение (карточка #368).")
     # ── каталог готовых файлов каналов: объявлен · объявлен, а на диске нет · не объявлен ·
     # файл путей не читается — слова РАЗНЫЕ (заявка №29 пакета); «нет каталога» говорится вслух
@@ -933,7 +933,7 @@ def main():
         print("⚠️ СВОД ПРАВИЛ ПРОПУЩЕН по --no-rules — НЕ ПРОВЕРЕН (это не «чисто»)")
     elif defs is None:
         print("⛔ СВОД ПРАВИЛ НЕ СУЖДЕН: канона нет, словаря сокращений нет — суд дал бы "
-              "ложные красные. НЕ ПРОВЕРЕН ≠ чисто")
+              "ложные ошибки. НЕ ПРОВЕРЕН ≠ чисто")
         rc = max(rc, 1)
     else:
         rhits, inactive, tombstoned, err = scan_rules(a.db, known, Path(a.scripts), defs)

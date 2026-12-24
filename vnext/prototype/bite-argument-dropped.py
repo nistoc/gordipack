@@ -64,7 +64,7 @@ def main() -> int:
     ok = True
 
     out = run(sandbox({"a.py": DEF + "\nmachine_block(db)\n"}))
-    ok &= case("① довод потерян — находка есть (проверка умеет краснеть)",
+    ok &= case("① довод потерян — находка есть (проверка умеет проваливаться)",
                "ДОВОД НЕ ПЕРЕДАН — 1" in out, "вызов без роли обязан быть назван")
 
     out = run(sandbox({"a.py": DEF + "\nmachine_block(db, role=r)\n"}))
@@ -75,7 +75,7 @@ def main() -> int:
     out = run(sandbox({"a.py": DEF + "\nmachine_block(db, r)\n"}))
     ok &= case("③ довод ПОЗИЦИОННО — молчит, позиция взята из сигнатуры",
                "во всех прямых вызовах довод передан" in out,
-               "магическое число вместо сигнатуры дало бы ложное красное — так и было",
+               "магическое число вместо сигнатуры дало бы ложный провал — так и было",
                differ=True)
 
     stub = ("try:\n    from machine_layer import machine_block\n"

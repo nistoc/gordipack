@@ -188,7 +188,7 @@ def load(path, name):
 def weakened(src_text, anchor, replacement, why):
     if anchor not in src_text:
         raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь не найден ({why}): {anchor[:70]!r} "
-                         f"— ослаблять нечего, случаи выше могли зеленеть не тем кодом")
+                         f"— ослаблять нечего, случаи выше могли проходить не тем кодом")
     return src_text.replace(anchor, replacement)
 
 
@@ -278,7 +278,7 @@ if real_defs is None:
     stand_defs = {"s": mezo_paths.live_scripts().as_posix()}
     base_live = mod.scan_rules(LIVE_DB, real_known, SCRIPTS_UNDER_TEST, stand_defs)
     base_zero = mod.scan_rules(db, real_known, SCRIPTS_UNDER_TEST, stand_defs)
-    case("⓪ копия свода судится ровно как живой (краснота ниже не пуста)",
+    case("⓪ копия свода судится ровно как живой (провалы ниже не пусты)",
          base_live[:3] == base_zero[:3] and base_live[3] is None,
          f"живой: 🔴🟡 {len(base_live[0])}, вне active {base_live[1]}, пометок о снятии {base_live[2]} · "
          f"словарь подставной (<s> = {stand_defs['s']}): канона нет ({CANON})")
@@ -286,7 +286,7 @@ if real_defs is None:
 else:
     base_live = mod.scan_rules(LIVE_DB, real_known, SCRIPTS_UNDER_TEST, real_defs)
     base_copy = mod.scan_rules(db, real_known, SCRIPTS_UNDER_TEST, real_defs)
-    case("⓪ копия свода судится ровно как живой (краснота ниже не пуста)",
+    case("⓪ копия свода судится ровно как живой (провалы ниже не пусты)",
          base_live[:3] == base_copy[:3] and base_live[3] is None,
          f"живой: 🔴🟡 {len(base_live[0])}, вне active {base_live[1]}, пометок о снятии {base_live[2]}")
 
@@ -334,7 +334,7 @@ h4 = [k for _, k, _ in ((n, k, f) for n, k, f in
       ((i, kk, ff) for i, kk, ff in mod.judged_lines(
           ["зови: python <s>/zzprobe-tool.py --x"], KNOWN, sb_scripts, None)))]
 case("④ встречный: <s> НЕ объявлен → 🔴", any(k.startswith("🔴") for k in h4),
-     " · ".join(h4) or "находок нет — ЛОЖНОЕ ЗЕЛЁНОЕ")
+     " · ".join(h4) or "находок нет — ЛОЖНЫЙ УСПЕХ")
 h5 = [k for _, k, _ in mod.judged_lines(["зови: python <s>/zzprobe-tool.py --x"],
                                         KNOWN, sb_scripts, {"s": ROOT + "-нет-такого"})]
 case("⑤ встречный-2: словарь ведёт в пустоту → 🔴 (протухший ключ)",
@@ -445,7 +445,7 @@ h, _, _ = zz(m_r1a, db, KNOWN, sb_scripts, DEFS)
 br = {}
 for w, k in h:
     br.setdefault(w.split(":")[0], []).append(k)
-case("Р1а раскрытие выключено → ③ краснеет, ①② как были, ⑧ красный",
+case("Р1а раскрытие выключено → ③ проваливается, ①② как были, ⑧ провален",
      any(k.startswith("🔴") for k in br.get("zzprobe-03-abbrev", []))
      and any(k.startswith("🔴") for k in br.get("zzprobe-01-rel", []))
      and "zzprobe-02-abs" not in br
@@ -457,7 +457,7 @@ h, _, _ = zz(m_r1b, db, KNOWN, sb_scripts, DEFS)
 br = {}
 for w, k in h:
     br.setdefault(w.split(":")[0], []).append(k)
-case("Р1б голое раскрытие убрано → ⑧ гаснет, ③ зелёный, ⑥ красный",
+case("Р1б голое раскрытие убрано → ⑧ гаснет, ③ проходит, ⑥ провален",
      not any(k.startswith("🔴") for k in br.get("zzprobe-08-seam-dead", []))
      and "zzprobe-03-abbrev" not in br
      and any(k.startswith("🔴") for k in br.get("zzprobe-06-backslash", [])))
@@ -525,7 +525,7 @@ h, _, _ = zz(m_r10, db, KNOWN, sb_scripts, DEFS)
 br = {}
 for w, k in h:
     br.setdefault(w.split(":")[0], []).append(k)
-case("Р10 словесная ветвь снята → ⑳в получает находку, ⑳ красный, ⑳б тихий как был",
+case("Р10 словесная ветвь снята → ⑳в получает находку, ⑳ провален, ⑳б тихий как был",
      any(k.startswith("🔴") for k in br.get("zzprobe-24-word-tomb", []))
      and any(k.startswith("🔴") for k in br.get("zzprobe-22-sign-prescribe", []))
      and "zzprobe-23-sign-bare" not in br)

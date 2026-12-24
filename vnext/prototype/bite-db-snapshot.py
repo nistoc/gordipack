@@ -168,7 +168,7 @@ def cases_1_2(stand: Path, snapshot_fn=mezo_stand.snapshot_db, label=""):
         third_outcome = True
         print("   🟡 ТРЕТИЙ ИСХОД: гипотеза карточки #505 НЕ ПОДТВЕРДИЛАСЬ на этом опыте — "
               "прежний способ увидел запись B. Причина не в хвосте журнала; искать заново, "
-              "не подгонять зелёное.")
+              "не подгонять под успех.")
     ok1 = case(f"① класс СУЩЕСТВУЕТ{suf}: прежний способ НЕ видит запись, оставшуюся в -wal",
                (not old_sees_b) if not third_outcome else False,
                ("третий исход — см. строку выше" if third_outcome else
@@ -296,7 +296,7 @@ def case_3(snapshot_fn=mezo_stand.snapshot_db, label=""):
         ("прежний способ видит released_at=None (снятие осталось в -wal), новый видит "
          "время снятия — ровно картина 13.09" if not label else
          "под испорченной копией (тело snapshot_db = копирование файла) новый способ "
-         "ТОЖЕ отстал и видит released_at=None — здесь это ОЖИДАЕМО красное: так и "
+         "ТОЖЕ отстал и видит released_at=None — здесь это ОЖИДАЕМЫЙ провал: так и "
          "должно провалиться"),
         differ=True)
 
@@ -597,7 +597,7 @@ def make_mutant_snapshot_fn(stand: Path):
         "def snapshot_db(src, dst, keep_wall_guard=False) -> Path:\n"
         "    \"\"\"ИСПОРЧЕННАЯ КОПИЯ ⑤ карточки #505: тело нарочно заменено на ПРЕЖНИЙ "
         "способ (копирование файла), чтобы доказать, что случаи ②③ различают исправный "
-        "и неисправный snapshot_db, а не всегда зеленеют.\"\"\"\n"
+        "и неисправный snapshot_db, а не всегда проходят.\"\"\"\n"
         "    src = Path(src); dst = Path(dst)\n"
         "    if dst.exists():\n"
         "        raise SystemExit(f'ERR: цель уже существует: {dst}')\n"

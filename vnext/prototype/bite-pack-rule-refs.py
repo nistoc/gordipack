@@ -304,7 +304,7 @@ def main() -> int:
         "    print('   python set-rule.py --key present-rule --show')\n"
     ))
     found = scan_pack(tmp)
-    ok &= case("⑥ контроль: ключ есть в пакете — не судится (иначе проверка красит всё подряд)",
+    ok &= case("⑥ контроль: ключ есть в пакете — не судится (иначе проверка объявляет ошибкой всё подряд)",
                found == [],
                f"найдено (ждали пусто): {found}", differ=True)
 

@@ -272,10 +272,10 @@ def main() -> int:
         broken_copy = HERE / f"memory-history-fold.__break_{a.break_name}__.py"
         broken_copy.write_text(text.replace(was, became, 1), encoding="utf-8")
         tool = broken_copy
-        print(f"⚠️ ПОРЧА «{a.break_name}» ВЗВЕДЕНА — ждём красного в случаях ③ · ③-в · ③-г (одно свойство с двух сторон)\n")
+        print(f"⚠️ ПОРЧА «{a.break_name}» ВЗВЕДЕНА — ждём провала в случаях ③ · ③-в · ③-г (одно свойство с двух сторон)\n")
     elif a.break_name == STALE_ARCHIVE_BREAK:
         print(f"⚠️ ПОРЧА «{STALE_ARCHIVE_BREAK}» ВЗВЕДЕНА — архив роли на копии НЕ чищен, "
-              f"ждём красного в ③-в · ③-г · ③-д · ④ · ⑤ (архив/история целиком, а не то, "
+              f"ждём провала в ③-в · ③-г · ③-д · ④ · ⑤ (архив/история целиком, а не то, "
               f"что унесла ЭТА свёртка)\n")
     elif a.break_name == SEED_OFF_BREAK:
         print(f"⚠️ ПОРЧА «{SEED_OFF_BREAK}» ВЗВЕДЕНА — посев недостающего материала (карточка #634) "
@@ -682,7 +682,7 @@ def main() -> int:
         # ⚠️ порчи rebirth и stale-archive судятся по-прежнему «есть хоть один провал»: их
         # ожидание зависит от данных копии (отметки пересоздания, чужой архив) — отдельная правка
         red_count = n - ok
-        print(f"\n{'✅ так и надо' if red_count else '⚠️ ПОРЧА ВЗВЕДЕНА, А ВСЁ ЗЕЛЁНОЕ'}: под порчей красных {red_count} из {n}"
+        print(f"\n{'✅ так и надо' if red_count else '⚠️ ПОРЧА ВЗВЕДЕНА, А ВСЁ ПРОШЛО'}: под порчей не прошли: {red_count} из {n}"
               + (f" · не поставлено {staged_n} ({', '.join(NOT_STAGED)})" if staged_n else ""))
         return 0 if red_count else 1
     if staged_n and ok < n:
@@ -702,7 +702,7 @@ def main() -> int:
         print(f"\n⚪ не проверено {staged_n} из {n + staged_n} (поставленных {n} — "
               f"провалов среди них нет): {', '.join(NOT_STAGED)}")
         return 2
-    print(f"\n{'✅ ПРИНЯТА' if ok == n else '🔴 НЕ ПРИНЯТА'} — случаев {n}, зелёных {ok}")
+    print(f"\n{'✅ ПРИНЯТА' if ok == n else '🔴 НЕ ПРИНЯТА'} — случаев {n}, прошли: {ok}")
     return 0 if ok == n else 1
 
 

@@ -155,7 +155,7 @@ finally:
     TOOL.write_bytes(original_bytes)                  # ⛔ БЕЗУСЛОВНО и ПОБАЙТНО
     intact = hashlib.md5(TOOL.read_bytes()).hexdigest() == reference_hash
     print(f"  ♻️ инструмент восстановлен: отпечаток {'СОВПАЛ ✅' if intact else '🔴 РАЗОШЁЛСЯ'}")
-record_case("⑤ ПОРЧА: без признака ① и ② краснеют, встречный ③ цел",
+record_case("⑤ ПОРЧА: без признака ① и ② проваливаются, встречный ③ цел",
        "пали ①②, встречный цел",
        f"пали {''.join(failed_under_corruption) or 'никто'}, встречный "
        f"{'цел' if counter_intact else '🔴 тоже упал'}")

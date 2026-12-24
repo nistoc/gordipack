@@ -119,7 +119,7 @@ def main() -> int:
         # ① КОНТРОЛЬНАЯ ПАРА: на чистой копии признак молчит. Без неё краснота ниже
         #    не доказывает ничего — прибор мог бы краснеть всегда.
         code_c, out_c = run(clean)
-        case("① контроль: чистая копия — признак зелёный",
+        case("① контроль: чистая копия — признак ничего не находит",
              code_c == 0 and MARK not in out_c, f"код {code_c}")
 
         # ② РАЗЛИЧАЮЩИЙ: дефект ВНУТРИ копии виден, и назван по имени.
@@ -168,14 +168,14 @@ def main() -> int:
         def verdict(out: str, name: str = "чтение ленты") -> str:
             for ln in out.splitlines():
                 if name in ln and (ln.lstrip().startswith("✅") or ln.lstrip().startswith("⛔")):
-                    return "зелёный" if ln.lstrip().startswith("✅") else "красный"
+                    return "прошла" if ln.lstrip().startswith("✅") else "не прошла"
             return "строки нет"
 
         v_dirty, v_clean = verdict(out_agg_dirty), verdict(out_agg_clean)
         case("⑥ сквозной путь: строка «чтение ленты» следует за УКАЗАННОЙ базой",
-             v_dirty == "красный" and v_clean == "зелёный",
+             v_dirty == "не прошла" and v_clean == "прошла",
              f"по грязной копии: {v_dirty}; по чистой: {v_clean} "
-             f"(«строки нет» = третий исход, не зелёный)")
+             f"(«строки нет» = третий исход, не успех)")
 
         # ⑤ ЖИВАЯ БАЗА НЕ ТРОНУТА: приёмка испытывала КОПИИ.
         con = sqlite3.connect(f"file:{LIVE_DB}?mode=ro", uri=True)

@@ -195,7 +195,7 @@ def selftest() -> int:
     global BACKLOG, RUN_ENV
     print("═══ чистый прогон ═══")
     if main() != 0:
-        print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         return 1
     survived = 0
     healthy = BACKLOG

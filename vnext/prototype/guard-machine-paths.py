@@ -344,7 +344,7 @@ def judge_file(path: Path):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", help="дерево, которое смотрим (по умолчанию — публичный образец)")
-    ap.add_argument("--verbose", action="store_true", help="показывать и жёлтые целиком")
+    ap.add_argument("--verbose", action="store_true", help="показывать целиком и предупреждения")
     a = ap.parse_args()
 
     root = Path(a.root).resolve() if a.root else mezo_paths.template_root()

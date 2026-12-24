@@ -204,7 +204,7 @@ def selftest():
     red = sum(1 for _, ok in clean if not ok)
     print(f"ЧИСТО: {len(clean)-red}/{len(clean)}")
     if red:
-        print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         for n, ok in clean:
             if not ok:
                 print(f"   🔴 {n}")
@@ -229,7 +229,7 @@ def selftest():
                 nred, r = 1, [("схема не собралась: " + str(e)[:60], False)]
             caught = nred > 0
             print(f"{'✅' if caught else '🔴'} {name}: "
-                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({nred}/{len(r)} красных)")
+                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли {nred}/{len(r)})")
             if not caught:
                 survived += 1
         finally:

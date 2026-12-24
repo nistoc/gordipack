@@ -483,7 +483,7 @@ BREAKS = {
         "«объявлено, а каталога нет» говорится как «свойство контура»"),
     "stub-not-declared-silent": ("guard-stub-expectations.py", [(
         '            print(f"⏭️ исходники портала: {place.words} — свойство контура (портала у него "' + "\n"
-        '                  f"нет), а не долг; проверка пропущена, НЕ зелёная")' + "\n",
+        '                  f"нет), а не долг; проверка пропущена, успехом это не считается")' + "\n",
         '            pass' + "\n")], {"L6w"},
         "«не объявлено» молчит: проверка пропущена, а об этом ни слова"),
     # ── read-phoenix.py ───────────────────────────────────────────────────────────────────────────
@@ -1496,7 +1496,7 @@ def group_stub(run: Run):
     c, db, tool = tool_stand(run, "l6w1", "guard-stub-expectations.py")
     rc, out = run.py(c, [tool])
     if not (rc == 0 and "исходники портала: файла путей нет" in out and "свойство контура" in out
-            and "НЕ зелёная" in out):
+            and "успехом это не считается" in out):
         problems.append(f"нет файла: код {rc} · {out.strip()[-260:]}")
     c, db, tool = tool_stand(run, "l6w2", "guard-stub-expectations.py", paths={"template": "x"})
     rc, out = run.py(c, [tool])

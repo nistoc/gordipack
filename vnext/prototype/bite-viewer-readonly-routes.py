@@ -209,7 +209,7 @@ def main() -> int:
     srv, api = start_stub(str(db), 111, 222, extra_no_lists)
     code1, out1 = run_check(TOOL, root, api, db, api_source=fixture_new)
     srv.shutdown()
-    ok &= case("① новый маршрут без реализации в службе → назван «не обойдён», код красный",
+    ok &= case("① новый маршрут без реализации в службе → назван «не обойдён», код ошибки",
                code1 == 1 and f"не обойдён: /api{NEW_ROUTE}" in out1
                and "обойдено 15 из 16" in out1,
                f"код {code1}; строка о {NEW_ROUTE} в выводе: "

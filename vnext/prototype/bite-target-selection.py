@@ -202,23 +202,23 @@ def cases(tmp) -> bool:
     # ① ЦЕЛАЯ КОПИЯ — зелёное. Контроль: набор вообще умеет проходить по копии.
     whole = copy_scripts(tmp, "whole")
     out_whole, code_whole = run(whole)
-    ok &= case("① целая копия — прогон зелёный (контроль: по копии вообще идём)",
+    ok &= case("① целая копия — прогон прошёл (контроль: по копии вообще идём)",
                code_whole == 0 and "СЛОМАНО" not in out_whole,
-               f"код {code_whole}; без этого случая краснота на сломанной ничего не значит")
+               f"код {code_whole}; без этого случая провал на сломанной ничего не значит")
 
     # ② НАРОЧНАЯ ПОЛОМКА КОПИИ — красное. Ломаем то, что набор ДЕЙСТВИТЕЛЬНО зовёт.
     broken = copy_scripts(tmp, "broken", break_files=("read-messages.py",))
     out_bad, code_bad = run(broken)
-    ok &= case("② сломанный в копии механизм — прогон по копии КРАСНЕЕТ",
+    ok &= case("② сломанный в копии механизм — прогон по копии ПРОВАЛИВАЕТСЯ",
                code_bad == 1 and "СЛОМАНО" in out_bad,
                f"код {code_bad}; поломка копии обязана быть видна", differ=True)
 
     # ③ ВСТРЕЧНЫЙ и ГЛАВНЫЙ: та же поломка НЕ трогает прогон по живому.
     #    Без него нельзя утверждать, что копии РАЗНЫЕ, а не одна и та же.
     out_live, code_live = run(None)
-    ok &= case("③ живой прогон при сломанной копии остаётся зелёным (встречный к ②)",
+    ok &= case("③ живой прогон при сломанной копии по-прежнему проходит (встречный к ②)",
                code_live == 0 and "СЛОМАНО" not in out_live,
-               "иначе доказано лишь «что-то покраснело», а не что копии различаются",
+               "иначе доказано лишь «что-то провалилось», а не что копии различаются",
                differ=True)
 
     # ④ ПОДПИСЬ НАЗЫВАЕТ КОПИЮ И НЕ ЗАШИТА. Строка «испытан живой модуль» при работе
@@ -238,10 +238,10 @@ def cases(tmp) -> bool:
     #    вызываемый механизм оставляет прогон зелёным — и это ЗАКОННО. Незаконно молчать.
     unused = copy_scripts(tmp, "unused", break_files=("set-rule.py",))
     out_unused, code_unused = run(unused)
-    ok &= case("⑥ поломка НИКЕМ не вызываемого механизма: зелёное, но граница названа",
+    ok &= case("⑥ поломка НИКЕМ не вызываемого механизма: прогон проходит, но граница названа",
                code_unused == 0 and "ГРАНИЦА НАБОРА" in out_unused
                and "испытано механизмов" in out_unused,
-               "зелёное без границы читалось бы как «копия цела» — ложный ноль", differ=True)
+               "успех без границы читался бы как «копия цела» — ложный ноль", differ=True)
 
     # ⑦ ВСТРЕЧНЫЙ к ⑥: у ЖИВОГО прогона границы копии нет — её печатать нечестно,
     #    живой контур и есть предмет, а не выборка из него.
@@ -278,10 +278,10 @@ def cases(tmp) -> bool:
         out_flat, code_flat = run(flat, ONLY_CONTOUR)
         st_flat = laid_stand(out_flat)
         svc_ok, svc_word = service_seen(out_flat)
-        ok &= case("⑧ копия без контура — набор раскладывает её сам: прогон зелёный, каталог назван и убран",
+        ok &= case("⑧ копия без контура — набор раскладывает её сам: прогон прошёл, каталог назван и убран",
                    code_flat == 0 and GREEN_ONE in out_flat and st_flat is not None
                    and flat in out_flat and svc_ok and not os.path.exists(st_flat),
-                   f"код {code_flat}; разложена в {st_flat}; служба в стенде {svc_word}; после зелёного прогона "
+                   f"код {code_flat}; разложена в {st_flat}; служба в стенде {svc_word}; после прошедшего прогона "
                    f"каталог {'убран' if st_flat and not os.path.exists(st_flat) else 'НЕ убран или не назван'}",
                    differ=True)
 
@@ -292,7 +292,7 @@ def cases(tmp) -> bool:
         out_flat_bad, code_flat_bad = run(flat_bad, ONLY_CONTOUR)
         st_bad = laid_stand(out_flat_bad)
         svc_bad_ok, svc_bad_word = service_seen(out_flat_bad)
-        ok &= case("⑨ сломанный механизм в копии без контура — прогон НЕ зелёный (встречный к ⑧)",
+        ok &= case("⑨ сломанный механизм в копии без контура — прогон НЕ проходит (встречный к ⑧)",
                    GREEN_ONE not in out_flat_bad and st_bad is not None and svc_bad_ok
                    and ("СЛОМАНО" in out_flat_bad or "не запустилась" in out_flat_bad),
                    f"код {code_flat_bad}; служба в стенде {svc_bad_word}; раскладка копирует испытуемое байт "
@@ -319,7 +319,7 @@ def cases(tmp) -> bool:
         pack_nb = os.path.join(os.path.dirname(pack), "vnext", "prototype")
         out_pack, code_pack = run(pack, ONLY_NEIGHBOURS)
         st_pack = laid_stand(out_pack)
-        ok &= case("⑪ копия как клон пакета — раскладка несёт соседние проверки: прогон зелёный, "
+        ok &= case("⑪ копия как клон пакета — раскладка несёт соседние проверки: прогон прошёл, "
                    "соседи названы, каталог убран",
                    code_pack == 0 and GREEN_ONE in out_pack and st_pack is not None
                    and f"{NEIGHBOURS_LINE} {pack_nb}" in out_pack and not os.path.exists(st_pack),
@@ -352,7 +352,7 @@ def cases(tmp) -> bool:
             seen = f"в стенде соседей нет — save-phoenix.py не находит {NEIGHBOUR_BROKEN}"
         else:
             seen = "в стенде соседей нет"
-        ok &= case("⑫ клон без соседнего каталога — прогон НЕ зелёный, соседей в стенде нет (встречный к ⑪)",
+        ok &= case("⑫ клон без соседнего каталога — прогон НЕ проходит, соседей в стенде нет (встречный к ⑪)",
                    not green_bare and "СЛОМАНО" in out_bare and st_bare is not None
                    and NEIGHBOURS_LINE not in out_bare and not nb_in_stand,
                    f"код {code_bare}; в копии соседнего каталога нет; {seen}"
@@ -367,7 +367,7 @@ def cases(tmp) -> bool:
         nb_bad = copy_pack_layout(tmp, "pack-nb-broken", break_files=(NEIGHBOUR_BROKEN,))
         out_nb_bad, code_nb_bad = run(nb_bad, ONLY_NEIGHBOURS)
         st_nb_bad = laid_stand(out_nb_bad)
-        ok &= case("⑬ сломанный сосед в копии — прогон НЕ зелёный (встречный к ⑪)",
+        ok &= case("⑬ сломанный сосед в копии — прогон НЕ проходит (встречный к ⑪)",
                    GREEN_ONE not in out_nb_bad and "СЛОМАНО" in out_nb_bad and st_nb_bad is not None
                    and NEIGHBOURS_LINE in out_nb_bad,
                    f"код {code_nb_bad}; строка «{NEIGHBOURS_LINE} …» "

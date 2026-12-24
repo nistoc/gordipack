@@ -251,7 +251,7 @@ def main() -> int:
     ap.add_argument("--api", default="http://127.0.0.1:5177")
     ap.add_argument("--expect-db", default=None,
                     help="какую базу служба ОБЯЗАНА держать открытой; без довода — "
-                         "живая база этого контура. Несовпадение = код 2, не «зелёный»")
+                         "живая база этого контура. Несовпадение = код 2, не «успех»")
     ap.add_argument("--api-source", default=None,
                     help="путь к ApiEndpoints.cs (карточка #646); без довода — "
                          "попытка достать его от расположения этой копии проверки "
@@ -355,7 +355,7 @@ def main() -> int:
             red.append(f"маршруты не обойдены: {len(uncovered)} из {len(templates)}")
 
     if red:
-        print("⛔ КРАСНЫЙ: " + " · ".join(red))
+        print("⛔ НЕ ПРОШЛО: " + " · ".join(red))
         return 1
     print("✅ read-only доказан: integrity ok до/после · отпечаток не изменился · "
           "health.readOnly=true (замер трёх замков живым соединением)"

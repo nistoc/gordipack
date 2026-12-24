@@ -71,7 +71,7 @@ def skill_verdicts(text, anchors, judge):
 
 def main() -> int:
     if not SKILL.exists():
-        print(f"⛔ навыка нет: {SKILL} — приёмке нечего судить (это НЕ «зелёное»)")
+        print(f"⛔ навыка нет: {SKILL} — приёмке нечего судить (это НЕ «успех»)")
         return 2
     text = SKILL.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
@@ -121,14 +121,14 @@ def main() -> int:
          "проваливается РОВНО ① и называет снятый",
          bool(anchors) and not stray, " | ".join(stray[:2]))
 
-    case("② команды навыка судимы проверкой печатных форм → 0 красных", *live["②"])
+    case("② команды навыка судимы проверкой печатных форм → 0 ошибок", *live["②"])
 
     case("③ живой навык: контроль заглушек НЕ склеен с другим шагом через `&&`", *live["③"])
 
     dirty = [l if "guard-machine-paths" not in l else
              "python <КОНТУР>/vnext/tools/sync-vnext-pair.py --apply && " + l.strip()
              for l in lines]
-    case("③б подсадка: сведение и контроль склеены `&&` → признак краснеет",
+    case("③б подсадка: сведение и контроль склеены `&&` → признак находит ошибку",
          bool(seq_flaw(dirty)),
          "контроль в одной строке с отправкой не успевает её остановить")
 

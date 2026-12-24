@@ -44,7 +44,7 @@ con = sqlite3.connect(f"file:{БАЗА}?mode=ro", uri=True)
 строки = con.execute("SELECT role, section, body FROM phoenix ORDER BY role, section").fetchall()
 con.close()
 
-раздают, красные = [], []
+раздают, wider = [], []
 for роль, раздел, тело in строки:
     if not ДАНО.search(тело):
         continue
@@ -53,16 +53,16 @@ for роль, раздел, тело in строки:
         # покажем САМУ строку права, а не первую попавшуюся
         место = next((i + 1 for i, s in enumerate(тело.splitlines()) if ДАНО.search(s)), 0)
         строка = тело.splitlines()[место - 1].strip()[:110] if место else "(право в нескольких строках)"
-        красные.append((роль, раздел, место, строка))
+        wider.append((роль, раздел, место, строка))
 
 print(f"разделов смотрено 63 · РАЗДАЮТ право {len(раздают)}")
 for роль, раздел in раздают:
-    метка = "🔴" if any(r == роль and s == раздел for r, s, _, _ in красные) else "✅"
+    метка = "🔴" if any(r == роль and s == раздел for r, s, _, _ in wider) else "✅"
     print(f"   {метка} {роль}·{раздел}")
 print()
-if красные:
-    print(f"🔴 ПРАВО ШИРЕ ДАННОГО — {len(красные)}:")
-    for роль, раздел, n, s in красные:
+if wider:
+    print(f"🔴 ПРАВО ШИРЕ ДАННОГО — {len(wider)}:")
+    for роль, раздел, n, s in wider:
         print(f"   {роль}·{раздел}:{n}  {s}")
 else:
     print("✅ в каждом разделе, раздающем право, стои́т либо именное исключение,"

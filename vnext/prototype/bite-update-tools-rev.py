@@ -996,7 +996,7 @@ rc12, out12 = run(upd12, "--source", str(PACKAGE))
 rc12b, out12b = run(upd12, "--source", str(PACKAGE), "--apply")
 line12 = line_of(out12, "backlog.py")
 still_old = norm((db12_dir / "scripts" / "backlog.py").read_bytes()) == norm(OLD_CONTENT)
-case("⑫ поломка (снят разбор «найден в истории») КРАСИТ ⑪а и ⑪б своей причиной: файл снова «❓» и не взят",
+case("⑫ поломка (снят разбор «найден в истории») ПРОВАЛИВАЕТ ⑪а и ⑪б своей причиной: файл снова «❓» и не взят",
      rc12 == 0 and rc12b == 0 and line12.lstrip().startswith("❓") and still_old,
      f"строка: {line12.strip()[:160]} · старый текст остался: {still_old}")
 case("⑫ та же поломка НЕ трогает ⑪в: текст вне истории по-прежнему «❓» и не тронут",
@@ -1038,7 +1038,7 @@ broken_took_old = (consumer_backlog3.exists()
 # инструмент отказал и не поставил ничего. Поломка засчитывается, только если установка дошла
 # до конца: код 0 и запись об установке в meta изменилась.
 last_line3 = (out3.strip().splitlines() or [""])[-1][:160]
-case("⑥ поломка (--rev игнорируется) КРАСИТ случай «--rev берёт названную версию»",
+case("⑥ поломка (--rev игнорируется) ПРОВАЛИВАЕТ случай «--rev берёт названную версию»",
      rc3 == 0 and bool(meta3_changed) and not broken_took_old,
      f"код {rc3} · запись об установке изменилась: {', '.join(meta3_changed) or 'нет'} · "
      f"старая версия взята: {broken_took_old}"
@@ -1055,7 +1055,7 @@ rc4, out4 = run(upd4, "--source", str(PACKAGE))
 case("⑥ та же поломка НЕ трогает случай ③ (он от --rev не зависит)",
      rc4 == 0 and appearance_sig in out4
      and "в истории пакета такого содержимого нет" in out4,
-     f"код {rc4} — ③ обязан остаться зелёным при поломке, которая бьёт только --rev")
+     f"код {rc4} — ③ обязан по-прежнему пройти при поломке, которая бьёт только --rev")
 
 # ═══ ⑦ КОНТРОЛЬ нарочной поломкой (возврат OPSSRE): git_history_root() возвращён к старой
 # проверке `(path / ".git").is_dir()`. Красить ОБЯЗАНА ровно ③-1б (worktree-подобный
@@ -1086,7 +1086,7 @@ make_worktree_like_source(worktree_src2, "scripts/backlog.py", HEAD_CONTENT)
 drop_fingerprints(db2b_broken_dir / "mezosync.db", "backlog.py")
 rc7a, out7a = run(upd2b_broken, "--source", str(worktree_src2))
 case_1b_turned_red = "истории у источника нет" in out7a
-case("⑦ поломка (вернули `.is_dir()`) КРАСИТ ровно ③-1б: worktree-подобный источник",
+case("⑦ поломка (вернули `.is_dir()`) ПРОВАЛИВАЕТ ровно ③-1б: worktree-подобный источник",
      rc7a == 0 and case_1b_turned_red,
      f"код {rc7a} · «истории у источника нет» напечатано (ложно): {case_1b_turned_red}")
 
@@ -1102,7 +1102,7 @@ case_1a_stayed_green = "истории у источника нет" in out7b
 case("⑦ та же поломка НЕ трогает ③-1а: у обеих проверок один честный ответ («истории нет»)",
      rc7b == 0 and case_1a_stayed_green,
      f"код {rc7b} · ответ прежний («истории нет»): {case_1a_stayed_green} — "
-     f"назван честно: этот случай поломка НЕ красит, различие способов проверки тут не видно")
+     f"назван честно: этот случай поломка НЕ проваливает, различие способов проверки тут не видно")
 
 # ═══ ⑧ КОНТРОЛЬ нарочной поломкой (возврат OPSSRE №2): убрана ИМЕННО проверка
 # `--show-prefix` внутри git_history_root — `--git-dir` остаётся (③-1б по-прежнему находит
@@ -1139,7 +1139,7 @@ rc8a, out8a = run(upd2c_broken, "--source", str(nested_src2))
 # красит СВОЕЙ причиной: фраза пропала И вернулась прежняя ложь — поиск в ЧУЖОЙ истории
 case_1v_turned_red = ("каталог внутри другого репозитория" not in out8a
                       and "в истории пакета такого содержимого нет" in out8a)
-case("⑧ поломка (сняли --show-prefix) КРАСИТ ровно ③-1в: подкаталог чужого репозитория",
+case("⑧ поломка (сняли --show-prefix) ПРОВАЛИВАЕТ ровно ③-1в: подкаталог чужого репозитория",
      rc8a == 0 and case_1v_turned_red,
      f"код {rc8a} · фраза пропала и вернулось ложное «нет в истории»: {case_1v_turned_red}")
 
@@ -1153,7 +1153,7 @@ drop_fingerprints(db2b_broken3_dir / "mezosync.db", "backlog.py")
 rc8b, out8b = run(upd2b_broken3, "--source", str(worktree_src3))
 case("⑧ та же поломка НЕ трогает ③-1б: там --show-prefix и раньше был пуст",
      rc8b == 0 and appearance_sig in out8b,
-     f"код {rc8b} · ③-1б обязан остаться зелёным — сняли проверку, которая для него не "
+     f"код {rc8b} · ③-1б обязан по-прежнему пройти — сняли проверку, которая для него не "
      f"срабатывала")
 
 t2a_broken3 = stand / "t2a-broken3"
@@ -1194,7 +1194,7 @@ drop_fingerprints(db2d_broken_dir / "mezosync.db", "backlog.py")
 rc9a, out9a = run(upd2d_broken, "--source", str(empty_repo_src2))
 case_1g_turned_red = ("нет ни одного коммита" not in out9a
                       and "в истории пакета такого содержимого нет" in out9a)
-case("⑨ поломка (сняли проверку HEAD) КРАСИТ ровно ③-1г: вернулось ложное «нет в истории»",
+case("⑨ поломка (сняли проверку HEAD) ПРОВАЛИВАЕТ ровно ③-1г: вернулось ложное «нет в истории»",
      rc9a == 0 and case_1g_turned_red,
      f"код {rc9a} · фраза пропала и вернулась прежняя ложь: {case_1g_turned_red}")
 
@@ -1286,7 +1286,7 @@ upd10d = db10d_dir / "scripts" / "update-tools.py"
 copy_to_stand_scripts(RFP_TOOL, db10d_dir / "scripts")
 src_with_db2 = make_minimal_source(stand / "pack-with-rules-db-2", with_pack_db=True)
 rc10e, out10e = run(upd10d, "--source", str(src_with_db2))
-case("⑩ ПОЛОМКА (сняты оба вызова print_pack_rules_summary) КРАСИТ ровно случай ⑩а — своей "
+case("⑩ ПОЛОМКА (сняты оба вызова print_pack_rules_summary) ПРОВАЛИВАЕТ ровно случай ⑩а — своей "
      "причиной",
      rc10e == 0 and "правила пакета: " not in out10e,
      f"код {rc10e} · строка пропала: {'правила пакета: ' not in out10e}")
@@ -1357,7 +1357,7 @@ db10h_dir = make_contour(t10h, broken6_tool)
 drop_rfp_from_stand(db10h_dir)           # та же предпосылка, что у ⑩г
 upd10h = db10h_dir / "scripts" / "update-tools.py"
 rc10i, out10i = run(upd10h, "--source", str(src_without_db))
-case("⑩г ПОЛОМКА (снято различение источника) КРАСИТ ровно случай ⑩г — своей причиной (лжёт "
+case("⑩г ПОЛОМКА (снято различение источника) ПРОВАЛИВАЕТ ровно случай ⑩г — своей причиной (лжёт "
      "«приедет», хотя нет нигде)",
      rc10i == 0 and "приедет этим обновлением" in out10i
      and "нет ни у контура, ни в источнике" not in out10i,

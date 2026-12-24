@@ -380,9 +380,9 @@ def full_run(*extra) -> tuple[int, str, list[str]]:
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
                        env=mezo_stand.stand_env(c_root, PYTHONIOENCODING="utf-8"))
     out = (r.stdout or "") + (r.stderr or "")
-    last = [l for l in out.splitlines() if l.startswith(("⛔ КРАСНЫХ", "✅ ВСЕ"))]
+    last = [l for l in out.splitlines() if l.startswith(("⛔ НЕ ПРОШЛИ", "✅ ВСЕ"))]
     reds = []
-    if last and last[-1].startswith("⛔ КРАСНЫХ") and " — " in last[-1]:
+    if last and last[-1].startswith("⛔ НЕ ПРОШЛИ") and " — " in last[-1]:
         reds = [n.strip() for n in last[-1].split(" — ", 1)[1].rsplit(" (", 1)[0].split(", ")]
     return r.returncode, out, reds
 

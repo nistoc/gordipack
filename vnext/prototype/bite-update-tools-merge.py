@@ -774,7 +774,7 @@ root_eb, scripts_eb, db_eb = make_light_circuit(
     "case-E-poison", {"merge-E.py": OWN_E}, {"merge-E.py": FP_E})
 mezo_stand.copy_tool(brokenE_tool, scripts_eb)
 rc_e3, out_e3 = run(scripts_eb, "--merge", "merge-E.py", "--source", str(PACKAGE), "--db", str(db_eb))
-case("E ПОЛОМКА (детект пересечений — снова подстрока где угодно) КРАСИТ ровно случай E: "
+case("E ПОЛОМКА (детект пересечений — снова подстрока где угодно) ПРОВАЛИВАЕТ ровно случай E: "
     "ложное «пересечений: 1» на строке-подписи внутри кода",
     rc_e3 == 0 and "пересечений: 0" not in out_e3, f"код {rc_e3}")
 
@@ -852,7 +852,7 @@ rc_a3, out_a3 = run(scripts_a3, "--merge", "merge-A.py", "--source", str(PACKAGE
 draft_a3_lines = [ln for ln in out_a3.splitlines() if ln.startswith("черновик: ")]
 draft_a3 = Path(draft_a3_lines[0].split("черновик: ", 1)[1].strip()) if draft_a3_lines else None
 draft_a3_bytes = draft_a3.read_bytes() if draft_a3 and draft_a3.exists() else b""
-case("⑤ ПОЛОМКА №1 (опора = пакет сейчас) КРАСИТ ровно случай ②: правка пакета (L3) "
+case("⑤ ПОЛОМКА №1 (опора = пакет сейчас) ПРОВАЛИВАЕТ ровно случай ②: правка пакета (L3) "
     "пропадает из черновика МОЛЧА — 0 пересечений, но не обе правки",
     rc_a3 == 0 and "пересечений: 0" in out_a3
     and b"EDITED BY CIRCUIT" in draft_a3_bytes and b"CHANGED BY PACK" not in draft_a3_bytes,
@@ -900,7 +900,7 @@ rc_c3, out_c3 = run(scripts_c2, "--accept-merge", "merge-C.py", "--db", str(db_c
 meta_c2_after = meta_of(db_c2)
 fp_c2_after = json.loads(meta_c2_after["template_files_sha"]).get("merge-C.py")
 live_c2_after = (scripts_c2 / "merge-C.py").read_bytes()
-case("⑤ ПОЛОМКА №2 (--accept-merge без обновления опоры) КРАСИТ ровно случай ④: "
+case("⑤ ПОЛОМКА №2 (--accept-merge без обновления опоры) ПРОВАЛИВАЕТ ровно случай ④: "
     "живой файл принят, но опора в meta НЕ изменилась",
     rc_c3 == 0 and live_c2_after != OWN_C   # черновик всё же положен в живой файл
     and fp_c2_after == FP_C,                # а опора осталась СТАРОЙ — поломка сработала
@@ -1026,7 +1026,7 @@ root_ic, scripts_ic, db_ic = make_light_circuit(
     "case-I-poisonCRLF", {"merge-I.py": OWN_I}, {"merge-I.py": FP_I})
 mezo_stand.copy_tool(brokenCRLF_tool, scripts_ic)
 rc_ic, out_ic = run(scripts_ic, "--merge", "merge-I.py", "--source", str(PACKAGE), "--db", str(db_ic))
-case("ПОЛОМКА CRLF (приведение к LF снято) КРАСИТ ровно случай ⑥: ложные «пересечений: N» "
+case("ПОЛОМКА CRLF (приведение к LF снято) ПРОВАЛИВАЕТ ровно случай ⑥: ложные «пересечений: N» "
     "возвращаются на CRLF-файле с непересекающимися правками",
     rc_ic == 0 and "пересечений: 0" not in out_ic, f"код {rc_ic}")
 

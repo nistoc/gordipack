@@ -36,7 +36,7 @@ def run(text):
 
 
 rc0 = run(chk)
-print('③ КОНТРОЛЬ, нетронутый перечень:', '✅ зелёный' if rc0 == 0 else '🔴 КРАСНЫЙ — дальше мерить нечего')
+print('③ КОНТРОЛЬ, нетронутый перечень:', '✅ прошёл' if rc0 == 0 else '🔴 ПРОВАЛЕН — дальше мерить нечего')
 if rc0 != 0:
     shutil.rmtree(tmp); sys.exit(2)
 protected, exposed = [], []

@@ -167,7 +167,7 @@ def main() -> int:
         say("⑤", intact_ok and really_cut and r.returncode == 1
             and KEY in r.stdout and "НЕТ В ФАЙЛЕ" in r.stdout,
             f"правило вырезано ({'подлог состоялся' if really_cut else '🔴 ПОДЛОГ НЕ УДАЛСЯ'})"
-            " — проверка краснеет и называет ключ")
+            " — проверка проваливается и называет ключ")
         mirror.write_text(full, encoding="utf-8")
 
         # ── ⑥ файла нет, а правила есть → «сверить НЕЧЕМ», не «чисто» ───────

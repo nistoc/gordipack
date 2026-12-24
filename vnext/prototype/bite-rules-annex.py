@@ -397,7 +397,7 @@ def main() -> int:
     dstA.write_text(foreign6, encoding="utf-8")
     mod_a.place_annex(pack_dirA, fxA / "circuit.db", key6, apply=True, force=False)
     broke_six = dstA.read_text(encoding="utf-8") == annex6   # под поломкой — ПЕРЕЗАПИСАЛО
-    ok &= case("⑪ ПОЛОМКА (А) «страж согласия отключён» красит ровно случай ⑥: "
+    ok &= case("⑪ ПОЛОМКА (А) «страж согласия отключён» проваливает ровно случай ⑥: "
               "чужой текст теперь переписан БЕЗ --annex-force",
               broke_six, f"файл под поломкой: "
               f"{'ПЕРЕЗАПИСАН (поломка поймана бы случаем ⑥)' if broke_six else 'цел — поломка не сработала'}")
@@ -410,7 +410,7 @@ def main() -> int:
     dstB = mezo_paths.annex_path(circuit_dbB, key3)
     mod_b.place_annex(pack_dirB, circuit_dbB, key3, apply=True, force=False)
     broke_three = not dstB.is_file()   # под поломкой — НЕ записало вовсе
-    ok &= case("⑫ ПОЛОМКА (Б) «запись — заглушка» красит ровно случай ③/⑧: "
+    ok &= case("⑫ ПОЛОМКА (Б) «запись — заглушка» проваливает ровно случай ③/⑧: "
               "apply=True больше не кладёт файл на диск",
               broke_three, f"файл под поломкой: "
               f"{'НЕ создан (поломка поймана бы случаем ③/⑧)' if broke_three else 'создан — поломка не сработала'}")

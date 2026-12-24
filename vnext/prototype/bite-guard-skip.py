@@ -199,11 +199,11 @@ def full_run(*extra) -> tuple[int, str, list[str], int]:
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
                        env=mezo_stand.stand_env(c_root, PYTHONIOENCODING="utf-8"))
     out = (r.stdout or "") + (r.stderr or "")
-    last = [l for l in out.splitlines() if l.startswith(("⛔ КРАСНЫХ", "✅ ВСЕ"))]
+    last = [l for l in out.splitlines() if l.startswith(("⛔ НЕ ПРОШЛИ", "✅ ВСЕ"))]
     reds, total = [], -1
     if last:
         tail = last[-1]
-        if tail.startswith("⛔ КРАСНЫХ") and " — " in tail:
+        if tail.startswith("⛔ НЕ ПРОШЛИ") and " — " in tail:
             reds = [n.strip() for n in tail.split(" — ", 1)[1].rsplit(" (", 1)[0].split(", ")]
         if tail.rstrip().endswith("проверок)"):
             total = int(tail.rsplit("(", 1)[1].split()[0])

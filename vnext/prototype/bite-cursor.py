@@ -148,7 +148,7 @@ def selftest():
     red = sum(1 for _, ok in clean if not ok)
     print(f"ЧИСТО: {len(clean)-red}/{len(clean)}")
     if red:
-        print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         return 1
     survived = 0
     for name, (target, mut) in MUTANTS.items():
@@ -169,7 +169,7 @@ def selftest():
             nred = sum(1 for _, ok in r if not ok)
             caught = nred > 0
             print(f"{'✅' if caught else '🔴'} {name} [{target.name}]: "
-                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({nred}/{len(r)} красных)")
+                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли {nred}/{len(r)})")
             if not caught:
                 survived += 1
         finally:

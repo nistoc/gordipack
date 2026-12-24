@@ -194,7 +194,7 @@ if ANCHOR not in src:
 (weak / "gordi-issue.py").write_text(src.replace(ANCHOR, "if False:"), encoding="utf-8")
 rc, out9 = run(weak / "gordi-issue.py", "create", "--role", "COORD", "--title", "проба",
                "--body-file", str(bad), "--dry-run")
-case("⑨ обратный ход: проверка разделов снята → пустой раздел проходит (② краснеет)",
+case("⑨ обратный ход: проверка разделов снята → пустой раздел проходит (② проваливается)",
      rc == 0 and "разделы полны" in out9)
 
 # ⑩ close без слов
