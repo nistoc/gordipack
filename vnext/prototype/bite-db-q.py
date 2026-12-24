@@ -119,7 +119,7 @@ MUTANTS = {
 def selftest() -> int:
     print("═══ чистый прогон ═══")
     if main() != 0:
-        print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         return 1
     survived = 0
     orig = DBQ.read_text(encoding="utf-8")

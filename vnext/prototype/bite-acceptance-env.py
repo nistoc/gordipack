@@ -1003,7 +1003,7 @@ def main() -> int:
     if pack is None:
         mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: пакета с scripts/init-group.py не нашлось (ни по mezo_paths."
                           "template_root(), ни рядом) — свежий контур собрать не из чего, случаи (н)(о)(п) "
-                          "не состоялись. Это не «зелёное».")
+                          "не состоялись. Это не «успех».")
     fresh_root, fresh_db, build_note = build_fresh_circuit(pack)
     if fresh_db is None:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: сборщик init-group.py не собрал контур: {build_note}")
@@ -1058,7 +1058,7 @@ def main() -> int:
         Path(mezo_paths.__file__).read_text(encoding="utf-8"), encoding="utf-8")
     brk_fresh_ok, brk_fresh_note, brk_used_ok, brk_used_note = zero_day_verdicts(
         broken_check, fresh_root, fresh_db, used_db)
-    ok &= case("(п) поломка «нулевой день не различается»: красит РОВНО (н), а (о) остаётся зелёным",
+    ok &= case("(п) поломка «нулевой день не различается»: проваливает РОВНО (н), а (о) по-прежнему проходит",
                (not brk_fresh_ok) and brk_used_ok,
                f"копия {broken_check}: (н) {'✅' if brk_fresh_ok else '🔴'} — {brk_fresh_note}; "
                f"(о) {'✅' if brk_used_ok else '🔴'} — {brk_used_note}", differ=True)

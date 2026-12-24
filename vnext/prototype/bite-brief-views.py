@@ -583,7 +583,7 @@ def main() -> int:
         names = []
         for line in output.splitlines():
             if (line.startswith("✅ ") and not line.startswith("✅ мост соседей")
-                    and not line.startswith("✅ прошли") and not line.startswith("✅ ВСЕ ГАРДЫ")):
+                    and not line.startswith("✅ прошли") and not line.startswith("✅ ВСЕ ПРОВЕРКИ")):
                 names.append(line[2:].strip())
         return names
 
@@ -596,12 +596,12 @@ def main() -> int:
         return (passed is not None and n_passed == len(passed[1]) and union == set(at_once_full),
                 f"строка «прошли» есть: {passed is not None}"
                 + (f", N={n_passed}, имён в ней {len(passed[1]) if passed else 0}" if passed else "")
-                + f"; объединение (кратко) {len(union)} имён, сразу-зелёных (полно) {len(at_once_full)} имён"
+                + f"; объединение (кратко) {len(union)} имён, прошедших сразу (полно) {len(at_once_full)} имён"
                 + ("" if union == set(at_once_full) else f"; разница {union ^ set(at_once_full)}"))
 
     ok9, word9 = passed_verdict(out_g_brief, out_g_full)
-    case("⑨ «✅ прошли N: …» ∪ имена сразу-зелёных строк (кратко, без строк моста) = "
-         "имена сразу-зелёных строк (полно, без строк моста); N = числу имён",
+    case("⑨ «✅ прошли N: …» ∪ имена сразу прошедших проверок (кратко, без строк моста) = "
+         "имена сразу прошедших проверок (полно, без строк моста); N = числу имён",
          ok9, word9)
 
     BRIDGE_SUMMARY_RE = re.compile(r"^✅ мост соседей: (\d+) вопросов отвечены \(соседей (\d+)\)$")
@@ -660,7 +660,7 @@ def main() -> int:
     spoiled_a = text_a.replace(ANCHOR_A, "    if not FULL and not force_print:", 1)
     if spoiled_a == text_a:
         raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена (а) не сработала — обратный ход "
-                         "не поставлен, зелёное было бы ложным")
+                         "не поставлен, успех был бы ложным")
     broken_a.write_text(spoiled_a, encoding="utf-8")
 
     env_a = os.environ.copy()
@@ -670,11 +670,11 @@ def main() -> int:
     matched_a, set_a1, set_a2 = compare_failed(out_a_brief, out_a_full)
     flagged_a = not matched_a
     case("поломка (а): check() без учёта ok в кратком виде → случай ⑦ на этой копии "
-           "ОБЯЗАН покраснеть",
+           "ОБЯЗАН провалиться",
            flagged_a,
-           ("поломка (а) покрасила: да — " if flagged_a else
-            "🔴 поломка (а) покрасила: нет — приёмка не ловит эту беду; ")
-           + f"кратко {len(set_a1)} красных строк, полно {len(set_a2)}")
+           ("поломка (а) дала провал: да — " if flagged_a else
+            "🔴 поломка (а) дала провал: нет — приёмка не ловит эту беду; ")
+           + f"кратко {len(set_a1)} строк с ошибками, полно {len(set_a2)}")
     mezo_stand.release(broken_stand_a)
 
     # ═══ ПОЛОМКА (в) — guard-all.py: ответ по полю reply-to не входит в краткий счёт моста ════
@@ -699,10 +699,10 @@ def main() -> int:
                          "ответов подставного соседа — это отказ ЗАПУСКА копии, а не сигнал поломки. "
                          f"{word_c}")
     case("поломка (в): ответ по полю reply-to не входит в краткий счёт моста → случай ⑩ "
-         "на этой копии ОБЯЗАН покраснеть",
+         "на этой копии ОБЯЗАН провалиться",
          not ok_c,
-         ("поломка (в) покрасила: да — " if not ok_c else
-          "🔴 поломка (в) покрасила: нет — приёмка не ловит эту беду; ") + word_c)
+         ("поломка (в) дала провал: да — " if not ok_c else
+          "🔴 поломка (в) дала провал: нет — приёмка не ловит эту беду; ") + word_c)
     mezo_stand.release(broken_stand_c)
 
     # ═══ ПОЛОМКА (г) — guard-all.py: строка, печатаемая только с --full, несёт знак «ℹ️» ════════
@@ -731,10 +731,10 @@ def main() -> int:
     only_old_line = len(diff_d) == 1 and all(old_place in line and "ℹ️" in line for line in diff_d)
     flagged_d = not ok_d8 and only_old_line and all(others_d.values())
     case("поломка (г): строка перечня наших писем старого вида со знаком «ℹ️» только в --full → "
-         "на этой копии ОБЯЗАН покраснеть ровно случай ⑧",
+         "на этой копии ОБЯЗАН провалиться ровно случай ⑧",
          flagged_d,
-         ("поломка (г) покрасила: да — " if flagged_d else
-          "🔴 поломка (г) покрасила НЕ ТАК: ждали провал одного ⑧ на одной строке о посаженном письме; ")
+         ("поломка (г) дала провал: да — " if flagged_d else
+          "🔴 поломка (г) дала провал НЕ ТАК: ждали провал одного ⑧ на одной строке о посаженном письме; ")
          + f"⑧ на копии {'прошёл' if ok_d8 else 'провален'}, строк в разнице {len(diff_d)}, "
          + "остальные: " + " · ".join(f"{k} {'прошёл' if v else 'провален'}" for k, v in others_d.items())
          + f"; {word_d8}")
@@ -788,10 +788,10 @@ def main() -> int:
                 f"{out_b_brief_broken[:300]!r}")
         flagged_b = cards_b_brief != cards_b_full
         case("поломка (б): cmd_list пропускает frozen-карточку в кратком виде → случай ② "
-               "на этой копии ОБЯЗАН покраснеть",
+               "на этой копии ОБЯЗАН провалиться",
                flagged_b,
-               ("поломка (б) покрасила: да — " if flagged_b else
-                "🔴 поломка (б) покрасила: нет — приёмка не ловит эту беду; ")
+               ("поломка (б) дала провал: да — " if flagged_b else
+                "🔴 поломка (б) дала провал: нет — приёмка не ловит эту беду; ")
                + f"кратко {len(cards_b_brief)} карточек, полно {len(cards_b_full)}")
     mezo_stand.release(broken_stand_b)
 

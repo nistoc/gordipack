@@ -107,8 +107,8 @@ def main() -> int:
         code, _ = run_check(db)
         ok &= case("① КОНТРОЛЬ: подставная база — молчит",
                    code == 0,
-                   f"код {code}; красное здесь значило бы, что мы включаем вечно-красное —"
-                   " оно учит не верить красному", differ=True)
+                   f"код {code}; провал здесь значил бы, что мы включаем вечно проваливающуюся проверку —"
+                   " она учит не верить провалам", differ=True)
 
         # ② ПРАВКА МИМО ИНСТРУМЕНТА — красное, поимённо.
         con = sqlite3.connect(db)
@@ -118,7 +118,7 @@ def main() -> int:
         con.close()
         code2, output2 = run_check(db)
         subject = f"{TEST_ROLE}/{TEST_SECTION}"
-        ok &= case("② правка тела МИМО инструмента — красное, раздел назван поимённо",
+        ok &= case("② правка тела МИМО инструмента — провал, раздел назван поимённо",
                    code2 == 1 and subject in output2 and "МИМО ИНСТРУМЕНТА" in output2,
                    f"код {code2}; ровно тот путь, который нельзя закрыть — только заметить",
                    differ=True)
@@ -143,7 +143,7 @@ def main() -> int:
         ok &= case("③ законная запись ШТАТНЫМ инструментом — после неё молчит",
                    r.returncode == 0 and code3 == 0,
                    f"запись код {r.returncode} · проверка код {code3}; встречный к ② —"
-                   " иначе проверка красна на всё подряд и её перестают читать",
+                   " иначе проверка бранит всё подряд и её перестают читать",
                    differ=True)
         mezo_stand.remove_tree(d3)
 
@@ -183,16 +183,16 @@ def main() -> int:
         patched_text = original_text.replace("elif row[0] != (body or \"\"):",
                                               "elif False:", 1)
         if patched_text == original_text:
-            ok &= case("⑥ ОБРАТНЫЙ ХОД: сравнение ослаблено — случай ② зеленеет", False,
+            ok &= case("⑥ ОБРАТНЫЙ ХОД: сравнение ослаблено — случай ② проходит", False,
                        "⛔ НЕ ЗАПУСТИЛСЯ: места сравнения в проверке нет — она менялась,"
-                       " правь приёмку. Молча пропустить нельзя: зелёный без опыта")
+                       " правь приёмку. Молча пропустить нельзя: успех без опыта")
         else:
             d6 = pathlib.Path(tempfile.mkdtemp(prefix="bite-invariant-6-"))
             weak_copy = d6 / "weak-check.py"
             weak_copy.write_text(patched_text, encoding="utf-8")
             shutil.copy(CHECK_TOOL.with_name("mezo_paths.py"), d6 / "mezo_paths.py")
             code6, _ = run_check(db, checker=weak_copy)   # db — та же копия с правкой мимо (②)
-            ok &= case("⑥ ОБРАТНЫЙ ХОД: сравнение ослаблено — случай ② ЗЕЛЕНЕЕТ у сломанной",
+            ok &= case("⑥ ОБРАТНЫЙ ХОД: сравнение ослаблено — случай ② ПРОХОДИТ у сломанной",
                        code6 == 0 and code2 == 1,
                        f"слабая {code6} против настоящей {code2} — разница и есть"
                        " доказательство, что ловит именно СИЛА сравнения", differ=True)

@@ -241,10 +241,10 @@ def main():
                   f"это не «чисто»")
             sys.exit(1)
         if place.outcome == mezo_paths.LOCAL_DECLARED:
-            print(f"⏭️ исходники портала: {place.words} — проверка пропущена, НЕ зелёная")
+            print(f"⏭️ исходники портала: {place.words} — проверка пропущена, успехом это не считается")
         else:
             print(f"⏭️ исходники портала: {place.words} — свойство контура (портала у него "
-                  f"нет), а не долг; проверка пропущена, НЕ зелёная")
+                  f"нет), а не долг; проверка пропущена, успехом это не считается")
         sys.exit(0)
 
     unmarked = [f for f in findings if f[4] == "UNMARKED"]

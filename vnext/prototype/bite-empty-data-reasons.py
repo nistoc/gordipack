@@ -256,7 +256,7 @@ def main() -> int:
                      f"код {code}; записей реестра в подставной базе {registry_count}")
 
         # ── ⑤ нарочные поломки — каждая красит СВОЙ случай ───────────────
-        print("\n🎯 ПОЛОМКИ — каждая обязана покрасить СВОЙ случай:")
+        print("\n🎯 ПОЛОМКИ — каждая обязана провалить СВОЙ случай:")
         for key, (about, should_break) in {
             "lag-always-empty": ("②", lambda code, out: not (code == 2 and
                                   "ОТКАЗ: сохранённой памяти не найдено" in out)),
@@ -272,9 +272,9 @@ def main() -> int:
                 else:
                     code, out = run_guard(copy, db3, stand)
                 caught = should_break(code, out)
-                case(f"⑤ поломка «{key}» красит случай {about} (условие подменено на "
+                case(f"⑤ поломка «{key}» проваливает случай {about} (условие подменено на "
                      f"всегда-истинное)", caught,
-                     "" if caught else f"случай {about} не покраснел под поломкой: код {code}, "
+                     "" if caught else f"случай {about} не провалился под поломкой: код {code}, "
                                        f"{out[:300]}")
             finally:
                 copy.unlink(missing_ok=True)

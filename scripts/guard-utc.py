@@ -141,7 +141,7 @@ def self_check() -> int:
         ("a = dt.astimezone(_UTC); b = datetime.now()",
          False, "ЛОВУШКА: законный сосед не прикрывает naive now() на той же строке"),
         ("stamp = datetime.strptime(s, f).replace(tzinfo=_UTC).astimezone(_UTC",
-         False, "скобка не закрылась в строке — неизвестно, значит красное"),
+         False, "скобка не закрылась в строке — неизвестно, значит ошибка"),
     ]
     bad = 0
     print("guard-utc --self-check: случаев %d" % len(cases))
@@ -226,13 +226,13 @@ def main():
 
     if sanct:
         print(f"\n🕐 Разрешено поимённо ({SANCTIONED}, карточка #384, слово владельца "
-              f"29.08.2026) — {len(sanct)}; в любом другом файле это было бы красное:")
+              f"29.08.2026) — {len(sanct)}; в любом другом файле это было бы ошибкой:")
         for name, i, line in sanct:
             print(f"   {name}:{i}  {line[:96]}")
 
     if to_utc:
         print(f"\n🧭 Перевод В UTC — {len(to_utc)}. Это то, чего правило и ТРЕБУЕТ, поэтому "
-              f"не красное; печатаю, чтобы фильтр ничего не прятал молча:")
+              f"не ошибка; печатаю, чтобы фильтр ничего не прятал молча:")
         for name, i, line in to_utc:
             print(f"   {name}:{i}  {line[:96]}")
 

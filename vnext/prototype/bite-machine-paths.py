@@ -207,7 +207,7 @@ def main() -> int:
     # ② ПУТЬ В КОДЕ — механизм у чужого человека мёртв.
     in_code = tree("code", {"tool.py": f'БАЗА = r"{MINE}\\.mezosync\\mezosync.db"\n'})
     out2, code2 = run(in_code)
-    ok &= case("② путь этой машины В КОДЕ — красное",
+    ok &= case("② путь этой машины В КОДЕ — ошибка",
                code2 == 1 and "в коде" in out2,
                "у читателя такого каталога нет, и механизм молча не работает", differ=True)
 
@@ -215,7 +215,7 @@ def main() -> int:
     in_comment = tree("comment", {
         "tool.py": f'# 12.08 сломалось на пути {MINE}\\.mezosync — оттуда и правило\nX = 1\n'})
     out3, code3 = run(in_comment)
-    ok &= case("③ ВСТРЕЧНЫЙ: тот же путь в КОММЕНТАРИИ — не красное, но названо",
+    ok &= case("③ ВСТРЕЧНЫЙ: тот же путь в КОММЕНТАРИИ — не ошибка, но названо",
                code3 == 0 and "проза или комментарий" in out3,
                "стереть путь из урока значит стереть причину решения", differ=True)
 
@@ -225,7 +225,7 @@ def main() -> int:
     # PROTO, записка #6110).
     foreign = tree("foreign", {"tool.py": 'ПРИМЕР = r"C:\\zz-nobody-731-projects\\app\\.mezosync"\n'})
     out4, code4 = run(foreign)
-    ok &= case("④ придуманный путь чужой раскладки — не красится",
+    ok &= case("④ придуманный путь чужой раскладки — ошибкой не считается",
                code4 == 0,
                "судим по происхождению пути, а не по его виду: иначе форма вызова "
                "становится долгом", differ=True)
@@ -233,7 +233,7 @@ def main() -> int:
     # ⑤ ИСПОЛНИМЫЙ ПРИМЕР В ДОКЕ — читающий скопирует и получит отказ.
     doc = tree("doc", {"README.md": f"# Как звать\n\n```\npython {MINE}/vnext-tools/x.py\n```\n"})
     out5, code5 = run(doc)
-    ok &= case("⑤ путь в исполнимом примере дока — красное",
+    ok &= case("⑤ путь в исполнимом примере дока — ошибка",
                code5 == 1 and "исполнимый пример" in out5,
                "скопирует, получит отказ и решит, что сломан механизм", differ=True)
 
@@ -243,7 +243,7 @@ def main() -> int:
     output = tree("output", {
         "README.md": f"# Замер\n\n```\n{MINE}\\.mezosync\\schema   НЕТ\n```\n"})
     out6, code6 = run(output)
-    ok &= case("⑥ ВСТРЕЧНЫЙ: тот же путь в блоке-ВЫВОДЕ — жёлтое, не обвинение",
+    ok &= case("⑥ ВСТРЕЧНЫЙ: тот же путь в блоке-ВЫВОДЕ — предупреждение, не обвинение",
                code6 == 0 and "проза или комментарий" in out6,
                "не всякая строка в блоке — команда; исполнять вывод замера никто не станет",
                differ=True)
@@ -255,7 +255,7 @@ def main() -> int:
     placeholder = tree("placeholder", {
         "README.md": "# Как звать\n\n```\npython <ваш контейнер>/vnext-tools/x.py\n```\n"})
     out7, code7 = run(placeholder)
-    ok &= case("⑦ обезличенный заполнитель — не красится",
+    ok &= case("⑦ обезличенный заполнитель — ошибкой не считается",
                code7 == 0,
                "иначе починка выглядела бы такой же виной, как сам долг", differ=True)
 
@@ -283,7 +283,7 @@ def main() -> int:
              "MEZO_TEMPLATE": str(elsewhere / "a" / "b"), "MEZO_CONTAINER": str(elsewhere / "c" / "d")}
     unknown = tree("unknown-root", {"tool.py": f'DB = r"{Path.home()}{os.sep}x.db"\n'})
     out10, code10 = run(unknown, env10)
-    ok &= case("⑩ путь в существующий каталог этой машины, не названный корнем, — красное",
+    ok &= case("⑩ путь в существующий каталог этой машины, не названный корнем, — ошибка",
                code10 == 1 and "в коде" in out10,
                f"код {code10}; где лежит проверка, не меняет того, что есть на диске: копия из "
                "выгрузки видит то же, что копия в образце", differ=True)
@@ -295,7 +295,7 @@ def main() -> int:
     doubled = (ghost + os.sep + "x.db").replace(os.sep, os.sep * 2)
     twice = tree("doubled", {"tool.py": f'DB = "{doubled}"\n'})
     out11, code11 = run(twice, {"MEZO_CONTAINER": ghost})
-    ok &= case("⑪ путь контура удвоенными разделителями — красное",
+    ok &= case("⑪ путь контура удвоенными разделителями — ошибка",
                code11 == 1 and "в коде" in out11,
                f"код {code11}; запись пути в исходнике не меняет того, куда он ведёт", differ=True)
 
@@ -304,7 +304,7 @@ def main() -> int:
     #    не различает: красить там нечем и прежней проверке.
     system = tree("system", {"tool.py": 'ENV = {"SYSTEMROOT": "C:\\\\Windows"}\n'})
     out12, code12 = run(system)
-    ok &= case("⑫ ВСТРЕЧНЫЙ к ⑩: системный каталог Windows — не красится",
+    ok &= case("⑫ ВСТРЕЧНЫЙ к ⑩: системный каталог Windows — ошибкой не считается",
                code12 == 0,
                f"код {code12}; он есть на любой машине Windows — обвинять его значит обвинять "
                "верный текст" + ("" if os.name == "nt" else "; здесь его нет — случай не различает"),
@@ -315,7 +315,7 @@ def main() -> int:
     doc_prose = tree("docprose", {
         "tool.py": f'r"""Урок: 12.08 сломалось на пути {MINE}\\.mezosync — оттуда правило."""\nX = 1\n'})
     out13, code13 = run(doc_prose)
-    ok &= case("⑬ путь в ПРОЗЕ шапки модуля — не красное, но названо",
+    ok &= case("⑬ путь в ПРОЗЕ шапки модуля — не ошибка, но названо",
                code13 == 0 and "проза или комментарий" in out13,
                f"код {code13}; шапку читают, а не исполняют — стереть путь из урока значит стереть "
                "причину решения", differ=True)
@@ -324,7 +324,7 @@ def main() -> int:
     doc_cmd = tree("doccmd", {
         "tool.py": f'r"""Зовут так:\n    python {MINE}\\vnext-tools\\x.py --role PROTO\n"""\nX = 1\n'})
     out14, code14 = run(doc_cmd)
-    ok &= case("⑭ ВСТРЕЧНЫЙ к ⑬: строка-команда в шапке модуля — красное",
+    ok &= case("⑭ ВСТРЕЧНЫЙ к ⑬: строка-команда в шапке модуля — ошибка",
                code14 == 1 and "🔴 tool.py:2" in out14,
                f"код {code14}; шапка — не вся проза: команду из неё скопируют и получат отказ",
                differ=True)
@@ -334,7 +334,7 @@ def main() -> int:
     env_cmd = tree("envcmd", {
         "README.md": f"# Как звать\n\n```\nMEZO_ROLE=PROTO python {MINE}/vnext-tools/x.py\n```\n"})
     out15, code15 = run(env_cmd)
-    ok &= case("⑮ команда с окружением впереди — красное",
+    ok &= case("⑮ команда с окружением впереди — ошибка",
                code15 == 1 and "исполнимый пример" in out15,
                f"код {code15}; «ИМЯ=значение» перед командой — часть команды, а не проза", differ=True)
 
@@ -347,9 +347,9 @@ def main() -> int:
                     f'    & "{MINE}\\vnext-tools\\x.ps1"\n"""\nX = 1\n')})
     out16, code16 = run(doc_variants)
     lines16 = [n for n in (2, 3, 4) if f"🔴 tool.py:{n}" in out16]
-    ok &= case("⑯ python3 · pythonw · «& путь» в шапке — красное каждая",
+    ok &= case("⑯ python3 · pythonw · «& путь» в шапке — ошибка в каждой",
                code16 == 1 and lines16 == [2, 3, 4],
-               f"код {code16}; красных строк {len(lines16)} из 3 — каждая из трёх форм ловится сама, "
+               f"код {code16}; строк с ошибками {len(lines16)} из 3 — каждая из трёх форм ловится сама, "
                "а не за компанию с соседней", differ=True)
 
     # ⑰ Обход диска (дерево без git) читает и файлы `.cs`: прежде их расширения в белом списке
@@ -384,14 +384,14 @@ def main() -> int:
     ok &= case("⑲ ВСТРЕЧНЫЙ к ⑰ и ⑱: .cs и .csproj без путей машины — находок нет",
                code19 == 0 and "живых путей одной машины нет" in out19 and "в прозе 0" in out19
                and "Program.cs:" not in out19,
-               f"код {code19}; чтение новых расширений не должно красить чистое", differ=True)
+               f"код {code19}; чтение новых расширений не должно объявлять чистое ошибкой", differ=True)
 
     # ⑳ ПУТЬ В СТРОКОВОМ ЛИТЕРАЛЕ C# — служба его исполнит, у чужого она не заработает.
     #    Прежде любой путь в `.cs` был жёлтым, и код выхода 0 молчал о литерале.
     cs_lit = tree("cs-literal", {
         "Program.cs": f'class P {{\n    var p = "{MINE}\\.mezosync";\n}}\n'})
     out20, code20 = run(cs_lit)
-    ok &= case("⑳ путь в строковом литерале .cs — красное",
+    ok &= case("⑳ путь в строковом литерале .cs — ошибка",
                code20 == 1 and "живых 1" in out20 and "🔴 Program.cs:2" in out20,
                f"код {code20}; литерал ведёт службу, а не читателя", differ=True)
 
@@ -401,7 +401,7 @@ def main() -> int:
         "Program.cs": (f'var u = "http://localhost:5173"; // урок: {MINE}\\.mezosync\n'
                        f'/* начало\n   {MINE}\\.mezosync */\n')})
     out21, code21 = run(cs_comments)
-    ok &= case("㉑ ВСТРЕЧНЫЙ к ⑳: комментарии после литерала и блочный — не красное, но названы",
+    ok &= case("㉑ ВСТРЕЧНЫЙ к ⑳: комментарии после литерала и блочный — не ошибка, но названы",
                code21 == 0 and "живых 0" in out21 and "в прозе 2" in out21,
                f"код {code21}; путь в комментарии — предмет урока, как в ③", differ=True)
 
@@ -409,9 +409,9 @@ def main() -> int:
     cs_proj = tree("csproj", {
         "App.csproj": f'<Project>\n  <HintPath>{MINE}\\lib\\x.dll</HintPath>\n</Project>\n'})
     out22, code22 = run(cs_proj)
-    ok &= case("㉒ путь в HintPath файла .csproj — красное",
+    ok &= case("㉒ путь в HintPath файла .csproj — ошибка",
                code22 == 1 and "живых 1" in out22,
-               f"код {code22}; конфиг исполняет сборка, любая находка в нём красная", differ=True)
+               f"код {code22}; конфиг исполняет сборка, любая находка в нём — ошибка", differ=True)
 
     # ㉓ Дерево git, но под --root git ничего не отслеживает: пустой перечень не должен читаться
     #    как «чисто» (прежде такой каталог обходился по диску).

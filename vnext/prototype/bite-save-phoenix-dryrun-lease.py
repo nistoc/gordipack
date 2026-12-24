@@ -112,7 +112,7 @@ def main() -> int:
         broken_copy = mezo_stand.copy_tool(SAVE_PHOENIX, break_dir)
         broken_copy.write_text(text.replace(was, became, 1), encoding="utf-8")
         save_tool = broken_copy
-        print("⚠️ ПОРЧА «no-readonly» ВЗВЕДЕНА — ждём красного в обоих случаях (дырка возвращена)\n")
+        print("⚠️ ПОРЧА «no-readonly» ВЗВЕДЕНА — ждём провала в обоих случаях (дырка возвращена)\n")
 
     # объявление о правке save-phoenix.py — берёт роль TAXO, НЕ CALLER_ROLE
     take = subprocess.run(
@@ -159,9 +159,9 @@ def main() -> int:
     n = len(RESULTS); ok = sum(RESULTS)
     if a.break_name:
         red = n - ok
-        print(f"\n{'✅ так и надо' if red else '⚠️ ПОРЧА ВЗВЕДЕНА, А ВСЁ ЗЕЛЁНОЕ'}: под порчей красных {red} из {n}")
+        print(f"\n{'✅ так и надо' if red else '⚠️ ПОРЧА ВЗВЕДЕНА, А ВСЁ ПРОШЛО'}: под порчей не прошли {red} из {n}")
         return 0 if red else 1
-    print(f"\n{'✅ ПРИНЯТА' if ok == n else '🔴 НЕ ПРИНЯТА'} — случаев {n}, зелёных {ok}")
+    print(f"\n{'✅ ПРИНЯТА' if ok == n else '🔴 НЕ ПРИНЯТА'} — случаев {n}, прошли {ok}")
     return 0 if ok == n else 1
 
 

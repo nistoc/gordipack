@@ -99,7 +99,7 @@ def run_cases(tool=None):
 
         # ③ законное отсутствие: берём настоящее имя из перечня проверки
         pack, install, container = stand(root / "c3", ["feed-index.py", "a.py"], ["a.py"])
-        check("③ законное отсутствие не краснеет и печатается с причиной",
+        check("③ законное отсутствие не даёт провала и печатается с причиной",
               0, ["законных отсутствий 1", "feed-index.py", "2026-08-27"],
               ["ОТСТАВАНИЕ УСТАНОВКИ"], pack, install, container, tool)
 
@@ -110,7 +110,7 @@ def run_cases(tool=None):
 
         # ⑤ протухшее оправдание: имя из перечня УСТАНОВЛЕНО
         pack, install, container = stand(root / "c5", ["feed-index.py"], ["feed-index.py"])
-        check("⑤ протухшее оправдание: установленное объявлено отсутствующим — красное",
+        check("⑤ протухшее оправдание: установленное объявлено отсутствующим — ошибка",
               1, ["перечень законных отсутствий ПРОТУХ", "feed-index.py"], [],
               pack, install, container, tool)
 
@@ -207,7 +207,7 @@ def selftest():
                 if src.is_file():
                     shutil.copy2(src, root / helper)
 
-            print(f"── поломка «{title}»: красными обязаны стать {expected} ──")
+            print(f"── поломка «{title}»: провалиться обязаны {expected} ──")
             before_failed = len(FAILED)
             run_cases(tool=broken)
             broke = [name for name, _, _ in FAILED[before_failed:]]
@@ -216,7 +216,7 @@ def selftest():
                 print(f"   ✅ валит РОВНО свои: {' · '.join(broke)}")
             else:
                 all_ok = False
-                print(f"   ⛔ ждали красными {expected}, получили {got_marks}")
+                print(f"   ⛔ ждали провала {expected}, получили {got_marks}")
             print("")
         finally:
             mezo_stand.remove_tree(root)
@@ -229,7 +229,7 @@ def selftest():
 def main():
     parser = argparse.ArgumentParser(description="приёмка проверки отставания установки")
     parser.add_argument("--selftest", action="store_true",
-                        help="сломать копию проверки и показать, что случаи краснеют")
+                        help="сломать копию проверки и показать, что случаи проваливаются")
     args = parser.parse_args()
 
     if not TOOL.is_file():

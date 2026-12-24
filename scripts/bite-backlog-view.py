@@ -228,5 +228,5 @@ check("⑨ встречный: у роли нет снятых — строки 
       (not has0) and "📋 backlog [ACC774C + SHARED]" in out0, f"строка есть: {has0}")
 
 mezo_stand.release(tmp)  # уборка отложена до исхода прогона
-print("\n" + ("✅ ПРИЁМКА ЗЕЛЁНАЯ" if ok else "🔴 ПРИЁМКА КРАСНАЯ"))
+print("\n" + ("✅ ПРИЁМКА ПРОШЛА" if ok else "🔴 ПРИЁМКА ПРОВАЛИЛАСЬ"))
 sys.exit(mezo_stand.finish(0 if ok else 1))

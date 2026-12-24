@@ -361,7 +361,7 @@ def case_c1_c2(d: pathlib.Path, out_dir: pathlib.Path):
     t_restore_verify = time.time() - t0
     routput = (r.stdout or "") + (r.stderr or "")
     (out_dir / "c1-restore-verify.txt").write_text(routput, encoding="utf-8")
-    case("С1 restore-verify.py на развёрнутой копии → зелёная сверка ролей",
+    case("С1 restore-verify.py на развёрнутой копии → сверка ролей проходит",
          r.returncode == 0 and "ПРОВЕРКА ПРОШЛА" in routput,
          f"код {r.returncode}, время {t_restore_verify:.2f} с; строка со счётом ролей — в файле", differ=True)
 
@@ -446,7 +446,7 @@ def case_c3(d: pathlib.Path, out_dir: pathlib.Path):
                        errors="replace", timeout=300)
     routput = (r.stdout or "") + (r.stderr or "")
     (out_dir / "c3-restore-verify.txt").write_text(routput, encoding="utf-8")
-    case("С3 restore-verify.py на развёрнутой (без поиска) → зелёная сверка ролей",
+    case("С3 restore-verify.py на развёрнутой (без поиска) → сверка ролей проходит",
          r.returncode == 0 and "ПРОВЕРКА ПРОШЛА" in routput,
          f"код {r.returncode}; строка со счётом ролей — в файле c3-restore-verify.txt", differ=True)
 
@@ -524,7 +524,7 @@ def case_c11_reverse_gate(d: pathlib.Path, out_dir: pathlib.Path):
     out_b = d / "p-c11b.dump.sql"
     code_b, output_b = run_tool(empty_db, out_b, "--apply", script=weak)
     (out_dir / "p-c11b-run.txt").write_text(output_b, encoding="utf-8")
-    case("П-С11 обратный ход: без различения ОБА под-случая С11 КРАСНЕЮТ по"
+    case("П-С11 обратный ход: без различения ОБА под-случая С11 ПРОВАЛИВАЮТСЯ по"
          " «сверен по 0 словам»",
          "сверен по 0 словам" in output_a and "сверен по 0 словам" in output_b,
          f"(а) код {code_a}, вывод — p-c11a-run.txt; (б) код {code_b}, вывод —"
@@ -592,7 +592,7 @@ def case_c9_reverse_gate(d: pathlib.Path, out_dir: pathlib.Path):
         return
     code, cr_in_file, got = run_c9(d, out_dir, tool=weak, label="p-c9")
     case("П-С9 обратный ход: без замены CR в выгрузке сырые CR, после замены CRLF→LF"
-         " значение ДРУГОЕ (случай С9 краснеет)",
+         " значение ДРУГОЕ (случай С9 проваливается)",
          cr_in_file > 0 and got != CR_VALUE,
          f"код {code}; сырых CR в файле {cr_in_file}; значение {got!r}", differ=True)
 
@@ -861,7 +861,7 @@ def case_c7a_reverse_gate(d: pathlib.Path, out_dir: pathlib.Path):
              "⛔ НЕ ЗАПУСТИЛАСЬ: якорь не найден — гард менялся, правь приёмку")
         return
     code, output = case_c7a_a(d, out_dir, tool=weak, label="p-c7a")
-    case("П-С7а обратный ход: без исключения случай С7а(а) КРАСНЕЕТ по «ИСЧЕЗЛА»",
+    case("П-С7а обратный ход: без исключения случай С7а(а) ПРОВАЛИВАЕТСЯ по «ИСЧЕЗЛА»",
          code != 0 and "ИСЧЕЗЛА" in output and "phoenix_records_fts" in output,
          f"код {code}; полный вывод — p-c7a-run.txt", differ=True)
 
@@ -910,7 +910,7 @@ def case_c7a_d_reverse_gate(d: pathlib.Path, out_dir: pathlib.Path):
              "⛔ НЕ ЗАПУСТИЛАСЬ: якорь не найден — гард менялся, правь приёмку")
         return
     code, output = case_c7a_d(d, out_dir, tool=weak, label="p-c7a-d")
-    case("П-С7а(г) обратный ход: без различения случай (г) КРАСНЕЕТ по «записи стали короче»",
+    case("П-С7а(г) обратный ход: без различения случай (г) ПРОВАЛИВАЕТСЯ по «записи стали короче»",
          "записи стали короче" in output,
          f"код {code}; полный вывод — p-c7a-d-run.txt", differ=True)
 
@@ -1075,7 +1075,7 @@ def case_p1(d: pathlib.Path, out_dir: pathlib.Path):
     out_sql = d / "p1.dump.sql"
     code, output = run_tool(db, out_sql, "--apply", script=weak)
     (out_dir / "p1-run.txt").write_text(output, encoding="utf-8")
-    case("П1 без 'rebuild' → поиск красный ВЫДАЧЕЙ (пустые наборы), а не по счёту",
+    case("П1 без 'rebuild' → проверка поиска проваливается ВЫДАЧЕЙ (пустые наборы), а не по счёту",
          code != 0 and "поиск" in output and "копия негодна" in output,
          f"код {code}; поймано декларацией mismatch по выдаче — строка в p1-run.txt", differ=True)
 
@@ -1097,7 +1097,7 @@ def case_p2(d: pathlib.Path, out_dir: pathlib.Path):
     code, output = run_tool(db, out_sql, "--apply", script=weak)
     (out_dir / "p2-run.txt").write_text(output, encoding="utf-8")
     # для контроля: выдача при этом верна (это ровно та же таблица/данные, что и у С1)
-    case("П2 служебные таблицы в счёте → красное ПО СЧЁТУ на здоровой базе (ложная тревога)",
+    case("П2 служебные таблицы в счёте → провал ПО СЧЁТУ на здоровой базе (ложная тревога)",
          code != 0 and "копия негодна" in output and "в копии" in output,
          f"код {code}; строка расхождения счёта — в p2-run.txt (свежий rebuild меняет"
          " раскладку _data/_idx против исходной, хотя выдача сошлась бы)", differ=True)
@@ -1154,7 +1154,7 @@ def case_p4(d: pathlib.Path, out_dir: pathlib.Path, stand, counts, virtual_sql, 
     ok, outcome = weak_mod.write_and_verify(conn, bad_dump, counts, virtual_sql, out_path, True)
     after = out_path.read_bytes()
     conn.close()
-    case("П4 обратный ход: прежний файл ЗАТЁРТ испорченной выгрузкой (случай С5 краснеет)",
+    case("П4 обратный ход: прежний файл ЗАТЁРТ испорченной выгрузкой (случай С5 проваливается)",
          after != prior,
          f"ok={ok}, исход={outcome!r}; файл {'изменился' if after != prior else 'не изменился'}"
          " — у верного кода (случай С5) он не менялся никогда", differ=True)
@@ -1297,7 +1297,7 @@ def case_c8_reverse_gate(d: pathlib.Path):
     output = (r.stdout or "") + (r.stderr or "")
     (d / "p-c8-run.txt").parent.mkdir(parents=True, exist_ok=True)
     (d / "p-c8-run.txt").write_text(output, encoding="utf-8")
-    case("П-С8 обратный ход: без --db у пробного вызова случай С8(а) КРАСНЕЕТ",
+    case("П-С8 обратный ход: без --db у пробного вызова случай С8(а) ПРОВАЛИВАЕТСЯ",
          "🔴 С8(а)" in output and "отказ" in output.lower(),
          f"код {r.returncode}; живая база при этом не открывалась — обёртка отказала"
          " ДО запуска подпроцесса; полный вывод в p-c8-run.txt", differ=True)

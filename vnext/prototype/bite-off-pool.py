@@ -180,7 +180,7 @@ except mezo_stand.BrokenServiceRefused as e:
     FAIL += 1
 else:
     rc7, out7 = run(copied_backlog, "status", str(zzid2), "frozen", "--actor", "ZZR", db=db)
-    case("⑦ обратный ход: проверка условия снята → заморозка без условия ПРОХОДИТ (④ краснеет)",
+    case("⑦ обратный ход: проверка условия снята → заморозка без условия ПРОХОДИТ (④ проваливается)",
          rc7 == 0 and "УСЛОВИЯ РАЗМОРОЗКИ" not in out7)
 
 live_after = mezo_stand.traces(LIVE_DB, MARKS)

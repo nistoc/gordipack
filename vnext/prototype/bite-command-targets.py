@@ -85,7 +85,7 @@ def main():
         # ① КОНТРОЛЬНАЯ ПАРА: на неиспорченном материале прибор МОЛЧИТ.
         # Без неё краснота дальше не доказывает ничего — прибор мог бы краснеть всегда.
         code, out = run_guard(db, prompts_clean)
-        case("① контроль: цели на месте — проверка зелёная", code == 0 and "🔴 ЦЕЛИ НЕТ" not in out,
+        case("① контроль: цели на месте — проверка прошла", code == 0 and "🔴 ЦЕЛИ НЕТ" not in out,
              f"код {code}")
 
         # ② ИСТОЧНИК зовёт несуществующий файл — прибор КРАСНЕЕТ и НАЗЫВАЕТ путь.
@@ -97,7 +97,7 @@ def main():
         (prompts_bad / "bad.md").write_text(
             f"Прогони гейт:\n    {ghost} -Full\n", encoding="utf-8")
         code, out = run_guard(db, prompts_bad)
-        case("② источник зовёт пустоту — проверка краснеет и называет путь",
+        case("② источник зовёт пустоту — проверка проваливается и называет путь",
              code == 1 and "🔴 ЦЕЛИ НЕТ" in out and "askgate.ps1" in out, f"код {code}")
 
         # ③ ФОРМА БЕЗУПРЕЧНА, ЦЕЛИ НЕТ — то, на чём слеп признак «форма вызова».
@@ -131,7 +131,7 @@ def main():
         con.commit()
         con.close()
         code, out = run_guard(db, prompts_clean)
-        case("④ launcher красный, прочая секция жёлтая — зоны различены",
+        case("④ launcher с ошибкой, прочая секция с предупреждением — зоны различены",
              code == 1 and f"🔴 ЦЕЛИ НЕТ [{FIXTURE_ROLE}/launcher]" in out
              and f"🟡 цели нет [{FIXTURE_ROLE}/state]" in out, f"код {code}")
 

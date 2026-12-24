@@ -278,7 +278,7 @@ def run_zero_day_cases() -> None:
         # то есть разбирающий видел ровно то же, что при падении.
         print("⛔ НЕ ЗАПУСТИЛАСЬ: пакета с scripts/init-group.py не нашлось (ни по mezo_paths."
               "template_root(), ни рядом) — свежий контур собрать не из чего, случаи ④–⑯ не "
-              "состоялись. Это не «зелёное».")
+              "состоялись. Это не «успех».")
         raise SystemExit(mezo_stand.finish(2))
     fresh_root, fresh_db, build_note = build_fresh_circuit(pack)
     if fresh_db is None:
@@ -313,8 +313,8 @@ def run_zero_day_cases() -> None:
         broken = copy_tools(fresh_root, name, texts["guard-all.py"], texts["guard-write-without-read.py"])
         got = zero_day_verdicts(broken, fresh_root, fresh_db, used_db)
         failed = {m for m, (ok, _note) in got.items() if not ok}
-        case(f"{mark} поломка «{what}» ({fname}): красит РОВНО {' '.join(sorted(must_fail))}, "
-             f"остальные из {' '.join(ALL_MARKS)} зелёные",
+        case(f"{mark} поломка «{what}» ({fname}): проваливает РОВНО {' '.join(sorted(must_fail))}, "
+             f"остальные из {' '.join(ALL_MARKS)} проходят",
              failed == must_fail,
              f"копия {broken}: провалились {sorted(failed) or 'никто'} (ждали {sorted(must_fail)}); "
              + "; ".join(f"{m} {'✅' if got[m][0] else '🔴'}" for m in ALL_MARKS)
@@ -377,8 +377,8 @@ def main(zero_day: bool = True) -> int:
         case("③ потерянная база сравнения — сказано вслух, не ноль", "БАЗЫ СРАВНЕНИЯ НЕТ" in ln3,
              ("лента копии была пуста (нулевой день) — положена своя записка · " if own_note else "")
              + ln3[:110])
-        red_line = next((l for l in out3.splitlines() if "КРАСНЫХ" in l), "")
-        case("③b имя «память: объём» НЕ в перечне красных (информационная)",
+        red_line = next((l for l in out3.splitlines() if "НЕ ПРОШЛИ" in l), "")
+        case("③b имя «память: объём» НЕ в перечне не прошедших (информационная)",
              "память: объём" not in red_line, red_line[:110])
 
     if zero_day:
@@ -398,7 +398,7 @@ MUTANTS = {
     # там давно нет: поломка не вставала, и самопроверка всегда считала её выжившей (найдено 06.10).
     "M1-базы-сравнения-нет-молчит": lambda s: s.replace(
         'print("⚠️ память: объём — БАЗЫ СРАВНЕНИЯ НЕТ (meta.memory_volume_baseline): рост "\n'
-        '                  "мерить не от чего. Это не ноль и не зелёный.")',
+        '                  "мерить не от чего. Это не ноль и не успех.")',
         "pass"),
     "M2-строка-объёма-исчезла": lambda s: s.replace(
         '            print(f"✅ память: объём {total_now} симв по {len(vols)} ролям · рост от "',
@@ -411,7 +411,7 @@ def selftest() -> int:
     # испытуемый файл на месте и судит только ①–③ — поэтому зовёт main без них.
     print("═══ чистый прогон ═══")
     if main(zero_day=False) != 0:
-        print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         return 1
     survived = 0
     orig = GUARD.read_text(encoding="utf-8")

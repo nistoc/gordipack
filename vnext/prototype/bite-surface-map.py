@@ -58,8 +58,8 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="bite-smap-")
 
     out, code = run(HERE, tmp)
-    case("① живой прогон: пустые клетки ПЕЧАТАЮТСЯ строкой, красных 0",
-         code == 0 and out.count("БЕЗ ПРОВЕРКИ") >= 2 and "красных 0" in out,
+    case("① живой прогон: пустые клетки ПЕЧАТАЮТСЯ строкой, не прошли 0",
+         code == 0 and out.count("БЕЗ ПРОВЕРКИ") >= 2 and "не прошли 0" in out,
          "пустая клетка — строка, а не отсутствие строки")
 
     case("④ «не сужу: причина» пустой клеткой НЕ считается",
@@ -71,7 +71,7 @@ def main() -> int:
     g.write_text(g.read_text(encoding="utf-8").replace(
         "# SURFACES: rules", "# SURFACES: rules ghost-surface"), encoding="utf-8")
     out, code = run(d, tmp)
-    case("② проверка объявила поверхность, которой нет в карте → красное поимённо",
+    case("② проверка объявила поверхность, которой нет в карте → ошибка поимённо",
          code == 1 and "ghost-surface" in out and "guard-rule-expiry.py" in out)
 
     d = fresh_stand(tmp, "narrow")
@@ -79,14 +79,14 @@ def main() -> int:
     g.write_text(g.read_text(encoding="utf-8").replace(
         "# SURFACES: phoenix", "# SURFACES:  "), encoding="utf-8")
     out, code = run(d, tmp)
-    case("③ карта приписывает проверке поверхность, а та её НЕ объявляет → красное",
+    case("③ карта приписывает проверке поверхность, а та её НЕ объявляет → ошибка",
          code == 1 and "НЕ объявляет" in out and "guard-launcher-forms.py" in out,
-         "карта, отставшая от проверки, обязана краснеть, а не молчать")
+         "карта, отставшая от проверки, обязана проваливаться, а не молчать")
 
     d = fresh_stand(tmp, "gone")
     (d / "guard-skills-fresh.py").unlink()
     out, code = run(d, tmp)
-    case("⑤ файла проверки нет → красное «имя протухло», клетка не лжёт о покрытии",
+    case("⑤ файла проверки нет → ошибка «имя протухло», клетка не лжёт о покрытии",
          code == 1 and "файла проверки НЕТ" in out and "guard-skills-fresh.py" in out)
 
     d = fresh_stand(tmp, "undecl")
@@ -94,7 +94,7 @@ def main() -> int:
     g.write_text(re.sub(r"^# SURFACES:.*\n", "", g.read_text(encoding="utf-8"),
                         count=1, flags=re.M), encoding="utf-8")
     out, code = run(d, tmp)
-    case("⑥ проверка БЕЗ строки SURFACES — названа счётом, не красное",
+    case("⑥ проверка БЕЗ строки SURFACES — названа счётом, не ошибка",
          code == 0 and "без машинного объявления" in out and "check-rule-basis.py" in out,
          "отсутствие контракта — не дефект; молчать о нём — дефект")
 
@@ -105,9 +105,9 @@ def main() -> int:
         "# PLANTS: canon rules tasks printed vitrina",
         "# PLANTS: canon rules tasks printed"), encoding="utf-8")
     out, code = run(d, tmp)
-    case("⑦а источник без подсадки в приёмке → красное «зелёное не доказано»",
+    case("⑦а источник без подсадки в приёмке → ошибка «успех не доказан»",
          code == 1 and "БЕЗ ПОДСАДКИ" in out and "vitrina" in out,
-         "ровно так жило зелёное по слепоте: проверка объявляла, приёмка не подсаживала")
+         "ровно так жил успех по слепоте: проверка объявляла, приёмка не подсаживала")
 
     # ⑦б: у приёмки нет строки PLANTS вовсе → красное, а не пропуск
     d = fresh_stand(tmp, "plant-none")
@@ -115,7 +115,7 @@ def main() -> int:
     g.write_text(re.sub(r"^# PLANTS:.*\n", "", g.read_text(encoding="utf-8"),
                         count=1, flags=re.M), encoding="utf-8")
     out, code = run(d, tmp)
-    case("⑦б приёмка без строки PLANTS → красное «что доказывает — не сказано»",
+    case("⑦б приёмка без строки PLANTS → ошибка «что доказывает — не сказано»",
          code == 1 and "не объявляет подсадок" in out and "bite-rule-expiry.py" in out)
 
     print()

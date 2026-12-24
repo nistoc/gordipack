@@ -171,7 +171,7 @@ def main() -> int:
             "if normalized_path(db) != normalized_path(expected):",
             "if False:", 1)
         if broken_text == live_text:
-            ok &= case("⑤ ОБРАТНЫЙ ХОД: сверка ослаблена — случай ② зеленеет", False,
+            ok &= case("⑤ ОБРАТНЫЙ ХОД: сверка ослаблена — случай ② проходит", False,
                        "⛔ НЕ ЗАПУСТИЛСЯ: места сверки в проверке нет — она менялась,"
                        " правь приёмку")
         else:
@@ -188,7 +188,7 @@ def main() -> int:
                                errors="replace", timeout=300,
                                env=mezo_stand.stand_env(work_dir))
             srv.shutdown()
-            ok &= case("⑤ ОБРАТНЫЙ ХОД: сверка ослаблена — случай ② ЗЕЛЕНЕЕТ у сломанной",
+            ok &= case("⑤ ОБРАТНЫЙ ХОД: сверка ослаблена — случай ② ПРОХОДИТ у сломанной",
                        r.returncode == 0 and code2 == 2,
                        f"слабая {r.returncode} против настоящей {code2} — разница и есть"
                        " доказательство, что различает именно СВЕРКА", differ=True)

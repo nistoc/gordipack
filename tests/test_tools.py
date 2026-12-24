@@ -8,8 +8,8 @@ bridge-groups, update-tools.
 итоговое состояние базы и файлов. Длинные русские фразы не сверяются: их переформулируют.
 
 Контракты по группам:
-  · guard-all.py — свежий контур зелёный (код 0); поломка, которую гард описывает
-    (строчная роль в отметках прочитанного; схема, изменённая мимо журнала схемы), красит
+  · guard-all.py — свежий контур проходит (код 0); поломка, которую гард описывает
+    (строчная роль в отметках прочитанного; схема, изменённая мимо журнала схемы), проваливает
     прогон (код 1); --skip снимает названную проверку и честно называет незнакомое имя;
   · backlog.py — add → list → show → claim → status → comment; обязательные аргументы
     (argparse, код 2); --actor у claim/status/comment/criterion; незнакомый номер — код 1;
@@ -119,12 +119,12 @@ def test_guard_all_green_on_fresh_circuit(circuit):
     res = _guard(circuit)
     assert res.returncode == 0, res.explain()
     assert "Traceback" not in res.out, res.explain()
-    assert "КРАСНЫХ" not in res.out, res.explain()
+    assert "НЕ ПРОШЛИ" not in res.out, res.explain()
     # --full — тот же вердикт, но каждая зелёная проверка отдельной строкой
     full = _guard(circuit, "--full")
     assert full.returncode == 0, full.explain()
     assert len(full.stdout.splitlines()) > len(res.stdout.splitlines()), (
-        "--full обязан печатать каждую зелёную проверку отдельной строкой")
+        "--full обязан печатать каждую прошедшую проверку отдельной строкой")
 
 
 def test_guard_all_red_on_lowercase_read_cursor(circuit):
@@ -132,7 +132,7 @@ def test_guard_all_red_on_lowercase_read_cursor(circuit):
     _exec(circuit, "INSERT INTO read_cursors (reader_role, last_read_id) VALUES ('core', 0)")
     res = _guard(circuit)
     assert res.returncode == 1, res.explain()
-    assert "КРАСНЫХ" in res.out, res.explain()
+    assert "НЕ ПРОШЛИ" in res.out, res.explain()
     assert CHECK_CURSOR_CASE in res.out, res.explain()
 
 
@@ -140,8 +140,8 @@ def test_guard_all_skip_silences_named_red_checks_and_names_unknown_ones(circuit
     _exec(circuit, "INSERT INTO read_cursors (reader_role, last_read_id) VALUES ('core', 0)")
     skip = f"{CHECK_CURSOR_CASE},{CHECK_CURSOR_REGISTRY},no-such-check-name"
     res = _guard(circuit, "--skip", skip)
-    assert res.returncode == 0, "названные красные сняты, опечатка кода выхода не меняет\n" + res.explain()
-    assert "КРАСНЫХ" not in res.out, res.explain()
+    assert res.returncode == 0, "названные непрошедшие проверки сняты, опечатка кода выхода не меняет\n" + res.explain()
+    assert "НЕ ПРОШЛИ" not in res.out, res.explain()
     # снятая проверка не молчит: строка называет и проверку, и флаг
     skipped_lines = [ln for ln in res.stdout.splitlines()
                      if CHECK_CURSOR_CASE in ln and "--skip" in ln]
@@ -158,7 +158,7 @@ def test_guard_all_red_on_schema_changed_bypassing_journal(circuit):
     res = _guard(circuit)
     assert res.returncode == 1, res.explain()
     assert CHECK_SCHEMA_JOURNAL in res.out, res.explain()
-    assert "КРАСНЫХ" in res.out, res.explain()
+    assert "НЕ ПРОШЛИ" in res.out, res.explain()
 
 
 def test_guard_all_missing_db_is_refused(circuit, tmp_path):
@@ -246,13 +246,13 @@ def test_backlog_add_reads_body_and_criterion_from_files(circuit, tmp_path):
     body = tmp_path / "body.md"
     crit = tmp_path / "crit.md"
     body.write_text("Описание предмета — кириллица.\nвторая строка", encoding="utf-8")
-    crit.write_text("Прогнать проверку и увидеть зелёное", encoding="utf-8")
+    crit.write_text("Прогнать проверку и увидеть успех", encoding="utf-8")
     res = _bl(circuit, "add", "--role", "CORE", "--title", "from-files",
               "--body-file", body, "--done-when-file", crit)
     assert res.returncode == 0, res.explain()
     stored = _card(circuit, 1)
     assert stored[2] == "Описание предмета — кириллица.\nвторая строка"
-    assert stored[6] == "Прогнать проверку и увидеть зелёное"
+    assert stored[6] == "Прогнать проверку и увидеть успех"
 
 
 @pytest.mark.parametrize("extra, named_flag", [

@@ -74,7 +74,7 @@ python -m pytest tests/test_schema.py --update-snapshots    # схема изм�
 ```bash
 cd <ws>
 python pack/scripts/init-group.py --name ci --path "<ws>/.mezosync" --domain data-platform --roles coord core stud taxo
-python .mezosync/scripts/guard-all.py                       # «ВСЕ ГАРДЫ ЗЕЛЁНЫЕ (43 проверок)»
+python .mezosync/scripts/guard-all.py                       # «ВСЕ ПРОВЕРКИ ПРОШЛИ (43 проверок)»
 python .mezosync/scripts/read-phoenix.py --role COORD
 python .mezosync/scripts/rules-from-pack.py --summary --source <ws>/pack
 python pack/vnext/prototype/bite-fresh-circuit.py           # приёмка сборки с нуля, ≈40 с

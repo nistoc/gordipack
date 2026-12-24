@@ -492,7 +492,7 @@ def main() -> int:
     record_case("⑪ ОБРАТНЫЙ ХОД: без признаков ② и ③ письма ⑦ и ⑨ снова не наши",
                 LETTER_TEXT.count('return "role"') == 1 and LETTER_TEXT.count('return "folder"') == 1
                 and reverse(old_kind) is None and reverse(headless) is None,
-                "разница двух прогонов и есть починка; сойдись они — ⑦ и ⑨ зеленели бы по другой причине")
+                "разница двух прогонов и есть починка; сойдись они — ⑦ и ⑨ проходили бы по другой причине")
 
     # ⑫–⑬ ответ по ссылке: функции сличения берутся из исходника, папки — на стенде.
     # Э7 (карточка #681): сличение пропускает ответы с годной шапкой и зовёт модуль шапки письма —
@@ -529,7 +529,7 @@ def main() -> int:
     folder_anchor = 'file.parent.name.lower().startswith(own + "-")'
     contains_src = LETTER_TEXT.replace(folder_anchor, "own in file.parent.name.lower()")
     contains_sign = own_letter_namespace("atlas", letter_source=contains_src)["_our_letter_sign"]
-    record_case("⑮ ПОЛОМКА: признак папки «содержит имя» вместо «начинается с <мы>-» красит ровно ⑭",
+    record_case("⑮ ПОЛОМКА: признак папки «содержит имя» вместо «начинается с <мы>-» проваливает ровно ⑭",
                 LETTER_TEXT.count(folder_anchor) == 1 and contains_sign(their_headless) == "folder"
                 and contains_sign(headless) == "folder" and contains_sign(mixed) is None,
                 f"под поломкой: ⑭ → {contains_sign(their_headless)} (ждём folder) · ⑨ → "
@@ -550,7 +550,7 @@ def main() -> int:
     unnamed_src = re.sub(r"_answers_to\(([^()\n]*(?:\([^()\n]*\))?[^()\n]*?), [^,()\n]+\)\n",
                          r"_answers_to(\1)\n", SOURCE_TEXT)
     broken_total, broken_named = calls_with_ask_name(unnamed_src)
-    record_case("⑰ ПОЛОМКА: места вызова без имени вопроса красят ровно ⑯",
+    record_case("⑰ ПОЛОМКА: места вызова без имени вопроса проваливают ровно ⑯",
                 unnamed_src != SOURCE_TEXT and broken_total == total_calls and broken_named < broken_total,
                 f"под поломкой: мест вызова {broken_total}, с именем вопроса {broken_named}")
 
@@ -572,7 +572,7 @@ def main() -> int:
         their_old_kind = ask_kind("ask.atlas-aia-тема.md", "aia-stud-exchange", "atlas", "aia")
         record_case("⑲ ВСТРЕЧНЫЙ: старый вопрос соседа в общей с нами папке — «history», не судится",
                     their_old_kind == "history",
-                    f"признано: {their_old_kind} — иначе ⑱ зеленел бы от «ours для всего»")
+                    f"признано: {their_old_kind} — иначе ⑱ проходил бы от «ours для всего»")
         new_to_us = ask_kind("ask.aia.тема.md", "atlas-aia", "atlas", "aia")
         new_not_ours = ask_kind("ask.tapas.тема.md", "atlas-tapas", "atlas", "aia")
         record_case("⑳ новое имя «ask.<кому>.<тема>.md» судится как прежде: к нам — «to_us», к третьему — «not_ours»",
@@ -608,7 +608,7 @@ def main() -> int:
         their_dash_in_outbox = ask_kind("ask.atlas-тема.md", "atlas-aia", "atlas", "aia")
         record_case("㉘ ВСТРЕЧНЫЙ: «ask.<сосед>-<тема>.md» в его исходящей — «not_ours», не «history»",
                     their_dash_in_outbox == "not_ours",
-                    f"признано: {their_dash_in_outbox} — иначе ㉗ зеленел бы от «в исходящей соседа всё к нам»")
+                    f"признано: {their_dash_in_outbox} — иначе ㉗ проходил бы от «в исходящей соседа всё к нам»")
         # ㉚ ВТОРОЕ МЕСТО ВЫЗОВА признака общей папки — поиск ответов соседа на наше старое письмо
         outbox_box = stand / "outbox-old-answer" / "atlas-aia"
         outbox_box.mkdir(parents=True)
@@ -637,11 +637,11 @@ def main() -> int:
         by_key_a = {key: ok for key, _, ok, _ in verdict_a}
         fell_a = [tag for _, tag, ok, _ in verdict_a if not ok]
         held_a = [tag for _, tag, ok, _ in verdict_a if ok]
-        record_case("㉕ ПОЛОМКА: «ours» → «to_us» возвращает ложное «отвечен НАШИМ ответом ЕМУ ЖЕ» и красит ㉔",
+        record_case("㉕ ПОЛОМКА: «ours» → «to_us» возвращает ложное «отвечен НАШИМ ответом ЕМУ ЖЕ» и проваливает ㉔",
                     by_key_a["reached"] and not by_key_a["no_false_answered"],
                     f"под поломкой пали: {fell_a} · устояли: {held_a}")
     else:
-        record_case("㉕ ПОЛОМКА: «ours» → «to_us» возвращает ложное «отвечен НАШИМ ответом ЕМУ ЖЕ» и красит ㉔",
+        record_case("㉕ ПОЛОМКА: «ours» → «to_us» возвращает ложное «отвечен НАШИМ ответом ЕМУ ЖЕ» и проваливает ㉔",
                     False, "поломка не применилась: подстрока не встретилась в исходнике ровно один раз")
 
     # ㉖ НАРОЧНАЯ ПОЛОМКА Б — путь AIA буквально: старый вопрос соседа в общей папке судится как вопрос к нам
@@ -653,12 +653,12 @@ def main() -> int:
         waiting_line = lines_with(break_b_output, "· atlas: ask.atlas-aia-старое.md — лежит")
         fell_b = [tag for _, tag, ok, _ in verdict_b if not ok]
         held_b = [tag for _, tag, ok, _ in verdict_b if ok]
-        record_case("㉖ ПОЛОМКА: «history» → «to_us» ставит его старый вопрос среди «без ответа» и красит ㉔",
+        record_case("㉖ ПОЛОМКА: «history» → «to_us» ставит его старый вопрос среди «без ответа» и проваливает ㉔",
                     by_key_b["reached"] and bool(waiting_line),
                     (f"в списке: «{waiting_line[0]}»" if waiting_line else "его старого вопроса в списке нет")
                     + f" · пали: {fell_b} · устояли: {held_b}")
     else:
-        record_case("㉖ ПОЛОМКА: «history» → «to_us» ставит его старый вопрос среди «без ответа» и красит ㉔",
+        record_case("㉖ ПОЛОМКА: «history» → «to_us» ставит его старый вопрос среди «без ответа» и проваливает ㉔",
                     False, "поломка не применилась: подстрока не встретилась в исходнике ровно один раз")
 
     # Таблица ожиданий для поломок ㉙ и ㉛ сперва сверяется с живыми функциями: разойдись она с
@@ -728,7 +728,7 @@ def main() -> int:
           " (⑪ ⑬) и НАРОЧНЫХ ПОЛОМОК 6 (⑮ ⑰ ㉕ ㉖ ㉙ ㉛); ⑥ добавлен по границе @COORD, ⑦–⑰ — карточка #665,"
           " ⑱–㉛ — карточка #673 (㉗–㉛ — доработка 04.10 22:21 UTC)")
     print("⚖️ Признак берётся ИЗ ЖИВОГО инструмента, а не переписан здесь: переписанная")
-    print("   копия зелена к себе самой и о предмете не говорит ничего.")
+    print("   копия проходит проверку у самой себя и о предмете не говорит ничего.")
     if failed:
         print(f"🔴 ПРОВАЛЕНО {len(failed)}: {' · '.join(failed)}")
         return 1

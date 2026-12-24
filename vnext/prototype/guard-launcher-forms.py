@@ -524,7 +524,7 @@ def main() -> int:
     ap.add_argument("--db", default=str(LIVE_DB), help="откуда брать память ролей (только чтение)")
     ap.add_argument("--scripts-root", default=str(LIVE_SCRIPTS),
                     help="какой каталог считать живым. Меняется, чтобы испытать КОПИЮ, а не оригинал")
-    ap.add_argument("--only", help="подстрока ИМЕНИ ФАЙЛА механизма (не роли!); пустой отбор — отказ, не зелёное (карточка #368)")
+    ap.add_argument("--only", help="подстрока ИМЕНИ ФАЙЛА механизма (не роли!); пустой отбор — отказ, не успех (карточка #368)")
     ap.add_argument("--verbose", action="store_true", help="показывать вывод падений целиком")
     ap.add_argument("--form-timeout", type=float, default=FORM_LIMIT,
                     help=f"сколько секунд ждать одну форму, по умолчанию {FORM_LIMIT}; дольше — «ВИСНЕТ». "

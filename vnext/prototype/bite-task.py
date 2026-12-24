@@ -89,7 +89,7 @@ def run():
     # ── ② ДОЛГ ВИДЕН ЗАПРОСОМ ────────────────────────────────────────────────
     con2 = fresh()
     card(con2, 1, title="без критерия")
-    card(con2, 2, title="с критерием", done_when="гейт зелёный, 684/684")
+    card(con2, 2, title="с критерием", done_when="гейт прошёл, 684/684")
     card(con2, 3, title="критерий из пробелов", done_when="   ")
     card(con2, 4, title="закрытая без критерия", status="done")
     card(con2, 5, title="критерий из табуляции", done_when="\t\t")
@@ -191,7 +191,7 @@ def selftest():
     red = sum(1 for _, ok in clean if not ok)
     print(f"ЧИСТО: {len(clean)-red}/{len(clean)}")
     if red:
-        print("🔴 ПРИЁМКА КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         for n, ok in clean:
             if not ok:
                 print(f"   🔴 {n}")
@@ -214,7 +214,7 @@ def selftest():
                 nred, r = 1, [("схема не собралась: " + str(e)[:60], False)]
             caught = nred > 0
             print(f"{'✅' if caught else '🔴'} {name}: "
-                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({nred}/{len(r)} красных)")
+                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли: {nred}/{len(r)})")
             if not caught:
                 survived += 1
         finally:

@@ -246,7 +246,7 @@ except mezo_wall.WallError as e:
 build = subprocess.run(["dotnet", "build", "-v", "q", "--nologo"], cwd=str(PROJECT),
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
 if build.returncode != 0:
-    print("[FAIL] сборка службы не прошла — приёмка НЕ ЗАПУСТИЛАСЬ (третий исход, не зелёный)")
+    print("[FAIL] сборка службы не прошла — приёмка НЕ ЗАПУСТИЛАСЬ (третий исход, не успех)")
     print((build.stdout or "")[-2000:])
     sys.exit(mezo_stand.finish(2))
 
@@ -256,7 +256,7 @@ try:
          ready and isinstance(health, dict) and health.get("readOnly") is True,
          f"порт {port} · статус {health.get('status') if isinstance(health, dict) else health}")
     if not ready:
-        print("[FAIL] дальше судить нечего: службы нет. Это НЕ «зелёный» и НЕ «сломано» — она не запустилась")
+        print("[FAIL] дальше судить нечего: службы нет. Это НЕ «успех» и НЕ «сломано» — она не запустилась")
         raise SystemExit(mezo_stand.finish(2))
 
     code, tracks = get(port, "/tracks")

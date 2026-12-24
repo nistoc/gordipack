@@ -334,7 +334,7 @@ def build_broken_find_phoenix(sandbox_name: str, anchor: str, replacement: str) 
         raise SystemExit(
             f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь нарочной поломки не найден в {broken.name} "
             "(живой инструмент, видимо, поправили под рукой) — обратный ход ставить "
-            "не на чем, зелёное было бы ложным. Перечитай find-phoenix.py и обнови якорь.")
+            "не на чем, успех был бы ложным. Перечитай find-phoenix.py и обнови якорь.")
     patched = text.replace(anchor, replacement, 1)
     if patched == text:
         raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена нарочной поломки не сработала")
@@ -395,7 +395,7 @@ def build_broken_save_phoenix(sandbox_name: str) -> tuple[Path, dict]:
         raise SystemExit(
             f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь нарочной поломки найден {len(found)} раз в {broken.name} "
             "(ждали ровно один; живой инструмент, видимо, поправили под рукой) — обратный ход "
-            "ставить не на чем, зелёное было бы ложным. Перечитай save-phoenix.py и обнови якорь.")
+            "ставить не на чем, успех был бы ложным. Перечитай save-phoenix.py и обнови якорь.")
     patched = anchor_re.sub(
         lambda m: "    # " + m.group(0)[4:].rstrip("\n") + "  # ПОЛОМКА no-hook: вызов снят\n",
         text, count=1)
@@ -963,7 +963,7 @@ def main() -> int:
     ap.add_argument("--break", dest="break_kind",
                     choices=["none", "case-fold", "no-level2", "no-hook", "no-prefix-retry"],
                     default="none",
-                    help="нарочная поломка — какой случай проверяем на красное")
+                    help="нарочная поломка — какой случай проверяем на провал")
     ap.add_argument("--tool-dir", default=None,
                     help="каталог с find-phoenix.py/save-phoenix.py вместо живого "
                         ".mezosync/scripts, для случаев БЕЗ поломки (ручная проверка "
@@ -1046,7 +1046,7 @@ def main() -> int:
     print(f"РАЗЛИЧАЮЩИХ СЛУЧАЕВ {len(results)}"
          + (f" · пропущено {len(skipped)}" if skipped else ""))
     if failed:
-        print(f"🔴 красных {len(failed)} из {len(results)}: {' · '.join(failed)}")
+        print(f"🔴 не прошли {len(failed)} из {len(results)}: {' · '.join(failed)}")
         code = 1
     elif skipped:
         # ⚖️ ТРИ ИСХОДА, НЕ ДВА (правило свода acceptance-isolated-from-live): непроверенное —

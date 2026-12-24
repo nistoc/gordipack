@@ -407,7 +407,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=None)
     ap.add_argument("--role", default=None, help="проверить одну роль")
-    ap.add_argument("--verbose", action="store_true", help="печатать и зелёные строки")
+    ap.add_argument("--verbose", action="store_true", help="печатать и прошедшие строки")
     a = ap.parse_args()
     db = Path(a.db) if a.db else mezo_paths.live_db()
     try:

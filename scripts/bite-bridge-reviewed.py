@@ -103,5 +103,5 @@ c.close()
 check("⑥ след несёт роль и ноту", bool(row and row[0] == "COORD" and row[1]), f"{row}")
 
 mezo_stand.release(tmp)  # уборка отложена до исхода прогона
-print("\n" + ("✅ ПРИЁМКА ЗЕЛЁНАЯ" if ok else "🔴 ПРИЁМКА КРАСНАЯ"))
+print("\n" + ("✅ ПРИЁМКА ПРОШЛА" if ok else "🔴 ПРИЁМКА ПРОВАЛИЛАСЬ"))
 sys.exit(mezo_stand.finish(0 if ok else 1))

@@ -210,7 +210,7 @@ def run_selftest():
     clean_red = sum(1 for _, ok in clean if not ok)
     print(f"ЧИСТАЯ схема: {len(clean) - clean_red}/{len(clean)} — ожидание: все ✅")
     if clean_red:
-        print("🔴 ПРИЁМКА УЖЕ КРАСНАЯ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА УЖЕ ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         return 1
 
     survived = 0
@@ -228,7 +228,7 @@ def run_selftest():
             red = sum(1 for _, ok in res if not ok)
             caught = red > 0
             print(f"{'✅' if caught else '🔴'} {name} [{target.name}]: "
-                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({red}/{len(res)} красных)")
+                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({red}/{len(res)} не прошли)")
             if not caught:
                 survived += 1
         finally:

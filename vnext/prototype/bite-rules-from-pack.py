@@ -1924,7 +1924,7 @@ def main() -> int:
                              bad.returncode != 0,
                              f"координатор {PROBE_ROLE}" in (good.stderr or "")
                              and f"координатор {PROBE_ROLE}" in (bad.stderr or "")))
-    ok &= case("⑰б ПОЛОМКА (Ш) «вернуть --role COORD» красит ⑰б и проверку причины отказа у (С) "
+    ok &= case("⑰б ПОЛОМКА (Ш) «вернуть --role COORD» проваливает ⑰б и проверку причины отказа у (С) "
                "во всех раскладках; отказ при этом ненулевой — одной проверки кода хватило бы, "
                "чтобы поломку не заметить",
                all(not acc and not reason and code and named
@@ -1949,7 +1949,7 @@ def main() -> int:
                                                     verify=False)
         stale_marks.append((layout_name, dry_run_accepted(good), refused_by_empty_proposal(bad),
                             "НЕ ОПРЕДЕЛЁН ОДНОЗНАЧНО" in (good.stderr or "")))
-    ok &= case("⑰б ПОЛОМКА (Щ) «пометка у прочих не снимается» красит ⑰б и причину отказа у (С) "
+    ok &= case("⑰б ПОЛОМКА (Щ) «пометка у прочих не снимается» проваливает ⑰б и причину отказа у (С) "
                "ровно там, где у исходной копии кто-то назван; раскладка «никто не назван» цела",
                all((acc and reason) if name in expect_green else
                    (not acc and not reason and ambiguous)
@@ -1958,13 +1958,13 @@ def main() -> int:
                    f"«{name}»: ⑰б {'проходит' if acc else 'не проходит'}, причина отказа "
                    f"{'та' if reason else 'не та'}, отказ «не определён однозначно»: {ambiguous}"
                    for name, acc, reason, ambiguous in stale_marks)
-               + "; ждали красными: Atlas, AIA, 3P, названы двое; целой: никто не назван")
+               + "; ждали провала: Atlas, AIA, 3P, названы двое; целой: никто не назван")
 
     # ── ⑰б ПОЛОМКА (Э) «сверка названного выключена» ────────────────────────────────────────────
     # Та же ловушка (слово в тексте снятия осталось), но сверки нет: приёмка не отказывается, кода 2
     # и слов нет — красит ровно случай «самопроверка».
     code_e, printed_e = sabotaged_naming(False)
-    ok &= case("⑰б ПОЛОМКА (Э) «сверка названного выключена» красит ровно самопроверку: та же "
+    ok &= case("⑰б ПОЛОМКА (Э) «сверка названного выключена» проваливает ровно самопроверку: та же "
                "ловушка проходит молча — отказа мерить нет",
                code_e != 2 and "ПРИЁМКА НЕ СОСТОЯЛАСЬ" not in printed_e,
                f"код отказа мерить: {code_e} (под верным кодом — 2; None — отказа нет); слова "
@@ -1974,7 +1974,7 @@ def main() -> int:
     # Красит ровно случай «отказ по другому пустому разделу»: две подстроки принимают отказ по
     # ЗАМЕРУ за отказ по ПРЕДЛОЖЕНИЮ.
     weak_accepts_other = refused_by_empty_proposal(other_empty, exact=False)
-    ok &= case("⑰б ПОЛОМКА (Ю) «прежняя слабая проверка слов отказа» красит ровно случай «отказ по "
+    ok &= case("⑰б ПОЛОМКА (Ю) «прежняя слабая проверка слов отказа» проваливает ровно случай «отказ по "
                "другому пустому разделу»: две подстроки принимают отказ по ЗАМЕРУ за отказ по "
                "ПРЕДЛОЖЕНИЮ",
                weak_accepts_other,
@@ -2069,11 +2069,11 @@ def main() -> int:
                 common_patch, f"mezo_paths_bite_52_{ord(letter)}")
         got52, got_details52 = coordinator_checks(tested52, f"b{ord(letter)}")
         reds52 = [n for n, want in zip(case_names52, expected52) if not want]
-        shown52 = " · ".join(f"{n} {'цел' if g else 'КРАСНЫЙ'}" for n, g in zip(case_names52, got52))
-        ok &= case(f"№52 ПОЛОМКА ({letter}) «{what}» красит РОВНО {', '.join(reds52)}: остальные "
+        shown52 = " · ".join(f"{n} {'цел' if g else 'НЕ ПРОШЁЛ'}" for n, g in zip(case_names52, got52))
+        ok &= case(f"№52 ПОЛОМКА ({letter}) «{what}» проваливает РОВНО {', '.join(reds52)}: остальные "
                    f"из трёх случаев целы",
                    got52 == expected52,
-                   f"под поломкой: {shown52}; ждали красными только: {', '.join(reds52)}. "
+                   f"под поломкой: {shown52}; ждали провала только: {', '.join(reds52)}. "
                    + " | ".join(d for d, g in zip(got_details52, got52) if not g))
 
     # ── ㉒ возврат приёмщика: --apply без --actor у --adopt отказывает ДО связи с базой ──
@@ -2247,7 +2247,7 @@ def main() -> int:
                                 mod_a.load_circuit_retired_keys(connA))
     stateA = {r["rule_key"]: r["state"] for r in rowsA}
     connA.close(); pack_connA.close()
-    ok &= case("㉜ ПОЛОМКА (А) «опора не используется» красит pack-changed и local-changed "
+    ok &= case("㉜ ПОЛОМКА (А) «опора не используется» переводит pack-changed и local-changed "
               "в no-base, а same/removed/new/skipped не трогает",
               stateA[PREFIX + "pack-changed"] == "no-base"
               and stateA[PREFIX + "local-changed"] == "no-base"
@@ -2271,7 +2271,7 @@ def main() -> int:
                      "владелец, приёмка, тест ⑲", True, "bite")
     base_afterB = mod_b.load_meta_map(connB, "pack_rules_base")
     connB.close(); pack_connB.close()
-    ok &= case("㉝ ПОЛОМКА (Б) «опора всем ключам пакета» красит проверку «только у взятого»",
+    ok &= case("㉝ ПОЛОМКА (Б) «опора всем ключам пакета» проваливает проверку «только у взятого»",
               base_afterB.get(other_keyB) != before_other,
               f"опора соседа ДО {before_other!r}, ПОСЛЕ {base_afterB.get(other_keyB)!r} — "
               f"под верным кодом они обязаны совпасть, поломка обязана их развести")
@@ -2296,7 +2296,7 @@ def main() -> int:
         pass
     connV.close(); pack_connV.close()
     after_v = snapshot(circuit_dbV)
-    ok &= case("㉞ ПОЛОМКА (В) «--apply не нужен» красит проверку «без --apply ничего не пишет»",
+    ok &= case("㉞ ПОЛОМКА (В) «--apply не нужен» проваливает проверку «без --apply ничего не пишет»",
               before_v != after_v,
               "под верным кодом снимок не менялся (случай ⑫); поломка обязана его сдвинуть"
               + (" — сдвинула" if before_v != after_v else " — НЕ сдвинула, поломка не поймана"))
@@ -2430,7 +2430,7 @@ def main() -> int:
                                       mod_g.load_circuit_retired_keys(connAg))
     countsAg = mod_g.summarize(rowsAg, onlyAg)
     connAg.close(); pconnAg.close()
-    ok &= case("㊵ ПОЛОМКА (Г) «contour_sets игнорируется» красит ㊱: сплошной ноль пропадает "
+    ok &= case("㊵ ПОЛОМКА (Г) «contour_sets игнорируется» проваливает ㊱: сплошной ноль пропадает "
               "(frontend-spa снова «новое»)",
               not all(countsAg[k] == 0 for k in ZERO_KEYS),
               "счёт под поломкой: " + " · ".join(f"{k} {countsAg[k]}" for k in ZERO_KEYS)
@@ -2449,7 +2449,7 @@ def main() -> int:
                                  mod_g.load_circuit_retired_keys(connBg))
     stateBg = {r["rule_key"]: r["state"] for r in rowsBg}
     connBg.close(); pconnBg.close()
-    ok &= case("㊵ та же поломка (Г) красит ㊲: ключи ЧУЖИХ наборов (d1/f1) снова видны",
+    ok &= case("㊵ та же поломка (Г) проваливает ㊲: ключи ЧУЖИХ наборов (d1/f1) снова видны",
               rsBg_keys["d1"] in stateBg or rsBg_keys["f1"] in stateBg,
               f"d1 в строках: {rsBg_keys['d1'] in stateBg}; f1 в строках: "
               f"{rsBg_keys['f1'] in stateBg} (под верным кодом — case ㊲ — оба False)")
@@ -2474,7 +2474,7 @@ def main() -> int:
                                  mod_d.load_circuit_retired_keys(connCd))
     stateCd = {r["rule_key"]: r["state"] for r in rowsCd}
     connCd.close(); pconnCd.close()
-    ok &= case("㊶ ПОЛОМКА (Д) «первый набор побеждает» красит ㊳: правка доменного описания "
+    ok &= case("㊶ ПОЛОМКА (Д) «первый набор побеждает» проваливает ㊳: правка доменного описания "
               "перестаёт быть видна",
               stateCd.get(ov1d) != "pack-changed",
               f"состояние ov1 под поломкой: «{stateCd.get(ov1d)}» (под верным кодом — case "
@@ -2490,7 +2490,7 @@ def main() -> int:
     packEe = mod_e.load_pack_rows(pconnEe)
     csEe, viaEe = mod_e.resolve_contour_rule_sets(connEe, circEe, packEe)
     connEe.close(); pconnEe.close()
-    ok &= case("㊷ ПОЛОМКА (Е) «доменный набор не выводится» красит ㊴: data-platform "
+    ok &= case("㊷ ПОЛОМКА (Е) «доменный набор не выводится» проваливает ㊴: data-platform "
               "пропадает из вывода по наличию",
               "data-platform" not in csEe,
               f"наборы под поломкой: {csEe} (под верным кодом — case ㊴ — несёт data-platform)")
@@ -2536,7 +2536,7 @@ def main() -> int:
         mod_ret.make_history_has(pconnRet2), csRet2, mod_ret.load_circuit_retired_keys(connRet2))
     stateRet2 = {r["rule_key"]: r["state"] for r in rowsRet2}
     connRet2.close(); pconnRet2.close()
-    ok &= case("㊹ ПОЛОМКА (Ж) «статус не читается» красит ровно ㊸: правило уходит в «new»",
+    ok &= case("㊹ ПОЛОМКА (Ж) «статус не читается» проваливает ровно ㊸: правило уходит в «new»",
               stateRet2.get(ret_key2) == "new",
               f"состояние под поломкой: «{stateRet2.get(ret_key2)}» (под верным кодом — "
               f"case ㊸ — retired-here; поломка обязана вернуть старую ложь «new»)")
@@ -2575,7 +2575,7 @@ def main() -> int:
     except SystemExit:
         refusedPz = True
     connPz.close(); pconnPz.close()
-    ok &= case("㊺ ПОЛОМКА (З) «ветка retired-here снята» красит ровно ㊺: --propose снова "
+    ok &= case("㊺ ПОЛОМКА (З) «ветка retired-here снята» проваливает ровно ㊺: --propose снова "
               "отказывает",
               refusedPz,
               f"отказ выброшен: {refusedPz} (под верным кодом случай ㊺ пишет письмо, "
@@ -2628,7 +2628,7 @@ def main() -> int:
          "--propose", retX_key, "--why", "проверка пути В2 поломка", "--out", str(letterX)],
         env=mezo_stand.stand_env(root), capture_output=True, text=True, encoding="utf-8")
     has_hardcoded_x = root_shown(rcX.stdout, OWN_ROOT)
-    ok &= case("㊻ ПОЛОМКА (И) «путь впечатан» красит ровно ㊻: корень этого контура снова в выводе",
+    ok &= case("㊻ ПОЛОМКА (И) «путь впечатан» проваливает ровно ㊻: корень этого контура снова в выводе",
               rcX.returncode == 0 and has_hardcoded_x,
               f"код {rcX.returncode}; впечатанный путь в выводе: {has_hardcoded_x}")
 
@@ -2699,7 +2699,7 @@ def main() -> int:
         mod_k.cmd_show(conn7k, pack_conn7k, key_bc, base7k, None)
     shown7k = buf7k.getvalue()
     conn7k.close(); pack_conn7k.close()
-    ok &= case("㊼ ПОЛОМКА (К) «текст пакета задвоен» красит ровно ㊼: подпись «— текст "
+    ok &= case("㊼ ПОЛОМКА (К) «текст пакета задвоен» проваливает ровно ㊼: подпись «— текст "
               "пакета сейчас» снова встречается больше одного раза",
               shown7k.count("— текст пакета сейчас") > 1,
               f"подпись встретилась {shown7k.count('— текст пакета сейчас')} раз (ждём > 1 — "
@@ -2739,7 +2739,7 @@ def main() -> int:
                         str(merged_file8), None, False, "bite")
     shown8l = buf8l.getvalue()
     conn8l.close(); pack_conn8l.close()
-    ok &= case("㊽ ПОЛОМКА (Л) «заглушка возвращена» красит ровно ㊽: путь из --file "
+    ok &= case("㊽ ПОЛОМКА (Л) «заглушка возвращена» проваливает ровно ㊽: путь из --file "
               "пропал, заглушка снова в выводе",
               "<сведённый текст из --file>" in shown8l and str(merged_file8) not in shown8l,
               f"заглушка в выводе: {'<сведённый текст из --file>' in shown8l}; путь "
@@ -2961,7 +2961,7 @@ def main() -> int:
     except SystemExit:
         refused_m = True
     connMb.close()
-    ok &= case("㊾ ПОЛОМКА (М) «template_source не читается» красит ровно ㊾а: снова отказ",
+    ok &= case("㊾ ПОЛОМКА (М) «template_source не читается» проваливает ровно ㊾а: снова отказ",
               refused_m,
               f"отказ выброшен: {refused_m} (под верным кодом случай ㊾а клонирует и не падает)")
 
@@ -2979,7 +2979,7 @@ def main() -> int:
         caught_r = str(e)
     connRb.close()
     ready_missing = caught_r is not None and READY_SOURCE_COMMAND not in caught_r
-    ok &= case("㊾ ПОЛОМКА (Р) «готовая команда убрана» красит ровно ㊾в′ и ㊾г: готовой "
+    ok &= case("㊾ ПОЛОМКА (Р) «готовая команда убрана» проваливает ровно ㊾в′ и ㊾г: готовой "
               "команды в отказе больше нет",
               ready_missing,
               f"отказ: {caught_r!r} (под верным кодом готовая команда «{READY_SOURCE_COMMAND}» "
@@ -2987,7 +2987,7 @@ def main() -> int:
 
     mod_n = load_rfp(patch=patch_removed_advice_empty, name="rfp_bite_removed_advice_empty")
     move_n = mod_n.MOVE_BY_STATE["removed"]
-    ok &= case("㊿ ПОЛОМКА (Н) «совет снова пуст» красит ровно ㊿а",
+    ok &= case("㊿ ПОЛОМКА (Н) «совет снова пуст» проваливает ровно ㊿а",
               move_n == "—",
               f"MOVE_BY_STATE['removed'] под поломкой: {move_n!r} (ждём «—»)")
 
@@ -3004,7 +3004,7 @@ def main() -> int:
     except SystemExit:
         refused_o = True
     connO.close(); pconnO.close()
-    ok &= case("㊿ ПОЛОМКА (О) «--skip у removed снова отказывает» красит ровно ㊿б",
+    ok &= case("㊿ ПОЛОМКА (О) «--skip у removed снова отказывает» проваливает ровно ㊿б",
               refused_o,
               f"отказ выброшен: {refused_o} (под верным кодом случай ㊿б пишет и не падает)")
 
@@ -3028,7 +3028,7 @@ def main() -> int:
                                  mod_p.load_circuit_retired_keys(connP3))
     state_p = next(r["state"] for r in rowsP3 if r["rule_key"] == removed_keyP)
     connP3.close(); pconnP3.close()
-    ok &= case("㊿ ПОЛОМКА (П) «build_rows не смотрит skip_map у removed» красит ровно "
+    ok &= case("㊿ ПОЛОМКА (П) «build_rows не смотрит skip_map у removed» проваливает ровно "
               "㊿б/в: после --apply состояние остаётся «removed», не «skipped»",
               state_p == "removed",
               f"состояние под поломкой после --skip --apply: «{state_p}» (под верным "
@@ -3037,7 +3037,7 @@ def main() -> int:
     mod_715 = load_rfp(patch=patch_retire_advice_body_file, name="rfp_bite_retire_body_file")
     db715b, pack715b, key715b = build_removed_fixture(root / "removed-715-break", mod_715.text_sha)
     rc715b, status715b, state715b, _ = run_printed_retire(mod_715, db715b, pack715b, key715b)
-    ok &= case("㊿ ПОЛОМКА (#715) «совет снова переписывает тело» красит ровно ㊿г: правило "
+    ok &= case("㊿ ПОЛОМКА (#715) «совет снова переписывает тело» проваливает ровно ㊿г: правило "
               "не снято, ключ по-прежнему «снято в пакете»",
               status715b != "revoked" and state715b == "removed",
               f"код set-rule.py {rc715b}; поле статуса {status715b!r}; состояние «{state715b}» "
@@ -3070,7 +3070,7 @@ def main() -> int:
         root / "retired-removed-break", mod_t.text_sha)
     rowsBothT, _ = rows_for_fixture(mod_t, both_db_t, both_pack_t)
     stateBothT = {r["rule_key"]: r["state"] for r in rowsBothT}
-    ok &= case("№51 ПОЛОМКА (Т) «снятие у контура раньше снятия в пакете» красит ровно №51: "
+    ok &= case("№51 ПОЛОМКА (Т) «снятие у контура раньше снятия в пакете» проваливает ровно №51: "
               "ключ снова в списке как «снято у вас»",
               stateBothT.get(both_key_t) == "retired-here",
               f"состояние под поломкой: «{stateBothT.get(both_key_t, 'нет в списке')}» (под "
@@ -3079,7 +3079,7 @@ def main() -> int:
     # ── ПОЛОМКА (Я), карточка #679 (Э5, Ш3): ветка «отказались» у нового ключа снята ──────
     mod_sh = load_rfp(patch=patch_new_ignores_skip, name="rfp_bite_new_ignores_skip")
     _, state_sh, counts_sh, _, new_before_sh = skip_new_key_states(mod_sh, root / "skip-new-break-sh")
-    ok &= case("⑯б ПОЛОМКА (Я) «отказ у нового ключа не читается» красит ровно ⑯б: после "
+    ok &= case("⑯б ПОЛОМКА (Я) «отказ у нового ключа не читается» проваливает ровно ⑯б: после "
               "--apply ключ остаётся «new» и в счёте «новых»",
               state_sh == "new" and counts_sh["new"] == new_before_sh,
               f"состояние под поломкой: «{state_sh}», новых {counts_sh['new']} при "

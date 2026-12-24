@@ -250,7 +250,7 @@ except mezo_stand.BrokenServiceRefused as e:
     FAIL += 1
     out9 = None
 if out9 is not None:
-    case("⑨ обратный ход: предикат отключён → строка гаснет (① краснеет)",
+    case("⑨ обратный ход: предикат отключён → строка гаснет (① проваливается)",
          "молчит над" not in out9)
 
 live_after = mezo_stand.traces(LIVE_DB, MARKS)

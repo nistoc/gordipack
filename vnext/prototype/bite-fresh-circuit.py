@@ -546,11 +546,11 @@ def main() -> int:
         #    оно вылечено с двух сторон: правило шаблона поднято до v5 без «--md», а запись
         #    реестра про push объявляет себя НЕПРИМЕНИМОЙ там, где решение не принималось.
         #    Послабления в приёмке больше нет: красное новорождённого = дефект шаблона.
-        reds = [ln for ln in gout.splitlines() if ln.startswith("⛔") and "КРАСНЫХ" not in ln]
-        ok &= case("⑦ у новорождённого контура НЕТ красных вовсе",
+        reds = [ln for ln in gout.splitlines() if ln.startswith("⛔") and "НЕ ПРОШЛИ" not in ln]
+        ok &= case("⑦ у новорождённого контура НЕТ строк с ошибками вовсе",
                    not reds,
-                   f"красные: {reds or 'нет'}; красное на пустом месте учит пролистывать"
-                   " красное вообще", differ=True)
+                   f"строки с ошибками: {reds or 'нет'}; провал на пустом месте учит пролистывать"
+                   " провалы вообще", differ=True)
 
         # ⑧ НЕПРИМЕНИМОСТЬ ЧУЖОГО РЕШЕНИЯ СКАЗАНА СТРОКОЙ, А НЕ ПРОМОЛЧАНА.
         #    Реестр снятого несёт решения ВЛАДЕЛЬЦА КОНТУРА-АВТОРА (у нас push снят);
@@ -804,7 +804,7 @@ def main() -> int:
                     "SELECT value FROM meta WHERE key='pack_rules_base'").fetchone()
                 con5.close()
                 base_map5 = json.loads(row5[0]) if row5 and row5[0] else {}
-            ok &= case("⑬ ПОЛОМКА (init-group.py без .resolve() у --path) КРАСИТ случай ⑬ — "
+            ok &= case("⑬ ПОЛОМКА (init-group.py без .resolve() у --path) ПРОВАЛИВАЕТ случай ⑬ — "
                       "опора не записана при относительном --path",
                       len(base_map5) == 0,
                       f"записей опоры {len(base_map5)} (ждём 0 — воспроизведён баг Н1)",
@@ -841,7 +841,7 @@ def main() -> int:
                                    capture_output=True, text=True, encoding="utf-8", timeout=120,
                                    env=env) if (mez_nr / "scripts" / "write-message.py").exists() else None
             wout_nr = ((wm_nr.stdout or "") + (wm_nr.stderr or "")) if wm_nr else ""
-            ok &= case("④б ПОЛОМКА (сборка без строки реестра ролей) КРАСИТ случай ④б — реестр "
+            ok &= case("④б ПОЛОМКА (сборка без строки реестра ролей) ПРОВАЛИВАЕТ случай ④б — реестр "
                       "пуст, записка роли себе отказана, сама сборка сказала «НЕ ПРИНЯТА»",
                       reg_nr == 0 and wm_nr is not None and wm_nr.returncode != 0
                       and "ОТКАЗ" in wout_nr and "СБОРКА НЕ ПРИНЯТА" in out4b,
@@ -878,7 +878,7 @@ def main() -> int:
                                    capture_output=True, text=True, encoding="utf-8", timeout=120,
                                    env=env_nc) if (mez_nc / "scripts" / "gordi-issue.py").exists() else None
             giout_nc = ((gi_nc.stdout or "") + (gi_nc.stderr or "")) if gi_nc else ""
-            ok &= case("④в ПОЛОМКА (причина роли без слова «координатор») КРАСИТ случай ④в — "
+            ok &= case("④в ПОЛОМКА (причина роли без слова «координатор») ПРОВАЛИВАЕТ случай ④в — "
                       "gordi-issue.py отказывает «НЕ ОПРЕДЕЛЁН ОДНОЗНАЧНО»",
                       gi_nc is not None and gi_nc.returncode != 0 and "НЕ ОПРЕДЕЛЁН" in giout_nc,
                       f"код {gi_nc.returncode if gi_nc else '—'} (ждём не 0); «НЕ ОПРЕДЕЛЁН» "
@@ -906,7 +906,7 @@ def main() -> int:
                 jcon_nw = sqlite3.connect(f"file:{(mez_nw / 'mezosync.db').as_posix()}?mode=ro", uri=True)
                 journal_nw = str(jcon_nw.execute("PRAGMA journal_mode").fetchone()[0]).lower()
                 jcon_nw.close()
-            ok &= case("⑳ ПОЛОМКА (сборка не просит WAL) КРАСИТ случай ⑳ — база не в wal, "
+            ok &= case("⑳ ПОЛОМКА (сборка не просит WAL) ПРОВАЛИВАЕТ случай ⑳ — база не в wal, "
                       "и сборка говорит «НЕ переключён»",
                       journal_nw not in ("wal", "нет базы") and "Режим журнала НЕ переключён" in out_nw,
                       f"режим {journal_nw} (ждём не wal); «НЕ переключён» в выводе: "
@@ -930,7 +930,7 @@ def main() -> int:
                  str(mez7), "--roles", "coord"],
                 capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
             out17 = (r17.stdout or "") + (r17.stderr or "")
-            ok &= case("⑭ ПОЛОМКА (условие «🎉 только без ⛔» отключено) КРАСИТ случай ⑭ — "
+            ok &= case("⑭ ПОЛОМКА (условие «🎉 только без ⛔» отключено) ПРОВАЛИВАЕТ случай ⑭ — "
                       "«🎉» снова едет поверх непойманного отказа",
                       "🎉" in out17,
                       f"«🎉» в выводе поломанной версии: {'🎉' in out17} (ждём True — "
@@ -995,7 +995,7 @@ def main() -> int:
                  "--path", str(mez9), "--roles", "coord"],
                 capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
             out19 = (r19.stdout or "") + (r19.stderr or "")
-            ok &= case("⑮ ПОЛОМКА (append у отказа опоры снят) КРАСИТ ровно ⑮ — «🎉» снова "
+            ok &= case("⑮ ПОЛОМКА (append у отказа опоры снят) ПРОВАЛИВАЕТ ровно ⑮ — «🎉» снова "
                       "едет поверх отказавшего шага",
                       "🎉 Группа" in out19,
                       f"«🎉 Группа» в выводе поломанной версии: {'🎉 Группа' in out19} (ждём "
@@ -1028,7 +1028,7 @@ def main() -> int:
                     "SELECT value FROM meta WHERE key='pack_rules_base'").fetchone()
                 con608p.close()
                 base_map3 = json.loads(row3[0]) if row3 and row3[0] else {}
-            ok &= case("⑪ ПОЛОМКА (init-group больше не зовёт --record-base) КРАСИТ ровно "
+            ok &= case("⑪ ПОЛОМКА (init-group больше не зовёт --record-base) ПРОВАЛИВАЕТ ровно "
                       "случай ⑪ — своей причиной (опоры нет, а не сборка упала)",
                       r13.returncode == 0 and len(base_map3) == 0,
                       f"код сборки {r13.returncode} (ждём 0 — сборка не обязана упасть); "
@@ -1106,7 +1106,7 @@ def main() -> int:
             con16p = sqlite3.connect(str(mez16p / "mezosync.db"))
             tabs16p = {row[0] for row in con16p.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             con16p.close()
-        ok &= case("⑯ ПОЛОМКА (init-group не применяет шаги схемы) КРАСИТ случай ⑯ — таблиц "
+        ok &= case("⑯ ПОЛОМКА (init-group не применяет шаги схемы) ПРОВАЛИВАЕТ случай ⑯ — таблиц "
                   "из шагов сверх базовой схемы снова нет",
                   r16p.returncode == 0 and not (from_steps_633 & tabs16p),
                   f"база {base_schema_633.name}; таблицы из шагов {sorted(from_steps_633)}; код "
@@ -1160,7 +1160,7 @@ def main() -> int:
         con17p = sqlite3.connect(str(db17p))
         n17p = con17p.execute("SELECT count(*) FROM role_rebirths").fetchone()[0]
         con17p.close()
-        ok &= case("⑰ ПОЛОМКА (различитель контура снят в копии шага 20260905) КРАСИТ случай "
+        ok &= case("⑰ ПОЛОМКА (различитель контура снят в копии шага 20260905) ПРОВАЛИВАЕТ случай "
                   "⑰ — контур чужого имени получает все 18 отметок Atlas",
                   r17p.returncode == 0 and n17p == 18,
                   f"код {r17p.returncode} (ждём 0); role_rebirths {n17p} (ждём 18 — старый "
@@ -1211,7 +1211,7 @@ def main() -> int:
             finally:
                 order_path21.write_text(order_src21, encoding="utf-8")
             out21p = (r21p.stdout or "") + (r21p.stderr or "")
-            ok &= case("㉑ ПОЛОМКА (перечень NOT_SCHEMA_STEPS опустошён) КРАСИТ случай ㉑ — шаг "
+            ok &= case("㉑ ПОЛОМКА (перечень NOT_SCHEMA_STEPS опустошён) ПРОВАЛИВАЕТ случай ㉑ — шаг "
                       "назван отставшим, сборка «с отказами»",
                       r21p.returncode == 0 and not_schema_step in out21p
                       and "НЕТ в schema_step_order.STEPS" in out21p
@@ -1256,7 +1256,7 @@ def main() -> int:
             ).fetchone())
             con18p.close()
         ok &= case("⑱ ПОЛОМКА (шаг убран из schema_step_order.STEPS, файл на диске остался) "
-                  "КРАСИТ случай ⑱ — громкое предупреждение с именем шага, сборка «с отказами», "
+                  "ПРОВАЛИВАЕТ случай ⑱ — громкое предупреждение с именем шага, сборка «с отказами», "
                   "убранный шаг НЕ применён",
                   r18p.returncode == 0 and "20260913-role-rights-revoked-by" in out18p
                   and "НЕТ в schema_step_order.STEPS" in out18p
@@ -1368,7 +1368,7 @@ def main() -> int:
         coord_a_moved19p = con19p.execute(
             "SELECT count(*) FROM role_rebirths_foreign WHERE role='COORD-A'").fetchone()[0]
         con19p.close()
-        ok &= case("⑲ ПОЛОМКА (различитель по имени роли вместо автора/источника) КРАСИТ "
+        ok &= case("⑲ ПОЛОМКА (различитель по имени роли вместо автора/источника) ПРОВАЛИВАЕТ "
                   "случай ⑲ — переведённая строка COORD-A остаётся, перенесено 16, не 18",
                   r19p.returncode == 0 and n_foreign19p == 16 and coord_a_moved19p == 0,
                   f"код {r19p.returncode}; role_rebirths_foreign {n_foreign19p} (ждём 16 — "
@@ -1430,7 +1430,7 @@ def main() -> int:
         step_696_path.write_text(step_696_src.replace(step_696_update, update_missing, 1),
                                  encoding="utf-8")
         rc22a, out22a = build_696("miss")
-        ok &= case("㉒ ПОЛОМКА (правка шага доставки не задевает строк) КРАСИТ случай ㉒ — шаг "
+        ok &= case("㉒ ПОЛОМКА (правка шага доставки не задевает строк) ПРОВАЛИВАЕТ случай ㉒ — шаг "
                   "откатывает и выходит кодом 1, сборка остановлена, «🎉» нет",
                   rc22a != 0 and "СБОРКА ОСТАНОВЛЕНА" in out22a and "(код 1)" in out22a
                   and "🔴 проставлено yes: 0 из" in out22a and "🎉 Группа" not in out22a,
@@ -1447,7 +1447,7 @@ def main() -> int:
                         .replace(step_696_count, "        done += 1  # ПОЛОМКА: счёт по плану\n", 1),
             encoding="utf-8")
         rc22b, out22b = build_696("lie")
-        ok &= case("㉒ ПОЛОМКА (шаг доставки печатает план как сделанное, код 0) КРАСИТ случай ㉒ — "
+        ok &= case("㉒ ПОЛОМКА (шаг доставки печатает план как сделанное, код 0) ПРОВАЛИВАЕТ случай ㉒ — "
                   "сборка сличает слова шага с базой и останавливается",
                   rc22b != 0 and "его слова с базой не сходятся" in out22b
                   and "🎉 Группа" not in out22b,
@@ -1521,7 +1521,7 @@ def main() -> int:
             only23 = ("; её нет ни в одном шаге — эталон знает её только из прежнего файла схемы"
                       if prev_only23 else "")
             ok &= case(f"㉓ ПОЛОМКА (из {base23_path.name} убран{'а' if kind23 == 'table' else ''} "
-                      f"{what23} {name23}{only23}) КРАСИТ случай ㉓ — недостача названа ровно этим именем",
+                      f"{what23} {name23}{only23}) ПРОВАЛИВАЕТ случай ㉓ — недостача названа ровно этим именем",
                       miss23p == {(kind23, name23)},
                       f"код сборки {r23p.returncode} (сама сборка пропажи не замечает — затем случай и "
                       f"нужен); в контуре не хватает: "

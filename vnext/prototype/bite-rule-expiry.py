@@ -120,7 +120,7 @@ case("② встречный: карточка открыта → тихо",
 case("③ «до 2026-01-01» прошло → 🔴", "zzexp-deadline-past" in rk)
 case("④ встречный: «до 2099-01-01» → тихо",
      "zzexp-deadline-future" not in rk and "zzexp-deadline-future" not in yk)
-case("⑤ голая дата-происхождение («На 2026-06-01…») → НЕ красное, 🟡 по возрасту замера",
+case("⑤ голая дата-происхождение («На 2026-06-01…») → НЕ провал, 🟡 по возрасту замера",
      "zzexp-origin-date" not in rk and "zzexp-origin-date" in yk,
      next((w for k, w in yellow if k == "zzexp-origin-date"), "—"))
 case("⑥ немашинное условие + 45 дн без касания → 🟡 «перечитай рукой»",
