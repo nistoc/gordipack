@@ -25,6 +25,11 @@ MEZO_SCRIPTS_ROOT (mezo_target.py). Схему берёт из базы, наз�
   ③ три исхода — три кода выхода, взятые из самого инструмента: нашлось 0 · не нашлось при
     живых записях 2 · записей у роли нет вовсе 3                                        КОНТРОЛЬ
   ④ латиница: три написания — одно число, равное истине                                КОНТРОЛЬ
+  ⑦ предмет записи сменил имя («надгробие» → «пометка о снятии»), в базе лежат оба: отбор по любому
+    из имён и по его части даёт обе записи, показ пишет новое имя и не метит запись «✍» (назначено
+    рукой), пересборка оставляет ручные поля и пишет новое имя, --поля с прежним именем пишет
+    новое, поиск find-phoenix.py по любому из имён даёт обе                              РАЗЛИЧАЮЩИЙ
+  ⑦-бис по поломке на каждое из пяти мест: проваливается ровно своя часть случая ⑦
   ⑤ ОБРАТНЫЙ ХОД, ПРЕДВАРИТЕЛЬНЫЙ: копия с прежней строкой отбора ЗАПУСТИЛАСЬ — есть числа
   ⑥ ОБРАТНЫЙ ХОД: прежняя строка отбора возвращена → случай ① проваливается, и признак —
     «ТРИ ЧИСЛА РАЗОШЛИСЬ», а не «ноль на заглавном» (он случайный: зависит от того, лежит
@@ -50,6 +55,8 @@ import mezo_target   # noqa: E402
 
 ROLE = "PROTO"
 EMPTY_ROLE = "ALONE"         # роль, у которой записей нет вовсе
+RENAMED_ROLE = "RENAMED"     # роль, у которой предмет одной записи назван прежним именем
+OLD_NAME, NEW_NAME = "надгробие", "пометка о снятии"
 ANCHOR = 'clauses.append("(fold(subject) LIKE fold(?) OR fold(body) LIKE fold(?))")'
 BROKEN = 'clauses.append("(subject LIKE ? OR lower(body) LIKE lower(?))")'
 
@@ -102,7 +109,7 @@ def truth(piece):
 
 
 def run(tool_path, container, db, role, *args):
-    env = mezo_stand.stand_env(container, PYTHONIOENCODING="utf-8")
+    env = mezo_stand.stand_env(container, PYTHONIOENCODING="utf-8", MEZO_ROLE=role)
     r = subprocess.run([sys.executable, "-X", "utf8", str(tool_path), "--db", str(db),
                         "--role", role, *args],
                        capture_output=True, text=True, encoding="utf-8", env=env)
@@ -165,6 +172,86 @@ def case_latin(ctx):
     return ok, f"латиница: {fmt(got)} · истина {t}", None
 
 
+def seed_renamed(db):
+    """Раздел из двух блоков о снятом; у первой записи предмет назван прежним именем и заполнен
+    источник рукой. Ни одно из имён в телах не стоит: найти запись можно только по предмету."""
+    body = ("## ⚰️ порядок отгрузки\nотменён, действует новый\n"
+            "## ⚰️ список складов\nотменён, смотри таблицу\n")
+    conn = sqlite3.connect(str(db))
+    try:
+        for table in ("phoenix_records", "phoenix"):
+            conn.execute(f"DELETE FROM {table} WHERE role=?", (RENAMED_ROLE,))
+        conn.execute("INSERT INTO phoenix (role, section, body, saved_at) "
+                     "VALUES (?,'plan',?,'2026-01-01 00:00:00')", (RENAMED_ROLE, body))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def renamed_parts(ctx):
+    """Части случая ⑦: имя части → прошла ли. Каждую держит своё место кода."""
+    db, container = ctx["db"], ctx["container"]
+
+    def call(*args):
+        return run(ctx["tool"], container, db, RENAMED_ROLE, *args)
+
+    def sql(query, *params):
+        conn = sqlite3.connect(str(db))
+        try:
+            rows = conn.execute(query, params).fetchall()
+            conn.commit()
+            return rows
+        finally:
+            conn.close()
+
+    seed_renamed(db)
+    code, out = call("--section", "plan", "--разобрать")
+    ids = [r[0] for r in sql("SELECT id FROM phoenix_records WHERE role=? ORDER BY ord", RENAMED_ROLE)]
+    if code != 0 or len(ids) != 2:
+        return {"подготовка": False}, f"разбор дал код {code} и записей {len(ids)}, ждали 2: {out[-200:]}"
+    sql("UPDATE phoenix_records SET subject=?, source='замер' WHERE id=?", OLD_NAME, ids[0])
+
+    def found(tool_path, *args):
+        _code, text = run(tool_path, container, db, RENAMED_ROLE, *args)
+        return text
+
+    parts, seen = {}, []
+    asked = {word: count_of(call("--отобрать", word)[1])
+             for word in (OLD_NAME, NEW_NAME, "надгроб", "снятии")}
+    parts["отбор"] = set(asked.values()) == {2}
+    seen.append("отбор " + " · ".join(f"«{w}» → {n}" for w, n in asked.items()))
+    shown = call("--показать")[1]
+    parts["показ"] = shown.count(NEW_NAME) >= 2 and "✍" not in shown and OLD_NAME not in shown
+    seen.append(f"показ: «✍» {'есть' if '✍' in shown else 'нет'}, прежнее имя "
+                f"{'есть' if OLD_NAME in shown else 'нет'}")
+    answers = {}
+    for word in (OLD_NAME, NEW_NAME):
+        text = found(ctx["finder"], word)
+        answers[word] = [i for i in ids if f"#{i} ·" in text]
+    parts["поиск"] = all(v == ids for v in answers.values())
+    seen.append("поиск " + " · ".join(f"«{w}» → {len(v)}" for w, v in answers.items()))
+    call("--section", "plan", "--пересобрать")
+    after = sql("SELECT subject, source FROM phoenix_records WHERE id=?", ids[0])
+    parts["пересборка"] = after == [(NEW_NAME, "замер")]
+    seen.append(f"после пересборки {after}")
+    call("--поля", str(ids[1]), "--предмет", OLD_NAME)
+    stored = sql("SELECT subject FROM phoenix_records WHERE id=?", ids[1])
+    parts["запись"] = stored == [(NEW_NAME,)]
+    seen.append(f"--поля с прежним именем записало {stored}")
+    return parts, " · ".join(seen)
+
+
+# Поломки случая ⑦: часть, файл, строка, замена. Каждая валит ровно свою часть.
+RENAMED_BREAKS = [
+    ("отбор", "vnext/prototype/memory-records.py", "if _fold(query) in old or _fold(query) in new:", "if False:"),
+    ("показ", "vnext/prototype/memory-records.py", "        subj = current_subject(subj)\n        if subj != by_hint:",
+     "        if subj != by_hint:"),
+    ("пересборка", "vnext/prototype/memory-records.py", "had_fields[rec_body] = (current_subject(subj), when,",
+     "had_fields[rec_body] = (subj, when,"),
+    ("запись", "vnext/prototype/memory-records.py", "                v = current_subject(v)", "                pass"),
+    ("поиск", "scripts/find-phoenix.py", "    match_query = _with_both_subject_names(match_query, tokens)\n", ""),
+]
+
 CASES = [("①", case_spellings), ("②", case_zero), ("③", case_exits), ("④", case_latin)]
 
 
@@ -185,7 +272,7 @@ try:
         print("   Это НЕ «сломано» и НЕ «в порядке»: испытывать нечего. Назови MEZO_LIVE_DB.")
         sys.exit(mezo_stand.finish(2))
     mezo_stand.empty_db(live, db)
-    mezo_stand.seed_roles(db, [ROLE, EMPTY_ROLE])
+    mezo_stand.seed_roles(db, [ROLE, EMPTY_ROLE, RENAMED_ROLE])
     fill(db)
     print(f"   стенд: {len(ROWS)} записей у роли {ROLE}, у роли {EMPTY_ROLE} записей нет")
 
@@ -206,6 +293,35 @@ try:
     res = run_cases(ctx)
     for num, (ok, said, _x) in res.items():
         check(num, ok, said)
+
+    # ══ ⑦ предмет сменил имя: пять мест читают и пишут оба имени одинаково
+    finder = mezo_target.script("find-phoenix.py")
+
+    def finder_copy(name, breaks=None):
+        d = stand / name
+        copy = mezo_stand.copy_tool(finder, d)
+        # соседей поиск подключает по пути файла — кладём их рядом сами
+        for neighbour in ("read-phoenix.py", "memory-archive.py"):
+            mezo_stand.copy_tool(mezo_target.script(neighbour), d)
+        for anchor, replacement in breaks or []:
+            copy.write_text(copy.read_text(encoding="utf-8").replace(anchor, replacement), encoding="utf-8")
+        return copy
+
+    ctx["finder"] = finder_copy("finder-healthy")
+    parts, said = renamed_parts(ctx)
+    check("⑦", len(parts) == len(RENAMED_BREAKS) and all(parts.values()), f"предмет сменил имя: {said}")
+    for n, (part, file, anchor, replacement) in enumerate(RENAMED_BREAKS):
+        which = "finder" if file.endswith("find-phoenix.py") else "tool"
+        source = (healthy if which == "tool" else ctx["finder"]).read_text(encoding="utf-8")
+        if source.count(anchor) != 1:
+            check("⑦-бис", False, f"строка для поломки «{part}» встретилась {source.count(anchor)} раз — "
+                                  "поломка не построена")
+            continue
+        one = (make_copy if which == "tool" else finder_copy)(f"renamed-{n}", [(anchor, replacement)])
+        got, said = renamed_parts({**ctx, which: one})
+        fell = sorted(k for k, ok in got.items() if not ok)
+        check("⑦-бис", fell == [part] and len(got) == len(RENAMED_BREAKS),
+              f"поломка «{part}» валит ровно свою часть: провалились {', '.join(fell) or 'никто'}")
 
     # ══ ОБРАТНЫЙ ХОД: поломку строит сама приёмка рядом с соседями инструмента
     text = healthy.read_text(encoding="utf-8")
@@ -237,7 +353,7 @@ try:
               f"{', '.join(red) or 'никто'} (ждали ①)")
 
     print()
-    total = len(CASES) + 3
+    total = len(CASES) + 3 + 1 + len(RENAMED_BREAKS)
     failed = len(failures)
     print(f"ИТОГ: {max(total - failed, 0)} из {total}")
     if failures:

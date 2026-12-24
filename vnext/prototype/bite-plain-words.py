@@ -41,17 +41,22 @@
      в заголовке цикла вызовом не была (живой пример: подпись «…пула» в role-brief.py).
      ⛔ НЕ покрыто, названо прямо: литерал, собранный ЗАРАНЕЕ в переменную (`for a in ROWS:`) ·
      `dict.items()` · `zip(…)` · `enumerate(…)` · склейка списков · генераторы списков ·
-     переменная цикла, ушедшая в печать через вложенный вызов (`.format(x)`, `str(x)`,
-     `", ".join(x)`) или через промежуточное присвоение · кортеж другой длины, чем левая
+     переменная цикла, ушедшая в печать через вложенный вызов (`.format(x)`, `str(x)`) или через промежуточное присвоение · кортеж другой длины, чем левая
      часть цикла, и звёздочка слева (позиции не сопоставить).
-  ✅ ОБНОВЛЕНО 2026-12-23 UTC: судятся также текст SystemExit и refuse; строки, которые вернула
-     функция, чей результат где-то печатают (по всем обходимым каталогам); шапка файла, отданная
-     в справку (`__doc__`); каталоги пакета vnext/tools, vnext/service/acceptance и scripts.
-     Судятся и названия случаев, отданные функции, которая копит их в печатаемый список.
+  ✅ ОБНОВЛЕНО 2026-12-24 UTC: судятся также
+     · текст отказа: SystemExit, refuse, parser.error, исключение (`raise X("…")`), sys.stderr.write;
+     · результат функции, который где-то печатают (по всем обходимым каталогам): прямо, через цикл,
+       через накопление в список, через join и через другую функцию, отдающую его как свой;
+     · название случая, отданное функции, которая копит их и печатает в конце;
+     · шапка файла, отданная в справку (`__doc__`, в том числе через strip, dedent или имя);
+     · каталоги пакета vnext/tools, vnext/service/acceptance и scripts.
+     Слово, с которым сравнивают, индекс и ключ возвращённого словаря — образец или имя поля: не судятся.
      Строку, где слово — сам предмет разговора, отпускает комментарий в ней же:
      `# plain-words: слово — предмет`. Применённые шаги схемы (scripts/migrations) не судятся.
      ⛔ НЕ покрыто: C# и страницы просмотра; функция, вызванная не по имени (из списка или
-     словаря); имена нарочных поломок в словаре; текст, уходящий в порождаемый файл.
+     словаря); копящая функция из другого файла; константа из другого файла; ключи словаря;
+     имена нарочных поломок в словаре; текст, уходящий в порождаемый файл.
+     ⚠️ Функции различаются только по имени: одноимённая функция другого файла судится вместе с печатаемой.
   ⛔ НЕ судит комментарии и пояснения в шапках: их роль читает, только когда правит
      инструмент, и там иносказание — не ложь, а история. Отдельная работа, не эта.
   ⛔ НЕ судит ОБРАЗЦЫ ПОИСКА (re.compile и подобное): они ищут старые слова В ПАМЯТЯХ
@@ -222,13 +227,18 @@ PATTERN_AND_PROBES = [
     (r"врезок|(?<![а-яё])аренд(?:ой|ою|ам|ами|ах)?(?![а-яё])|двер(?:ей|ям|ями|ях)(?![а-яё])"
      r"|реш[её]т(?![а-яё])|(?<![а-яё])ворот(?![а-яё])",
      ["врезок", "арендой", "аренд", "арендами", "дверей", "дверями", "решёт", "ворот"]),
-    (r"(?<![а-яё])един(?:ый|ого|ому|ым|ом)\s+вход(?:а|у|ом|е)?(?![а-яё])",
-     ["единый вход", "единого входа"]),
+    # «Единый вход» пользователей в систему — обычный термин; прозвище — о запуске инструментов.
+    (r"(?:через|мимо)\s+един(?:ый|ого)\s+вход(?:а)?(?![а-яё])"
+     r"|(?:инструмент|скрипт|команд|запуск|проверк)[^\n]{0,40}(?<![а-яё])един(?:ый|ого|ому|ым|ом)\s+вход(?:а|у|ом|е)?(?![а-яё])"
+     r"|(?<![а-яё])един(?:ый|ого|ому|ым|ом)\s+вход(?:а|у|ом|е)?(?![а-яё])[^\n]{0,40}(?:инструмент|скрипт|команд|запуск|проверк)",
+     ["через единый вход", "единый вход инструментов", "скрипты зовут единым входом"]),
     (r"(?<![а-яё])дормант\w*|(?<![а-яё])надгроби\w*|(?<![а-яё])могил(?:а|ы|е|у|ой|ою|ам|ами|ах)?(?![а-яё])",
      ["дормант", "надгробие", "надгробий", "могила", "могилой"]),
     # «рубеж» без слова о версии рядом: «после рубежа», «сверх рубежа», «рубеж журнала».
-    (r"(?:после|сверх)\s+рубеж\w*|журнал\w*[^\n]{0,40}(?<![а-яё])рубеж\w*"
-     r"|(?<![а-яё])рубеж\w*[^\n]{0,40}журнал",
+    # «За рубежом» и «после рубежа веков» — обычная речь.
+    (r"(?:после|сверх)\s+рубеж(?!\w*\s+(?:век|год|тысячелет|столет))"
+     r"|журнал\w*[^\n]{0,40}(?<![а-яё])(?<!за\s)рубеж"
+     r"|(?<![а-яё])(?<!за\s)рубеж\w*[^\n]{0,40}журнал",
      ["после рубежа", "сверх рубежа", "рубеж в журнале"]),
 ]
 INVENTED = re.compile("|".join(pat for pat, _ in PATTERN_AND_PROBES), re.I)
@@ -240,7 +250,7 @@ INVENTED = re.compile("|".join(pat for pat, _ in PATTERN_AND_PROBES), re.I)
 # в список с говорящим именем — этого достаточно и не тянет за собой образцы поиска.
 # SystemExit и refuse (отказ из mezo_stand) печатают свой текст так же, как print.
 SHOWN_CALLS = {"print", "add_argument", "ArgumentParser", "add_parser", "exit",
-               "SystemExit", "refuse"}
+               "SystemExit", "refuse", "error"}
 COLLECTORS = {"out", "lines", "block", "blocks", "parts", "rows", "report", "text"}
 
 # 🪤 И ТРЕТИЙ РОД, найденный на себе 19.08: СВОЙ ПЕЧАТАЮЩИЙ ПОМОЩНИК. Почти каждая приёмка
@@ -289,13 +299,25 @@ def collecting_helpers(tree: ast.AST, helpers: set[str]) -> set[str]:
             continue
         params = {a.arg for a in list(fn.args.args) + list(fn.args.kwonlyargs)}
         for n in ast.walk(fn):
-            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-                    and n.func.attr in ("append", "extend")
-                    and getattr(n.func.value, "id", None) in receivers
-                    and any(params & _own_names(arg) for arg in n.args)):
+            if any(receiver in receivers and params & _own_names(value)
+                   for receiver, value in _stored(n)):
                 names.add(fn.name)
                 break
     return names
+
+
+def _stored(n: ast.AST):
+    """Пары (имя накопителя, что в него положили): `X.append(v)`, `X += [v]`, `X[v] = …`."""
+    if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr in ("append", "extend") and isinstance(n.func.value, ast.Name)):
+        for arg in n.args:
+            yield n.func.value.id, arg
+    elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
+        yield n.target.id, n.value
+    elif isinstance(n, ast.Assign):
+        for t in n.targets:
+            if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name):
+                yield t.value.id, t.slice
 
 
 def reach_human_output(tree: ast.AST, helpers: set[str]) -> set[str]:
@@ -485,13 +507,36 @@ def _format_call_literals(tree: ast.AST) -> dict[int, list[str]]:
     return by_line
 
 
+def _join_argument(node: ast.AST) -> ast.AST | None:
+    """X из `"…".join(X)`: вызов только склеивает элементы, и человек читает сами элементы."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "join" and len(node.args) == 1 and not node.keywords
+            and getattr(node.func.value, "attr", None) != "path"):
+        return node.args[0]
+    return None
+
+
 def _own_string_constants(node: ast.AST):
     """Строковые литералы выражения БЕЗ спуска во вложенные вызовы (граница ⑨ — как у
     _own_text): данные, отданные другому вызову, читает испытуемый механизм, а не человек.
-    Исключение то же, что у _own_text: `.format(...)` на строковом выражении — способ
-    подстановки в тот же текст, его литералы свои.
+    Исключения те же, что у _own_text: `.format(...)` на строковом выражении и `"…".join(X)` —
+    способы собрать тот же текст, их литералы свои.
+    Литерал, с которым сравнивают, ключ словаря и индекс человек не читает: это образец или имя поля.
     Имя (ast.Name) и атрибут (ast.Attribute) Constant-ом не бывают — граница ⑩ остаётся
     свойством разбора, а не списком исключений."""
+    if isinstance(node, ast.Compare):
+        return
+    if isinstance(node, ast.Subscript):
+        yield from _own_string_constants(node.value)
+        return
+    if isinstance(node, ast.Dict):
+        for value in node.values:
+            yield from _own_string_constants(value)
+        return
+    joined = _join_argument(node)
+    if joined is not None:
+        yield from _own_string_constants(joined)
+        return
     if isinstance(node, ast.Call) and not (
             isinstance(node.func, ast.Attribute) and node.func.attr == "format"
             and _text_receiver(node.func.value)):
@@ -519,6 +564,9 @@ def _shown_value_names(node: ast.AST) -> set[str]:
     _own_names, как был, — его случаи приёмки не тронуты."""
     if isinstance(node, ast.Name):
         return {node.id}
+    joined = _join_argument(node)
+    if joined is not None:
+        return _shown_value_names(joined)
     if isinstance(node, (ast.Call, ast.Compare)):
         return set()
     if isinstance(node, ast.IfExp):
@@ -597,23 +645,95 @@ def _loop_literals(tree: ast.AST, is_shown_call) -> dict[int, list[str]]:
     return by_line
 
 
-def printed_result_names(tree: ast.AST) -> set[str]:
-    """Имена функций, чей РЕЗУЛЬТАТ этот файл печатает: вызов стоит в печатающем выражении
-    или его результат присвоен имени, которое потом печатается."""
-    helpers = printing_helpers(tree)
-    shown = reach_human_output(tree, helpers)
+# Методы встроенных типов: `d.get("x")` — не вызов функции `get` соседнего файла.
+BUILTIN_METHODS = {name for kind in (str, bytes, dict, list, set, tuple, int, float) for name in dir(kind)}
 
-    def call_names(node: ast.AST) -> set[str]:
-        return {getattr(c.func, "id", None) or getattr(c.func, "attr", None)
-                for c in ast.walk(node) if isinstance(c, ast.Call)} - {None}
 
+def _library_names(tree: ast.AST) -> set[str]:
+    """Имена, под которыми файл держит стандартную библиотеку: `re.search` — не своя функция `search`."""
     names: set[str] = set()
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call):
-            nm = getattr(n.func, "id", None) or getattr(n.func, "attr", None)
-            if nm in SHOWN_CALLS or nm in helpers:
-                for arg in list(n.args) + [kw.value for kw in n.keywords]:
-                    names.update(call_names(arg))
+        if isinstance(n, ast.Import):
+            names.update((a.asname or a.name.split(".")[0]) for a in n.names
+                         if a.name.split(".")[0] in sys.stdlib_module_names)
+        elif isinstance(n, ast.ImportFrom) and n.module and n.module.split(".")[0] in sys.stdlib_module_names:
+            names.update(a.asname or a.name for a in n.names)
+    return names
+
+
+def _called_name(call: ast.Call, library: set[str]) -> str | None:
+    """Имя своей функции, которую зовут; метод встроенного типа и стандартная библиотека — None."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        return None if func.id in library else func.id
+    if not isinstance(func, ast.Attribute) or func.attr in BUILTIN_METHODS:
+        return None
+    root = func.value
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    return None if isinstance(root, ast.Name) and root.id in library else func.attr
+
+
+def _outer_calls(node: ast.AST):
+    """Вызовы, чей результат и есть это выражение: во вложенные заходим только сквозь join."""
+    joined = _join_argument(node)
+    if joined is not None:
+        yield from _outer_calls(joined)
+        return
+    if isinstance(node, ast.Call):
+        yield node
+        return
+    if isinstance(node, ast.Compare):
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _outer_calls(child)
+
+
+# Потоки, запись в которые человек читает.
+STREAMS = ("stdout", "stderr")
+
+
+def _raised(tree: ast.AST) -> list[ast.Call]:
+    """Вызовы, создающие исключение: его текст печатает либо обработчик, либо сам Python."""
+    return [n.exc for n in ast.walk(tree) if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call)]
+
+
+def _printing_loops(tree: ast.AST, prints):
+    """Циклы, в теле которых печатается взятое из перебора."""
+    for n in ast.walk(tree):
+        if not isinstance(n, (ast.For, ast.AsyncFor)):
+            continue
+        taken = {t.id for t in ast.walk(n.target) if isinstance(t, ast.Name)}
+        if any(prints(c) and taken & _shown_value_names(arg)
+               for stmt in n.body for c in _walk_own_scope(stmt) if isinstance(c, ast.Call)
+               for arg in list(c.args) + [kw.value for kw in c.keywords]):
+            yield n
+
+
+def printed_result_names(tree: ast.AST) -> set[str]:
+    """Имена функций, чей РЕЗУЛЬТАТ этот файл печатает: вызов стоит в печатающем выражении, его
+    результат присвоен имени, которое потом печатается, положен в печатаемый список или перебирается
+    циклом, который печатает взятое."""
+    helpers = printing_helpers(tree)
+    shown = reach_human_output(tree, helpers)
+    library = _library_names(tree)
+
+    def call_names(node: ast.AST) -> set[str]:
+        return {_called_name(c, library) for c in ast.walk(node) if isinstance(c, ast.Call)} - {None}
+
+    def prints(n: ast.AST) -> bool:
+        return isinstance(n, ast.Call) and (
+            (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) in SHOWN_CALLS | helpers)
+
+    names: set[str] = set().union(*(call_names(loop.iter) for loop in _printing_loops(tree, prints)),
+                                  *(call_names(arg) for exc in _raised(tree) for arg in exc.args))
+    for n in ast.walk(tree):
+        for receiver, value in _stored(n):
+            if receiver in shown:
+                names.update(call_names(value))
+        if prints(n):
+            for arg in list(n.args) + [kw.value for kw in n.keywords]:
+                names.update(call_names(arg))
         elif isinstance(n, ast.Assign):
             targets = {t.id for target in n.targets for t in ast.walk(target)
                        if isinstance(t, ast.Name)}
@@ -622,27 +742,62 @@ def printed_result_names(tree: ast.AST) -> set[str]:
     return names - SHOWN_CALLS
 
 
-def _returned_literals(tree: ast.AST, returned: set[str]) -> dict[int, list[str]]:
-    """Строковые литералы, которые возвращает функция из `returned`: прямо в return или через
-    имя, которому они присвоены в той же функции.
-
-    ⛔ НЕ покрыто: функция, вызванная не по имени (из списка или словаря), и текст, ушедший
-    в возврат через вложенный вызов."""
-    by_line: dict[int, list[str]] = {}
-    for fn in ast.walk(tree):
-        if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name in returned):
-            continue
-        body = [n for stmt in fn.body for n in _walk_own_scope(stmt)]
-        values = [n.value for n in body if isinstance(n, ast.Return) and n.value is not None]
-        names: set[str] = set()
-        for value in values:
-            names.update(_shown_value_names(value))
+def _returned_values(fn: ast.AST) -> list[ast.AST]:
+    """Выражения, из которых складывается результат функции: сам return и yield, присвоенное
+    возвращаемому имени и положенное в возвращаемый список."""
+    body = [n for stmt in fn.body for n in _walk_own_scope(stmt)]
+    values = [n.value for n in body
+              if isinstance(n, (ast.Return, ast.Yield, ast.YieldFrom)) and n.value is not None]
+    names: set[str] = set()
+    fresh = values
+    while fresh:
+        new_names = set().union(*(_shown_value_names(v) for v in fresh)) - names
+        names |= new_names
+        fresh = []
         for n in body:
-            if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and n.value is not None:
+            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
                 targets = n.targets if isinstance(n, ast.Assign) else [n.target]
-                if any(isinstance(t, ast.Name) and t.id in names for t in targets):
-                    values.append(n.value)
-        for value in values:
+                if any(isinstance(t, ast.Name) and t.id in new_names for t in targets):
+                    fresh.append(n.value)
+            fresh.extend(value for receiver, value in _stored(n) if receiver in new_names)
+        values = values + fresh
+    return values
+
+
+def _functions(tree: ast.AST):
+    return (fn for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)))
+
+
+def returned_calls(tree: ast.AST) -> dict[str, set[str]]:
+    """Функция → имена функций, чей результат она отдаёт дальше как свой."""
+    library = _library_names(tree)
+    passed: dict[str, set[str]] = {}
+    for fn in _functions(tree):
+        calls = {_called_name(c, library) for v in _returned_values(fn) for c in _outer_calls(v)}
+        passed.setdefault(fn.name, set()).update(calls - {None})
+    return passed
+
+
+def with_inner(names: set[str], passed: dict[str, set[str]]) -> set[str]:
+    """Печатаемые имена вместе с теми, чей результат печатаемая функция отдаёт как свой."""
+    found, queue = set(names), list(names)
+    while queue:
+        for name in passed.get(queue.pop(), set()) - found:
+            found.add(name)
+            queue.append(name)
+    return found
+
+
+def _returned_literals(tree: ast.AST, returned: set[str]) -> dict[int, list[str]]:
+    """Строковые литералы, которые возвращает функция из `returned` (см. _returned_values).
+
+    ⛔ НЕ покрыто: функция, вызванная не по имени (из списка или словаря); текст, ушедший в возврат
+    через вложенный вызов; ключи возвращённого словаря."""
+    by_line: dict[int, list[str]] = {}
+    for fn in _functions(tree):
+        if fn.name not in returned:
+            continue
+        for value in _returned_values(fn):
             for c in _own_string_constants(value):
                 end = getattr(c, "end_lineno", None) or c.lineno
                 for line in range(c.lineno, end + 1):
@@ -650,27 +805,39 @@ def _returned_literals(tree: ast.AST, returned: set[str]) -> dict[int, list[str]
     return by_line
 
 
-def _help_docstring(tree: ast.Module, is_shown_call) -> dict[int, list[str]]:
-    """Шапка файла, отданная в печать: `description=__doc__` или `print(__doc__)`.
+def _doc_use(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Сколько шапки файла в этом выражении: "whole", "part" (взято начало) или None."""
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id)
+    first = (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == 0
+             and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)
+             and node.value.func.attr in ("split", "splitlines", "partition"))
+    uses = {_doc_use(child, aliases) for child in ast.iter_child_nodes(node)} - {None}
+    if not uses:
+        return None
+    return "part" if first or uses == {"part"} else "whole"
 
-    Взятая частью (`__doc__.split(…)[0]`) судится по первому абзацу — дальше её не печатают."""
+
+def _help_docstring(tree: ast.Module, is_shown_call) -> dict[int, list[str]]:
+    """Шапка файла, отданная в печать: `description=__doc__`, `print(__doc__.strip())` или через имя.
+
+    Взятая началом (`__doc__.split(…)[0]`) судится по первому абзацу — дальше её не печатают."""
     first = tree.body[0] if tree.body else None
     if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
             and isinstance(first.value.value, str)):
         return {}
-    whole = part = False
+    aliases = {"__doc__": "whole"}
     for n in ast.walk(tree):
-        if not (isinstance(n, ast.Call) and is_shown_call(n)):
-            continue
-        for arg in list(n.args) + [kw.value for kw in n.keywords]:
-            if isinstance(arg, ast.Name) and arg.id == "__doc__":
-                whole = True
-            elif any(isinstance(s, ast.Name) and s.id == "__doc__" for s in ast.walk(arg)):
-                part = True
-    if not (whole or part):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            use = _doc_use(n.value, aliases)
+            if use:
+                aliases[n.targets[0].id] = use
+    uses = {_doc_use(arg, aliases) for n in ast.walk(tree) if isinstance(n, ast.Call) and is_shown_call(n)
+            for arg in list(n.args) + [kw.value for kw in n.keywords]} - {None}
+    if not uses:
         return {}
     text = first.value.value.split("\n")
-    if not whole:
+    if "whole" not in uses:
         head: list[str] = []
         for line in text:
             if not line.strip() and head:
@@ -704,6 +871,8 @@ def shown_lines(src: str, returned: set[str] | None = None) \
     def is_shown_call(n: ast.Call) -> bool:
         nm = getattr(n.func, "id", None) or getattr(n.func, "attr", None)
         shown = nm in SHOWN_CALLS or nm in helpers
+        if nm == "write" and getattr(getattr(n.func, "value", None), "attr", None) in STREAMS:
+            shown = True
         if nm in ("append", "extend") and isinstance(n.func, ast.Attribute):
             recv = getattr(n.func.value, "id", None)
             shown = shown or (recv in receivers)
@@ -717,9 +886,10 @@ def shown_lines(src: str, returned: set[str] | None = None) \
                 shown = kind in ("call", "write") or (kind == "attr" and receiver in receivers)
         return shown
 
+    raised = {id(call) for call in _raised(tree)}
     shown_names: set[str] = set()
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and is_shown_call(n):
+        if isinstance(n, ast.Call) and (is_shown_call(n) or id(n) in raised):
             for arg in list(n.args) + [kw.value for kw in n.keywords]:
                 out.update(_own_text(arg))
                 shown_names.update(_own_names(arg))
@@ -744,7 +914,7 @@ def shown_lines(src: str, returned: set[str] | None = None) \
         for line, words in source.items():
             literals.setdefault(line, []).extend(words)
     if returned is None:
-        returned = printed_result_names(tree)
+        returned = with_inner(printed_result_names(tree), returned_calls(tree))
     alone = _loop_literals(tree, is_shown_call)
     for source in (_returned_literals(tree, returned), _help_docstring(tree, is_shown_call)):
         for line, words in source.items():
@@ -760,6 +930,9 @@ def _own_names(node: ast.AST) -> set[str]:
     судить нельзя — это подопытные данные, а не показываемый текст.
     """
     names: set[str] = set()
+    joined = _join_argument(node)
+    if joined is not None:
+        return _own_names(joined)
     if isinstance(node, ast.Call):
         return names
     if isinstance(node, ast.Name):
@@ -813,6 +986,9 @@ def _own_text(node: ast.AST) -> set[int]:
     через _литералы_format — тем же приёмом, каким {…}-подстановка отделена от ⑲.
     """
     lines: set[int] = set()
+    joined = _join_argument(node)
+    if joined is not None:
+        return _own_text(joined)
     if isinstance(node, ast.Call):
         if isinstance(node.func, ast.Attribute) and node.func.attr == "format" \
                 and _text_receiver(node.func.value):
@@ -876,13 +1052,17 @@ def files_of(root: Path):
 def printed_names_of(roots) -> set[str]:
     """Печатаемые результаты по ВСЕМ каталогам: текст возвращает один файл, печатает другой."""
     names: set[str] = set()
+    passed: dict[str, set[str]] = {}
     for root in roots:
         for p in files_of(root):
             try:
-                names |= printed_result_names(ast.parse(p.read_text(encoding="utf-8", errors="replace")))
+                tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
             except SyntaxError:
                 continue
-    return names
+            names |= printed_result_names(tree)
+            for name, calls in returned_calls(tree).items():
+                passed.setdefault(name, set()).update(calls)
+    return with_inner(names, passed)
 
 
 def pack_dirs(tools: Path) -> list[Path]:
@@ -2083,7 +2263,7 @@ def main() -> int:
                "правкой текста такую находку не погасить", differ=True)
     mezo_stand.release(d26)
 
-    # ── ㉗–㉜ формы слов, отказы, возврат функции, шапка-справка, пометка строки, каталоги ──
+    # ── ㉗–㉞ формы слов, отказы, возврат функции, шапка-справка, пометка строки, каталоги ──
     d27 = mezo_stand.new("bite-words-new-")
     head = "# -*- coding: utf-8 -*-\n"
 
@@ -2099,10 +2279,12 @@ def main() -> int:
         finally:
             globals()[name] = whole
 
-    new_forms = ["врезок", "арендой", "дверями", "единым входом", "дорманта", "надгробием",
-                 "могиле", "после рубежа", "сверх рубежа"]
+    new_forms = ["врезок", "арендой", "дверями", "через единый вход", "единым входом инструментов", "дорманта",
+                 "надгробием", "могиле", "после рубежа", "сверх рубежа", "рубеж версии в журнале"]
     missed = [w for w in new_forms if not probe27(f'print("итог: {w}")\n')]
-    ordinary = ["заходит", "заходить", "арендатор", "разворот", "за рубежом", "могильник", "переход"]
+    ordinary = ["заходит", "заходить", "арендатор", "разворот", "за рубежом", "могильник", "переход",
+                "Единый вход в систему", "журнал опубликован за рубежом", "книга за рубежом, журналы дома",
+                "после рубежа веков"]
     painted = [w for w in ordinary if probe27(f'print("итог: {w}")\n')]
     old_pattern = re.compile("|".join(p for p, _ in PATTERN_AND_PROBES[:-4]), re.I)
     old_seen = with_global("INVENTED", old_pattern,
@@ -2113,14 +2295,26 @@ def main() -> int:
                f"не поймано {len(missed)}, окрашено лишнего {len(painted)}, прежним образцом "
                f"находок {len(old_seen)}", differ=True)
 
-    exits = 'def main():\n    raise SystemExit("отказ: сторож молчит")\n'
-    refusal = 'import mezo_stand\ndef main():\n    mezo_stand.refuse("отказ: сторож молчит")\n'
-    seen28 = [len(probe27(exits)), len(probe27(refusal))]
-    blind28 = with_global("SHOWN_CALLS", SHOWN_CALLS - {"SystemExit", "refuse"},
-                          lambda: [len(probe27(exits)), len(probe27(refusal))])
-    ok &= case("㉘ текст исключения выхода и отказа соседнего модуля судится",
-               seen28 == [1, 1] and blind28 == [0, 0],
-               f"находок {seen28}, без этих двух вызовов {blind28}", differ=True)
+    def seen_and_blind(rows) -> tuple[list[int], list[int]]:
+        """Находок у каждой пробы: обычным разбором и с выключенной частью, которая её видит."""
+        seen, blind = [], []
+        for text, part, off in rows:
+            seen.append(len(probe27(text)))
+            blind.append(len(with_global(part, off, lambda: probe27(text))))
+        return seen, blind
+
+    refusals = [
+        ('import mezo_stand\ndef main():\n    mezo_stand.refuse("отказ: сторож молчит")\n',
+         "SHOWN_CALLS", SHOWN_CALLS - {"refuse"}),
+        ('def main(parser):\n    parser.error("отказ: сторож молчит")\n', "SHOWN_CALLS", SHOWN_CALLS - {"error"}),
+        ('def main():\n    raise RuntimeError("отказ: сторож молчит")\n', "_raised", lambda tree: []),
+        ('import sys\ndef main():\n    sys.stderr.write("отказ: сторож молчит")\n', "STREAMS", ()),
+        ('def main():\n    print(" · ".join(("сторож молчит", "x")))\n', "_join_argument", lambda node: None)]
+    seen28, blind28 = seen_and_blind(refusals)
+    exits = len(probe27('def main():\n    raise SystemExit("отказ: сторож молчит")\n'))
+    ok &= case("㉘ текст отказа судится во всех видах: refuse, parser.error, исключение, sys.stderr; склейка join — тоже",
+               exits == 1 and seen28 == [1] * len(refusals) and blind28 == [0] * len(refusals),
+               f"находок {seen28}, с выключенной частью разбора {blind28}, SystemExit {exits}", differ=True)
 
     gives = ('def reason():\n    text = "сторож молчит"\n    return text\n')
     takes = 'from giver import reason\ndef main():\n    print(reason())\n'
@@ -2136,6 +2330,37 @@ def main() -> int:
                f"когда результат не печатают {len(quiet29)}", differ=True)
     (d27 / "giver.py").write_text(head, encoding="utf-8")
 
+    word = '"сторож молчит"'
+    returns = [
+        (f'def why():\n    return [{word}]\nfor p in why():\n    print(p)\n',
+         "_printing_loops", lambda tree, prints: []),
+        (f'def why():\n    bad = []\n    bad.append({word})\n    return bad\nprint(why())\n',
+         "_stored", lambda n: iter(())),
+        (f'def why():\n    return {word}\ndef main():\n    errs = []\n    errs.append(why())\n'
+         '    for e in errs:\n        print(e)\n', "_stored", lambda n: iter(())),
+        (f'def why():\n    return " ".join([{word}, "x"])\nprint(why())\n', "_join_argument", lambda node: None),
+        (f'def why():\n    return {word}\ndef outer():\n    return why()\nprint(outer())\n',
+         "with_inner", lambda names, passed: names)]
+    seen29b, blind29b = seen_and_blind(returns)
+    ok &= case("㉙-бис возврат судится и через цикл, накопление в список, join и вторую функцию",
+               seen29b == [1] * len(returns) and blind29b == [0] * len(returns),
+               f"находок {seen29b}, с выключенной частью разбора {blind29b}", differ=True)
+
+    whole_constants = lambda node: (c for c in ast.walk(node)
+                                    if isinstance(c, ast.Constant) and isinstance(c.value, str))
+    lawful = [
+        ('def why(k):\n    return k == "слепок"\nprint(why(1))\n', "_own_string_constants", whole_constants),
+        ('def why(t):\n    return "сторож" in t\nprint(why("a"))\n', "_own_string_constants", whole_constants),
+        ('def why():\n    return TABLE["курсор"]\nprint(why())\n', "_own_string_constants", whole_constants),
+        (f'def get():\n    return {word}\nd = {{}}\nprint(d.get("x"))\n', "BUILTIN_METHODS", set()),
+        (f'import re\ndef search():\n    return {word}\nprint(re.search("a", "b"))\n',
+         "_library_names", lambda tree: set())]
+    quiet29, loud29 = seen_and_blind(lawful)
+    ok &= case("㉙-тер ВСТРЕЧНЫЙ: сравниваемое слово, индекс, метод словаря и функция библиотеки не красятся",
+               quiet29 == [0] * len(lawful) and loud29 == [1] * len(lawful),
+               f"находок {quiet29}, без этих границ {loud29} — замена образца или ключа сломала бы инструмент",
+               differ=True)
+
     doc_help = ('"""Справка.\n\nздесь сторож молчит\n"""\nimport argparse\n'
                 'argparse.ArgumentParser(description=__doc__)\n')
     seen30 = probe27(doc_help)
@@ -2146,6 +2371,18 @@ def main() -> int:
                len(seen30) == 1 and not short30 and not blind30,
                f"целиком {len(seen30)}, первым абзацем {len(short30)}, без разбора шапки "
                f"{len(blind30)}", differ=True)
+
+    top = '"""Справка.\n\nздесь сторож молчит\n"""\nimport argparse, textwrap\n'
+    bare_only = lambda node, aliases: ("whole" if isinstance(node, ast.Name) and node.id == "__doc__" else
+                                       "part" if any(isinstance(s, ast.Name) and s.id == "__doc__"
+                                                     for s in ast.walk(node)) else None)
+    whole_docs = [(top + tail, "_doc_use", bare_only) for tail in (
+        "print(__doc__.strip())\n", "argparse.ArgumentParser(description=textwrap.dedent(__doc__))\n",
+        "D = __doc__\nprint(D)\n")]
+    seen30b, blind30b = seen_and_blind(whole_docs)
+    ok &= case("㉚-бис шапка, напечатанная через strip, dedent или имя, судится целиком",
+               seen30b == [1, 1, 1] and blind30b == [0, 0, 0],
+               f"находок {seen30b}, когда целым считается только голое __doc__ — {blind30b}", differ=True)
 
     marked = f'print("ищем слово сторож")  # {SUBJECT_LINE_MARKER}\n'
     in_text = f'print("ищем слово сторож {SUBJECT_LINE_MARKER}")\n'
@@ -2159,20 +2396,27 @@ def main() -> int:
 
     for sub in ("vnext/prototype", "vnext/tools", "vnext/service/acceptance", "scripts/migrations"):
         (d27 / sub).mkdir(parents=True)
-    seen32 = pack_dirs(d27 / "vnext" / "prototype")
+    own_dir = d27 / "vnext" / "prototype"
+    seen32 = pack_dirs(own_dir)
+    walked = [d.name for d in scan_roots(d27 / "нет", own_dir, d27 / "нет")]
+    blind32 = with_global("pack_dirs", lambda tools: [],
+                          lambda: [d.name for d in scan_roots(d27 / "нет", own_dir, d27 / "нет")])
     ok &= case("㉜ соседние каталоги пакета входят в обход; вне пакета добавлять нечего",
-               [d.name for d in seen32] == ["tools", "acceptance", "scripts"] and not pack_dirs(d27),
-               f"в пакете найдено {len(seen32)}, вне пакета {len(pack_dirs(d27))}", differ=True)
+               [d.name for d in seen32] == ["tools", "acceptance", "scripts"] and not pack_dirs(d27)
+               and walked == ["prototype", "tools", "acceptance", "scripts"] and blind32 == ["prototype"],
+               f"в пакете найдено {len(seen32)}, вне пакета {len(pack_dirs(d27))}, "
+               f"без этого обхода каталогов {len(blind32)}", differ=True)
 
     old_step, new_step = "20260810-old.py", APPLIED_STEPS_BEFORE + "-new.py"
     for step in (old_step, new_step):
         (d27 / "scripts" / "migrations" / step).write_text(
             head + 'print("итог: сторож молчит")\n', encoding="utf-8")
     seen33 = scan(d27 / "scripts")[0]
+    both33 = with_global("APPLIED_STEPS_BEFORE", "00000000", lambda: scan(d27 / "scripts")[0])
     ok &= case("㉝ применённый шаг схемы не судится, шаг с более поздней датой — судится",
-               len(seen33) == 1 and new_step in seen33[0],
-               f"находок {len(seen33)}: текст применённого шага уже записан в базы контуров",
-               differ=True)
+               len(seen33) == 1 and new_step in seen33[0] and len(both33) == 2,
+               f"находок {len(seen33)}, без этой границы {len(both33)}: текст применённого шага уже записан "
+               "в базы контуров", differ=True)
     mezo_stand.release(d27)
 
     d34 = mezo_stand.new("bite-words-collect-")
@@ -2203,9 +2447,32 @@ def main() -> int:
                f"находок {len(seen34)}, без разбора копящих помощников {len(blind34)}", differ=True)
     (d34 / "probe_check.py").write_text(returns, encoding="utf-8")
     seen34b = scan(d34)[0]
+    globals()["collecting_helpers"] = lambda tree, helpers: set()
+    try:
+        blind34b = scan(d34)[0]
+    finally:
+        globals()["collecting_helpers"] = whole_collecting
     ok &= case("㉞-бис то же, когда список возвращают, а печатает вызывающий",
-               len(seen34b) == 1 and "probe_check.py:5" in seen34b[0],
-               f"находок {len(seen34b)}", differ=True)
+               len(seen34b) == 1 and "probe_check.py:5" in seen34b[0] and not blind34b,
+               f"находок {len(seen34b)}, без разбора копящих помощников {len(blind34b)}", differ=True)
+
+    seen34c = []
+    for stores in ("    DONE[title] = ok\n", "    global MORE\n    MORE += [(title, ok)]\n"):
+        (d34 / "probe_check.py").write_text(
+            '# -*- coding: utf-8 -*-\nDONE = {}\nMORE = []\ndef check(title, ok):\n' + stores +
+            'check("сторож молчит", True)\nfor title, ok in list(DONE.items()) + MORE:\n    print(title, ok)\n',
+            encoding="utf-8")
+        whole_stored = globals()["_stored"]
+        only_append = lambda n: whole_stored(n) if isinstance(n, ast.Call) else iter(())
+        found = len(scan(d34)[0])
+        globals()["_stored"] = only_append
+        try:
+            seen34c.append((found, len(scan(d34)[0])))
+        finally:
+            globals()["_stored"] = whole_stored
+    ok &= case("㉞-тер то же, когда название кладут ключом словаря или через +=",
+               seen34c == [(1, 0), (1, 0)],
+               f"находок и без этой части разбора: {seen34c}", differ=True)
     mezo_stand.release(d34)
 
     # ── ⑤ КОНТРОЛЬ: ПРИЁМКА ВООБЩЕ СМОТРИТ ───────────────────────────────────

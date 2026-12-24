@@ -109,9 +109,9 @@ SUBJECTS = {
     "пометка о снятии": ("⚰️", "надгробие", "пометка о снятии", "отозван", "снято"),
     "указатель": ("бери запросом", "смотри", "живое:", "role-brief"),
 }
-# Прежнее имя предмета лежит в базах контуров (поле phoenix_records.subject). Пишем новое,
-# читаем оба: саму базу не переписываем.
-OLD_SUBJECT_NAMES = {"надгробие": "пометка о снятии"}
+# Прежние имена предметов — в memory-archive.py, общие с поиском по памяти.
+OLD_SUBJECT_NAMES, current_subject = _ma.OLD_SUBJECT_NAMES, _ma.current_subject
+SUBJECT_WIDTH = max(map(len, SUBJECTS)) + 1      # самое длинное имя и метка «✍» или «?»
 DATE_PATTERNS = (
     re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b"),
     re.compile(r"\b(\d\d)\.(\d\d)\.(20\d\d)\b"),
@@ -541,7 +541,7 @@ def rebuild(conn, role, section, actor):
         rec_body, subj, when, src, cond, alive, rev_at, rev_note = row[:8]
         layer = row[8] if layer_known else LAYER_DEFAULT
         if src or cond or alive != "active" or layer != LAYER_DEFAULT:
-            had_fields[rec_body] = (subj, when, src, cond, alive, rev_at, rev_note, layer)
+            had_fields[rec_body] = (current_subject(subj), when, src, cond, alive, rev_at, rev_note, layer)
 
     chunks, method = _ma.блоки(body)
     today = datetime.datetime.now(datetime.UTC).date()
@@ -704,7 +704,7 @@ def parse(conn, role, section, actor):
             "happened_at, source, expiry_cond, alive, ord, origin_chars, created_by) "
             "VALUES (?,?,?,?,?,?,?,?,'active',?,?,?)",
             (role, section, subj, chunk["тело"], chunk["знаков"], when, None, None, n, len(body), actor))
-        print(f"  {n:3}. {subj:12} {chunk['знаков']:>6}б  {when or 'часа нет':10}  {chunk['тема'][:44]}")
+        print(f"  {n:3}. {subj:{SUBJECT_WIDTH}} {chunk['знаков']:>6}б  {when or 'часа нет':10}  {chunk['тема'][:44]}")
     conn.commit()
     print("-" * 84)
     print(f"предметы: " + " · ".join(f"{k} {v}" for k, v in sorted(subject_counts.items())))
@@ -756,7 +756,7 @@ def show(conn, role, layer=None):
     print(f"  условие снятия: назначено {with_condition} · "
           f"решено «условия нет» {decided_none} · ⚠️ НЕ РЕШЕНО {summary[4]}")
     print("=" * 100)
-    print(f"{'id':>4} {'раздел':9} {'предмет':12} {'знаков':>7} {'час':11} "
+    print(f"{'id':>4} {'раздел':9} {'предмет':{SUBJECT_WIDTH}} {'знаков':>7} {'час':11} "
           f"{'жив':4} " + (f"{'слой':9} " if layer_known else "") + "начало")
     print("-" * 100)
     disputed, manual = 0, 0
@@ -766,13 +766,14 @@ def show(conn, role, layer=None):
         # примете (рукой через --поля или прежним правилом), помечен ✍ и споров не несёт:
         # у него уже есть автор. Различаю по расхождению с тем, что дала бы примета.
         by_hint, dispute = subject_and_dispute(body)
+        subj = current_subject(subj)
         if subj != by_hint:
             tag, manual = "✍", manual + 1
         elif dispute:
             tag, disputed = "?", disputed + 1
         else:
             tag = ""
-        print(f"{id_:>4} {sect:9} {(subj + tag):12} {chars:>7} {when:11} {mark:4} "
+        print(f"{id_:>4} {sect:9} {(subj + tag):{SUBJECT_WIDTH}} {chars:>7} {when:11} {mark:4} "
               + (f"{layer_cell[0]:9} " if layer_cell else "") + started)
         if tag == "?":
             print(f"{'':4} {'':9} └ спор: {dispute}")
@@ -821,9 +822,9 @@ def select(conn, role, query=None, on_date=None, revoked=False, no_condition=Fal
         params += [f"%{query}%", f"%{query}%"]
         # спрошено новое или прежнее имя предмета — берутся записи под обоими
         for old, new in OLD_SUBJECT_NAMES.items():
-            if query.lower() in (old, new):
-                clauses[-1] = f"({clauses[-1]} OR fold(subject) LIKE fold(?))"
-                params.append(f"%{old if query.lower() == new else new}%")
+            if _fold(query) in old or _fold(query) in new:
+                clauses[-1] = f"({clauses[-1]} OR subject IN (?, ?))"
+                params += [old, new]
         heading.append(f"предмет или слово «{query}»")
         # ⚖️ Запись, у которой «{что}» — ПРОИГРАВШИЙ соперник спора, в выборку тоже
         # попадает: слово-примета лежит в её теле, и второе условие её берёт. Это не
@@ -877,14 +878,14 @@ def select(conn, role, query=None, on_date=None, revoked=False, no_condition=Fal
     # (критерий ② карточки #524 говорит дословно: «списком записей, а не куском текста»).
     # Тело — по --целиком, и это ВТОРОЙ ход, сделанный осознанно.
     if not full:
-        print(f"{'id':>4} {'раздел':9} {'предмет':11} {'знаков':>7} {'час':11} "
+        print(f"{'id':>4} {'раздел':9} {'предмет':{SUBJECT_WIDTH}} {'знаков':>7} {'час':11} "
               f"{'жив':9} {'усл':4} " + (f"{'слой':9} " if layer_known else "") + "начало")
         print("-" * 96)
         for id_, sect, subj, chars, when, alive, src, cond, body, *layer_cell in rows:
             mark = "✅" if alive == "active" else "⚰️СНЯТА"
             cond_flag = "—" if cond == "—" else ("нет" if cond.startswith(NO_CONDITION) else "да")
             first_line = body.strip().splitlines()[0] if body.strip() else ""
-            print(f"{id_:>4} {sect:9} {subj:11} {chars:>7} {when:11} {mark:9} {cond_flag:4} "
+            print(f"{id_:>4} {sect:9} {current_subject(subj):{SUBJECT_WIDTH}} {chars:>7} {when:11} {mark:9} {cond_flag:4} "
                   + (f"{layer_cell[0]:9} " if layer_cell else "") + first_line[:40])
         print("-" * 96)
         # ⚖️ ВОПРОС ВЛАДЕЛЬЦА ЗВУЧИТ «ЧТО СНЯТО И ЧЕМ» — ДВЕ ПОЛОВИНЫ, И ВТОРАЯ ДОРОЖЕ.
@@ -906,7 +907,7 @@ def select(conn, role, query=None, on_date=None, revoked=False, no_condition=Fal
         return 0
     for id_, sect, subj, chars, when, alive, src, cond, body, *layer_cell in rows:
         mark = "✅" if alive == "active" else "⚰️ СНЯТА"
-        print(f"\n📄 #{id_} · {sect} · предмет «{subj}» · {chars}б · час {when} · {mark}"
+        print(f"\n📄 #{id_} · {sect} · предмет «{current_subject(subj)}» · {chars}б · час {when} · {mark}"
               + (f" · слой {layer_cell[0]}" if layer_cell else ""))
         print(f"   источник: {src}")
         print(f"   условие снятия: {cond}")
@@ -1058,7 +1059,7 @@ def main() -> int:
                              ("subject", "subject")):
             v = getattr(a, attr_name, None)
             if column == "subject":
-                v = OLD_SUBJECT_NAMES.get(v, v)
+                v = current_subject(v)
             if v:
                 updates.append(f"{column}=?")
                 values.append(v)

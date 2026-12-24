@@ -50,6 +50,16 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
 
+# Прежние имена предметов записи: лежат в поле phoenix_records.subject, пока раздел не сохранили
+# заново. Инструменты пишут новое имя, а читают оба (memory-records.py, find-phoenix.py).
+OLD_SUBJECT_NAMES = {"надгробие": "пометка о снятии"}
+
+
+def current_subject(name):
+    """Предмет записи под нынешним именем."""
+    return OLD_SUBJECT_NAMES.get(name, name)
+
+
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
 HOT_TARGET_CHARS = 4000        # знаков на раздел — цель карточки #523, не запрет
 
