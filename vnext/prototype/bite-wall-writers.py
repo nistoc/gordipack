@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-r"""ПРИЁМКА ПРОВЕРКИ ПИСАТЕЛЕЙ В rules И owner_words (шаг 8б, пункт Б6): vnext/tools/guard-wall-writers.py.
+r"""ПРИЁМКА ПРОВЕРКИ ПИСАТЕЛЕЙ МИМО СЛУЖБЫ: vnext/tools/guard-wall-writers.py.
 
-ЧТО ПРОВЕРЯЕТ. Проверка по тексту судит дерево пакета: файл .py с SQL-записью в rules или owner_words обязан стоять в перечне
-vnext/tools/wall-writers.txt, рабочая программа scripts/*.py с записью в таблицы записок и карточек — тоже; перечень не должен отставать; имя функции отказа и вызов register_writer( встречаются только в названных
-местах; у «писателя перечня» вызов register_writer( обязан быть. Приёмка гоняет настоящую проверку на МАЛЕНЬКОМ дереве-образце на
-стенде (все случаи, кроме ①, строятся на нём), а случай ① — на самом пакете.
+ЧТО ПРОВЕРЯЕТ. Проверка по тексту судит дерево пакета: программа .py с SQL-записью в таблицу, которую пишет только служба, обязана
+стоять в перечне vnext/tools/wall-writers.txt; перечень не должен отставать; имя функции отказа и вызов register_writer(
+встречаются только в названных местах; «писатель перечня» зовёт register_writer( и пишет только в разрешённые ему таблицы.
+Приёмка гоняет настоящую проверку на МАЛЕНЬКОМ дереве-образце на стенде (все случаи, кроме ①, строятся на нём), а случай ① —
+на самом пакете.
 
 СЛУЧАИ
   ① настоящий пакет: проверка отвечает кодом 0 и итогом первой и последней строкой
@@ -16,14 +17,19 @@ vnext/tools/wall-writers.txt, рабочая программа scripts/*.py с 
   ⑦ встречный: слова «UPDATE rules» только в докстроке и комментарии — НЕ находка
   ⑧ имя функции отказа вне названных мест — находка
   ⑨ перечень не читается как «путь · вид» — код 2 (не запустилась), а не «прошла»
-  ⑩ рабочая программа пишет в карточки мимо службы и не названа — находка; названа видом «мимо службы» — чисто; названа, а
-     записи в файле нет — перечень отстал; приёмка с такой же записью не судится
+  ⑩ рабочая программа пишет в карточки и не названа — находка; названа видом «прототип» — чисто; названа, а записи в файле
+     нет — перечень отстал; приёмка с такой же записью не судится
+  ⑪ писатель перечня пишет в таблицу под отказом, которой ему SANCTIONED_WRITERS не даёт, — находка, таблица названа
+  ⑫ новая программа пишет в память ролей, в реестр ролей и в таблицу, на которой отказа нет, а пишет её только служба
+     (SERVICE_ONLY_TABLES), — находка, все три таблицы названы
 
 НАРОЧНАЯ ПОЛОМКА (в КОПИИ проверки; якорь замены обязан найтись ровно один раз)
   П1 поиск не видит REPLACE INTO → обязан провалиться ⑥
   П2 сверка «писатель перечня зовёт register_writer(» выключена → ④
   П3 сверка «имя функции отказа только в названных местах» выключена → ⑧
-  П4 рабочие программы с записью в записки и карточки не судятся → ⑩
+  П4 рабочие программы не судятся → ⑩
+  П5 сверка «писатель пишет только в разрешённые ему таблицы» выключена → ⑪
+  П6 таблицы SERVICE_ONLY_TABLES не судятся → ⑫
 
 КОДЫ ВЫХОДА: 1 — есть провал; 2 — провалов нет, но что-то не измерено; 0 — всё измерено и прошло.
 
@@ -68,19 +74,16 @@ def run_tool(tool, root, list_path=None):
 
 
 def build_sample(root: Path):
-    """Образец дерева: настоящие mezo_wall.py и три писателя перечня, список с их строками и тремя «именами из переменной»."""
-    for rel in ("scripts/mezo_wall.py", "scripts/remove-rows.py", "scripts/migrations/20260904-rule-skill-delivery.py",
-                "vnext/prototype/fix-relative-invocations.py"):
+    """Образец дерева: настоящие mezo_wall.py и все писатели перечня; список — только их строки из настоящего перечня."""
+    rows = [ln for ln in LIST.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+    writers = [ln.split(" · ")[0] for ln in rows if ln.endswith(" · писатель перечня")]
+    for rel in ("scripts/mezo_wall.py", *writers):
         dst = root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(PACK / rel, dst)
     (root / "vnext" / "tools").mkdir(parents=True, exist_ok=True)
     (root / "vnext" / "tools" / "wall-writers.txt").write_text(
-        "scripts/migrations/20260904-rule-skill-delivery.py · писатель перечня\n"
-        "scripts/remove-rows.py · писатель перечня\n"
-        "scripts/remove-rows.py · имя таблицы из переменной\n"
-        "vnext/prototype/fix-relative-invocations.py · писатель перечня\n"
-        "vnext/prototype/fix-relative-invocations.py · имя таблицы из переменной\n", encoding="utf-8", newline="\n")
+        "".join(ln + "\n" for ln in rows if ln.split(" · ")[0] in writers), encoding="utf-8", newline="\n")
 
 
 def sample_copy(base: Path, name: str) -> Path:
@@ -111,8 +114,9 @@ def main() -> int:
         (r / "scripts" / "newtool.py").write_text('import sqlite3\ncon = sqlite3.connect("x")\ncon.execute("UPDATE rules SET body = 1")\n',
                                                   encoding="utf-8", newline="\n")
         rc, out = run_tool(TOOL, r)
-        case("③", "новый файл с UPDATE rules вне перечня — находка, файл назван", rc == 1 and "scripts/newtool.py" in out and "вне перечня" in out,
-             f"код {rc} (ждём 1); файл назван {'да' if 'scripts/newtool.py' in out else 'НЕТ'}; слова «вне перечня» {'есть' if 'вне перечня' in out else 'НЕТ'}")
+        said = "scripts/newtool.py пишет мимо службы в rules, а в перечне его нет"
+        case("③", "новый файл с UPDATE rules вне перечня — находка, файл и таблица названы", rc == 1 and said in out,
+             f"код {rc} (ждём 1); слова «{said}» {'есть' if said in out else 'НЕТ'}")
 
         # ④ писатель перечня без register_writer(
         r = sample_copy(stand, "c4")
@@ -162,7 +166,7 @@ def main() -> int:
         case("⑨", "перечень не читается как «путь · вид» — код 2, а не «прошла»", rc == 2 and "НЕ ЗАПУСТИЛАСЬ" in out,
              f"код {rc} (ждём 2); слова «НЕ ЗАПУСТИЛАСЬ» {'есть' if 'НЕ ЗАПУСТИЛАСЬ' in out else 'НЕТ'}")
 
-        # ⑩ запись в таблицы записок и карточек мимо службы
+        # ⑩ запись программы в карточки
         feed_sql = 'def go(con):\n    con.execute("UPDATE backlog SET title = 1")\n'
         r10 = sample_copy(stand, "c10")
         (r10 / "scripts" / "cards.py").write_text(feed_sql, encoding="utf-8", newline="\n")
@@ -171,27 +175,51 @@ def main() -> int:
         r = sample_copy(stand, "c10-named")
         shutil.copyfile(r10 / "scripts" / "cards.py", r / "scripts" / "cards.py")
         lst = r / "vnext" / "tools" / "wall-writers.txt"
-        lst.write_text(lst.read_text(encoding="utf-8") + "scripts/cards.py · мимо службы\n", encoding="utf-8", newline="\n")
+        lst.write_text(lst.read_text(encoding="utf-8") + "scripts/cards.py · прототип\n", encoding="utf-8", newline="\n")
         rc_named, _out = run_tool(TOOL, r)
         (r / "scripts" / "cards.py").write_text("X = 1\n", encoding="utf-8", newline="\n")
         rc_stale, out_stale = run_tool(TOOL, r)
-        case("⑩", "запись в карточки мимо службы: не названа — находка, названа — чисто, записи нет — отстал, приёмка не судится",
+        case("⑩", "программа пишет в карточки: не названа — находка, названа — чисто, записи нет — отстал, приёмка не судится",
              rc == 1 and "scripts/cards.py" in out and "bite-cards.py" not in out and rc_named == 0
              and rc_stale == 1 and "перечень отстал" in out_stale,
              f"не названа: код {rc} (ждём 1), файл назван {'да' if 'scripts/cards.py' in out else 'НЕТ'}, приёмка названа "
              f"{'ДА' if 'bite-cards.py' in out else 'нет'}; названа: код {rc_named} (ждём 0); записи нет: код {rc_stale} (ждём 1)")
+
+        # ⑪ писатель перечня и чужая для него таблица
+        r = sample_copy(stand, "c11")
+        f = r / "vnext" / "prototype" / "fix-relative-invocations.py"
+        f.write_text(f.read_text(encoding="utf-8") + '\n\ndef stray(con):\n    con.execute("INSERT INTO messages (body_md) VALUES (1)")\n',
+                     encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        said11 = "fix-relative-invocations.py пишет в messages, а в SANCTIONED_WRITERS эта таблица ему не разрешена"
+        case("⑪", "писатель перечня пишет в таблицу, которой ему не дали, — находка", rc == 1 and said11 in out,
+             f"код {rc} (ждём 1); слова «{said11}» {'есть' if said11 in out else 'НЕТ'}")
+
+        # ⑫ память, реестр ролей и таблица без отказа, которую пишет только служба
+        r = sample_copy(stand, "c12")
+        (r / "scripts" / "rolemaker.py").write_text(
+            'def go(con):\n    con.execute("INSERT INTO roles (role) VALUES (1)")\n    con.execute("DELETE FROM phoenix")\n'
+            '    con.execute("INSERT OR REPLACE INTO role_skill (role) VALUES (1)")\n', encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r)
+        said12 = "scripts/rolemaker.py пишет мимо службы в phoenix, role_skill, roles"
+        case("⑫", "новая программа пишет в память, реестр ролей и навыки ролей — находка, все три таблицы названы",
+             rc == 1 and said12 in out, f"код {rc} (ждём 1); слова «{said12}» {'есть' if said12 in out else 'НЕТ'}")
 
         # нарочные поломки — в КОПИИ проверки; у каждой свой случай, обязанный провалиться
         src = TOOL.read_text(encoding="utf-8")
         # (имя, якорь в проверке, замена, образец дерева, слово, которое поломанная проверка обязана НЕ назвать, случай)
         breaks = [
             ("П1", r"|\bREPLACE\s+INTO|", "|", stand / "c6", "scripts/other.py", "⑥", "поиск не видит REPLACE INTO"),
-            ("П2", 'if path.is_file() and REGISTER_CALL not in path.read_text(encoding="utf-8"):', "if False:", stand / "c4",
+            ("П2", 'if REGISTER_CALL not in path.read_text(encoding="utf-8"):', "if False:", stand / "c4",
              "не зовёт mezo_wall.register_writer(", "④", "сверка (4) выключена: писатель перечня без register_writer("),
-            ("П3", "if (FN_NAME in text or REGISTER_CALL in text) and not allowed_fn_place(relpath):", "if False:", stand / "c8",
+            ("П3", "if (FN_NAME in text or REGISTER_CALL in text) and relpath not in writers \\", "if False \\", stand / "c8",
              "scripts/sneaky.py", "⑧", "сверка (3) выключена: имя функции отказа вне названных мест"),
-            ("П4", "    feed = feed_writers(root)\n", "    feed = set()\n", stand / "c10", "scripts/cards.py", "⑩",
-             "рабочие программы с записью в записки и карточки не судятся"),
+            ("П4", "        if is_program(relpath):", "        if False:", stand / "c10", "scripts/cards.py", "⑩",
+             "рабочие программы не судятся"),
+            ("П5", "        if foreign:\n", "        if False:\n", stand / "c11", said11, "⑪",
+             "сверка с таблицами SANCTIONED_WRITERS выключена"),
+            ("П6", "write_re(refused + service_only)", "write_re(refused)", stand / "c12", "role_skill", "⑫",
+             "таблицы, которые пишет только служба без отказа, не судятся"),
         ]
         for name, anchor, repl, sample, word, num, what in breaks:
             if src.count(anchor) != 1:

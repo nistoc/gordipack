@@ -205,9 +205,8 @@ internal static partial class MemoryWriteBody
         throw CardsCommon.Die(io, $"{lost}: {who.Actor} правит память роли {who.Role}, а роль разбирает только свою");
     }
 
-    private static void Begin(CardsConn conn, Progress p)
+    private static void Begin(CardsConn conn)
     {
-        p.Step = "начало записи";
         // в холостом прогоне фиксации нет, и транзакция прежнего шага может быть ещё открыта
         if (!conn.InTransaction) conn.Db.Exec("BEGIN IMMEDIATE");
     }

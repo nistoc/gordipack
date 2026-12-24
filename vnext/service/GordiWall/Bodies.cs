@@ -159,12 +159,12 @@ internal static class Bodies
             for (var i = 0; i < 1000; i++)
             {
                 var input = $"Слово {i} ПРИВЕТ ẞ ǅ";
-                var rows = db.Query($"SELECT {CaseFold.SqlName}(?), {SqliteDb.WritesOnlyFunctionName}()", input);
+                var rows = db.Query($"SELECT {CaseFold.SqlName}(?), {SqliteDb.WritesOnlyFunctionName}(), {SqliteDb.WritesOnlyFunctionName}('t')", input);
                 var expected = $"слово {i} привет ss ǆ";
                 if (rows.Count != 1 || rows[0][0] as string != expected)
                     return $"запрос {i}: fold дала {rows[0][0]}, ждали {expected}";
-                if (rows[0][1] is not long one || one != 1)
-                    return $"запрос {i}: {SqliteDb.WritesOnlyFunctionName} дала {rows[0][1]}, ждали 1";
+                if (rows[0][1] is not 1L || rows[0][2] is not 1L)
+                    return $"запрос {i}: {SqliteDb.WritesOnlyFunctionName} дала {rows[0][1]} и {rows[0][2]}, ждали 1 и 1";
             }
             return null;
         });
@@ -217,7 +217,7 @@ internal static class Bodies
                 var file = Path.Combine(sub, "база отказа.db");
                 var fn = SqliteDb.WritesOnlyFunctionName;
                 // Тело того же вида, что у триггеров контура; события все три, чтобы флаг проверился на каждом
-                var guard = $"SELECT RAISE(ABORT, 'запись мимо службы') WHERE {fn}() IS NOT 1;";
+                var guard = $"SELECT RAISE(ABORT, 'запись мимо службы') WHERE {fn}('t') IS NOT 1;";
                 using (var writer = SqliteDb.CreateNew(file))
                 {
                     writer.Exec("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)");

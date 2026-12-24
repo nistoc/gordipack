@@ -141,12 +141,13 @@ internal static partial class FeedWriteBody
             conn.Rollback();
             return;
         }
-        conn.RollbackTo("new_chat");
+        conn.Db.Exec("ROLLBACK TO new_chat");
+        conn.Db.Exec("RELEASE new_chat");
     }
 
     private static void KeepTouch(CardsConn conn, bool inside)
     {
-        if (inside) conn.Release("new_chat");
+        if (inside) conn.Db.Exec("RELEASE new_chat");
         else conn.Commit();
     }
 
@@ -173,8 +174,7 @@ internal static partial class FeedWriteBody
                     + "Оставь номер за одной ролью"];
         }
 
-        if (a.Inside) conn.Savepoint("new_chat");
-        else conn.Db.Exec("BEGIN IMMEDIATE");
+        conn.Db.Exec(a.Inside ? "SAVEPOINT new_chat" : "BEGIN IMMEDIATE");
         object? cur;
         SqliteRow? mark;
         object? fresh;

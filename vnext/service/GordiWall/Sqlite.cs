@@ -104,18 +104,7 @@ public delegate void SqliteFunc(IntPtr ctx, int argc, IntPtr argv);
 public sealed class SqliteException : Exception
 {
     public int Code { get; }
-
-    /// <summary>
-    /// Вместе с запросом пропала вся открытая транзакция: после тяжёлого сбоя (диск, память, место на диске) SQLite
-    /// откатывает её сама. Такой отказ не глушат: следующая запись началась бы заново и сохранилась бы без прежней.
-    /// </summary>
-    public bool TransactionLost { get; }
-
-    public SqliteException(int code, string message, bool transactionLost = false) : base(message)
-    {
-        Code = code;
-        TransactionLost = transactionLost;
-    }
+    public SqliteException(int code, string message) : base(message) => Code = code;
 }
 
 /// <summary>В поле лежит значение типа, который эта служба не читает (REAL или BLOB). Молча превращать в текст нельзя.</summary>
@@ -175,8 +164,8 @@ internal sealed class SqliteDb : IDisposable
     internal IntPtr Handle => _handle;
 
     /// <summary>
-    /// Имя функции без аргументов, возвращающей 1. Её регистрируют все соединения пишущих команд службы; по ней
-    /// триггеры таблиц rules и owner_words узнают запись службы (тело триггера зовёт её и отказывает, если ответ не 1).
+    /// Имя функции, возвращающей 1. Её регистрируют все соединения пишущих команд службы; по ней триггеры таблиц под отказом
+    /// узнают запись службы (тело триггера зовёт её с именем своей таблицы и отказывает, если ответ не 1).
     /// Соединение без функции получает «no such function». Это защита от СЛУЧАЙНОЙ записи, не от умысла. Имя — одной константой.
     /// </summary>
     public const string WritesOnlyFunctionName = "gordi_wall_writes_only";
@@ -193,9 +182,14 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
     public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);
 
-    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: функция без аргументов, всегда 1. Помечена
-    /// SQLITE_INNOCUOUS — флаг правдив, побочных действий у функции нет; только у неё одной.</summary>
-    public void RegisterWritesOnlyFunction() => RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);
+    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: всегда 1, для любой таблицы. Два вида вызова: с именем
+    /// таблицы — нынешние триггеры, без аргумента — триггеры прежнего набора (rules и owner_words). Помечена SQLITE_INNOCUOUS —
+    /// флаг правдив, побочных действий у функции нет; только у неё одной.</summary>
+    public void RegisterWritesOnlyFunction()
+    {
+        foreach (var argCount in new[] { 0, 1 })
+            RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous, argCount);
+    }
 
     /// <summary>Сколько строк изменил последний завершённый INSERT, UPDATE или DELETE (как cursor.rowcount у Python).</summary>
     public long Changes() => SqliteNative.sqlite3_changes(_handle);
@@ -228,18 +222,12 @@ internal sealed class SqliteDb : IDisposable
         return db;
     }
 
-    /// <summary>Открыта ли транзакция (спрашивается у самой библиотеки).</summary>
-    internal bool InTransaction => CardsNative.sqlite3_get_autocommit(_handle) == 0;
-
-    /// <summary>wasInside — была ли транзакция открыта до отказавшего запроса.</summary>
-    private SqliteException Error(int rc, bool wasInside = false) =>
-        new(rc, SqliteNative.ReadZeroTerminated(SqliteNative.sqlite3_errmsg(_handle)), wasInside && !InTransaction);
+    private SqliteException Error(int rc) => new(rc, SqliteNative.ReadZeroTerminated(SqliteNative.sqlite3_errmsg(_handle)));
 
     public void Exec(string sql)
     {
-        var inside = InTransaction;
         var rc = SqliteNative.sqlite3_exec(_handle, SqliteNative.ZeroTerminated(sql), IntPtr.Zero, IntPtr.Zero, out _);
-        if (rc != 0) throw Error(rc, inside);
+        if (rc != 0) throw Error(rc);
     }
 
     /// <summary>
@@ -286,8 +274,8 @@ internal sealed class SqliteDb : IDisposable
         Register(name, 1, FlagUtf8 | FlagDeterministic, callback);
     }
 
-    /// <summary>Функция <c>name()</c> без аргументов, возвращающая целое (результат берётся при каждом вызове).</summary>
-    public void RegisterIntFunction(string name, Func<long> body, int flags = FlagUtf8)
+    /// <summary>Функция, возвращающая целое (результат берётся при каждом вызове); аргументов тело не видит.</summary>
+    public void RegisterIntFunction(string name, Func<long> body, int flags = FlagUtf8, int argCount = 0)
     {
         SqliteFunc callback = (ctx, argc, argv) =>
         {
@@ -300,7 +288,7 @@ internal sealed class SqliteDb : IDisposable
                 ReportError(ctx, e);
             }
         };
-        Register(name, 0, flags, callback);
+        Register(name, argCount, flags, callback);
     }
 
     private void Register(string name, int argCount, int flags, SqliteFunc callback)
@@ -338,14 +326,13 @@ internal sealed class SqliteDb : IDisposable
                 if (rc != 0) throw Error(rc);
             }
 
-            var inside = InTransaction;
             var rows = new List<SqliteRow>();
             string[]? names = null;
             while (true)
             {
                 rc = SqliteNative.sqlite3_step(stmt);
                 if (rc == Done) break;
-                if (rc != RowReady) throw Error(rc, inside);
+                if (rc != RowReady) throw Error(rc);
                 var count = SqliteNative.sqlite3_column_count(stmt);
                 names ??= Enumerable.Range(0, count)
                     .Select(c => SqliteNative.ReadZeroTerminated(SqliteNative.sqlite3_column_name(stmt, c))).ToArray();

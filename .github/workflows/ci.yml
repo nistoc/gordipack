@@ -305,6 +305,11 @@ jobs:
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
         run: python pack/vnext/prototype/bite-memory-write.py
 
+      # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
+      # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
+      - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
+        run: python pack/vnext/prototype/bite-update-tools-back.py
+
       # Час слова владельца: check-owner-word-hour.py отличает час ответа от часа вопроса, write-message.py с часом
       # вопроса записку не пишет. Записи чатов — свои, в домашней папке случая; базу строит сама, программы зовёт из
       # копий; поломки — замена в копии, служба под ними не меняется. Без службы — отказ, код 2.
@@ -513,10 +518,6 @@ jobs:
       # подставной dotnet здесь — файл .cmd; на Linux ни то, ни другое не проверяется.
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
         run: python vnext/prototype/bite-wall-memory-check.py
-
-      # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
-      - name: Приёмка записи памяти через службу (bite-memory-write.py)
-        run: python vnext/prototype/bite-memory-write.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
