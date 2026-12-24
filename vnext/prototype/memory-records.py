@@ -556,7 +556,7 @@ def rebuild(conn, db, role, section, actor):
     # исчезнувших кусков удаляет. Иначе правка выше по тексту сдвигала бы номера, и роль, взявшая номер
     # из списка до сохранения памяти, проставляла бы поля ЧУЖОЙ записи — с ответом «✅».
     answer = ask_service(db, "records", role, actor, section, seen=seen, records=part)
-    lost = mezo_memory.lost_fields(answer["removed"], {p["body"] for p in part["pieces"]})
+    lost = mezo_memory.lost_fields(answer["removed"])
 
     print("=" * 88)
     print(f"ПЕРЕСБОРКА {role}·{section}: {answer['before']} записей → {answer['total']}")
@@ -579,7 +579,8 @@ def rebuild(conn, db, role, section, actor):
         # ⛔ ПОТЕРЯ НАЗЫВАЕТСЯ ПОИМЁННО, А НЕ ЧИСЛОМ: число сообщает, что что-то пропало,
         # имя — ЧТО ИМЕННО переставить рукой. Без имён роль не знает, куда смотреть.
         print(f"  ⚠️ ПОЛЯ ПОТЕРЯНЫ у {len(lost)} записей — их текст изменился, "
-              f"и переносить поля было бы утверждением о непроверенном:")
+              f"и переносить поля было бы утверждением о непроверенном, "
+              f"либо одинаковых кусков в разделе стало меньше:")
         for record in lost:
             print(f"       {mezo_memory.lost_line(record)}")
         print("     👉 проставь заново: --поля <id> --источник … --условие …")

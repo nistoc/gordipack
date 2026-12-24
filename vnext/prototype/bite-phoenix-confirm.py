@@ -20,6 +20,9 @@
    и молча отменил меру, принятую по слову владельца. Поймала не моя аккуратность,
    а общий прогон приёмок. ⇒ Правя поле, сперва спроси, чьё решение в нём живёт.
 
+Случай ⑩ собирает КОПИЮ службы с поломкой, а исходники службы есть только в копии пакета. В контуре их нет: там ⑩
+не проверяется — «ПРИНЯТА … не проверено 1 (⑩)» и код 2; остальные случаи судятся как всегда.
+
 ⛔ Живого контура НЕ касается: всё на копии базы во временном каталоге.
 """
 from __future__ import annotations
@@ -34,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402  (пути выводятся, не впечатаны)
 import mezo_target  # noqa: E402 — испытуемое через общий выбор копии (карточка #682)
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+import mezo_wall  # noqa: E402 — есть ли рядом исходники службы (случай ⑩)
 
 LIVE_DB = mezo_paths.live_db()
 SCRIPTS = mezo_target.scripts_root()
@@ -217,37 +221,47 @@ def main() -> int:
     # между отдельными командами SQL».
     second_clock = [("MemoryWriteBody.cs", '        + "VALUES (?,?,?,?,?,?,?,?)";\n',
                      '        + "VALUES (?,?,?,?,datetime(?, \'+1 second\'),?,?,?)";\n')]
-    try:
-        broken_exe = mezo_stand.build_broken_service(SAVE, second_clock, broken_save_dir / "service-broken")
-        mezo_stand.point_client_to(broken_save_dir, broken_exe)
-    except mezo_stand.BrokenServiceRefused as e:
-        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку ⑩ вложить некуда — {e}. Это не «поймана» и не «прошла».",
-              file=sys.stderr)
-        sys.exit(mezo_stand.finish(2))
-
-    db10 = broken_save_dir / "copy10.db"
-    mezo_stand.empty_db(LIVE_DB, db10)
-    body10 = broken_save_dir / "b10.md"
-    body10.write_text("тело пробы поломки ⑩\n" + "w" * 500, encoding="utf-8")
-    # ⚠️ КОПИЯ инструмента лежит ВНЕ .mezosync/scripts — по своему расположению она
-    # контур не найдёт (второй замок mezo_paths.container_root()). Каталог группы ей даёт
-    # MEZO_CONTAINER — корень стенда этой поломки (карточка #613; прежде — живой контур
-    # вызывающего); --db остаётся явным и целится в копию базы — какая база читается и
-    # пишется, решает --db, а не MEZO_CONTAINER.
-    out, code = run(broken_save_dir, str(broken_save), "--db", str(db10), "--role", "PROTO",
-                    "--section", "state", "--file", str(body10), "--allow-shrink")
-    saved10, conf10, _ = stamps(db10)
-    hist10 = history_saved_at(db10)
-    ok &= case("⑩ поломка (детерминированный сдвиг +1 сек) ДАЁТ ПРОВАЛ: вернувшийся "
-               "второй источник времени рвёт равенство трёх меток",
-               code == 0 and saved10 == conf10 and hist10 != saved10,
-               f"phoenix.saved_at={saved10} · confirmed_at={conf10} · "
-               f"phoenix_history.saved_at={hist10} — строка истории детерминированно "
-               f"отстаёт от phoenix на секунду; без этой поломки случай ①-бис ничего "
-               f"не доказывал бы", differ=True)
+    title10 = ("⑩ поломка (детерминированный сдвиг +1 сек) ДАЁТ ПРОВАЛ: вернувшийся "
+               "второй источник времени рвёт равенство трёх меток")
+    has_sources = any(mezo_wall.tree_service_dir(start) for start in (SCRIPTS, Path(__file__).resolve().parent))
+    refusal = None
+    if has_sources:
+        try:
+            broken_exe = mezo_stand.build_broken_service(SAVE, second_clock, broken_save_dir / "service-broken")
+            mezo_stand.point_client_to(broken_save_dir, broken_exe)
+        except mezo_stand.BrokenServiceRefused as e:
+            refusal = e
+    if not has_sources:
+        print("⏸ ⑩ НЕ ПРОВЕРЕН: исходников службы здесь нет, собрать её копию с поломкой не из чего")
+    elif refusal is not None:
+        ok &= case(title10, False, f"копия службы с поломкой не построена — {refusal}", differ=True)
+    else:
+        db10 = broken_save_dir / "copy10.db"
+        mezo_stand.empty_db(LIVE_DB, db10)
+        body10 = broken_save_dir / "b10.md"
+        body10.write_text("тело пробы поломки ⑩\n" + "w" * 500, encoding="utf-8")
+        # ⚠️ КОПИЯ инструмента лежит ВНЕ .mezosync/scripts — по своему расположению она
+        # контур не найдёт (второй замок mezo_paths.container_root()). Каталог группы ей даёт
+        # MEZO_CONTAINER — корень стенда этой поломки (карточка #613; прежде — живой контур
+        # вызывающего); --db остаётся явным и целится в копию базы — какая база читается и
+        # пишется, решает --db, а не MEZO_CONTAINER.
+        out, code = run(broken_save_dir, str(broken_save), "--db", str(db10), "--role", "PROTO",
+                        "--section", "state", "--file", str(body10), "--allow-shrink")
+        saved10, conf10, _ = stamps(db10)
+        hist10 = history_saved_at(db10)
+        ok &= case(title10, code == 0 and saved10 == conf10 and hist10 != saved10,
+                   f"phoenix.saved_at={saved10} · confirmed_at={conf10} · "
+                   f"phoenix_history.saved_at={hist10} — строка истории детерминированно "
+                   f"отстаёт от phoenix на секунду; без этой поломки случай ①-бис ничего "
+                   f"не доказывал бы", differ=True)
 
     mezo_stand.release(d)  # уборка отложена до исхода прогона
     print()
+    if ok and not has_sources:
+        print(f"✅ ОТМЕТКА ВЗГЛЯДА ПРИНЯТА — случаев {CASES}, различающих {DIFFER}; не проверено 1 (⑩): "
+              "он идёт из копии пакета, где лежат исходники службы; код 2")
+        mezo_stand.accepted_with_skips()
+        return 2
     if ok:
         print(f"✅ ОТМЕТКА ВЗГЛЯДА ПРИНЯТА — случаев {CASES}, различающих {DIFFER}")
         return 0

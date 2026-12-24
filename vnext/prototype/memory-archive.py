@@ -528,7 +528,7 @@ def move_to_archive(conn, db_path, role, section, numbers, actor):
               "перенос обратим: save-phoenix --history / --restore <номер>")
     # 🎯 КАРТОЧКА #627, ПУНКТ 1: строка о записях — ПОСЛЕ «✅ ПЕРЕНЕСЕНО»: это выборка того же текста,
     # и её сбой состоявшегося переноса не отменяет.
-    for line in mezo_memory.records_lines(answer["records"], part, why,
+    for line in mezo_memory.records_lines(answer["records"], why,
                                           f"python {tool.as_posix()} --db {base} --role {role} "
                                           f"--section {section} --rebuild", dry=False):
         print(line)
