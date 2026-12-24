@@ -1040,11 +1040,6 @@ def _is_applied_step(p: Path) -> bool:
     return p.parent.name == "migrations" and p.name[:8].isdigit() and p.name[:8] < APPLIED_STEPS_BEFORE
 
 
-# Инструмент замены прозвищ: сами прозвища стоят в его наказах помощнику как предмет работы.
-# Назван путём здесь, а не пометкой в его шапке; отпущенное печатается, как и помеченное.
-ABOUT_THE_WORDS = {("scripts", "clean-words.py")}
-
-
 def files_of(root: Path):
     return sorted(p for p in root.rglob("*.py") if not _is_applied_step(p))
 
@@ -1094,8 +1089,7 @@ def scan(root: Path, returned: set[str] | None = None) -> tuple[list[str], int, 
         # перестали проверяться. Классический вид дыры: послабление, задевшее того,
         # кто его ввёл. ⇒ пометка считается только в ШАПКЕ и только КОММЕНТАРИЕМ.
         header = [l.strip() for l in src.splitlines()[:15]]
-        if (p.parent.name, p.name) in ABOUT_THE_WORDS \
-                or any(l.startswith("#") and DISCUSSES_WORDS_MARKER in l for l in header):
+        if any(l.startswith("#") and DISCUSSES_WORDS_MARKER in l for l in header):
             exempted.append(p.name)
             continue
         shown, literals, loop_literals = shown_lines(src, returned)
@@ -1131,7 +1125,7 @@ def scan(root: Path, returned: set[str] | None = None) -> tuple[list[str], int, 
                 hits.append(f"{p.name}:{i} {line.strip()[:90]}")
     if exempted:
         print(f"📝 отпущены как ОБСУЖДАЮЩИЕ слова ({len(exempted)}): {', '.join(exempted)}"
-              f" — в них слово стои́т предметом разговора (пометка в шапке файла или список приёмки)")
+              f" — в них слово стои́т предметом разговора (пометка в шапке файла)")
     return hits, files, lines
 
 
