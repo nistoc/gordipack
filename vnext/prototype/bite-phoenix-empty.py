@@ -450,6 +450,10 @@ def main() -> int:
                    f"⛔ НЕ ЗАПУЩЕНЫ: не найден {WM}. Молча пропустить нельзя — "
                    "это был бы успех без опыта")
 
+    # Копии инструмента в ⑯ и ⑰ лежат вне контура, а сосед-проверка объявлений о правке (lease.py) спрашивает его
+    # каталог: без среды копия отвечает «контейнер группы НЕ НАЙДЕН» раньше, чем дойдёт до испытуемого.
+    copy_env = mezo_stand.stand_env(os.path.join(tmp, "контур"))
+
     # ⑯ ОБРАТНЫЙ ХОД ПО ПОРОГУ. Ослабляем порог и требуем, чтобы инцидент ПРОСКОЧИЛ.
     #    Без этого случая ⑦ означал бы «сегодня отказало», а не «отказало из-за порога».
     broken_dir = os.path.join(tmp, "порог-ослаблен")
@@ -467,7 +471,7 @@ def main() -> int:
         build(p, [("RCC", "state", BIG)])
         r = subprocess.run([sys.executable, broken_path, "--db", p, "--role", "RCC",
                             "--section", "state", "--body", BIG[:int(len(BIG) * 0.39)]],
-                           capture_output=True, text=True, encoding="utf-8")
+                           capture_output=True, text=True, encoding="utf-8", env=copy_env)
         ok &= case("⑯ ОБРАТНЫЙ ХОД: порог ослаблен — инцидент ПРОСКАКИВАЕТ",
                    r.returncode == 0,
                    f"код ослабленного {r.returncode} против отказа у настоящего — "
@@ -493,7 +497,7 @@ def main() -> int:
         for i in range(13):
             r = subprocess.run([sys.executable, corruption_path, "--db", p, "--role", "RCC",
                                 "--section", "state", "--body", mid_text + f"\nправка {i}"],
-                               capture_output=True, text=True, encoding="utf-8")
+                               capture_output=True, text=True, encoding="utf-8", env=copy_env)
             codes2.append(r.returncode)
         remaining = versions(p)
         long_intact2 = any(v[1] == len(BIG) for v in remaining)

@@ -71,7 +71,7 @@ WATCHED = ("phoenix_records", "audit_log", "phoenix")
 BREAKS = {
     "dry-not-told": ([(
         '"dry_run": args.dry_run, "role": role', '"dry_run": False, "role": role')],
-        {"②", "③", "⑤", "⑥"}),
+        {"②", "③", "④", "⑤", "⑥"}),      # ④: «холостой» уже записал текст — настоящему менять нечего
     "dry-says-saved": ([('--rebuild", args.dry_run,', '--rebuild", False,')], {"⑤"}),
 }
 
