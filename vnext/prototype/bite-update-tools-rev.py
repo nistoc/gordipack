@@ -756,6 +756,9 @@ db1 = db1_dir / "mezosync.db"
 upd1 = db1_dir / "scripts" / "update-tools.py"
 meta_before = meta_of(db1)
 
+# Свежий контур отказывает записи в rules и owner_words мимо службы, а инструменты OLD_REV пишут в них сами: на таком
+# контуре --rev отказывает (судит bite-update-tools-back.py). Здесь предмет — какая версия взята, поэтому отказ снят.
+mezo_stand.strip_wall_guard(db1)
 rc1, out1 = run(upd1, "--source", str(PACKAGE), "--rev", OLD_REV, "--apply")
 consumer_backlog = db1_dir / "scripts" / "backlog.py"
 took_old = consumer_backlog.exists() and norm(consumer_backlog.read_bytes()) == norm(OLD_CONTENT)
@@ -1026,6 +1029,7 @@ t3 = stand / "t3"
 db3_dir = make_contour(t3, broken_tool)
 db3 = db3_dir / "mezosync.db"
 upd3 = db3_dir / "scripts" / "update-tools.py"
+mezo_stand.strip_wall_guard(db3)      # как в t1: инструменты OLD_REV пишут в rules сами
 meta3_before = meta_of(db3)
 rc3, out3 = run(upd3, "--source", str(PACKAGE), "--rev", OLD_REV, "--apply")
 meta3_after = meta_of(db3)
