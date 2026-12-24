@@ -141,9 +141,10 @@ def main():
         prompts_lesson = tmp / "prompts_lesson"
         prompts_lesson.mkdir()
         (prompts_lesson / "lesson.md").write_text(
-            f"⛔ НЕ зови так — файла нет: {ghost} -Full\n", encoding="utf-8")
+            f"⛔ НЕ зови так — файла нет: {ghost} -Full\n"
+            f"Пометка о снятии: {ghost} -Full звали до переезда\n", encoding="utf-8")
         code, out = run_guard(fresh_db(), prompts_lesson)
-        case("⑤ урок про мёртвый путь прощён, а не обвинён", code == 0, f"код {code}")
+        case("⑤ урок про мёртвый путь и строка с пометкой о снятии прощены, а не обвинены", code == 0, f"код {code}")
 
         # ⑥ МАСКА — не путь. Находка BASELINE: `guard-*.py` не может «существовать».
         prompts_mask = tmp / "prompts_mask"
