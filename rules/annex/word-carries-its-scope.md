@@ -21,7 +21,7 @@
 - отличие от четырёх вопросов interview-before-recommend — «ЧЕМ ЭТО ОТЛИЧАЕТСЯ»
 - кто нашёл и внёс — «ПРОВЕНАНС»
 
-## Прежняя редакция v2 (внутренние слова заменены, прежний текст — в истории git)
+## Прежняя редакция v2 (внутренние слова заменены; прежний текст — в пакете: `git show 09a8fcb:rules/annex/word-carries-its-scope.md`)
 
 ```text
 🔒 word-carries-its-scope [locked_by=owner, v2]
