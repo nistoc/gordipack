@@ -257,8 +257,8 @@ check	bite-update-tools-merge.py	файл=scripts/update-tools.py	мимо=BREAK
 # мимо: make_contour — подставляет корень в шаблон файла стенда (входные данные)
 # мимо: plan_rows — re.sub срезает приставку ключа в строке плана (вывод)
 # не-прочитано: broken_copy#1–#3, patched_pack#1 — аргументы из BREAKS.get(BREAK) под условным выражением (образцы — записи BREAKS, они читаются по «поля=»)
-# раз: helper-shadowed — «show_name(» стоит в update-tools.py тринадцать раз (определение помощника плана и двенадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 13 живёт в двух местах — count=13 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
-check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:13
+# раз: helper-shadowed — «show_name(» стоит в update-tools.py двенадцать раз (определение помощника плана и одиннадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 12 живёт в двух местах — count=12 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
+check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:12
 # не-прочитано: модуль#6 — замена по шаблону (re.sub)
 check	bite-update-tools-rev.py	файл=scripts/update-tools.py	не-прочитано=1
 # мимо: mutate — правит файлы-подделки установленного стенда («A = 1» и т. п.), не копию испытуемого
@@ -327,7 +327,6 @@ ci	bite-improve-measure.py	поломки службы вкладываются 
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
-ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
 ci	bite-wall-guard.py	поломки записаны функциями p1–p21 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────

@@ -1,5 +1,5 @@
-# Проба возврата к прежней версии. Живёт только в ветке try-memory, в main не вливается.
-name: Проба возврата к прежней версии
+# Проба записи памяти ролей через службу. Живёт только в ветке try-memory, в main не вливается.
+name: Проба записи памяти
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-update-tools-back.py"}, {"n": 2, "calls": "vnext/prototype/bite-guard-verify-line.py"}, {"n": 3, "calls": "vnext/prototype/bite-verify-install.py"}, {"n": 4, "calls": "vnext/prototype/bite-wall-install.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-read-mark.py"}, {"n": 2, "calls": "vnext/prototype/bite-feed-read-ack.py;vnext/prototype/bite-chat-seen.py"}]
     defaults:
       run:
         shell: bash

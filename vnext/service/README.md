@@ -269,7 +269,7 @@ python scripts/mezo_wall.py check  [--wall-dir <каталог сборок>]   
 
 `contract/gordi-contract.json` — единственный источник. В нём: закрытый перечень исходов,
 форма ответа, обязательный у каждого вызова аргумент `contour`, необязательный `next_part`, раздел `wall_options` (общие ключи службы) и 12 вызовов.
-Версия договора 2.3.2; поле `stage` остаётся `E3`, пока этап Э4 не завершён, и общая справка печатает «(этап E3)» (первая часть этапа Э4, карточка 806: у вызова `contour_info` добавлены два поля ответа, `judge.write_guard` и `judge.rules_status`, остальное не тронуто; 2.3.1 — новые слова описания вызова `feed_read`; 2.3.2 — примечание поля `manifest.installed.at`; прежде — этап Э3, карточки 821 и 823; варианты вызова и `exec.env` — решение PROTO от 17.11.2026 01:55 UTC, карточка 781, версия 2.0.0):
+Версия договора 2.3.1; поле `stage` остаётся `E3`, пока этап Э4 не завершён, и общая справка печатает «(этап E3)» (первая часть этапа Э4, карточка 806: у вызова `contour_info` добавлены два поля ответа, `judge.write_guard` и `judge.rules_status`, остальное не тронуто; 2.3.1 — новые слова описания вызова `feed_read`; прежде — этап Э3, карточки 821 и 823; варианты вызова и `exec.env` — решение PROTO от 17.11.2026 01:55 UTC, карточка 781, версия 2.0.0):
 
 ```
 чтение  memory_read        память роли · view: wake (по умолчанию) | edit
@@ -396,7 +396,7 @@ details.manifest.tooling.source.commit    meta.template_commit
 details.manifest.tooling.hash             свёртка записи установки meta.template_files_sha; тела файлов служба не перечитывает
 details.manifest.tooling.files            число файлов (пар) в записи установки
 details.manifest.storage.path             поле storage манифеста контуров
-details.manifest.installed.at             meta.template_recorded_at (час последней записи установщика: --apply или --record-only)
+details.manifest.installed.at             meta.template_recorded_at (час записи происхождения; обновление установленного его не двигает)
 details.judge.service_build_commit        commit сборки службы
 details.judge.contract_version            версия договора
 details.judge.contract_fingerprint        отпечаток файла договора

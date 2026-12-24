@@ -343,7 +343,7 @@ public static class ContourReport
     private const string SourceFiles = "хранилище контура, таблица meta, строка template_files_sha: число пар «имя файла → отпечаток»";
     private const string SourceRecordedAt =
         "хранилище контура, таблица meta, строка template_recorded_at; "
-        + "граница: это час последней записи установщика (--apply или --record-only); у контура, который после сборки не обновляли, этой строки нет";
+        + "граница: это час записи происхождения установщиком — обновление установленного эту строку не двигает";
 
     public static IReadOnlyList<Field> ManifestBlock(Manifest manifest, ContourInfo contour, InstallRecord install) =>
     [
