@@ -11,11 +11,15 @@ bite-clean-words.py сличает все три перечня по слова�
     {"words": [{"word": "ёлка", "forms": ["ёлки", "ёлку"], "replace": "ветка разработки"}]}
 Слово, которое уже есть здесь, повторять нельзя: сработало бы только здешнее, и своя замена молча не действовала бы.
 
-ЧТО МЕНЯТЬ НЕЛЬЗЯ (такие места называются числом с причиной): всё в кавычках (« », “ ”, „ “, "…", `…`) · адрес со схемой
-· чужие слова дословно: строка со словом «дословно», цитата «> …» рядом с упоминанием владельца, совпадение с owner_words
-(слово с двумя соседями по сторонам либо с четырьмя по одну — край цитаты) · код: рамка «```» с меткой языка целиком, без метки — строка, похожая на код ·
-перечень самих слов («слово → замена») · соседство ключа или пароля. Сама рамка место не закрывает: роли ставят в неё
-обычный текст столбцами. Имена файлов образец поиска не берёт.
+ЧТО МЕНЯТЬ НЕЛЬЗЯ (такие места называются числом с причиной): всё в кавычках (« », “ ”, „ “, "…", `…`, ``…``) любой
+длины; не сошлись пары — закрыто от незакрытой открывающей до лишней закрывающей, хоть и через абзацы, а нет второй из них —
+до края абзаца; нечётное число «"» в строке — вся строка, а началась в ней цитата — и все до второй такой же · адрес со
+схемой · чужие слова дословно: строка со словом «дословно», цитата «> …» рядом с упоминанием владельца или с его подписью,
+совпадение с owner_words
+(слово с двумя соседями по сторонам либо с четырьмя по одну — край цитаты) · код: рамка «```» (с начала строки; без
+конца — до конца текста) с меткой языка целиком, без метки — строка, похожая на код · перечень самих слов: «слово →
+замена», «=>», тире, ячейки таблицы · соседство ключа или пароля. Сама рамка место не закрывает: роли ставят в неё
+обычный текст столбцами. Слово внутри составного («STOP-гейт») и в имени файла не берётся, число таких мест называется.
 Те же места закрыты и для соседних слов: замена берёт кусок с согласованием, и touches() не даёт ей задеть закрытое.
 
 ЦВЕТА О ПРОВЕРКАХ («красное», «зелёное») в словарь не входят: по самому слову не отличить проверку от обычного цвета.
@@ -77,25 +81,41 @@ WORDS = (
      "группа, разряд или набор (только в переносном смысле)"),
 )
 
-FRAME = re.compile(r"```.*?```", re.S)
-MASK = re.compile(r"(?<!`)`[^`\n]+`(?!`)|«[^»]{0,600}»|“[^”]{0,600}”|„[^“”]{0,600}[“”]|\"[^\"\n]{0,300}\"", re.S)
-ADDRESS = re.compile(r"\b[a-z][\w+.-]*://\S+", re.I)
-QUOTE_EDGE = re.compile(r"«|»|\n[ \t\r]*\n")          # для вложенных «…«…»…»; пустая строка обрывает незакрытую
+FENCE = re.compile(r"^[ \t]*(?:>[ \t]*)*```", re.M)     # рамка кода открывается только с начала строки
+MASK = re.compile(r"``[^\n]+?``|(?<!`)`[^`\n]+`(?!`)")
+ADDRESS = re.compile(r"(?<![\w+.-])[\w+.-]+://\S+")     # начало — только в начале цепочки: иначе время растёт как квадрат
+# „так" с прямой кавычкой в конце пишут часто: разбор видит в ней закрывающую
+LOW_HIGH = re.compile(r'„([^„“”"\n]{0,600})"')
+BLANK = re.compile(r"\n[ \t\r]*\n")                     # пустая строка обрывает незакрытую цитату
+QUOTE_KINDS = (re.compile("[«»]"), re.compile("[“”„]"))
+OPENS, CLOSES = re.compile(r'(?<![^\s(\[{«:])"(?=\S)'), re.compile(r'(?<=[^\s(\[{«])"(?![^\s).,;:!?»—–-])')
 CODE = re.compile(r"[{};]\s*$|==|=>|\w\(\)|\w\s*=\s*[\"'\[(]|\bre\.|\\[bdswSW]"
                   r"|\b(?:def|import|return|print|assert|elif|SELECT|INSERT|UPDATE|DELETE|WHERE)\b"
                   r"|^\s*(?:python|git|dotnet|npm|curl)\s")
-SECRET = re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|bearer|парол\w*)\W{0,4}[=:]\s*\S{6,}"
+# повторы ограничены: на длинной слитной строке «\w*» с просмотром вперёд занимал бы минуты
+SECRET = re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key|bearer|парол\w{0,6})\W{0,4}[=:]\s*\S{6,}"
                     # без знака «=» значение узнаётся по виду: латиница и цифры вместе
-                    r"|(?:password|passwd|secret|token|api[_-]?key|парол\w*)\s*[—–-]?\s*[`«\"']?"
-                    r"(?=[\w!@#$%^&*+/.-]*\d)(?=[\w!@#$%^&*+/.-]*[a-z])[a-z0-9_!@#$%^&*+/.-]{8,}"
+                    r"|(?:password|passwd|secret|token|api[_-]?key|парол\w{0,6})\s{0,9}[—–-]?\s{0,9}[`«\"']?"
+                    r"(?=[\w!@#$%^&*+/.-]{0,60}\d)(?=[\w!@#$%^&*+/.-]{0,60}[a-z])[a-z0-9_!@#$%^&*+/.-]{8,}"
                     r"|\bbearer\s+[a-z0-9._~+/=-]{16,}|\beyJ[\w-]{10,}|\bAKIA[0-9A-Z]{16}|://[^\s/:@]+:[^\s@/]+@"
-                    r"|gh[pousr]_\w{20,}|glpat-|\bsk-[\w-]{20,}|xox[bp]-")
+                    r"|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-|\bgl[a-z]{2,5}-[\w-]{16,}|\bsk-[\w-]{20,}"
+                    r"|\bxox[a-z]-|\bxapp-|hooks\.slack\.com/services/|\bpwd\s*[=:]\s*\S{6,}"
+                    r"|pass\s*[=:]\s*\S{6,}|-----(?:BEGIN|END) [A-Z ]*PRIVATE KEY"
+                    # «пароль от базы — …», «токен: …», «пароль:» и рамка кода — значение не сразу за словом
+                    r"|(?:(?:парол|токен|секрет)\w{0,6}|password|token|secret|api[ _-]?key)\b[^\n]{0,40}?(?:[:=|/—–]|\bis\b|(?<=\s))"
+                    r"\s{0,9}(?:```\w*\s*)?[`«\"'*]{0,4}(?=[^\s/]{0,60}\d)(?=[^\s/]{0,60}[a-z])[a-z0-9_!@#$%^&*+-]{8,}(?![\w/]|\.\w)")
 VERBATIM = re.compile(r"дословно", re.I)              # строка, где чужие слова стоят целиком
 OWNER = re.compile(r"владел", re.I)
-# перечень самих слов: за стрелкой одно из слов-замен; иначе это обычная запись «было → стало» о ходе работы
-GLOSS = re.compile(r"^[^\n→.]{0,30}(?:→|->)[^\n→]{0,40}(?:провер|памят|отметк|нарочн|при[её]м|инструмент|замер|запуск"
-                   r"|прогон|сверк|синхрониз|отрез|подход|попытк|сводк|карточк|применени|вставк|вход|границ|вех|групп"
-                   r"|экран|отбор|выборк|спит|пометк|объявлени|раздел)", re.I)
+QUOTED_ON, SIGNED = re.compile(r"(?:\n[ \t]*>[^\n]*)*"), re.compile(r"\s*[—–(-]+\s*владел", re.I)   # хвост цитаты; подпись
+# перечень самих слов: за стрелкой, тире или чертой таблицы одно из слов-замен; иначе это обычная запись о ходе работы
+_SAYS = (r"(?:провер|памят|отметк|нарочн|при[её]м|инструмент|замер|запуск|прогон|сверк|синхрониз|отрез|подход|попытк"
+         r"|сводк|карточк|применени|вставк|вход|границ|вех|групп|экран|отбор|выборк|спит|пометк|объявлени|раздел)")
+GLOSS = re.compile(r"^(?:[^\n→.]{0,30}(?:→|->|=>)[^\n→]{0,40}" + _SAYS
+                   + r"|[^|\n]{0,20}\|[ \t*`«]*" + _SAYS + ")", re.I)
+# тире обычно связывает части фразы; перечнем оно делает только слово на месте пункта: после начала строки или знака
+DASH_GLOSS = re.compile(r"^[»\"`*]*(?:[ \t]*[—–]|[ \t]+-(?=[ \t]))[ \t]*[«\"`*]*" + _SAYS, re.I)
+LIST_AT = re.compile(r"(?:^|[\n:;,·(])[ \t]*(?:(?:[-*•>]|\d+[.)])[ \t]+)?[«\"`*]*$")
+GLUED = "слитно с соседним словом или в имени файла"
 KEY = 10                                              # слов по сторонам в ключе места
 WIDE = 40                                             # слов по сторонам, которые хранятся для запроса к модели
 
@@ -109,9 +129,12 @@ class Dictionary:
 
     def __init__(self, own=()):
         self.words = WORDS + tuple(own)
-        self.any = re.compile(r"(?<![\w/\\.-])(?:"
-                              + "|".join(f"(?P<w{i}>{forms})" for i, (_, forms, _) in enumerate(self.words))
+        forms = [f"(?P<w{i}>{forms})" for i, (_, forms, _) in enumerate(self.words)]
+        # свои слова — раньше слов пакета: иначе в «курсор чтения» узнавался бы только «курсор»
+        self.any = re.compile(r"(?<![\w/\\.-])(?:" + "|".join(forms[len(WORDS):] + forms[:len(WORDS)])
                               + r")(?![\w/\\]|[-.]\w)", re.I)
+        # то же слово внутри составного («STOP-гейт», «паёк/заход») или имени файла: такие места только считаются
+        self.anywhere = re.compile(r"(?<![^\W\d_])(?:" + "|".join(forms for _, forms, _ in self.words) + r")(?![^\W\d_])", re.I)
         self.listing = "\n".join(f"- {word} → {say}" for word, _, say in self.words)
         # по отпечатку видно, что вышел новый словарь: вопрос владельцу тогда задаётся снова
         self.print = hashlib.sha256(json.dumps(self.words, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
@@ -140,7 +163,8 @@ def _own_words(path: Path) -> list:
         texts = [word, say, *(forms if isinstance(forms, list) else [None])]
         if not all(isinstance(x, str) and x.strip() for x in texts):
             raise DictionaryError(f"{where}: слово {n} заполнено не целиком; нужен вид {shape}")
-        spelled = sorted({word.strip(), *(x.strip() for x in forms)}, key=len, reverse=True)
+        # порядок без случая: по перечню форм считается отпечаток словаря, он один во всех запусках
+        spelled = sorted({word.strip(), *(x.strip() for x in forms)}, key=lambda x: (-len(x), x))
         known = [x for x in spelled if pack.fullmatch(x)]
         if known:
             raise DictionaryError(f"{where}: «{known[0]}» уже есть в словаре пакета — убери его из файла")
@@ -170,27 +194,79 @@ def places(text: str, words: Dictionary, owner: list) -> list:
     return [(x, closed(text, x.start(), x.end(), owner)) for x in words.any.finditer(text)]
 
 
+def open_places(text: str, words: Dictionary, owner: list) -> int:
+    """Сколько мест текста ещё можно менять."""
+    return sum(not why for _x, why in places(text, words, owner))
+
+
 @functools.lru_cache(maxsize=4)
 def marked(text: str) -> tuple:
     """(знаки в кавычках, знаки адресов, рамки) — разбор всего текста, один на текст."""
     quoted, address = bytearray(len(text)), bytearray(len(text))
+
+    def shut(mask, a, b):
+        mask[a:b] = b"\1" * (b - a)
+    paired = LOW_HIGH.sub("„\\1“", text)                 # та же длина: позиции не сдвигаются
     for x in MASK.finditer(text):
-        quoted[x.start():x.end()] = b"\1" * (x.end() - x.start())
-    depth = start = 0
-    nested = False
-    for x in QUOTE_EDGE.finditer(text):
-        if x.group() == "«":
-            start, nested = (x.start(), False) if not depth else (start, True)
-            depth += 1
-        elif x.group() != "»":
-            depth = 0
-        elif depth:
-            depth -= 1
-            if not depth and nested:            # образец выше кончил бы цитату на первой «»» и открыл бы её хвост
-                quoted[start:x.end()] = b"\1" * (x.end() - start)
+        shut(quoted, x.start(), x.end())
+    edges = [0, *(x.end() for x in BLANK.finditer(text)), len(text)]
+    for kind in QUOTE_KINDS:
+        since = None                             # где открылась цитата, не закрытая в своём абзаце
+        for a, b in zip(edges, edges[1:]):
+            spans, stray, opened = quote_spans(paired, kind, a, b, since is not None and text[since] == "„")
+            if stray is not None:                # закрылась здесь — закрыто и всё между; открытой не было — с начала абзаца
+                spans.append((a if since is None else since, stray))
+                since = None
+            if opened is not None:
+                spans.append((opened, b))
+                since = opened
+            for span in spans:
+                shut(quoted, *span)
+    a, odd = 0, None                             # odd — строка, где открылась и не закрылась цитата в прямых кавычках
+    for line in paired.split("\n"):
+        marks = [a + x.start() for x in re.finditer('"', line)]
+        if len(marks) % 2:                      # «5"» сдвинуло бы все пары дальше; вторая такая строка кончает цитату
+            if odd is not None and not CLOSES.search(line) and BLANK.search(paired, odd, a):
+                odd = None                      # через пустую строку цитату кончает только кавычка, стоящая как закрывающая
+            shut(quoted, a if odd is None else odd, a + len(line))
+            odd = a if odd is None and OPENS.search(line) else None
+        else:
+            if any(OPENS.match(paired, x) for x in marks[1::2]):         # цитата в цитате: "назови это "так" сам"
+                shut(quoted, marks[0], marks[-1])
+            for first, last in zip(marks[::2], marks[1::2]):
+                shut(quoted, first, last + 1)
+        a += len(line) + 1
     for x in ADDRESS.finditer(text):
-        address[x.start():x.end()] = b"\1" * (x.end() - x.start())
-    return quoted, address, [(*x.span(), re.match(r"```\w", x.group())) for x in FRAME.finditer(text)]
+        shut(address, x.start(), x.end())
+    frames, pos = [], 0
+    while fence := FENCE.search(text, pos):
+        start, end = fence.end() - 3, text.find("```", fence.end())
+        pos = len(text) if end < 0 else end + 3
+        frames.append((start, pos, re.match(r"```\w", text[start:start + 4])))
+    return quoted, address, frames
+
+
+def quote_spans(text: str, kind, a: int, b: int, low: bool) -> tuple:
+    """Кавычки одного вида в абзаце [a, b): (закрытые отрезки, конец последней лишней закрывающей, начало первой незакрытой).
+    low — с прошлых абзацев открыта „: её закрывает “, которая сама по себе открывает. Пары не сошлись — закрыто и всё от
+    первой открывающей до последней закрывающей: где чья цитата, тогда не понять."""
+    opened, spans, first, last, stray = [], [], None, None, None
+    for x in kind.finditer(text, a, b):
+        mark = x.group()
+        if mark in "«„" or mark == "“" and not (opened[-1][0] == "„" if opened else low):
+            opened.append((mark, x.start()))
+            first = x.start() if first is None else first
+            continue
+        last = x.end()
+        if not opened:
+            stray, low = last, False
+            continue
+        start = opened.pop()[1]
+        if not opened:
+            spans.append((start, last))
+    if (opened or stray is not None) and first is not None and last is not None:
+        spans.append((first, max(last, opened[-1][1] if opened else 0)))
+    return spans, stray, opened[0][1] if opened else None
 
 
 def closed(text: str, start: int, end: int, owner: list):
@@ -207,6 +283,8 @@ def closed(text: str, start: int, end: int, owner: list):
         return "чужие слова дословно"
     if GLOSS.search(text[end:b]):
         return "перечень самих слов"
+    if DASH_GLOSS.search(text[end:b]) and LIST_AT.search(text[max(0, start - 80):start]):
+        return "перечень самих слов"
     # вплотную к черте стоит часть образца поиска; рамка с меткой языка («```sql») — код целиком, без метки — построчно
     if "|" in (text[start - 1:start], text[end:end + 1]) \
             or any(a0 <= start < a1 and (tag or CODE.search(text[a:b])) for a0, a1, tag in frames):
@@ -216,7 +294,7 @@ def closed(text: str, start: int, end: int, owner: list):
     near = squeeze(left + word + right)
     if any(near in said for said in owner) or quote_edge(text, start, end, owner):
         return "чужие слова дословно"
-    left, right = window(text, start, end, WIDE)
+    left, right = window(text, start, end, WIDE + 8)      # с запасом: слово «пароль» стоит раньше самого значения
     return "рядом ключ или пароль" if SECRET.search(left + word + right) else None
 
 
@@ -241,7 +319,7 @@ def touches(text: str, i: int, was: str, say: str, owner: list) -> bool:
             continue
         a, b = at[i1], at[i2]
         if a == b:                              # вставка: закрыто, когда закрыты знаки по обе стороны
-            if 0 < a < len(text) and any(mask[a - 1] and mask[a] for mask in marked(text)[:2]):
+            if 0 < a < len(text) and closed(text, a - 1, a, owner) and closed(text, a, a + 1, owner):
                 return True
         elif closed(text, a, b, owner):
             return True
@@ -249,16 +327,17 @@ def touches(text: str, i: int, was: str, say: str, owner: list) -> bool:
 
 
 def owner_quote(text: str, a: int, b: int) -> bool:
-    """Строка [a, b) — цитата «> …», и владелец назван в ней или не дальше 300 знаков перед всей цитатой."""
+    """Строка [a, b) — цитата «> …», и владелец назван в ней, не дальше 300 знаков перед всей цитатой или подписью под ней."""
     if not text[a:b].lstrip().startswith(">"):
         return False
     top = a
     while top:
         up = text.rfind("\n", 0, top - 1) + 1
-        if not text[up:top].lstrip().startswith(">"):
+        if text[up:top].strip() and not text[up:top].lstrip().startswith(">"):     # абзацы цитаты делит и пустая строка
             break
         top = up
-    return bool(OWNER.search(text[max(0, top - 300):b]))
+    below = QUOTED_ON.match(text, b).end()
+    return bool(OWNER.search(text[max(0, top - 300):b]) or SIGNED.match(text, below))
 
 
 def key_of(text: str, x) -> str:
@@ -293,9 +372,14 @@ def scan(conn, words: Dictionary, tables: dict, skip_rules=(), untouched=None) -
             if column not in have:
                 continue
             for rid, body in conn.execute(f'SELECT rowid, "{column}" FROM {table} WHERE "{column}" IS NOT NULL'):
-                if rid in skip or not isinstance(body, str) or not words.any.search(body):
+                if rid in skip or not isinstance(body, str) or not words.anywhere.search(body):
                     continue
-                for x, why in places(body, words, owner):
+                seen = places(body, words, owner)
+                if untouched is not None:
+                    glued = {x.start() for x in words.anywhere.finditer(body)} - {x.start() for x, _why in seen}
+                    if glued:
+                        untouched[table, GLUED] += len(glued)
+                for x, why in seen:
                     if why:
                         if untouched is not None:
                             untouched[table, why] += 1
