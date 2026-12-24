@@ -53,7 +53,7 @@ internal static partial class FeedWriteBody
         [("live", "messages"), ("archive", "messages_archive"), ("history", "messages_history")];
 
     // Кириллица в ответе — как есть, без \uXXXX: ответ читает и человек, разбирая сбой
-    private static readonly JsonSerializerOptions AnswerJson = new()
+    internal static readonly JsonSerializerOptions AnswerJson = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         WriteIndented = false,
@@ -96,14 +96,14 @@ internal static partial class FeedWriteBody
         return new NoteArgs(db, dry, role, note, poll);
     }
 
-    private static string? OptText(JsonElement r, string key)
+    internal static string? OptText(JsonElement r, string key)
     {
         if (!r.TryGetProperty(key, out var v) || v.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             throw new BodyRequestException($"в запросе нужен ключ «{key}» (строка или null)");
         return v.ValueKind == JsonValueKind.Null ? null : v.GetString();
     }
 
-    private static long? OptLong(JsonElement r, string key)
+    internal static long? OptLong(JsonElement r, string key)
     {
         if (!r.TryGetProperty(key, out var v) || v.ValueKind is not (JsonValueKind.Number or JsonValueKind.Null))
             throw new BodyRequestException($"в запросе нужен ключ «{key}» (целое или null)");

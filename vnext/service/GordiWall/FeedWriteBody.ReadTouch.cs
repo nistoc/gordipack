@@ -1,9 +1,9 @@
 namespace GordiWall;
 
 /// <summary>
-/// Касание нового чата роли при чтении ленты (read-feed, read-to-me, read-index): перенос read_mark.first_touch
-/// (scripts/read_mark.py) с источником 'read-messages'. save-phoenix.py касается нового чата прежним кодом Python; две
-/// реализации пишут одни и те же строки и таблицы.
+/// Касание нового чата роли — перенос read_mark.first_touch (scripts/read_mark.py). Зовут его два тела: чтение ленты
+/// (read-feed, read-to-me, read-index; источник 'read-messages') и запись памяти роли (memory-write; источник
+/// 'save-phoenix'). Источник ложится в chat_seen и в журнал.
 ///
 /// Новый чат — номер чата (значение CLAUDE_CODE_SESSION_ID, присланное клиентом; strip и lower, пустое — нет номера),
 /// которого ещё нет в chat_seen за этой ролью и который не записан в реестре чатов за другой ролью. Своему новому чату
@@ -21,6 +21,11 @@ namespace GordiWall;
 internal static partial class FeedWriteBody
 {
     private const string TouchSource = "read-messages";
+
+    /// <summary>Что нужно касанию от запроса: номер чата, роль, источник и три куска команд для подсказок (они
+    /// печатаются только при номере чата, без него — null).</summary>
+    internal sealed record TouchArgs(
+        string? Chat, string Role, string Source, string? ReaderScript, string? DbOption, string? DbQ);
 
     private const string TablesList = "SELECT name FROM sqlite_master WHERE type='table'";
 
@@ -66,13 +71,17 @@ internal static partial class FeedWriteBody
     /// прочитанного назад. Признак возврата берётся из исхода, а не из текста строк: при сбое после фиксации строки
     /// заменены одной ⚠️, а возврат уже записан.
     /// </summary>
-    private sealed record TouchResult(List<string> Lines, bool Touched, bool Returned)
+    internal sealed record TouchResult(List<string> Lines, bool Touched, bool Returned)
     {
         public static readonly TouchResult None = new([], false, false);
     }
 
-    /// <summary>Касание; сбой — одна строка ⚠️, чтение идёт дальше.</summary>
-    private static TouchResult TouchNewChat(CardsConn conn, ReadModeArgs a)
+    /// <summary>Касание при чтении ленты.</summary>
+    private static TouchResult TouchNewChat(CardsConn conn, ReadModeArgs a) =>
+        TouchNewChat(conn, new TouchArgs(a.Chat, a.Role, TouchSource, a.ReaderScript, a.DbOption, a.DbQ));
+
+    /// <summary>Касание; сбой — одна строка ⚠️, вызов идёт дальше.</summary>
+    internal static TouchResult TouchNewChat(CardsConn conn, TouchArgs a)
     {
         var committed = false;
         var returned = false;
@@ -87,7 +96,7 @@ internal static partial class FeedWriteBody
         }
         catch (Exception e)
         {
-            // Транзакция касания не должна пережить сбой: дальше идут отбор и запись режима, и их фиксация унесла бы
+            // Транзакция касания не должна пережить сбой: дальше идёт своя запись вызова, и её фиксация унесла бы
             // недописанное касание. Внутри FirstTouch откат уже был; здесь — на случай, если сам откат не прошёл
             try
             {
@@ -123,9 +132,9 @@ internal static partial class FeedWriteBody
     private static HashSet<string> TableNames(CardsConn conn) =>
         conn.Execute(TablesList).Select(r => r[0]).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>read_mark.first_touch(conn, role, "read-messages"): строки для печати; пустой список — ничего не случилось.
+    /// <summary>read_mark.first_touch(conn, role, источник): строки для печати; пустой список — ничего не случилось.
     /// onCommit зовётся сразу после фиксации транзакции касания; его значение — вернула ли она отметку назад.</summary>
-    private static List<string> FirstTouch(CardsConn conn, ReadModeArgs a, Action<bool> onCommit)
+    private static List<string> FirstTouch(CardsConn conn, TouchArgs a, Action<bool> onCommit)
     {
         var chat = ChatOf(a.Chat);
         if (chat is null) return [];
@@ -183,10 +192,10 @@ internal static partial class FeedWriteBody
                 }
                 var snap = mark!;
                 conn.Execute(InsertReturnAudit, role, $"read_cursors.{role}",
-                    $"новый чат {chat} ({TouchSource}): отметка #{PyText.Show(cur)} → #{PyText.Show(fresh)} по снимку "
+                    $"новый чат {chat} ({a.Source}): отметка #{PyText.Show(cur)} → #{PyText.Show(fresh)} по снимку "
                     + $"id={PyText.Show(snap[0])} ({PyText.Show(snap[2])} UTC, {PyText.Show(snap[3])}); погашено выдач: {voided}");
             }
-            conn.Execute(InsertChatSeen, role, chat, cur, fresh, mark?[0], TouchSource);
+            conn.Execute(InsertChatSeen, role, chat, cur, fresh, mark?[0], a.Source);
             conn.Commit();
         }
         catch (Exception)
@@ -211,7 +220,9 @@ internal static partial class FeedWriteBody
         if (voided > 0)
             lines.Add($"   погашено неподтверждённых выдач прежнего чата: {voided} — их ключи отметку больше не сдвинут");
         lines.AddRange(WindowLines(conn, a, role, fresh, cur));
-        // строки «👉 прочитай ленту» у источника read-messages нет: вызов и есть чтение ленты
+        // у чтения ленты этой строки нет: вызов и есть чтение ленты
+        if (a.Source is not "read-messages")
+            lines.Add($"   👉 прочитай ленту: python {a.ReaderScript} --role {role}{a.DbOption}");
         return lines;
     }
 
@@ -276,7 +287,7 @@ internal static partial class FeedWriteBody
     };
 
     /// <summary>read_mark._window_lines: что станет с окном (low, high] после возврата отметки.</summary>
-    private static List<string> WindowLines(CardsConn conn, ReadModeArgs a, string role, object? low, object? high)
+    private static List<string> WindowLines(CardsConn conn, TouchArgs a, string role, object? low, object? high)
     {
         var feed = conn.One(WindowInFeed, low, high)!;
         var n = (long)feed[0]!;

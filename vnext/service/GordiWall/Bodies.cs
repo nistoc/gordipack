@@ -26,6 +26,7 @@ internal static class Bodies
         ["improve"] = ImproveBody.Run,
         ["feed-write"] = FeedWriteBody.Run,
         ["feed-read"] = FeedReadBody.Run,
+        ["memory-write"] = MemoryWriteBody.Run,
         ["bridge-groups"] = BridgeGroupsBody.Run,
         ["rule-status-probe"] = RuleStatus.ProbeBody,
         ["fold"] = FoldBody,
