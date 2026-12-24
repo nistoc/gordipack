@@ -789,6 +789,7 @@ def case_rules(p: Pass) -> tuple:
     offered = path.read_text(encoding="utf-8") if path.is_file() else ""
     open_part, _, locked = offered.partition("# Под замком владельца")
     done = write(p, at, "--go")
+    own_key, locked_key = "own-rule", "locked-rule"      # ключи подставной базы, а не ссылки на правила пакета
     pack = where / "pack" / "rules" / "pack-rules.db"
     pack.parent.mkdir(parents=True)
     con = sqlite3.connect(str(pack))
@@ -798,8 +799,8 @@ def case_rules(p: Pass) -> tuple:
     other = p.tool(at, "check", "--source", where / "pack")
     return told([("коды 0", r.code == plan.code == done.code == other.code == 0),
                  ("чужие правила названы числом", "из них 2 — в правилах пакета и снятых правилах" in r.out),
-                 ("своё предложено", "правило own-rule" in open_part),
-                 ("под замком — отдельно", "правило locked-rule" in locked and "locked-rule" not in open_part),
+                 ("своё предложено", f"правило {own_key}" in open_part),
+                 ("под замком — отдельно", f"правило {locked_key}" in locked and locked_key not in open_part),
                  ("чужих нет", not any(x in offered for x in ("pack-rule", "old-rule", "правило plain-words"))),
                  ("правила записью не тронуты", texts(db)["rules"] == before),
                  ("перечень пакета из --source: own-rule и снятое", "из них 2 — " in other.out)], r, plan, other)
