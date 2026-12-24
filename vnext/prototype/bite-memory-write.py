@@ -58,6 +58,9 @@ OLD_SUBJECT, NEW_SUBJECT = next(iter(records_tool.OLD_SUBJECT_NAMES.items()))
 SECTION = "state"
 RIVAL_AT = "2026-01-02 03:04:05"      # час чужой записи: отказ обязан его назвать
 OLD_AT = "2026-01-01 08:00:00"
+# По этим словам отказа служба отвечает чату исходом «расхождение», а не общим «тело отказало»
+MISMATCH_MARKS = next(tool for tool in json.loads((kit.SERVICE_DIR.parent / "contract" / "gordi-contract.json").read_text(
+    encoding="utf-8"))["tools"] if tool["name"] == "memory_write")["variants"]["save"]["exec"]["mismatch_when"]
 CHAT = "5f0c1d2e-0000-4000-8000-00000000c0de"
 RIGHTS = "## Права\n\nмерж — после приёмки\n\n"
 PLAN = "## План\n\nшаг первый\n\n"
@@ -110,6 +113,9 @@ SERVICE_BREAKS = {
         MAIN, "$\"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})\"",
         "(BiteBroken(\"winner-not-named\") ? \"версия уже другая\"\n"
         "                    : $\"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})\")", {"⑧", "⑨", "⑩"}),
+    "read-version-not-named": (
+        MAIN, "$\"версии id={s}\"", "(BiteBroken(\"read-version-not-named\") ? \"прежнего текста\" : $\"версии id={s}\")",
+        {"⑧", "⑨", "⑩"}),
     "foreign-hand-allowed": (
         MAIN, "        if (string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;\n",
         "        if (BiteBroken(\"foreign-hand-allowed\") || string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;\n",
@@ -537,6 +543,7 @@ def refused(r, number: int, untouched: bool, lost: str) -> list:
     return [(f"код {r.code}, «{lost}»", r.code == 1 and f"{lost}: раздел {OWNER}/{SECTION} изменён другим вызовом" in r.err),
             (f"названа версия {number}, её час и рука",
              f"последняя версия id={number}, сохранена {RIVAL_AT} UTC (сохранил {OTHER})" in r.err),
+            ("по словам отказа служба ответит «расхождение»", any(mark in r.err for mark in MISMATCH_MARKS)),
             ("база не тронута", untouched)]
 
 

@@ -178,8 +178,12 @@ def main() -> int:
         r4 = subprocess.run([sys.executable, str(приёмка_защиты)], capture_output=True,
                             text=True, encoding="utf-8", errors="replace", timeout=900)
         весь = (r4.stdout or "") + (r4.stderr or "")
+        # В рождённом контуре служба стоит готовой, без исходников: случай ⑰ той приёмки (поломанная копия службы)
+        # там не на чем проверить. Годен ровно этот пропуск — код 2 и «не проверен 1 (⑰)»; любой другой — провал.
+        accepted = (r4.returncode == 0 and "ЗАЩИТА ПРИНЯТА" in весь) or (
+            r4.returncode == 2 and "ЗАЩИТА ПРИНЯТА" in весь and "не проверен 1 (⑰)" in весь)
         ok &= case("④ в рождённом контуре приёмка защиты памяти ПРОХОДИТ",
-                   r4.returncode == 0 and "ЗАЩИТА ПРИНЯТА" in весь,
+                   accepted,
                    f"код {r4.returncode} · "
                    + (next((s.strip() for s in весь.splitlines() if "ЗАЩИТА" in s
                             or "НЕ ЗАПУСТИЛАСЬ" in s), "(итога нет)"))

@@ -20,8 +20,9 @@ r"""ПРИЁМКА выбора испытуемой копии в общем н
 разложенная как клон пакета: скрипты отдельно, соседи — в vnext/prototype (случаи ⑪–⑬).
 
 С выпуска 20.12 записку пишет служба. Копия «файлы рядом» (⑧ ⑨) несёт рядом со скриптами исходники
-службы пакета и её готовую сборку, как клон, и набор ставит службу в стенд из дерева копии. Готовой
-сборки у пакета нет — ⑧ и ⑨ названы непроверенными, итог «ПРИНЯТ … не проверено 2» с кодом 2.
+службы пакета и её готовую сборку, как клон, и набор ставит службу в стенд из дерева копии. С выпуска 24.12
+служба пишет и память ролей, поэтому копия «как клон пакета» (⑪–⑬) несёт её тоже. Готовой сборки у пакета
+нет — ⑧, ⑨ и ⑪–⑬ названы непроверенными, итог «ПРИНЯТ … не проверено 5» с кодом 2.
 Собрать: python <пакет>/scripts/mezo_wall.py build.
 """
 import os
@@ -32,7 +33,7 @@ import sys
 import tempfile
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
 import mezo_stand  # копия живой базы — ТОЛЬКО через snapshot_db (карточка #505/#659)
-import mezo_wall   # готовая сборка службы пакета для копии «как клон» (случаи ⑧ ⑨)
+import mezo_wall   # готовая сборка службы пакета для копии «как клон» (случаи ⑧ ⑨ ⑪–⑬)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BITE_ALL = os.path.join(HERE, "bite-all.py")
@@ -123,11 +124,16 @@ def copy_flat(tmp, name, break_files=(), service=None):
         # С выпуска 20.12 записку пишет служба: стенд без неё отвечал бы write-message.py кодом 69. Как в клоне,
         # рядом со скриптами кладутся исходники службы пакета и её готовая сборка (<name>/vnext/service); набор
         # ставит службу в стенд из дерева копии (bite-all.py::lay_out_wall), готовую сборку — без dotnet.
-        svc = os.path.join(tmp, name, "vnext", "service")
-        shutil.copytree(os.path.join(PACK_SERVICE, "GordiWall"), os.path.join(svc, "GordiWall"),
-                        ignore=shutil.ignore_patterns("bin", "obj"))
-        shutil.copytree(service, os.path.join(svc, "wall-build", os.path.basename(service)))
+        put_service(os.path.join(tmp, name), service)
     return dst
+
+
+def put_service(root, service):
+    """Служба копии «как клон»: исходники и готовая сборка в <копия>/vnext/service."""
+    svc = os.path.join(root, "vnext", "service")
+    shutil.copytree(os.path.join(PACK_SERVICE, "GordiWall"), os.path.join(svc, "GordiWall"),
+                    ignore=shutil.ignore_patterns("bin", "obj"))
+    shutil.copytree(service, os.path.join(svc, "wall-build", os.path.basename(service)))
 
 
 def pack_service_build():
@@ -141,13 +147,14 @@ def pack_service_build():
     return build, ""
 
 
-def copy_pack_layout(tmp, name, neighbours=True, break_files=()):
+def copy_pack_layout(tmp, name, service, neighbours=True, break_files=()):
     # Копия «как клон пакета»: <name>/scripts — скрипты пакета, <name>/vnext/prototype — соседние
     # проверки (копия этого каталога). Скрипты пакета, а не живые: в живом каталоге лежит своя
     # guard-shift-end.py, и с ней отсутствие соседей не видно (опыт 17.10).
     root = os.path.join(tmp, name)
     dst = os.path.join(root, "scripts")
     shutil.copytree(PACK_SCRIPTS, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    put_service(root, service)
     if neighbours:
         nb = os.path.join(root, "vnext", "prototype")
         shutil.copytree(HERE, nb, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "local.paths"))
@@ -310,25 +317,34 @@ def cases(tmp) -> bool:
     # ⑪ КОПИЯ КАК КЛОН ПАКЕТА — раскладка несёт и СОСЕДНИЕ проверки: save-phoenix.py в стенде
     #    находит guard-shift-end.py в <стенд>/vnext/prototype. Без этого шесть случаев приёмки
     #    падали «файла нет» (разбор 17.10, bite-all.py::lay_out_contour).
+    #    Память пишет служба: без неё прогон не прошёл бы ни у ⑪, ни у встречных ⑫ и ⑬, и они ничего не различали бы.
+    #    Поэтому служба в стенде — часть условия у всех трёх, а нет её сборки — все три не проверены.
+    pack_build, no_pack_build = pack_service_build()
     if not os.path.isdir(PACK_SCRIPTS):
         ok &= case("⑪ копия как клон пакета — раскладка несёт соседние проверки",
                    False, f"скриптов пакета рядом нет ({PACK_SCRIPTS}) — копию клона строить не из чего; "
                    "приёмка живёт в пакете и запускается из него", differ=True)
+    elif pack_build is None:
+        for title in ("⑪", "⑫", "⑬"):
+            NOT_CHECKED.append(title)
+            print(f"⚪ {title} НЕ ПРОВЕРЕН: у пакета нет готовой сборки службы для текущих исходников — "
+                  f"копии «как клон» ставить в стенд нечего")
+            print(f"   {no_pack_build}")
     else:
-        pack = copy_pack_layout(tmp, "pack")
+        pack = copy_pack_layout(tmp, "pack", pack_build)
         pack_nb = os.path.join(os.path.dirname(pack), "vnext", "prototype")
         out_pack, code_pack = run(pack, ONLY_NEIGHBOURS)
         st_pack = laid_stand(out_pack)
         ok &= case("⑪ копия как клон пакета — раскладка несёт соседние проверки: прогон прошёл, "
                    "соседи названы, каталог убран",
-                   code_pack == 0 and GREEN_ONE in out_pack and st_pack is not None
+                   code_pack == 0 and GREEN_ONE in out_pack and st_pack is not None and SERVICE_LAID in out_pack
                    and f"{NEIGHBOURS_LINE} {pack_nb}" in out_pack and not os.path.exists(st_pack),
                    f"код {code_pack}; разложена в {st_pack}; строка «{NEIGHBOURS_LINE} …» "
                    f"{'есть' if NEIGHBOURS_LINE in out_pack else 'НЕТ'}", differ=True)
 
         # ⑫ ВСТРЕЧНЫЙ к ⑪: те же скрипты БЕЗ соседнего каталога — прогон НЕ зелёный. Без него ⑪
         #    зелёный мог бы оказаться по другой причине (так и вышло в опыте на живых скриптах).
-        bare = copy_pack_layout(tmp, "pack-bare", neighbours=False)
+        bare = copy_pack_layout(tmp, "pack-bare", pack_build, neighbours=False)
         out_bare, code_bare = run(bare, ONLY_NEIGHBOURS)
         st_bare = laid_stand(out_bare)
         # 🪤 Пояснение говорит то, что видно, а не то, что ждали (замечание PROTO, записка #5917):
@@ -353,7 +369,7 @@ def cases(tmp) -> bool:
         else:
             seen = "в стенде соседей нет"
         ok &= case("⑫ клон без соседнего каталога — прогон НЕ проходит, соседей в стенде нет (встречный к ⑪)",
-                   not green_bare and "СЛОМАНО" in out_bare and st_bare is not None
+                   not green_bare and "СЛОМАНО" in out_bare and st_bare is not None and SERVICE_LAID in out_bare
                    and NEIGHBOURS_LINE not in out_bare and not nb_in_stand,
                    f"код {code_bare}; в копии соседнего каталога нет; {seen}"
                    f"; строка «{NEIGHBOURS_LINE} …» {'есть' if NEIGHBOURS_LINE in out_bare else 'НЕТ'}"
@@ -364,12 +380,12 @@ def cases(tmp) -> bool:
 
         # ⑬ ВСТРЕЧНЫЙ к ⑪: соседи берутся ИЗ КОПИИ, а не откуда-то ещё. Сломанный в копии сосед
         #    обязан провалить прогон — иначе стенд нашёл бы целую проверку в другом месте.
-        nb_bad = copy_pack_layout(tmp, "pack-nb-broken", break_files=(NEIGHBOUR_BROKEN,))
+        nb_bad = copy_pack_layout(tmp, "pack-nb-broken", pack_build, break_files=(NEIGHBOUR_BROKEN,))
         out_nb_bad, code_nb_bad = run(nb_bad, ONLY_NEIGHBOURS)
         st_nb_bad = laid_stand(out_nb_bad)
         ok &= case("⑬ сломанный сосед в копии — прогон НЕ проходит (встречный к ⑪)",
                    GREEN_ONE not in out_nb_bad and "СЛОМАНО" in out_nb_bad and st_nb_bad is not None
-                   and NEIGHBOURS_LINE in out_nb_bad,
+                   and NEIGHBOURS_LINE in out_nb_bad and SERVICE_LAID in out_nb_bad,
                    f"код {code_nb_bad}; строка «{NEIGHBOURS_LINE} …» "
                    f"{'есть' if NEIGHBOURS_LINE in out_nb_bad else 'НЕТ'}; поломка {NEIGHBOUR_BROKEN} в "
                    f"<копия>/vnext/prototype {'дошла' if GREEN_ONE not in out_nb_bad else 'НЕ дошла'} до испытуемого",

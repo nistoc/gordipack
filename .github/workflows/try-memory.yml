@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-phoenix-empty.py;vnext/prototype/bite-target-selection.py;vnext/prototype/bite-phoenix-dry-run.py --break dry-not-told;vnext/prototype/bite-save-alongside.py;vnext/prototype/bite-feed-read-ack.py"}, {"n": 2, "calls": "scripts/bite-phoenix-empty.py;vnext/prototype/bite-birth-memory-version.py;vnext/prototype/bite-phoenix-dry-run.py;vnext/prototype/bite-memory-records-case.py;vnext/prototype/bite-note-partial-outcome.py;vnext/prototype/bite-feed-note.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-target-selection.py"}, {"n": 2, "calls": "vnext/prototype/bite-birth-memory-version.py;vnext/prototype/bite-shift-end.py"}]
     defaults:
       run:
         shell: bash

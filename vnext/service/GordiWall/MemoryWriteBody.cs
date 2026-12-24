@@ -190,8 +190,9 @@ internal static partial class MemoryWriteBody
                 : row is null ? "раздела больше нет"
                 : $"текст сохранён {row[1]} UTC, новой версии у него нет";
             io.PrintErr($"{lost}: раздел {who.Role}/{section} изменён другим вызовом, пока шёл этот — {now}; "
-                        + $"прочитана была {(seen.Version is { } s ? $"id={s}" : "версия без номера")}. Прочитай раздел "
-                        + "заново, внеси правку и повтори");
+                        // по словам «версии id=» договор узнаёт исход «расхождение» (memory_write, mismatch_when)
+                        + $"запись готовилась от {(seen.Version is { } s ? $"версии id={s}" : "версии без номера")}. "
+                        + "Прочитай раздел заново, внеси правку и повтори");
             throw new CardsExit(1);
         }
         return (body, row?[1]);

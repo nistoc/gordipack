@@ -58,7 +58,8 @@
     vnext-tools случаи ⑭⑮ иначе не нашли бы write-message.py, а поломки ⑯⑰ шли бы с соседями
     чужой версии.
   · чистку версий делает служба, поэтому поломка ⑰ правит КОПИЮ её исходников
-    (mezo_stand.build_broken_service), а испытуемый зовёт сборку этой копии.
+    (mezo_stand.build_broken_service), а испытуемый зовёт сборку этой копии. В контуре исходников
+    нет, там ⑰ не проверяется: «ПРИНЯТА … не проверен 1 (⑰)» и код 2.
 
 ⛔ Живой базы не касается: своя временная база в песочнице.
 """
@@ -484,12 +485,21 @@ def main() -> int:
     corruption_path = str(mezo_stand.copy_tool(SAVE, broken_cleanup_dir))
     shortest_kept = [("MemoryWriteBody.Save.cs", "ORDER BY body_chars DESC, id DESC LIMIT 1",
                       "ORDER BY body_chars ASC, id DESC LIMIT 1")]
-    try:
-        mezo_stand.point_client_to(broken_cleanup_dir, mezo_stand.build_broken_service(
-            SAVE, shortest_kept, os.path.join(tmp, "служба-сломана")))
-    except mezo_stand.BrokenServiceRefused as e:
+    # В контур ставится готовая служба, исходников рядом нет: ломать нечего — случай не проверен, а не провален.
+    # Исходники есть, а копия не построилась (якорь пропал, сборка не вышла) — провал, как и прежде.
+    has_sources = any(mezo_wall.tree_service_dir(start) for start in (TOOLS, HERE))
+    refusal = None
+    if has_sources:
+        try:
+            mezo_stand.point_client_to(broken_cleanup_dir, mezo_stand.build_broken_service(
+                SAVE, shortest_kept, os.path.join(tmp, "служба-сломана")))
+        except mezo_stand.BrokenServiceRefused as e:
+            refusal = e
+    if not has_sources:
+        print("⏸ ⑰ НЕ ПРОВЕРЕН: исходников службы здесь нет, собрать её копию со сломанной чисткой не из чего")
+    elif refusal is not None:
         ok &= case("⑰ ОБРАТНЫЙ ХОД: чистка без «самой длинной» — длинная ТЕРЯЕТСЯ", False,
-                   f"⛔ НЕ ЗАПУСТИЛСЯ: копия службы со сломанной чисткой не построена — {e}")
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: копия службы со сломанной чисткой не построена — {refusal}")
     else:
         p = os.path.join(tmp, "o.db")
         build(p, [("RCC", "state", BIG)])
@@ -509,10 +519,17 @@ def main() -> int:
                    differ=True)
 
     print()
-    print(f"✅ ЗАЩИТА ПРИНЯТА — случаев {CASES}, различающих {DIFFERENTIATING}, "
-          "у каждого различающего контроль" if ok
-          else "🔴 ЗАЩИТА НЕ ПРИНЯТА")
-    return 0 if ok else 1
+    if not ok:
+        print("🔴 ЗАЩИТА НЕ ПРИНЯТА")
+        return 1
+    accepted = (f"✅ ЗАЩИТА ПРИНЯТА — случаев {CASES}, различающих {DIFFERENTIATING}, "
+                "у каждого различающего контроль")
+    if not has_sources:
+        print(f"{accepted}; не проверен 1 (⑰): он идёт из копии пакета, где лежат исходники службы; код 2")
+        mezo_stand.accepted_with_skips()
+        return 2
+    print(accepted)
+    return 0
 
 
 if __name__ == "__main__":
