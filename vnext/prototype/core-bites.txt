@@ -212,7 +212,7 @@
 #                bite-card-close-answer.py). «Было» 0 104 0 — 42 случая, 61 нарочная поломка (49 проверки, 12 записи) и
 #                строка итога; без службы — отказ, код 2. Снято прогоном исполнителя.
 #                выпуск 23.12, внутренние слова в базе: добавлена bite-clean-words.py (своя: базу строит устройством
-#                bite-feed-read-ack.py). «Было» 0 106 0 — 44 случая, контрольный прогон, 60 нарочных поломок и строка
+#                bite-feed-read-ack.py). «Было» 0 190 0 — 57 случаев, контрольный прогон, 131 нарочная поломка и строка
 #                итога; служба и модель не нужны, снято прогоном исполнителя. bite-memory-records.py 0 23 0 → 0 24 0:
 #                случай ⑱б — снятое названо словами «пометка о снятии».
 bite-actor-role-hint.py                  Г1     own  0 30 0
@@ -230,7 +230,7 @@ bite-card-tags.py                        Г1     own  0 9 0
 bite-card-turn.py                        Г1     own  0 51 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
 bite-claim-second-hand.py                Г1     own  0 13 0
-bite-clean-words.py                      Г1     own  0 106 0
+bite-clean-words.py                      Г1     own  0 190 0
 bite-common-helpers.py                   Г1     own  0 10 0
 bite-copy-tool-neighbours.py             Г1     own  0 8 0
 bite-cursor-segment-fed.py               Г1     done  0 7 0

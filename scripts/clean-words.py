@@ -8,21 +8,23 @@ scripts/plain_words.py и файл <каталог базы>/local/plain-words.j
 «было → стало»: разрешает запись. Без второго в текстах базы не меняется ничего.
     check [--summary]            счёт без модели; ничего не стоит
     question [--second]          готовый вопрос владельцу: первый — на счёт и цену, второй — на готовый план
-    answer --yes|--no --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ
+    answer --yes|--no --word-file ФАЙЛ --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ     ответ владельца дословно — в файле:
+                                 кавычки и «$» в --word "…" исказила бы оболочка
     plan [--after]               копия базы, замены моделью, проверка другим её вызовом, пары — в файлы;
                                  --after — второй проход после записи: добрать то, что первый план не записал
-    apply --word "…" --at "…" --role РОЛЬ [--go]     без --go — пробный прогон
-    undo [--go]                  прежний текст по журналу последней записи, вместе с проходом, который она продолжала
+    apply                        пробный прогон; запись — готовой командой из второго вопроса: --plan КАТАЛОГ, на который
+                                 ответил владелец, --word-file, --at, --role и --go; дописать оборванную — одним --go
+    undo [--plan КАТАЛОГ] [--go] прежний текст по журналу: чистка со всеми её проходами — последняя либо названная --plan
 
 ЧТО ПИШЕТ. Только записки (с архивом и ранней историей), карточки и их события — перечень WRITE, другого пути к текстам
 базы в программе нет. Правила и память ролей она лишь предлагает файлами: правила вносит координатор через set-rule.py,
 память — каждая роль свою через save-phoenix.py.
 
 КАК ЗАЩИЩЕНЫ ДАННЫЕ. План считается по копии, запись находит места в базе заново — по слову с соседями. Строка пишется,
-только если её текст не изменился с момента чтения. Замена не задевает того, что закрыто для замены (кавычки, чужие
-слова, код), — сверка стоит и при составлении плана, и перед записью. Журнал ложится на диск раньше правки. На каждую
-строку и на слово владельца — запись в audit_log. Перед записью снимается копия базы:
-<каталог базы>/backups/words-clean-<час>/mezosync.db, рядом с ней — plan.json и обе программы.
+только если её текст не изменился с момента чтения. План, запись и возврат не идут рядом: второй отказывает. Замена не
+задевает того, что закрыто для замены (кавычки, чужие слова, код), — сверка стоит и при составлении плана, и перед
+записью. Журнал ложится на диск раньше правки. На каждую строку и на слово владельца — запись в audit_log. Перед записью
+снимается копия базы: <каталог базы>/backups/words-clean-<час>/mezosync.db, рядом с ней — plan.json и обе программы.
 
 ФАЙЛЫ — <каталог базы>/local/words-clean/: ответы модели (общие для всех планов с тем же словарём, поэтому прерванный
 план продолжается без повторной платы) и каталог каждого плана: plan.json, pairs.md, suggest-*.md, журналы, записка.
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import datetime
 import difflib
 import hashlib
@@ -74,12 +77,16 @@ KINDS = (("записки", ("messages", "messages_archive", "messages_history")
 COLOURS = "«красное» и «зелёное» о проверках не считались: по одному слову их не отличить от обычного цвета"
 
 STATE_KEY = "words_clean"
+SAID = '--word-file ФАЙЛ --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ'     # ответ владельца в печатаемых командах
+WRITTEN, RETURNED, NO = "замены записаны", "прежний текст возвращён", "владелец ответил «нет»"
 # Повтор вопроса после «не сейчас» и после чистки: мест прибавилось больше чем на четверть (цена растёт вместе с числом
 # мест, меньший прирост решения не меняет) и не меньше чем на 50 (в малой базе четверть — это два-три слова).
 GROWN_PART, GROWN_MIN = 0.25, 50
+AGAIN = "мест станет больше на четверть и не меньше чем на 50 или выйдет новый словарь"
 
 MODEL, WIN, CHUNK, PAR = "claude-sonnet-5-6", 15, 25, 2
 MODEL_FILE_ENV = "MEZO_WORDS_MODEL_FILE"
+SILENT = "без ответа"                                  # отметка в файле ответов: место раз осталось без ответа
 # Оценка объёма в вопросе. Замер на 300 разных местах настоящей базы — 25 вызовов, 146 000 и 49 000 tokens, 141 с, но без
 # согласования рода. Оно берёт 63 места из 272 замен, это до 4 вызовов сверху; они посчитаны по среднему вызову замера.
 COST = dict(places=300, calls=29, inp=169_000, out=57_000, seconds=164)
@@ -140,36 +147,83 @@ def load_state(conn) -> dict:
     return state if isinstance(state, dict) else {}
 
 
+def put_state(conn, state: dict) -> None:
+    conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                 (STATE_KEY, json.dumps(state, ensure_ascii=False)))
+
+
 def save_state(db, state: dict) -> None:
     conn = open_db(db, write=True)
     try:
-        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                     (STATE_KEY, json.dumps(state, ensure_ascii=False)))
+        put_state(conn, state)
     finally:
         conn.close()
 
 
+@contextlib.contextmanager
+def writing(conn):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+
+
+def grown(count: int, seen: int) -> bool:
+    return count - seen >= GROWN_MIN and count - seen > seen * GROWN_PART
+
+
+def outgrown(state: dict, words, count: int) -> bool:
+    """С последнего решения владельца вышел новый словарь или мест стало заметно больше; решения не было — да.
+    asked — о чём он решил: словарь, число мест (записанное вычитается, возвращённое прибавляется) и distinct — число
+    разных мест вместе с правилами и памятью ролей: по нему считалась цена. again — plan отказался платить: спросить снова."""
+    asked = state.get("asked", {})
+    return "again" in asked or asked.get("dictionary") != words.print or grown(count, asked.get("places", 0))
+
+
+def unfinished(state: dict) -> bool:
+    """Запись по слову владельца начата и не дошла до конца."""
+    plan, write = state.get("plan"), state.get("write")
+    return bool(plan and write and write["plan"] == plan["print"]
+                and state.get("closed", {}).get("how", RETURNED) == RETURNED)
+
+
 def waiting(state: dict, words, count: int):
-    """Чего ждём: «question» — первого ответа, «plan» — счёта замен, «word» — второго ответа, None — ничего."""
-    closed, answer = state.get("closed"), state.get("answer")
+    """Чего ждём: «question» — первого ответа, «plan» — счёта замен, «word» — второго ответа, «finish» — конца записи,
+    None — ничего. count — мест, которые программа может записать."""
+    closed, plan = state.get("closed"), state.get("plan")
+    if unfinished(state):
+        return "finish"
     if not count:
         return None
-    if closed:
-        grown = count - closed["places"]
-        again = closed["dictionary"] != words.print or grown >= GROWN_MIN and grown > closed["places"] * GROWN_PART
-        return "question" if again else None
-    if not answer:
+    if plan and not closed and not plan.get("silent"):
+        return "word"
+    if outgrown(state, words, count):
         return "question"
-    return "word" if state.get("plan") else "plan"
-
-
-def close(state: dict, how: str, at: str, words, count: int) -> None:
-    """Дело решено; дальше вопрос повторится, только когда мест станет заметно больше или выйдет новый словарь."""
-    state["closed"] = dict(how=how, at=at, dictionary=words.print, places=count)
+    return None if closed else "plan"
 
 
 def question_open(state: dict, words, count: int) -> bool:
     return bool(state.get("asker")) and waiting(state, words, count) is not None
+
+
+def known_roles(conn, alive=False) -> set:
+    """Роли контура из таблицы roles; alive — только действующие. Таблицы нет — пусто."""
+    have = plain_words.columns(conn, "roles")
+    if "role" not in have:
+        return set()
+    where = " WHERE COALESCE(lifecycle, '') NOT IN ('closed', 'dormant')" if alive and "lifecycle" in have else ""
+    return {r[0].upper() for r in conn.execute("SELECT role FROM roles" + where)}
+
+
+def asker_of(conn, state: dict):
+    """Кто спрашивает сейчас: записанная роль, а если её нет или она не действует — координатор."""
+    asker, alive = state.get("asker"), known_roles(conn, alive=True)
+    if not asker or not alive or asker in alive:
+        return asker
+    return mezo_paths.find_coordinator(conn).name
 
 
 def own_role(conn, arg):
@@ -228,6 +282,7 @@ class Count:
                 self.per[x[0]] += 1
             self.by_word[place["w"]] += len(place["at"])
         self.total = sum(self.per.values())
+        self.writable = sum(self.per[t] for t in WRITE)     # по этому числу и спрашивают владельца
 
     def is_ours(self, at) -> bool:
         return not (at[0] == "rules" and at[2] in self.foreign)
@@ -257,11 +312,11 @@ class Count:
         return {"messages_history": "ранняя записка", "backlog": "карточка",
                 "backlog_events": "событие карточки, строка"}.get(table, "записка") + f" {rid}"
 
-    def examples(self, limit: int) -> list:
-        """Примеры на самые частые слова: (где, слово с соседями, первая замена словаря)."""
+    def examples(self, limit: int, tables) -> list:
+        """Примеры на самые частые слова в таблицах tables: (где, слово с соседями, первая замена словаря)."""
         first = {}
         for place in self.found.values():
-            mine = next((x for x in place["at"] if self.is_ours(x)), None)
+            mine = next((x for x in place["at"] if x[0] in tables and self.is_ours(x)), None)
             if mine:
                 first.setdefault(place["w"], (mine, place))
         lines = []
@@ -273,40 +328,48 @@ class Count:
         return lines
 
 
-def command(a, tail: str) -> str:
-    """Готовая команда этой программы — для той же базы, что и нынешний вызов."""
+def command(a, tail: str, tool="clean-words.py") -> str:
+    """Готовая команда — для той же базы, что и нынешний вызов."""
     name, _, rest = tail.partition(" ")
-    return f"python {(HERE / 'clean-words.py').as_posix()} {name}" + (f' --db "{a.db}"' if a.db else "") \
-        + (f" {rest}" if rest else "")
+    return f'python "{(HERE / tool).as_posix()}"' + (f" {name}" if name else "") \
+        + (f' --db "{a.db}"' if a.db else "") + (f" {rest}" if rest else "")
 
 
-def next_step(a, state, words, count: Count, step, me=None) -> str:
-    """me — роль, которая читает; не узнана — None."""
-    asker = state.get("asker")
+def next_step(a, conn, state, words, count=None) -> str:
+    """Следующий шаг словами — для роли, которая зовёт; роль не узнана — с именем той, чей это шаг."""
+    count = count or Count(conn, a.base, words, a.source)
+    step, me, asker = waiting(state, words, count.writable), own_role(conn, a.role), asker_of(conn, state)
     if step and asker and me and me != asker:
         return f"   вопрос задаёт {asker}, самой не спрашивать"
     whose = f"   (вопрос задаёт {asker}; остальным самой не спрашивать)\n" if step and asker and not me else ""
-    return whose + _step(a, state, words, count, step)
+    return whose + _step(a, state, count, step)
 
 
-def _step(a, state, words, count: Count, step) -> str:
+def _step(a, state, count: Count, step) -> str:
     if step == "question":
         return f"👉 спроси владельца окном: {command(a, 'question')} — текст вопроса готов"
     if step == "plan":
         return f"👉 владелец разрешил счёт замен {state['answer']['at']}: {command(a, 'plan')}"
+    if step == "finish":
+        return f"👉 {finish_command(a)}"
     if step == "word":
         return (f"👉 план готов {state['plan']['at']}: задай владельцу второй вопрос — {command(a, 'question --second')}; "
-                f"ответ «да» — " + command(a, 'apply --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ --go'))
+                "команды для его ответа — в нём")
     if not count.total:
         return "   спрашивать нечего: таких слов нет"
     if not count.ours:
         return "   спрашивать нечего: все места — в правилах пакета, их чистит пакет, и в снятых правилах"
+    if not count.writable:
+        return (f"   в записках и карточках таких слов нет, спрашивать владельца нечего. В правилах и памяти ролей — "
+                f"{count.ours}: правила правит координатор, память — каждая роль свою")
     closed = state["closed"]
-    if closed["how"] == RETURNED:
-        return (f"   спрашивать нечего: {closed['how']} {closed['at']}. Чистить снова — по новому слову владельца: "
-                + command(a, 'answer --yes --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ') + ", затем plan")
-    return (f"   спрашивать нечего: {closed['how']} {closed['at']}; вопрос вернётся, когда мест станет больше чем на "
-            f"четверть или выйдет новый словарь")
+    sooner = "" if closed["how"] == WRITTEN else \
+        f" Раньше — только по новому слову владельца: {command(a, f'answer --yes {SAID}')}, затем plan"
+    return f"   спрашивать нечего: {closed['how']} {closed['at']}. Вопрос вернётся, когда {AGAIN}.{sooner}"
+
+
+def finish_command(a) -> str:
+    return f"запись не дописана — допиши, владельца снова не спрашивая: {command(a, 'apply --go')}"
 
 
 def cmd_check(a) -> int:
@@ -314,9 +377,11 @@ def cmd_check(a) -> int:
     count, state = Count(conn, a.base, words, a.source), load_state(conn)
     me = own_role(conn, a.role)
     if a.record:
-        # пока вопрос открыт, спрашивающая не меняется: иначе один вопрос пришёл бы владельцу из каждого чата
-        asker = state["asker"] if question_open(state, words, count.ours) else me or mezo_paths.find_coordinator(conn).name
-        state.update(dictionary=words.print, places=count.ours, asker=asker)
+        # пока вопрос открыт, действующая спрашивающая не меняется: иначе вопрос пришёл бы из каждого чата
+        alive = known_roles(conn, alive=True)
+        stays = question_open(state, words, count.writable) and (not alive or state["asker"] in alive)
+        new = me if me and (not alive or me in alive) else mezo_paths.find_coordinator(conn).name
+        state.update(dictionary=words.print, places=count.writable, asker=state["asker"] if stays else new)
         save_state(a.base, state)
     print(f"🔤 внутренние слова в базе: {count.total}" + (f" — {count.kinds()}" if count.total else ""))
     print(count.beyond({**WRITE, **SUGGEST}), end="")
@@ -324,48 +389,56 @@ def cmd_check(a) -> int:
         print(f"   чаще всего: {count.often(4 if a.summary else None)}")
         if count.total > count.ours:
             print(f"   из них {count.total - count.ours} — в правилах пакета и снятых правилах: их владельцу не предлагаем")
-        for where, piece, say in count.examples(1 if a.summary else 5):
+        for where, piece, say in count.examples(1 if a.summary else 5, {**WRITE, **SUGGEST}):
             print(f"   пример, {where}: «{flat(piece)}» → {say}")
         print(f"   {COLOURS}")
-    print(next_step(a, state, words, count, waiting(state, words, count.ours), me))
+    print(next_step(a, conn, state, words, count))
     return 0
 
 
 def cmd_remind(a) -> int:
     """Одна строка для общего прогона проверок. Базу не считает: берёт записанное при последнем счёте."""
     conn = open_db(a.base)
-    state = load_state(conn)
-    if "places" not in state:      # первое обновление: его вела прежняя update-tools.py, она о счёте не знает
+    state, me = load_state(conn), own_role(conn, a.role)
+    words = plain_words.load(a.base)
+    # первое обновление вела прежняя update-tools.py, она о счёте не знает; либо всё вычищено, а словарь вышел новый
+    if not state.get("places") and state.get("dictionary") != words.print:
         # кто ставил обновление, в базе не записано — считает координатор; не назван и он — любая одна роль
-        coordinator, me = mezo_paths.find_coordinator(conn).name, own_role(conn, a.role)
+        coordinator = mezo_paths.find_coordinator(conn).name
         if coordinator and me and me != coordinator:
             return 0
         who = f"посчитает {coordinator}" if coordinator else "посчитает одна роль"
-        print(f"🔤 внутренние слова в базе ещё не считали — {who}, остальным не нужно; это бесплатно: "
-              + command(a, f"check --record --role {coordinator or 'РОЛЬ'}"))
+        print(f"🔤 внутренние слова в базе {'с новым словарём ' if state else ''}ещё не считали — {who}, остальным не "
+              "нужно; это бесплатно: " + command(a, f"check --record --role {coordinator or 'РОЛЬ'}"))
         return 0
-    step = waiting(state, plain_words.load(a.base), state.get("places", 0))
-    if step not in ("question", "word"):
+    step, asker = waiting(state, words, state["places"]), asker_of(conn, state)
+    if not step:
         return 0
-    asker, me = state.get("asker"), own_role(conn, a.role)
-    head = f"🔤 внутренние слова в базе: {state['places']} мест, ждём ответа владельца — "
-    if asker is None:
-        print(head + "кто спрашивает, не записано: " + command(a, "check --record --role РОЛЬ"))
-    elif me != asker:
-        print(head + f"вопрос задаёт {asker}, самой не спрашивать")
+    other = bool(asker and me and me != asker)
+    if step in ("plan", "finish"):                  # вопроса нет: чужой роли знать нечего
+        if other:
+            return 0
+        text = finish_command(a) if step == "finish" else \
+            f"владелец разрешил чистку {state['answer']['at']}, запусти plan: {command(a, 'plan')}"
     else:
-        print(head + "спроси владельца: " + command(a, "question" if step == "question" else "question --second"))
+        text = f"{state['places']} мест, ждём ответа владельца — " + (
+            f"вопрос задаёт {asker}, самой не спрашивать" if other else
+            "спроси владельца: " + command(a, "question" if step == "question" else "question --second"))
+    if asker is None:                               # спрашивающая спит, координатор не назван
+        text = "чей это шаг, не записано; одна роль записывает себя: " + command(a, "check --record --role РОЛЬ")
+    # новый чат: номер ещё не записан, и своя роль неотличима от чужой — строка называет её по имени
+    print("🔤 внутренние слова в базе: " + (f"это шаг {asker}, остальным не нужно — " if asker and not me else "") + text)
     return 0
 
 
 def cmd_question(a) -> int:
     words, conn = plain_words.load(a.base), open_db(a.base)
     count, state = Count(conn, a.base, words, a.source), load_state(conn)
-    step, me = waiting(state, words, count.ours), own_role(conn, a.role)
-    wanted, asker = "word" if a.second else "question", state.get("asker")
+    step, me = waiting(state, words, count.writable), own_role(conn, a.role)
+    wanted, asker = "word" if a.second else "question", asker_of(conn, state)
     if step != wanted:
         print(f"{'Второй' if a.second else 'Первый'} вопрос владельцу сейчас не нужен.\n"
-              + next_step(a, state, words, count, step, me))
+              + next_step(a, conn, state, words, count))
         return 0
     if asker and me and me != asker:
         print(f"вопрос задаёт {asker}, самой не спрашивать")
@@ -374,9 +447,14 @@ def cmd_question(a) -> int:
         print(f"Задаёт его роль {asker}; если ты не она — не спрашивай.")
     if a.second:
         return second_question(a, words, conn, count, state)
-    part = count.distinct / COST["places"]
+    bought = Store(answers_file(a, words)).d
+    paid = sum(any((step, k) in bought for step in ("замена", "замена-2")) and any(map(count.is_ours, x["at"]))
+               for k, x in count.found.items())
+    fresh = count.distinct - paid
+    part = fresh / COST["places"]
     calls, minutes = max(1, round(COST["calls"] * part)), max(1, round(COST["seconds"] * part / 60))
-    examples = count.examples(3)
+    already = f"\n   Для разных мест: {spaced(paid)} — замены подобраны раньше, в цену они не входят." if paid else ""
+    examples = count.examples(3, WRITE)
     where, piece, say = examples[0]
     print(f"""Вопрос владельцу — задай окном выбора, числа не меняй.
 
@@ -384,7 +462,7 @@ def cmd_question(a) -> int:
 
 Что это. Роли годами писали прозвищами вместо обычных слов; новый человек таких записей не поймёт.
 Где. База {Path(a.base).as_posix()}.
-   Мест в записках и карточках, которые программа может изменить: {spaced(sum(count.per[t] for t in WRITE))}.
+   Мест в записках и карточках, которые программа может изменить: {spaced(count.writable)}.
    Всего найдено {spaced(count.total)}: {count.kinds()}. Чаще всего: {count.often(4)}.""")
     for item in examples:
         print("   Пример, {}: «{}» → {}".format(item[0], flat(item[1]), item[2]))
@@ -392,8 +470,8 @@ def cmd_question(a) -> int:
 {count.beyond({**WRITE, **SUGGEST})}   {COLOURS}.
 Почему решаете вы. Подбор замен тратит платную модель, а сама замена меняет старые записи контура задним числом.
 Цена. Около {spaced(calls)} вызовов модели: {about(COST['inp'] * part)} tokens на вход и {about(COST['out'] * part)} на выход, \
-примерно ${max(1, round(USD_PER_PLACE * count.distinct))} по цене API (на подписке это доля недельного предела) и {minutes} мин.
-   Модели уходят куски записок и карточек вокруг найденных слов.
+примерно ${max(1, round(USD_PER_PLACE * fresh))} по цене API (на подписке это доля недельного предела) и {minutes} мин.
+   Модели уходят куски записок, карточек, правил и памяти ролей вокруг найденных слов.{already}
    Это оценка: деньги — по чистке целой другой базы, вызовы и tokens — по пробе на {COST['places']} местах; сколько вышло на
    деле, программа напечатает после счёта.
 
@@ -405,21 +483,24 @@ def cmd_question(a) -> int:
 Ответ 2 — «Не сейчас».
    Плюс: ничего не тратится и не меняется.
    Минус: прозвища остаются и продолжают путать читателя.
-   Пример: {where} останется как есть. Вопрос вернётся, когда мест станет больше чем на четверть или выйдет новый словарь.
+   Пример: {where} останется как есть. Вопрос вернётся, когда {AGAIN}.
 
-Для роли — записать ответ его словами:
-   {command(a, 'answer --yes --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ')}
-   {command(a, 'answer --no --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ')}""")
+Для роли — положи ответ владельца дословно в файл и запиши:
+   {command(a, f'answer --yes {SAID}')}
+   {command(a, f'answer --no {SAID}')}""")
     return 0
 
 
-def read_plan(a, plan: dict) -> dict:
+def read_plan(a, state: dict) -> dict:
     """Файл плана, на который отвечает владелец: изменённый после подсчёта не годится."""
+    plan = state["plan"]
     path = plans_dir(a.base) / plan["dir"] / "plan.json"
     try:
         raw = path.read_bytes()
     except OSError as e:
-        raise Refused(f"файл плана не читается: {path.as_posix()} ({e.__class__.__name__})") from e
+        raise Refused(f"файл плана не читается: {path.as_posix()} ({e.__class__.__name__}). " + (
+            f"Запись по нему начата: прекрати её — {undo_command(a, plan['dir'])}" if unfinished(state) else
+            f"Посчитай план заново, за полученные ответы второй раз не платят: {command(a, 'plan')}")) from e
     if sha(raw) != plan["print"]:
         raise Refused("план изменён после подсчёта: владелец отвечал не на него. Посчитай план заново и покажи ему")
     return json.loads(raw)
@@ -428,9 +509,15 @@ def read_plan(a, plan: dict) -> dict:
 def second_question(a, words, conn, count: Count, state: dict) -> int:
     """Вопрос на готовый план. Числа — пробного прогона по нынешней базе, а не плана: столько и запишется."""
     plan = state["plan"]
-    raw = read_plan(a, plan)
+    raw = read_plan(a, state)
     edits = raw["edits"]
-    rows, missed, _before, shut = planned_rows(conn, words, edits)
+    rows, missed, _before, shut, here = planned_rows(conn, words, edits)
+    lost = max(0, raw["here"] - here)
+    if not rows:
+        print("Второй вопрос не нужен: тексты с тех пор изменились, записывать по этому плану нечего.\n"
+              f"👉 посчитай план заново — платить придётся только за изменившееся: {command(a, 'plan')}")
+        return 0
+    missed = sum(missed.values())
     places = sum(len(r[5]) for r in rows)
     found = plain_words.scan(conn, words, WRITE)
     pairs = []
@@ -449,10 +536,10 @@ def second_question(a, words, conn, count: Count, state: dict) -> int:
 
 Что будет. Замен {spaced(places)} в {spaced(len(rows))} текстах. База {Path(a.base).as_posix()}.
    Отклонено и оставлено как есть, разных мест: {sum(why.values())}""" + "".join(f"\n   - {w}: {n}" for w, n in why.most_common()))
-    if missed or shut:
-        print(f"   Не выйдет при этой записи: куски соседних слов пересеклись или задели перевод строки — {missed}, "
-              f"замена задела бы закрытый текст — {sum(shut.values())}.")
-    print(f"""Как вернуть. Одна команда: {command(a, 'undo --go')} — прежний текст по журналу; правленое после записи
+    if missed or shut or lost:
+        print(f"   Не выйдет при этой записи: соседние замены пересеклись, задет перевод строки или там другая первая "
+              f"буква — {missed}, замена задела бы закрытый текст — {sum(shut.values())}, {LOST} — {lost}.")
+    print(f"""Как вернуть. Одна команда: {undo_command(a, plan['dir'])} — прежний текст по журналу; правленое после записи
    она не трогает и называет. Перед записью снимается копия всей базы.
 Полный перечень пар: {(plans_dir(a.base) / plan['dir'] / 'pairs.md').as_posix()}
 
@@ -460,28 +547,34 @@ def second_question(a, words, conn, count: Count, state: dict) -> int:
     for n, (where, pair) in enumerate(pairs, 1):
         print(f" {n}. {where}\n   {pair}")
     example = "пара 1" if pairs else "перечень пар"
+    earlier = f" Записанное прежним планом тоже остаётся; вернуть и его: {undo_command(a, plan['after'])}." \
+        if state.get("write") and plan["after"] else ""
     print(f"""
 Ответ 1 — «Да, записывайте».
    Плюс: старые записи поймёт и новый человек; вернуть всё можно одной командой.
    Минус: замены выбирала модель, смысл отдельной записи мог исказиться; тексты меняются задним числом и мимо службы.
    Пример: {example} — вместо «было» в базе станет «стало».
 Ответ 2 — «Не записывать».
-   Плюс: тексты остаются как были.
+   Плюс: тексты остаются как сейчас.{earlier}
    Минус: прозвища остаются, потраченное на подбор не возвращается.
    Пример: {example} — в базе останется «было».
 
-Для роли — записать ответ его словами:
-   {command(a, 'apply --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ --go')}
-   {command(a, 'answer --no --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ')}""")
+Для роли — положи ответ владельца дословно в файл и запиши:
+   {command(a, f"apply --plan {plan['dir']} {SAID} --go")}
+   {command(a, f'answer --no {SAID}')}""")
     return 0
 
 
 # ── ОТВЕТЫ ВЛАДЕЛЬЦА ─────────────────────────────────────────────────────────────────────────────────────────
 def owner_word(a) -> dict:
     """Слова владельца, их час и роль, которая их записывает; чего-то нет — отказ."""
-    word, role = (a.word or "").strip(), (a.role or os.environ.get("MEZO_ROLE") or "").strip().upper()
+    try:
+        word = Path(a.word_file).read_text(encoding="utf-8-sig") if a.word_file else a.word or ""
+    except UnicodeDecodeError:
+        raise Refused(f"файл с ответом владельца не в UTF-8: {a.word_file}. Сохрани его в UTF-8 и повтори") from None
+    word, role = word.strip(), (a.role or os.environ.get("MEZO_ROLE") or "").strip().upper()
     if not re.search(r"\w", word) or re.fullmatch(r"<.*>", word):
-        raise Refused("нет слов владельца: дай его ответ дословно ключом --word \"…\"")
+        raise Refused("нет слов владельца: дай его ответ дословно — файлом --word-file ФАЙЛ или ключом --word \"…\"")
     try:
         at = datetime.datetime.strptime((a.at or "").strip(), "%Y-%m-%d %H:%M UTC").strftime("%Y-%m-%d %H:%M UTC")
     except ValueError:
@@ -493,19 +586,46 @@ def owner_word(a) -> dict:
     return dict(word=word, at=at, role=role)
 
 
+def not_reused(conn, said: dict, since="") -> None:
+    """Один ответ владельца разрешает одно действие: не раньше прежнего решения и ещё не исполненный. Исполненные помнит
+    audit_log."""
+    if said["at"] < since:
+        raise Refused(f"это прежний ответ: он от {said['at']}, а после него было решение или новый план от {since}. "
+                      "Нужен новый ответ владельца, с его часом")
+    rows = conn.execute("SELECT diff_md FROM audit_log WHERE action = 'clean-words' AND target = ?",
+                        (f"meta:{STATE_KEY}:value",))
+    if any(f"«{said['word']}», {said['at']}" in diff for diff, in rows):
+        raise Refused(f"этот ответ владельца уже исполнен: «{said['word'][:80]}», {said['at']}. На каждый шаг нужен свой ответ")
+
+
 def cmd_answer(a) -> int:
     said = owner_word(a)
-    words, conn = plain_words.load(a.base), open_db(a.base)
+    words, conn = plain_words.load(a.base), open_db(a.base, write=True)
+    ready_to_write(conn)
     count, state = Count(conn, a.base, words, a.source), load_state(conn)
-    state.update(dictionary=words.print, places=count.ours, answer=dict(said, yes=a.yes))
-    state["asker"] = state.get("asker") or said["role"]
-    state.pop("plan", None)
-    state.pop("closed", None)
+    if unfinished(state):
+        raise Refused(f"запись по прежнему ответу не дописана. Сначала допиши её — {command(a, 'apply --go')} — или верни "
+                      f"прежний текст — {undo_command(a, state['plan']['dir'])}")
+    closed = state.get("closed", {})
+    not_reused(conn, said, max(state.get("answer", {}).get("at", ""), closed["at"] if closed.get("how") in (NO, RETURNED) else ""))
+    second = waiting(state, words, count.writable) == "word"     # готовый план лежит: это ответ о нём
+    asker = state.get("asker")
+    state.update(dictionary=words.print, places=count.writable, answer=dict(said, yes=a.yes),
+                 asker=asker if asker and asker in (known_roles(conn, alive=True) or {asker}) else said["role"])
+    if not second:                                  # о местах, пришедших после первого вопроса, второй не спрашивает
+        state["asked"] = dict(dictionary=words.print, places=count.writable, distinct=count.distinct)
+    for key in ("plan", "closed", "write"):
+        state.pop(key, None)
     if not a.yes:
-        close(state, "владелец ответил «нет»", said["at"], words, count.ours)
-    save_state(a.base, state)
-    print(f"✅ записан ответ владельца «{'да' if a.yes else 'нет'}» от {said['at']}, мест {count.ours}")
-    print(next_step(a, state, words, count, waiting(state, words, count.ours)))
+        state["closed"] = dict(how=NO, at=said["at"])
+    how = "да" if a.yes else "нет"
+    with writing(conn):
+        audit(conn, said["role"], "meta", "value", STATE_KEY,
+              f"{'второй' if second else 'первый'} ответ владельца «{how}»: «{said['word']}», {said['at']}, "
+              f"мест {count.writable}")
+        put_state(conn, state)
+    print(f"✅ записан ответ владельца «{how}» от {said['at']}, мест {count.writable}")
+    print(_step(a, state, count, waiting(state, words, count.writable)))
     return 0
 
 
@@ -533,6 +653,8 @@ from — точный кусок строки БЫЛО без скобок, в �
     return replace, check
 
 
+PROBE = "проба", "вчера [[сторож]] молчал весь день"
+
 AGREE = """В старых рабочих записях на русском языке внутреннее прозвище мужского рода заменили обычным словом женского рода: «сторож» → «проверка», «слепок» → «память роли», «курсор» → «отметка прочитанного», «укус» → «приёмка» и подобные. Отмеченное [[место]] уже верно. Твоё дело — слова ВНЕ отметки: местоимения («он», «его», «который», «сам»), глаголы прошедшего времени и краткие причастия («молчал», «написан», «не заявлен»), которые относятся к заменённому слову и остались в прежнем роде.
 Для каждого номера даны БЫЛО и СТАЛО. Знак ⏎ — перевод строки. Слово, которое относится к другому лицу или предмету (роль, владелец, файл, другой инструмент), не трогай. Не уверен — считай, что верно. Стиль не оценивай.
 Ответ — только строки JSON, по одной на каждый номер, без пропусков:
@@ -551,7 +673,7 @@ def pick_model(folder):
     exe = shutil.which("claude.exe" if os.name == "nt" else "claude")
     if not exe:
         raise Refused("нет программы claude — замены подбирает она. Поставь Claude Code (на Windows нужен claude.exe в PATH), "
-                      "войди в неё и повтори plan; ответ владельца уже записан, спрашивать снова не нужно")
+                      "войди в неё и повтори ту же команду; ответ владельца уже записан, спрашивать снова не нужно")
     # среда чата, из которого зовут, вызову не нужна: она подменила бы ему сессию и каталог проекта
     env = {k: v for k, v in os.environ.items()
            if not re.match(r"CLAUDE_CODE_(SESSION|ENTRYPOINT|PLUGIN)|CLAUDECODE$|CLAUDE_PROJECT_DIR", k)}
@@ -584,6 +706,8 @@ def given_answers(answers: dict, step: str, prompt: str) -> dict:
     lines = []
     for n, text in re.findall(r"^(\d+)\| (.*?)(?=^\d+\| |\Z)", prompt, flags=re.M | re.S):
         reply = next((answer for part, answer in pairs if part in text), None)
+        if reply and "err" in reply:                # сорвался весь вызов
+            return dict(t="", err=reply["err"], cost=0, out=0, inp=0)
         if reply:
             lines.append(json.dumps(dict(reply, id=int(n)), ensure_ascii=False))
     return dict(t="\n".join(lines), err=None, cost=0, out=0, inp=0)
@@ -629,8 +753,16 @@ def names_in(text: str) -> tuple:
             re.findall(r"(?:(?<!\w)[−+-])?\d+(?:[.,]\d+)*", text))
 
 
-def denials(text: str) -> int:
-    return len(re.findall(r"\bне\b", text, re.I))
+def denials(text: str) -> list:
+    """Отрицания: набор до и после замены обязан совпасть, иначе «нельзя» стало бы «можно»."""
+    return sorted(re.findall(r"\b(?:не|нет|нельзя|без|никогда|ни)\b", text.lower()))
+
+
+def proper_in(before: str, chunk: str) -> list:
+    """Имена — слова с заглавной русской буквы сразу после буквы, цифры или запятой; после прочих знаков с неё начинают
+    фразу. before — текст перед куском."""
+    return sorted(x.group() for x in re.finditer(r"\b[А-ЯЁ][а-яё]+", chunk)
+                  if re.search(r"[^\W_]$|,$", (before + chunk[:x.start()]).rstrip(" \t«»\"'“„(*_[>#—–-")))
 
 
 def signs_in(text: str) -> tuple:
@@ -670,16 +802,17 @@ def piece(place, reply):
     if was.count("⚰") != new.count("⚰"):          # по этому знаку проверки памяти узнают снятое
         return None, "пропал знак снятого"
     # длинный кусок годится, только когда в нём поправлено согласование, а не переписан текст
-    if len(was) > len(mid) + 80 and (len(was) > len(mid) + 240 or changed(was, new) > 9):
+    size = max(len(was), len(new))
+    if size > len(mid) + 80 and (size > len(mid) + 240 or changed(was, new) > 9):
         return None, "кусок слишком длинный"
     if signs_in(was) != signs_in(new):             # модель вписала пояснение или правила чужую цитату
         return None, "лишний знак"
     if doubled(was, new, text[:i], text[i + len(was):]):
         return None, "слово удвоилось"
-    if names_in(was) != names_in(new):
+    if names_in(was) != names_in(new) or proper_in(text[:i], was) != proper_in(text[:i], new):
         return None, "число или имя"
     if denials(was) != denials(new):
-        return None, "появилось или пропало «не»"
+        return None, "появилось или пропало отрицание"
     if was == new:
         return None, "keep"
     return [i, was, new], None
@@ -691,10 +824,15 @@ class Store:
     def __init__(self, path: Path):
         self.path, self.lock, self.d, self.sum = path, threading.Lock(), {}, collections.Counter()
         if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
+            lines = path.read_bytes().split(b"\n")
+            if lines.pop():                        # запись оборвалась, возможно посреди буквы
+                print(f"   ⚠️ в файле ответов {path.as_posix()} последняя строка недописана — пропущена")
+                with open(path, "ab") as f:
+                    f.write(b"\n")                  # иначе следующий ответ приклеился бы к обрывку
+            for line in lines:
                 try:
-                    r = json.loads(line)
-                except ValueError:                 # строка, оборванная вместе с прежним прогоном
+                    r = json.loads(line.decode("utf-8"))
+                except ValueError:
                     continue
                 self.d[(r["s"], r["k"])] = r["a"]
 
@@ -724,9 +862,10 @@ def ask(model, store: Store, step: str, system: str, effort: str, items: list, s
         with ThreadPoolExecutor(PAR) as pool:
             bad = sum(pool.map(one, part))
         print(f"   {step}: {i + len(part)} из {len(chunks)} вызовов · ${store.sum['cost']:.2f}", flush=True)
-        if bad == len(part):
-            raise Refused("ни один вызов порции не удался. Полученные ответы сохранены: повтори plan, когда модель снова "
-                          "доступна, — второй раз за них не платят")
+        # не вышла вся порция: служба недоступна или отвергает именно эти куски — тогда они просто остаются без ответа
+        if bad == len(part) and one([PROBE]):
+            raise Refused("ни один вызов порции не удался. Полученные ответы сохранены: повтори ту же команду, когда модель "
+                          "снова доступна, — второй раз за них не платят")
 
 
 # ── ПЛАН ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -734,52 +873,86 @@ def plans_dir(db) -> Path:
     return mezo_paths.local_dir(db) / "words-clean"
 
 
+def answers_file(a, words) -> Path:
+    return plans_dir(a.base) / f"answers-{words.print}.jsonl"
+
+
+@contextlib.contextmanager
+def alone(a):
+    """План, запись и возврат — по одному: два плана оплатили бы одно и то же, возврат посреди записи снял бы её половину.
+    Замок держит файл SQLite: убитый процесс его отпускает."""
+    plans_dir(a.base).mkdir(parents=True, exist_ok=True)
+    lock = sqlite3.connect(plans_dir(a.base) / "plan.lock", timeout=0, isolation_level=None)
+    try:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            raise Refused("plan, запись или возврат уже идёт в другом процессе: дождись его и повтори. Владелец велел "
+                          "остановить — прерви тот процесс, потом повтори свою команду") from None
+        yield
+    finally:
+        lock.close()
+
+
 def cmd_plan(a) -> int:
     conn = open_db(a.base)
     state, words = load_state(conn), plain_words.load(a.base)
-    # второй проход идёт по первому ответу владельца: спрошенное в первом прочтётся из сохранённых ответов модели
-    after = (state.get("plan") or {}).get("after")
-    if a.after:
-        if state.get("closed", {}).get("how") != WRITTEN:
-            raise Refused(f"второй проход — после записи плана: сначала {command(a, 'apply')}")
-        after = state["plan"]["dir"]
-    elif state.get("closed") or not state.get("answer", {}).get("yes"):
-        first = "" if state.get("closed", {}).get("how") == RETURNED else f"{command(a, 'question')}, затем "
-        raise Refused(f"нет нового ответа владельца «да» на счёт и цену: сначала {first}answer --yes")
+    closed, last = state.get("closed", {}), state.get("plan") or {}
+    if a.after and closed.get("how") != WRITTEN:
+        raise Refused("второй проход — после записи плана.\n" + next_step(a, conn, state, words))
+    if not a.after and (closed or not state.get("answer", {}).get("yes")):
+        raise Refused("нет нового ответа владельца «да» на счёт и цену.\n" + next_step(a, conn, state, words))
+    # прежний план уже начал писать — новый его продолжает, и возврат снимает оба
+    started = last and any((plans_dir(a.base) / last["dir"]).glob("journal-*.jsonl"))
+    after = last["dir"] if started else last.get("after")
     ready_to_write(conn)                           # до платы модели
     with mezo_stand.temp_dir("clean-words-") as folder:
         model = pick_model(folder)
         copy = Path(folder) / "base.db"            # счёт по копии: чат контура тем временем пишет дальше
         copy_base(conn, copy)
-        base = open_db(copy)
-        count = Count(base, a.base, words, a.source)
-        found = {k: p for k, p in count.found.items() if any(map(count.is_ours, p["at"]))}
-        print(f"мест {count.ours}, разных {len(found)}", flush=True)
-        plans_dir(a.base).mkdir(parents=True, exist_ok=True)
-        store = Store(plans_dir(a.base) / f"answers-{words.print}.jsonl")
-        edits, left, flagged, silent = choose(model, store, words, found)
-        # замена, которая задела бы закрытое во всех своих местах, в план не идёт
-        shut = planned_rows(base, words, edits)[3]
-        base.close()
-        copy.unlink()
-        for k, n in shut.items():
-            if n == sum(x[0] in WRITE for x in found[k]["at"]):
-                del edits[k]
-                left[k] = "задет закрытый текст"
+        with contextlib.closing(open_db(copy)) as base:       # открытую копию Windows не дала бы убрать
+            count = Count(base, a.base, words, a.source)
+            asked = state["asked"]
+            newer = asked["dictionary"] != words.print
+            if newer or grown(count.writable, asked["places"]) or grown(count.distinct, asked["distinct"]):   # до вызова модели
+                why = "вышел новый словарь" if newer else \
+                    f"мест стало больше: было {asked['places']}, сейчас {count.writable}; разных вместе с правилами и " \
+                    f"памятью ролей было {asked['distinct']}, сейчас {count.distinct}"
+                # следующий шаг — первый вопрос; план, который ждал ответа, его бы не пустил
+                asked["again"] = True
+                if not unfinished(state) and not a.after:
+                    state.pop("plan", None)
+                save_state(a.base, state)
+                raise Refused(f"после ответа владельца {why}. Его «да» на это не распространяется, модель не вызвана.\n"
+                              + next_step(a, conn, state, words, count))
+            found = {k: p for k, p in count.found.items() if any(map(count.is_ours, p["at"]))}
+            print(f"мест {count.ours}, разных {len(found)}", flush=True)
+            store = Store(answers_file(a, words))
+            edits, left, flagged, silent = choose(model, store, words, found)
+            # места считаются пробной записью: столько и запишется; замена, которая задела бы закрытое во всех своих
+            # местах, в план не идёт
+            rows, _missed, _before, shut, here = planned_rows(base, words, edits)
+    in_base = sum(len(r[5]) for r in rows)
+    for k, n in shut.items():
+        if n == sum(x[0] in WRITE for x in found[k]["at"]):
+            del edits[k]
+            left[k] = "задет закрытый текст"
+            here -= 1
     out = plans_dir(a.base) / stamp()
     out.mkdir()
-    text = json.dumps(dict(dictionary=words.print, after=after, edits=edits, left=left, flagged=flagged),
+    text = json.dumps(dict(dictionary=words.print, after=after, here=here, edits=edits, left=left, flagged=flagged),
                       ensure_ascii=False, indent=0)
     (out / "plan.json").write_bytes(text.encode("utf-8"))
     write_pairs(out / "pairs.md", count, found, edits, left, flagged)
     files = write_suggestions(out, count, found, edits)
-    in_base = sum(x[0] in WRITE for k in edits for x in found[k]["at"])
+    first = [k for k in silent if (SILENT, k) not in store.d]      # молчит второй раз — место остаётся как есть
+    store.add(SILENT, dict.fromkeys(first, 1), {})
     state = load_state(conn)
-    state["plan"] = dict(dir=out.name, print=sha(text), at=now(), places=in_base, after=after)
+    state["plan"] = dict(dir=out.name, print=sha(text), at=now(), places=in_base, after=after, silent=len(first))
     if a.after:
         state.pop("closed", None)                 # запись второго прохода ждёт своего ответа владельца
-    if not in_base and not silent:
-        close(state, "в записках и карточках заменять нечего", now(), words, count.ours)
+    if not in_base and not state["plan"]["silent"]:
+        state["closed"] = dict(how="в записках и карточках заменять нечего", at=now())
     save_state(a.base, state)
     why = collections.Counter(reason.split(":")[0] for reason in left.values())
     spent = store.sum
@@ -790,12 +963,19 @@ def cmd_plan(a) -> int:
     print(f"   пары «было → стало»: {(out / 'pairs.md').as_posix()}")
     for path, who in files:
         print(f"   предложения: {path.as_posix()} — вносит {who}")
-    if silent:
-        print(f"⚠️ без ответа модели остались разных мест: {silent}. Повтори plan: платить только за них — "
-              f"{command(a, 'plan')}")
+    if len(silent) > len(first):
+        print(f"   модель второй раз не ответила на разных мест: {len(silent) - len(first)} — они остаются как есть")
+    if first:
+        print(f"⚠️ без ответа модели остались разных мест: {len(first)}. Повтори plan: платить только за них — "
+              f"{command(a, 'plan --after' if a.after else 'plan')}")
         return 1
-    print(next_step(a, state, words, count, waiting(state, words, count.ours), own_role(conn, a.role)))
+    print(next_step(a, conn, state, words, count))
     return 0
+
+
+def judged(k: str, edit) -> str:
+    """Ключ ответа проверки — место и сама замена: ответ о другой замене того же места не годится."""
+    return "\2".join((k, *edit[1:]))
 
 
 def choose(model, store: Store, words, found: dict) -> tuple:
@@ -804,7 +984,9 @@ def choose(model, store: Store, words, found: dict) -> tuple:
     replace, check = prompts(words)
     edits, left, todo = {}, {}, list(found)
     for step, size in (("замена", CHUNK), ("замена-2", 10)):
-        ask(model, store, step, replace, "low", [(k, "{}[[{}]]{}".format(*cut(found[k], WIN))) for k in todo], size)
+        # место, на которое уже ответила вторая попытка, первую не платит
+        ask(model, store, step, replace, "low", [(k, "{}[[{}]]{}".format(*cut(found[k], WIN))) for k in todo
+                                                 if ("замена-2", k) not in store.d], size)
         again = []
         for k in todo:
             reply = store.d.get((step, k))
@@ -822,10 +1004,10 @@ def choose(model, store: Store, words, found: dict) -> tuple:
         todo = again
     flagged, todo = {}, list(edits)
     for step in ("проверка", "проверка-2", "проверка-3"):
-        ask(model, store, step, check, "medium", [(k, around(found[k], edits[k], WIN)) for k in todo], CHUNK)
+        ask(model, store, step, check, "medium", [(judged(k, edits[k]), around(found[k], edits[k], WIN)) for k in todo], CHUNK)
         again = []
         for k in todo:
-            verdict = store.d.get((step, k)) or {}
+            verdict = store.d.get((step, judged(k, edits[k]))) or {}
             if not verdict:
                 del edits[k]
                 left[k] = "проверка не ответила"
@@ -842,7 +1024,7 @@ def choose(model, store: Store, words, found: dict) -> tuple:
                 del edits[k]
                 left[k] = "проверка не приняла"
         todo = again
-    silent = agree(model, store, found, edits, flagged) + sum(why.endswith("не ответила") for why in left.values())
+    silent = agree(model, store, found, edits, flagged) + [k for k, why in left.items() if why.endswith("не ответила")]
     return {k: pad(words, found[k], edit) for k, edit in edits.items()}, left, flagged, silent
 
 
@@ -853,7 +1035,8 @@ def pad(words, place, edit) -> list:
     """Столбцы выровнены точками (от четырёх) или пробелами (от трёх): замена другой длины не сдвигает правый столбец."""
     i, was, new = edit
     run = RUN.match(flat(place["l"]) + flat(place["m"]) + flat(place["r"]), i + len(was))
-    if not run or len(was) == len(new) or "⏎" in was or words.any.search(run.group()):
+    if not run or len(was) == len(new) or "⏎" in was or words.any.search(run.group()) \
+            or not (flat(place["l"]) + flat(place["m"]) + flat(place["r"]))[run.end():].split("⏎")[0].strip():
         return edit
     fill = run.group(1)
     gap = " " if fill[-1] == "." and fill[0] == " " else ""
@@ -877,15 +1060,16 @@ def distant(place, edit) -> bool:
     return bool(HE.search(after[:230]) or DID.search(re.split(r"[.;!?](?:\s|⏎|$)", after)[0][:90]))
 
 
-def agree(model, store: Store, found: dict, edits: dict, flagged: dict) -> int:
+def agree(model, store: Store, found: dict, edits: dict, flagged: dict) -> list:
     """Согласование: такие места перечитываются с окном в 32 слова; исправление остаётся, если его подтвердил второй вызов.
-    Возвращает число мест, оставшихся без ответа."""
-    silent, before, todo = 0, {}, [k for k, edit in edits.items() if distant(found[k], edit)]
+    Возвращает места, оставшиеся без ответа."""
+    silent, before, todo = [], {}, [k for k, edit in edits.items() if distant(found[k], edit)]
     for step in ("согласование", "согласование-2"):
-        ask(model, store, step, AGREE, "medium", [(k, around(found[k], edits[k], 32)) for k in todo], CHUNK)
+        ask(model, store, step, AGREE, "medium", [(judged(k, edits[k]), around(found[k], edits[k], 32)) for k in todo], CHUNK)
         for k in todo:
-            verdict = store.d.get((step, k)) or {}
-            silent += not verdict
+            verdict = store.d.get((step, judged(k, edits[k]))) or {}
+            if not verdict:
+                silent.append(k)
             if step == "согласование-2":
                 if verdict.get("ok") is True:
                     flagged.setdefault(k, []).append([before[k][2], "согласование", edits[k][2]])
@@ -954,16 +1138,21 @@ def audit(conn, role: str, table: str, column: str, rid: int, words: str) -> Non
                  (role, f"{table}:{rid}:{column}", words))
 
 
+CROSSED, LETTER = "соседние замены пересеклись или задет перевод строки", "разная первая буква"
+LOST = "текст рядом изменился или записи больше нет"
+
+
 def rewrite(text: str, todo: list, owner: list) -> tuple:
-    """(новый текст, сделанные правки [позиция, было, стало], число несделанных, ключи задевших закрытое).
+    """(новый текст, сделанные правки [позиция, было, стало], несделанные по причинам, ключи задевших закрытое).
     todo: (начало слова, конец, было, стало, ключ места)."""
-    line, new, edge, done, missed, shut = flat(text), text, len(text), [], 0, []
+    line, new, edge, done, missed, shut = flat(text), text, len(text), [], collections.Counter(), []
     for start, end, was, say, key in sorted(todo, reverse=True):      # с конца: прежние позиции не сдвигаются
         i = locate(line, start, end, was)
         real = text[i:i + len(was)]
         # куски пересеклись, либо внутри стоит CR или сам знак ⏎ — перевод строки обратно не восстановить
         if i < 0 or i + len(was) > edge or "\r" in real or "⏎" in real:
-            missed += 1
+            # ключ места не различает регистр: «Прибор» и «прибор» идут под одним, а кусок подобран для одного
+            missed[LETTER if i < 0 and locate(line.lower(), start, end, was.lower()) >= 0 else CROSSED] += 1
             continue
         say = say.replace("⏎", "\n")
         if plain_words.touches(text, i, real, say, owner):
@@ -1011,160 +1200,240 @@ def make_backup(conn, db, plan_file: Path) -> Path:
     return out
 
 
+def permission(a, conn, state: dict) -> dict:
+    """Слова владельца на запись готового плана. Запись уже начата — те же, из базы."""
+    write, plan, closed = state.get("write", {}), state["plan"], state.get("closed", {})
+    said = None if unfinished(state) and not (a.word or a.word_file) else owner_word(a)
+    if unfinished(state) and (not said or (said["word"], said["at"]) == (write["word"], write["at"])):
+        return {k: write[k] for k in ("word", "at", "role")}
+    shown = Path(a.plan).name if a.plan else ""
+    if shown != plan["dir"]:
+        raise Refused((f"владелец отвечал на план {shown}, а нынешний — {plan['dir']}" if shown else
+                       "не назван план, на который отвечал владелец (--plan)")
+                      + f". Задай ему второй вопрос — {command(a, 'question --second')}: готовая команда записи в нём")
+    # после возврата нужен новый ответ: прежний уже исполнен и отменён
+    not_reused(conn, said, max(plan["at"], closed["at"] if closed.get("how") == RETURNED else ""))
+    return said
+
+
 def cmd_apply(a) -> int:
-    said = owner_word(a)
     conn = open_db(a.base, write=a.go)
     state, words = load_state(conn), plain_words.load(a.base)
     plan = state.get("plan")
     if not plan:
-        raise Refused(f"готового плана нет: сначала {command(a, 'plan')}")
+        raise Refused("готового плана нет.\n" + next_step(a, conn, state, words))
+    closed = state.get("closed", {})
+    if closed.get("how", RETURNED) != RETURNED:    # слово вернули в записку после записи — это уже новое место, с новым «да»
+        raise Refused("по этому плану записывать нечего.\n" + next_step(a, conn, state, words))
     folder = plans_dir(a.base) / plan["dir"]
-    edits = read_plan(a, plan)["edits"]
-    # после возврата нужен новый ответ: прежний уже исполнен и отменён
-    returned = state.get("closed", {}).get("how") == RETURNED
-    since = max(plan["at"], state["closed"]["at"] if returned else "")
-    if said["at"] < since:
-        raise Refused(f"ответ владельца от {said['at']} старше плана или возврата от {since}: покажи ему нынешний план")
-    if (said["word"], said["at"]) == (state["answer"]["word"], state["answer"]["at"]):
-        raise Refused("это первый ответ владельца — на счёт и цену. Для записи нужен второй, на готовый план")
-    if a.go:
-        ready_to_write(conn)
-        copy = make_backup(conn, a.base, folder / "plan.json")
-        print(f"копия базы: {copy.as_posix()}", flush=True)
-    rows, missed, before, shut = planned_rows(conn, words, edits)
     if not a.go:
-        print(f"пробный прогон: записалось бы {sum(len(r[5]) for r in rows)} мест в {len(rows)} строках, не вышло бы {missed}, "
-              f"задели бы закрытый текст {sum(shut.values())}; в базу ничего не записано.\n"
-              f"Эти числа стоят во втором вопросе владельцу: {command(a, 'question --second')}. Запись — та же команда с --go")
+        raw = read_plan(a, state)
+        rows, missed, _before, shut, here = planned_rows(conn, words, raw["edits"])
+        print(f"пробный прогон: записалось бы {sum(len(r[5]) for r in rows)} мест в {len(rows)} строках, не вышло бы "
+              f"{sum(missed.values())}, задели бы закрытый текст {sum(shut.values())}, {LOST} — "
+              f"{0 if unfinished(state) else max(0, raw['here'] - here)}; в базу ничего не записано.\n"
+              f"Эти числа стоят во втором вопросе владельцу: {command(a, 'question --second')}. Запись — с его ответом и --go")
         return 0
-    # повтор той же записи после срыва помнит первую копию: вторая снята уже с частью замен
-    prior = state.get("write") or {}
-    keep = prior.get("plan") == plan["print"] and not returned
-    state["write"] = dict(said, plan=plan["print"], backup=prior["backup"] if keep else copy.parent.as_posix())
-    save_state(a.base, state)
-    conn.execute("BEGIN IMMEDIATE")
-    audit(conn, said["role"], "meta", "value", STATE_KEY,
-          f"слово владельца на запись: «{said['word']}», {said['at']}, план {plan['print']}")
-    conn.execute("COMMIT")
-    journal = folder / f"journal-{stamp()}.jsonl"
-    written, moved = write_rows(conn, rows, journal, said["role"], f"план {plan['print']}")
-    whole = conn.execute("PRAGMA quick_check").fetchone()[0]
+    ready_to_write(conn)
+    said, raw = permission(a, conn, state), read_plan(a, state)
+    copy = make_backup(conn, a.base, folder / "plan.json")
+    print(f"копия базы: {copy.as_posix()}", flush=True)
     count = Count(conn, a.base, words, a.source)
-    after = sum(count.per[t] for t in WRITE)
-    note = folder / "note.md"
-    if written or not note.exists():               # повтор без новых замен прежнюю записку не трогает
-        write_note(a, conn, note, state["write"])
-    close(state, WRITTEN, now(), words, count.ours)
-    save_state(a.base, dict(state, places=count.ours))
-    print(f"✅ записано {sum(len(r[5]) for r in written)} мест в {len(written)} строках · было {before}, стало {after} · "
-          f"не вышло {missed} · целостность базы: {whole}")
+    rows, missed, before, shut, here = planned_rows(conn, words, raw["edits"])
+    # повтор той же записи после срыва помнит первую копию: вторая снята уже с частью замен. Возврат запись забывает.
+    # Сколько мест плана пропало, видно тоже только при первой: дальше среди ненайденных — уже записанные.
+    prior = state["write"] if unfinished(state) else dict(backup=copy.parent.as_posix(), lost=max(0, raw["here"] - here))
+    state.update(places=count.writable, write=dict(said, plan=plan["print"], backup=prior["backup"], lost=prior["lost"]))
+    with writing(conn):
+        audit(conn, said["role"], "meta", "value", STATE_KEY,
+              f"слово владельца на запись: «{said['word']}», {said['at']}, план {plan['print']}")
+        put_state(conn, state)
+    journal, note = folder / f"journal-{stamp()}.jsonl", folder / "note.md"
+
+    def progress(part, last, moved):
+        for seen in (state, state["asked"]):
+            seen["places"] = max(0, seen["places"] - sum(r[6] for r in part))
+        if last:
+            write_note(a, conn, note, state["write"])
+        if last and not moved:                    # осталась изменившаяся строка — запись ждёт повтора
+            state["closed"] = dict(how=WRITTEN, at=now())
+        put_state(conn, state)
+
+    written, moved = write_rows(conn, rows, journal, said["role"], f"план {plan['print']}, {journal.stem}", raw["after"],
+                                progress)
+    remember_kept(a, words, raw, written)
+    whole = conn.execute("PRAGMA quick_check").fetchone()[0]
+    print(f"✅ записано {sum(len(r[5]) for r in written)} мест в {len(written)} строках · было {before}, стало "
+          f"{before - sum(r[6] for r in written)} · не вышло {sum(missed.values())} · целостность базы: {whole}")
     print(count.beyond(WRITE), end="")
     if shut:
         print(f"   не записано {sum(shut.values())}: замена задела бы закрытый текст (цитату, чужие слова, код)")
     if missed:
-        print(f"   не вышло — куски соседних слов пересеклись или задели перевод строки; их добирает второй проход: "
+        why = " · ".join(f"{w} — {n}" for w, n in missed.most_common())
+        print(f"   не вышло: {why}; их добирает второй проход: {command(a, 'plan --after')}")
+    if prior["lost"]:
+        print(f"   замен плана не нашли своего места: {prior['lost']} — {LOST}; их добирает второй проход: "
               f"{command(a, 'plan --after')}")
     for r in moved:
-        print(f"   ⚠️ {r[0]}.{r[1]} {r[2]}: строка изменилась с момента чтения, не тронута — повтори ту же команду")
+        print(f"   ⚠️ {r[0]}.{r[1]} {r[2]}: строка изменилась с момента чтения, не тронута — допиши: {command(a, 'apply --go')}")
     if note.exists():
-        print(f"👉 поправка в ленту готова: python {(HERE / 'write-message.py').as_posix()} --role {said['role']} --file "
-              f"\"{note.as_posix()}\"")
-    print(f"   вернуть прежний текст: {command(a, 'undo --go')}")
+        letter = f' --role {said["role"]} --file "{note.as_posix()}"'
+        print(f"👉 поправка в ленту готова: {command(a, letter, 'write-message.py')}")
+    print(f"   вернуть прежний текст: {undo_command(a, folder.name)}")
     return 1 if moved or whole != "ok" else 0
 
 
-WRITTEN, RETURNED = "замены записаны", "прежний текст возвращён"
+def remember_kept(a, words, raw: dict, written: list) -> None:
+    """Место «оставить как есть» рядом с заменённым получает новые соседи, а с ними новый ключ: ответ модели переносится
+    на него, чтобы второй проход не платил за решённое."""
+    kept = {k: why for k, why in raw["left"].items() if why.startswith("слово в обычном смысле")}
+    moved = {}
+    for _table, _column, _rid, old, new, done, _fewer in written:
+        for x in words.any.finditer(old):
+            why = kept.get(plain_words.key_of(old, x))
+            if not why:
+                continue
+            at = x.start() + sum(len(say) - len(was) for i, was, say in done if i < x.start())
+            now_there = words.any.match(new, at)
+            if now_there:
+                moved[plain_words.key_of(new, now_there)] = {"keep": why.partition(": ")[2]}
+    if moved:
+        Store(answers_file(a, words)).add("замена", moved, {})
 
 
 def planned_rows(conn, words, edits: dict) -> tuple:
-    """([(таблица, колонка, строка, прежний текст, новый текст, правки)], несделанные места, мест всего,
-    Counter «ключ места → сколько раз замена задела бы закрытое»)."""
-    todo, before, owner = collections.OrderedDict(), 0, plain_words.owner_texts(conn)
+    """([(таблица, колонка, строка, прежний текст, новый текст, правки, на сколько мест стало меньше)], несделанные места,
+    мест всего, Counter «ключ места → сколько раз замена задела бы закрытое», сколько замен нашли своё место)."""
+    todo, before, here, owner = collections.OrderedDict(), 0, 0, plain_words.owner_texts(conn)
     for k, place in plain_words.scan(conn, words, WRITE).items():
         before += len(place["at"])
         if k in edits:
+            here += 1
             _i, was, say = edits[k]
             for table, column, rid, start in place["at"]:
                 todo.setdefault((table, column, rid), []).append((start, start + len(place["m"]), was, say, k))
-    rows, missed, shut = [], 0, collections.Counter()
+    rows, missed, shut = [], collections.Counter(), collections.Counter()
     for (table, column, rid), items in todo.items():
         old = conn.execute(f'SELECT "{column}" FROM {table} WHERE rowid = ?', (rid,)).fetchone()[0]
         new, done, bad, closed = rewrite(old, items, owner)
-        missed += bad
+        stands = plain_words.open_places(new, words, owner)
+        if stands:                                  # иначе слово взял с собой кусок соседнего места: добирать нечего
+            missed.update(bad)
         shut.update(closed)
         if done:
-            rows.append((table, column, rid, old, new, done))
-    return rows, missed, before, shut
+            rows.append((table, column, rid, old, new, done, plain_words.open_places(old, words, owner) - stands))
+    return rows, missed, before, shut, here
 
 
-def write_rows(conn, rows: list, journal: Path, role: str, basis: str) -> tuple:
-    """→ (записанные строки, изменившиеся с момента чтения)."""
+def write_rows(conn, rows: list, journal: Path, role: str, basis: str, continued, progress) -> tuple:
+    """→ (записанные строки, изменившиеся с момента чтения). Первая строка журнала — какой проход он продолжает;
+    progress(порция, последняя ли, изменившиеся) пишет состояние той же транзакцией."""
     written, moved = [], []
-    with open(journal, "x", encoding="utf-8", newline="\n") as f:
-        for i in range(0, len(rows), 100):         # короткими порциями: чужая запись в базу не ждёт
-            part = []
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                for table, column, rid, old, new, done in rows[i:i + 100]:
-                    if write_text(conn, table, column, rid, old, new):
+    try:
+        with open(journal, "x", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(dict(after=continued)) + "\n")
+            for i in range(0, len(rows) or 1, 100):    # короткими порциями: чужая запись в базу не ждёт
+                part = []
+                with writing(conn):
+                    for row in rows[i:i + 100]:
+                        table, column, rid, old, new, done, _fewer = row
+                        if not write_text(conn, table, column, rid, old, new):
+                            moved.append((table, column, rid))
+                            continue
                         audit(conn, role, table, column, rid, f"{basis}: было {sha(old)}, стало {sha(new)}, мест {len(done)}")
-                        part.append((table, column, rid, old, new, done))
-                    else:
-                        moved.append((table, column, rid))
-                for table, column, rid, old, new, done in part:
-                    f.write(json.dumps([table, column, rid, sha(old), sha(new), done], ensure_ascii=False) + "\n")
-                f.flush()
-                os.fsync(f.fileno())               # журнал на диске раньше, чем правка в базе
-                conn.execute("COMMIT")
-            except sqlite3.Error as e:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise Refused(f"запись прервана: база не отвечает ({e}). Уже записано строк {len(written)} из {len(rows)}. "
-                              "Повтори ту же команду: записанное второй раз не пишется; вернуть — undo --go") from e
-            written += part
+                        f.write(json.dumps([table, column, rid, sha(old), sha(new), done], ensure_ascii=False) + "\n")
+                        part.append(row)
+                    f.flush()
+                    os.fsync(f.fileno())               # журнал на диске раньше, чем правка в базе
+                    progress(part, i + 100 >= len(rows), moved)
+                written += part
+    except (sqlite3.Error, OSError) as e:
+        raise Refused(f"запись прервана ({e}). Уже записано строк {len(written)} из {len(rows)}. "
+                      "Повтори ту же команду: записанное второй раз не пишется; вернуть — undo --go") from e
     return written, moved
 
 
 def write_note(a, conn, path: Path, said: dict) -> None:
     """Записка-поправка. Числа — по audit_log за весь план, а не за этот запуск: строка следа пишется той же
     транзакцией, что и замена (в журнале же остаются и строки откатившейся порции). Возвращённое раньше не в счёт."""
-    logged = set(conn.execute(
-        "SELECT target, diff_md FROM audit_log WHERE action = 'clean-words' AND diff_md LIKE ? AND rowid > COALESCE("
-        "(SELECT MAX(rowid) FROM audit_log WHERE action = 'clean-words' AND diff_md LIKE 'возврат:%'), 0)",
-        (f"план {said['plan']}:%",)))
-    if not logged:
+    places = collections.defaultdict(int)
+    for target, diff in conn.execute("SELECT target, diff_md FROM audit_log WHERE action = 'clean-words' ORDER BY rowid"):
+        if diff.startswith("возврат:"):
+            places.pop(target_row(target), None)
+        elif diff.startswith(f"план {said['plan']},"):
+            places[target_row(target)] += int(diff.rsplit(" ", 1)[1])
+    if not places:
         return
-    rows = collections.defaultdict(set)
-    for target, _diff in logged:
-        rows["карточек" if target.startswith("backlog") else "записок"].add(target.rsplit(":", 1)[0])   # без колонки
-    places = sum(int(diff.rsplit(" ", 1)[1]) for _target, diff in logged)
+    rows = {(table, rid) for table, _column, rid in places}
+    cards = sum(table.startswith("backlog") for table, _rid in rows)
     backup = Path(said["backup"])
-    prints = " · ".join(f"{name} {sha((backup / name).read_bytes())}" for name in ("clean-words.py", "plain_words.py"))
+    files = [backup / name for name in ("clean-words.py", "plain_words.py")]
+    prints = " · ".join(f"{x.name} {sha(x.read_bytes())}" for x in files if x.exists()) or "копию уже убрали"
     path.write_text(
-        f"Поправка: в старых записях внутренние слова заменены обычными — записок {len(rows['записок'])}, карточек и их "
-        f"событий {len(rows['карточек'])}, мест {places}. Тексты изменены прямо в базе, мимо службы.\n\n"
+        f"Поправка: в старых записях внутренние слова заменены обычными — записок {len(rows) - cards}, карточек и их "
+        f"событий {cards}, мест {sum(places.values())}. Тексты изменены прямо в базе, мимо службы.\n\n"
         f"Владелец разрешил: «{said['word']}», {said['at']}. План {said['plan']}, пары «было → стало»: "
         f"{(path.parent / 'pairs.md').as_posix()}\n"
         f"Копия базы до записи: {(backup / 'mezosync.db').as_posix()}; рядом plan.json и программы: {prints}\n"
-        f"Замена исказила смысл — назовите запись; вернуть всё: {command(a, 'undo --go')}\n", encoding="utf-8", newline="\n")
+        f"Замена исказила смысл — назовите запись; вернуть всё: {undo_command(a, path.parent.name)}\n",
+        encoding="utf-8", newline="\n")
 
 
-def journal_records(folders: list) -> list:
-    """Правки всех журналов, последние — первыми: (имя каталога плана, таблица, колонка, строка, было, стало, правки)."""
-    records = []
-    for folder in folders:
-        for journal in sorted(folder.glob("journal-*.jsonl"), reverse=True):
-            lines = journal.read_bytes().split(b"\n")
-            # строка без перевода строки недописана: её порция в базу не попала — commit идёт после записи на диск
-            if lines.pop():
-                print(f"   ⚠️ в журнале {journal.as_posix()} последняя строка недописана — пропущена, в базу она не попала")
-            for line in reversed(lines):
-                try:
-                    records.append((folder.name, *json.loads(line.decode("utf-8"))))
-                    assert len(records[-1]) == 7
-                except (ValueError, AssertionError):
-                    raise Refused(f"журнал {journal.as_posix()} не читается: строка {line[:80]!r}") from None
-    return records
+def target_row(target: str) -> tuple:
+    """Строка базы по полю target журнала правок; записка и её копия в архиве — одна строка."""
+    table, rid, column = target.split(":", 2)
+    return min(table, MOVED.get(table, table)), column, rid
+
+
+def journal_records(folders: list) -> tuple:
+    """([правки всех журналов, последние — первыми: (имя каталога плана, таблица, колонка, строка, было, стало, правки)],
+    {каталог: проход, который он продолжал}, каталоги — с последней записанной чистки)."""
+    records, continued, order = [], {}, []
+    for journal in sorted((j for d in folders for j in d.glob("journal-*.jsonl")), key=lambda j: j.name, reverse=True):
+        name, lines = journal.parent.name, journal.read_bytes().split(b"\n")
+        # строка без перевода строки недописана: её порция в базу не попала — commit идёт после записи на диск
+        if lines.pop():
+            print(f"   ⚠️ в журнале {journal.as_posix()} последняя строка недописана — пропущена, в базу она не попала")
+        if not lines:
+            continue
+        if name not in order:
+            order.append(name)
+        line = lines[0]
+        try:
+            continued[name] = json.loads(line.decode("utf-8"))["after"]
+            for line in reversed(lines[1:]):
+                records.append((name, *json.loads(line.decode("utf-8")), journal.stem))
+                assert len(records[-1]) == 8
+        except (ValueError, KeyError, TypeError, AssertionError):
+            raise Refused(f"журнал {journal.as_posix()} не читается: строка {line[:80]!r}. Если он не от той чистки, которую "
+                          "возвращаешь, убери его каталог в сторону и повтори") from None
+    return records, continued, order
+
+
+def committed(conn, records: list) -> list:
+    """Правки, о которых есть что решать, каждая — с отметкой, есть ли её след в audit_log. След пишется той же
+    транзакцией, что текст, и называет свой журнал. Не берутся: уже возвращённые и те, что записал другой журнал.
+    Следа нет нигде — порция откатилась либо след пропал: это решит сам текст."""
+    wrote, back, named = {}, {}, set()
+    for n, target, diff in conn.execute("SELECT rowid, target, diff_md FROM audit_log WHERE action = 'clean-words' "
+                                        "ORDER BY rowid"):
+        row = target_row(target)
+        found = re.match(r"план \w+, (journal-[\w-]+): было \w+, стало (\w+)", diff)
+        if found:
+            wrote[row, found.group(1)] = n
+            named.add((row, found.group(2)))
+        found = re.match(r"возврат: было (\w+), стало (\w+)", diff)
+        if found:
+            back[row, *found.groups()] = n
+    keep = []
+    for r in records:
+        table, column, rid = row_of(r)
+        row = table, column, str(rid)
+        n = wrote.get((row, r[7]))
+        if n is None and (row, r[5]) in named or n is not None and back.get((row, r[5], r[4]), 0) > n:
+            continue
+        keep.append((*r, n is not None))
+    return keep
 
 
 def row_of(record) -> tuple:
@@ -1181,7 +1450,7 @@ def what_returns(conn, records: list, names: set) -> tuple:
     for n in range(len(records) - 1, -1, -1):
         earlier[row_of(records[n])].add(records[n][4])
         allowed[n] = frozenset(earlier[row_of(records[n])])
-    for n, (name, table, column, rid, was, became, done) in enumerate(records):
+    for n, (name, table, column, rid, was, became, done, _journal, traced) in enumerate(records):
         if name not in names:
             continue
         text = None
@@ -1191,10 +1460,17 @@ def what_returns(conn, records: list, names: set) -> tuple:
             if text is not None:
                 break
         if text is None:
-            bad.append(f"{table}.{column} {rid}: строки больше нет, возвращать некуда")
+            if conn.execute(f"SELECT 1 FROM {table} WHERE rowid = ?", (rid,)).fetchone():
+                already.add(at)                                        # поле очистили: вместе с заменой ушло и всё остальное
+            else:
+                bad.append(f"{table}.{column} {rid}: строки больше нет, возвращать некуда")
             continue
         if sha(text) != became and sha(text) in allowed[n]:           # запись сорвалась после журнала либо возврат уже был
             already.add(at)
+            continue
+        if not traced and sha(text) != became:
+            if sha(text) not in earlier[row_of(records[n])]:
+                bad.append(f"{table}.{column} {rid}: следа записи в audit_log нет, а текст правили — прочти строку сама")
             continue
         old = restore(text, done) if sha(text) == became else None
         if old is None or sha(old) != was:
@@ -1205,52 +1481,78 @@ def what_returns(conn, records: list, names: set) -> tuple:
     return changes, sum(c[7] for c in changes), already - set(seen), bad
 
 
+def undo_command(a, plan: str) -> str:
+    """Возврат называет свою чистку: без имени та же команда, позванная позже, сняла бы следующую."""
+    return command(a, f"undo --plan {plan} --go")
+
+
 def cmd_undo(a) -> int:
-    folders = sorted({p.parent for p in plans_dir(a.base).glob("*/journal-*.jsonl")}, reverse=True)
-    if not folders:
-        raise Refused("журнала записи нет: возвращать нечего")
+    folders = sorted({p.parent for p in plans_dir(a.base).glob("*/journal-*.jsonl")})
     conn = open_db(a.base, write=a.go)
     state, role = load_state(conn), own_role(conn, a.role)
-    records = journal_records(folders)
+    records, continued, order = journal_records(folders)
+    begun = state["plan"]["dir"] if unfinished(state) else None
+    if begun and begun not in order and (not a.plan or Path(a.plan).name == begun):      # возвращать нечего или не по чему
+        backup = f"{state['write']['backup']}/mezosync.db"
+        if a.go:
+            state["closed"] = dict(how=RETURNED, at=now())
+            state.pop("write")
+            with writing(conn):
+                put_state(conn, state)
+        print(f"{'✅ запись прекращена' if a.go else 'пробный прогон: с --go запись была бы прекращена'}. Журнала её нет: либо "
+              f"она оборвалась до первой строки, либо каталог плана пропал — тогда что записано, видно по audit_log, а прежние "
+              f"тексты — в копии базы {backup}")
+        return 0
+    if not order:
+        raise Refused("журнала записи нет: возвращать нечего")
+    target = Path(a.plan).name if a.plan else order[0]
+    if target not in order:
+        raise Refused(f"по каталогу {target} журнала записи нет; есть: {', '.join(order)}")
+
+    def root(name):                        # первый проход чистки
+        while continued.get(name):
+            name = continued[name]
+        return name
+    chain = {x for x in order if root(x) == root(target)}            # чистка возвращается со всеми своими проходами
+    # всё, что может отказать или долго читать, — до первой правки
+    words = plain_words.load(a.base)
+    count = Count(conn, a.base, words, a.source)
     if a.go:
-        conn.execute("BEGIN IMMEDIATE")
-    done_with, changes = set(), []
-    for newest in folders:
-        if newest.name in done_with:
-            continue
-        chain, folder = set(), newest          # каталог записи и каталоги проходов, которые она продолжала
-        while folder:
-            chain.add(folder.name)
-            after = json.loads((folder / "plan.json").read_bytes()).get("after")
-            folder = plans_dir(a.base) / after if after else None
-        done_with |= chain
+        ready_to_write(conn)
+    with writing(conn) if a.go else contextlib.nullcontext():
+        records = committed(conn, records)
         changes, back, already, bad = what_returns(conn, records, chain)
         for line in bad:
             print(f"   ⚠️ {line}")
-        if changes:
-            break
-        print(f"   по журналу {newest.as_posix()} возвращать нечего: уже прежний текст, строк {len(already)}, "
-              f"не тронуто строк {len(bad)}")
-    if not changes:
         if a.go:
-            conn.execute("COMMIT")
-        print("⚠️ возвращать нечего: ни по одному журналу")
-        return 1
-    print(f"   возвращаю по журналу {newest.as_posix()}")
-    if a.go:
-        for table, column, rid, text, old, was, became, places in changes:
-            write_text(conn, table, column, rid, text, old)
-            audit(conn, role or "clean-words", table, column, rid, f"возврат: было {became}, стало {was}, мест {places}")
-        conn.execute("COMMIT")
-        words = plain_words.load(a.base)
-        count = Count(conn, a.base, words, a.source)
-        close(state, RETURNED, now(), words, count.ours)
-        save_state(a.base, dict(state, places=count.ours))
-    print(f"{'✅ возвращено' if a.go else 'пробный прогон: вернулось бы'} мест {back} · уже прежний текст, строк {len(already)} · "
-          f"не тронуто строк {len(bad)}" + ("" if a.go else ". Возврат — та же команда с --go"))
-    if a.go:
-        print(f"👉 чистить снова — только по новому слову владельца: "
-              + command(a, 'answer --yes --word "…" --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ'))
+            for table, column, rid, old, new, was, became, places in changes:
+                write_text(conn, table, column, rid, old, new)
+                audit(conn, role or "clean-words", table, column, rid, f"возврат: было {became}, стало {was}, мест {places}")
+            state, owner = load_state(conn), plain_words.owner_texts(conn)
+            # мест бывает больше, чем замен: одна могла взять с собой соседнее слово
+            more = sum(plain_words.open_places(new, words, owner) - plain_words.open_places(old, words, owner)
+                       for _t, _c, _r, old, new, *_ in changes)
+            state["places"] = count.writable + more
+            if "asked" in state:                  # возвращённое владелец уже видел: само оно вопроса не вызывает
+                state["asked"]["places"] += more
+            last = state.get("plan") or {}
+            # возвращена та чистка, о которой состояние; и когда вернуть нечего, а запись начата: иначе она осталась бы
+            # «недописанной». Возврат прежней чистки нынешнего вопроса не решает
+            if {last.get("dir"), last.get("after")} & chain and (changes or state.get("write")):
+                state["closed"] = dict(how=RETURNED, at=now())
+                state.pop("write", None)
+            put_state(conn, state)
+    print(f"   по журналу {(plans_dir(a.base) / target).as_posix()}")
+    if not changes and not bad:
+        print("✅ возвращать нечего: все тексты уже прежние либо поля с тех пор очистили")
+    else:
+        print(f"{'✅ возвращено' if a.go else 'пробный прогон: вернулось бы'} мест {back} · уже прежний текст либо поле "
+              f"очистили, строк {len(already)} · не тронуто строк {len(bad)}" + ("" if a.go else ". Возврат — та же команда с --go"))
+    older = [x for x in order[order.index(target) + 1:] if x not in chain]
+    if older:
+        print(f"   сама программа к прежней чистке не идёт; нужна и она: {undo_command(a, older[0])}")
+    if a.go and (changes or not bad):
+        print(f"👉 чистить снова — только по новому слову владельца: {command(a, f'answer --yes {SAID}')}")
     return 1 if bad else 0
 
 
@@ -1259,6 +1561,16 @@ def read_text(conn, table: str, column: str, rid: int):
         return None
     row = conn.execute(f'SELECT "{column}" FROM {table} WHERE rowid = ?', (rid,)).fetchone()
     return row[0] if row else None
+
+
+def check_role(db, role: str) -> None:
+    conn = open_db(db)
+    try:
+        known = known_roles(conn)
+    finally:
+        conn.close()
+    if known and role.strip().upper() not in known:
+        raise Refused(f"роли {role.strip()} в контуре нет; есть: {', '.join(sorted(known))}")
 
 
 # ── ВХОД ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1290,10 +1602,15 @@ def parser() -> argparse.ArgumentParser:
             which = p.add_mutually_exclusive_group(required=True)
             which.add_argument("--yes", action="store_true", help="можно подбирать замены")
             which.add_argument("--no", action="store_true", help="не сейчас")
+        if name in ("undo", "apply"):
+            p.add_argument("--plan", help="каталог любого прохода чистки; без ключа — последняя записанная" if name == "undo"
+                           else "каталог плана, на который ответил владелец: он стоит в команде из второго вопроса")
         if name == "plan":
             p.add_argument("--after", action="store_true", help="второй проход после записи: добрать то, что не записалось")
         if name in ("answer", "apply"):
-            p.add_argument("--word", help="ответ владельца дословно")
+            word = p.add_mutually_exclusive_group()
+            word.add_argument("--word-file", help="файл с ответом владельца дословно")
+            word.add_argument("--word", help="то же ключом — для слов без кавычек и «$»")
             p.add_argument("--at", help="час ответа: ГГГГ-ММ-ДД ЧЧ:ММ UTC")
         if name in ("apply", "undo"):
             p.add_argument("--go", action="store_true", help="записать в базу")
@@ -1306,7 +1623,10 @@ def main() -> int:
     a = parser().parse_args()
     try:
         a.base = str(mezo_paths.resolve_db(a.db, __file__, readonly=a.cmd in ("check", "remind", "question") or None))
-        return a.func(a)
+        if a.role:
+            check_role(a.base, a.role)
+        with alone(a) if a.cmd in ("plan", "answer") or a.go else contextlib.nullcontext():
+            return a.func(a)
     except (Refused, plain_words.DictionaryError) as e:
         why = str(e)
     except sqlite3.Error as e:
