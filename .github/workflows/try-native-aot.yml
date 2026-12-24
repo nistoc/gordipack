@@ -1,0 +1,124 @@
+# Проба: собирается ли служба GordiWall одним файлом без среды .NET (Native AOT) и чего это стоит.
+# Живёт только в ветке try-native-aot, в main не вливается.
+name: Проба Native AOT
+
+on:
+  push:
+    branches: [try-native-aot]
+
+permissions:
+  contents: read
+
+jobs:
+  aot:
+    name: Native AOT ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rid: linux-x64 }
+          - { os: windows-latest, rid: win-x64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pack
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Обычная сборка
+        working-directory: pack
+        run: |
+          s=$(date +%s); python scripts/mezo_wall.py build; echo "секунд: $(( $(date +%s) - s ))"
+
+      - name: Сборка Native AOT
+        working-directory: pack
+        run: |
+          s=$(date +%s)
+          dotnet publish vnext/service/GordiWall/GordiWall.csproj -c Release -r ${{ matrix.rid }} \
+            -p:PublishAot=true -p:TreatWarningsAsErrors=false -p:JsonSerializerIsReflectionEnabledByDefault=true \
+            -o "$RUNNER_TEMP/aot" --nologo 2>&1 | tee "$RUNNER_TEMP/aot.log"
+          echo "секунд: $(( $(date +%s) - s ))"
+          echo "── предупреждения по кодам:"; grep -oE "warning [A-Z]+[0-9]+" "$RUNNER_TEMP/aot.log" | sort | uniq -c || true
+          ls -l "$RUNNER_TEMP/aot"
+
+      - name: Размер, время запуска и одинаков ли ответ
+        working-directory: pack
+        run: |
+          cat > "$RUNNER_TEMP/measure.py" <<'PY'
+          import json, os, statistics, subprocess, sys, tempfile, time
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import mezo_wall
+          plain = Path(mezo_wall.locate(Path("scripts/mezo_wall.py").resolve())).parent
+          aot = Path(os.environ["RUNNER_TEMP"]) / "aot"
+          exe = mezo_wall.EXE_NAME
+          for name, folder in (("обычная", plain), ("AOT", aot)):
+              files = [p for p in folder.rglob("*") if p.is_file()]
+              print(f"{name}: файлов {len(files)}, байт {sum(p.stat().st_size for p in files)}; "
+                    + ", ".join(f"{p.name} {p.stat().st_size}" for p in files))
+          work = Path(tempfile.mkdtemp()); req = work / "запрос.json"
+          req.write_text(json.dumps({"dir": str(work)}, ensure_ascii=False), encoding="utf-8")
+          contract = str(Path("vnext/service/contract/gordi-contract.json").resolve())
+          calls = {"самопроверка": ["body", "self-check", "--request", str(req)], "перечень": ["tools", "--contract", contract]}
+          for title, args in calls.items():
+              seen = {}
+              for name, folder in (("обычная", plain), ("AOT", aot)):
+                  times = []
+                  for _ in range(25):
+                      t = time.perf_counter()
+                      done = subprocess.run([str(folder / exe), *args], capture_output=True)
+                      times.append((time.perf_counter() - t) * 1000)
+                  seen[name] = (done.returncode, done.stdout)
+                  print(f"{title} · {name}: код {done.returncode}, медиана {statistics.median(times):.0f} мс, "
+                        f"наименьшее {min(times):.0f}, наибольшее {max(times):.0f}; "
+                        f"{done.stderr.decode('utf-8', 'replace')[:300]}")
+              print(f"{title}: ответы {'одинаковы' if seen['обычная'] == seen['AOT'] else 'РАЗНЫЕ'}")
+          PY
+          python "$RUNNER_TEMP/measure.py"
+
+      - name: Запуск на машине без .NET (чистый образ debian)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/aot:/w:ro" -v "$PWD/pack/vnext/service/contract:/c:ro" debian:stable-slim \
+            /w/gordi-wall tools --contract /c/gordi-contract.json | head -5
+
+      - name: Поставить сборку AOT на место обычной
+        working-directory: pack
+        run: |
+          cat > "$RUNNER_TEMP/swap.py" <<'PY'
+          import json, os, shutil, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import mezo_wall
+          exe = Path(mezo_wall.locate(Path("scripts/mezo_wall.py").resolve())); folder = exe.parent
+          stamp = json.loads((folder / mezo_wall.STAMP_NAME).read_text(encoding="utf-8"))
+          shutil.rmtree(folder); folder.mkdir()
+          shutil.copyfile(Path(os.environ["RUNNER_TEMP"]) / "aot" / mezo_wall.EXE_NAME, exe); exe.chmod(0o755)
+          stamp["files"] = {mezo_wall.EXE_NAME: mezo_wall._sha256_file(exe)}
+          (folder / mezo_wall.STAMP_NAME).write_text(json.dumps(stamp, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+          mezo_wall.verify_folder(folder, stamp["digest"]); mezo_wall.self_check(exe)
+          print("на месте обычной сборки один файл:", sorted(p.name for p in folder.iterdir()))
+          PY
+          python "$RUNNER_TEMP/swap.py"
+
+      # Нарочные поломки приёмки собирают обычной сборкой, случаи без поломки идут на службе AOT.
+      - name: Приёмки службы на сборке AOT
+        run: |
+          python pack/scripts/init-group.py --name ci --path "$PWD/.mezosync" --domain data-platform --roles coord core stud taxo
+          for b in bite-feed-note bite-feed-read-ack bite-feed-broadcast bite-feed-read-broadcasts bite-card-edit bite-set-rule-revoke bite-rule-status bite-improve-close; do
+            s=$(date +%s); timeout 1200 python pack/vnext/prototype/$b.py > "$RUNNER_TEMP/$b.txt" 2>&1; c=$?
+            echo "$b: код $c, секунд $(( $(date +%s) - s )), ✅ $(grep -c '✅' "$RUNNER_TEMP/$b.txt"), 🔴 $(grep -c '🔴' "$RUNNER_TEMP/$b.txt")"
+            if [ $c -ne 0 ]; then grep '🔴' "$RUNNER_TEMP/$b.txt" | head -12; tail -5 "$RUNNER_TEMP/$b.txt"; fi
+          done
+          echo "── дерево после приёмок:"; ls -l pack/vnext/service/wall-build/*/ | head
