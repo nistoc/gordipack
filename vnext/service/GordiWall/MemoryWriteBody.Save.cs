@@ -63,8 +63,7 @@ internal static partial class MemoryWriteBody
         const string lost = "память роли НЕ записана";
         return Write(io, who, lost, (conn, p) =>
         {
-            p.Step = "начало записи";
-            Begin(conn);
+            Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
             var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
             var touched = Touch(conn, p, who, a.Touch, a.Chat);
@@ -124,8 +123,7 @@ internal static partial class MemoryWriteBody
         const string lost = "отметка взгляда НЕ записана";
         return Write(io, who, lost, (conn, p) =>
         {
-            p.Step = "начало записи";
-            Begin(conn);
+            Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
             var (body, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
             if (body is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{a.Section} нет — смотреть нечего");
@@ -168,22 +166,24 @@ internal static partial class MemoryWriteBody
         return lines;
     }
 
+    /// <summary>Отменил ли сбой только свою часть записи. Транзакции уже нет — отменено всё, и продолжать нельзя.</summary>
+    private static bool OnlyThisPart(CardsConn conn, Exception e) => e is not CardsExit && conn.InTransaction;
+
     /// <summary>Снимок отметки прочитанного в точке возврата: его сбой — строка, память сохраняется без него.</summary>
     private static List<string> Snapshot(CardsConn conn, Progress p, TouchArgs chat, string actor, string? how, string at)
     {
         if (how is null) return [];
         p.Step = "снимок отметки прочитанного";
-        conn.Db.Exec("SAVEPOINT memory_snapshot");
+        conn.Savepoint("memory_snapshot");
         try
         {
             var lines = RememberMark(conn, chat, actor, how, at);
-            conn.Db.Exec("RELEASE memory_snapshot");
+            conn.Release("memory_snapshot");
             return lines;
         }
-        catch (Exception e) when (e is not CardsExit)
+        catch (Exception e) when (OnlyThisPart(conn, e))
         {
-            conn.Db.Exec("ROLLBACK TO memory_snapshot");
-            conn.Db.Exec("RELEASE memory_snapshot");
+            conn.RollbackTo("memory_snapshot");
             return [$"⚠️ снимок отметки прочитанного НЕ записан ({OneLine(e is PyError py ? py.Text : e.Message)}) — "
                     + "память сохранена без него"];
         }

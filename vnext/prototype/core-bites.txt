@@ -217,7 +217,7 @@
 #                bite-feed-read-ack.py). «Было» 0 190 0 — 57 случаев, контрольный прогон, 131 нарочная поломка и строка
 #                итога; служба и модель не нужны, снято прогоном исполнителя.
 #                выпуск 24.12, запись памяти ролей через службу: добавлена bite-memory-write.py (своя: базу строит
-#                устройством bite-card-close-answer.py). «Было» 0 65 0 — 24 случая, 40 нарочных поломок (31 службы,
+#                устройством bite-card-close-answer.py). «Было» 0 69 0 — 25 случаев, 43 нарочные поломки (34 службы,
 #                9 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
@@ -279,7 +279,7 @@ bite-memory-layers.py                    Г2+Г3  done  0 59 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
 bite-memory-volume.py                    Г1     done  0 46 5
-bite-memory-write.py                     Г1     own  0 65 0
+bite-memory-write.py                     Г1     own  0 69 0
 bite-messages-archive.py                 Г1     done  0 8 0
 bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0

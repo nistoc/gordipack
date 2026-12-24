@@ -20,6 +20,10 @@ BITE_MEMORY_WRITE_BREAK; без неё копия обязана пройти в
 настоящую службу. Так между чтением клиента и записью службы всегда стоит чужая запись — без ожиданий и без удачи.
 Случай ㉔ судит другое — запись, которая ещё идёт: приёмка сама держит базу, зовёт службу и только потом фиксирует чужое.
 
+СБОЙ ДИСКА (случай ㉕). После него SQLite сама откатывает всю транзакцию, и продолжать запись нельзя. В копию службы добавлена
+функция SQL, отвечающая кодом сбоя диска; её зовёт база случая — оттуда, где служба читает реестр чатов и пишет записи. Откат
+при этом настоящий, его делает SQLite. Такая копия нужна и чистому прогону, поэтому её сборка идёт всегда.
+
 ⚖️ ГРАНИЦЫ: занятость базы дольше предела ожидания и сбой после фиксации не воспроизводятся (как клиент читает ответ о них,
 судит случай ⑲ на подставной службе); скорость не меряется.
 """
@@ -75,6 +79,11 @@ DATED = "## Срок\n\nсверка 25.12\n\n"      # дата без года:
 TEXT = RIGHTS + PLAN + LESSON
 NEW_TEXT = RIGHTS + NEW_PLAN + LESSON
 RIVAL_TEXT = TEXT + "\n## Чужое\n\nправка другого чата\n"
+DISK = "bite_disk_failure"      # функция SQL в копии службы: ответ — код сбоя диска
+# Реестр чатов отказывает при чтении, записи раздела — при добавлении
+DISK_ON_CHATS = ["DROP TABLE role_sessions",
+                 f"CREATE VIEW role_sessions AS SELECT role, {DISK}() AS transcript_id FROM roles"]
+DISK_ON_RECORDS = [f"CREATE TRIGGER bite_disk BEFORE INSERT ON phoenix_records BEGIN SELECT {DISK}(); END"]
 
 # Чужая запись между чтением клиента и записью службы
 RACE_BODY = '''# -*- coding: utf-8 -*-
@@ -111,11 +120,27 @@ MAIN = "MemoryWriteBody.cs"
 SAVE = "MemoryWriteBody.Save.cs"
 RECORDS = "MemoryWriteBody.Records.cs"
 ARCHIVE = "MemoryWriteBody.Archive.cs"
+CARDS = "CardsCommon.cs"
+SQLITE = "Sqlite.cs"
 SWITCH_HELPER = (
     MAIN, "internal static partial class MemoryWriteBody\n{\n",
     "internal static partial class MemoryWriteBody\n{\n"
-    "    private static bool BiteBroken(string name) =>\n"
+    "    internal static bool BiteBroken(string name) =>\n"
     f"        Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") == name;\n\n")
+NATIVE_INT = ("    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void "
+              "sqlite3_result_int64(IntPtr ctx, long v);\n")
+WRITES_ONLY = ("    public void RegisterWritesOnlyFunction() => "
+               "RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n")
+# Не поломка: в копию службы добавлена функция SQL, которая отвечает кодом сбоя диска (10)
+DISK_EDITS = [
+    (SQLITE, NATIVE_INT, NATIVE_INT + NATIVE_INT.replace("sqlite3_result_int64(IntPtr ctx, long v)",
+                                                         "sqlite3_result_error_code(IntPtr ctx, int code)")),
+    (SQLITE, WRITES_ONLY,
+     "    public void RegisterWritesOnlyFunction()\n    {\n"
+     "        RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n"
+     f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
+     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n    }\n"),
+]
 SERVICE_BREAKS = {
     "seen-not-checked": (
         MAIN, "        if (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal) || version != seen.Version)\n",
@@ -146,7 +171,7 @@ SERVICE_BREAKS = {
     "touch-survives-refusal": (
         SAVE, "            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n",
         "            if (BiteBroken(\"touch-survives-refusal\"))\n            {\n"
-        "                Touch(conn, p, who, a.Touch, a.Chat);\n                conn.Commit();\n                Begin(conn);\n"
+        "                Touch(conn, p, who, a.Touch, a.Chat);\n                conn.Commit();\n                Begin(conn, p);\n"
         "            }\n            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n", {"⑪"}),
     "look-renews-text-age": (
         SAVE, "            if (looked) conn.Execute(UpdateLook, at, who.Role, a.Section);\n",
@@ -163,8 +188,9 @@ SERVICE_BREAKS = {
         "                        : DropMovedVersions, who.Role,", {"⑭"}),
     "save-in-parts": (
         SAVE, "            p.Step = \"журнал\";\n            conn.Execute(InsertAudit, who.Actor, \"save_phoenix\",",
-        "            if (BiteBroken(\"save-in-parts\"))\n            {\n                conn.Commit();\n                Begin(conn);\n"
-        "            }\n            p.Step = \"журнал\";\n            conn.Execute(InsertAudit, who.Actor, \"save_phoenix\",", {"⑯"}),
+        "            if (BiteBroken(\"save-in-parts\"))\n            {\n                conn.Commit();\n                Begin(conn, p);\n"
+        "            }\n            p.Step = \"журнал\";\n            conn.Execute(InsertAudit, who.Actor, \"save_phoenix\",",
+        {"⑯", "㉕"}),
     "empty-text-saved": (
         SAVE, "        if (PyText.Strip(a.Body).Length == 0) throw",
         "        if (PyText.Strip(a.Body).Length == 0 && !BiteBroken(\"empty-text-saved\")) throw", {"⑰"}),
@@ -174,16 +200,15 @@ SERVICE_BREAKS = {
     "archive-in-parts": (
         ARCHIVE, "                p.Step = \"версия раздела\";\n",
         "                if (BiteBroken(\"archive-in-parts\"))\n                {\n                    conn.Commit();\n"
-        "                    Begin(conn);\n                }\n                p.Step = \"версия раздела\";\n", {"⑯"}),
+        "                    Begin(conn, p);\n                }\n                p.Step = \"версия раздела\";\n", {"⑯"}),
     "archive-hours-differ": (
         ARCHIVE, "(long)PyText.Length(rest), at, who.Actor, reason,",
         "(long)PyText.Length(rest),\n                             BiteBroken(\"archive-hours-differ\") ? \"2001-01-01 00:00:00\" : at, "
         "who.Actor, reason,", {"③"}),
     "records-failure-loses-text": (
-        RECORDS, "            conn.Db.Exec(\"ROLLBACK TO memory_records\");\n            conn.Db.Exec(\"RELEASE memory_records\");\n",
-        "            if (BiteBroken(\"records-failure-loses-text\"))\n            {\n                conn.Rollback();\n            }\n"
-        "            else\n            {\n                conn.Db.Exec(\"ROLLBACK TO memory_records\");\n"
-        "                conn.Db.Exec(\"RELEASE memory_records\");\n            }\n", {"⑦"}),
+        RECORDS, "            conn.RollbackTo(\"memory_records\");\n",
+        "            if (BiteBroken(\"records-failure-loses-text\")) conn.Rollback();\n"
+        "            else conn.RollbackTo(\"memory_records\");\n", {"⑦"}),
     "pieces-not-checked": (
         RECORDS, "        if (!string.Equals(joined, body, StringComparison.Ordinal))\n",
         "        if (!string.Equals(joined, body, StringComparison.Ordinal) && !BiteBroken(\"pieces-not-checked\"))\n", {"④"}),
@@ -232,6 +257,18 @@ SERVICE_BREAKS = {
     "no-table-as-failure": (
         RECORDS, "        if (!HasTable(conn, \"phoenix_records\")) return",
         "        if (!BiteBroken(\"no-table-as-failure\") && !HasTable(conn, \"phoenix_records\")) return", {"⑱"}),
+    "disk-failure-swallowed": (
+        CARDS, "        !e.TransactionLost && (e.Code",
+        "        (MemoryWriteBody.BiteBroken(\"disk-failure-swallowed\") || MemoryWriteBody.BiteBroken(\"write-goes-on\")\n"
+        "         || !e.TransactionLost) && (e.Code", {"㉕"}),
+    # сбой проглочен и точка возврата ставится без транзакции: отметка прочитанного сдвигается под отказом
+    "write-goes-on": (
+        CARDS, "        if (!InTransaction)\n            throw new InvalidOperationException(\"транзакция записи оборвалась, точку",
+        "        if (!InTransaction && !MemoryWriteBody.BiteBroken(\"write-goes-on\"))\n"
+        "            throw new InvalidOperationException(\"транзакция записи оборвалась, точку", {"㉕"}),
+    "disk-failure-as-part": (
+        SAVE, " => e is not CardsExit && conn.InTransaction;\n",
+        " =>\n        e is not CardsExit && (BiteBroken(\"disk-failure-as-part\") || conn.InTransaction);\n", {"㉕"}),
 }
 CLIENT_BREAKS = {
     "records-failure-silent": (
@@ -288,6 +325,8 @@ CASE_NAMES = {
          "доходит до вывода write-message.py; исход сохранения неизвестен — так и сказано, а не «не сохранена»",
     "㉓": "час события у записи с прежним текстом: догадка по дате без года пересчитывается, пока её год не позже года записи",
     "㉔": "чужая запись ещё идёт: служба ждёт её конца и отказывает — у сохранения, взгляда, переноса и разбора на записи",
+    "㉕": "диск отказал посреди сохранения — при проверке нового чата, снимке отметки и сведении записей: код 70, причина "
+         "названа, база та же, отметка прочитанного не сдвинута",
 }
 ONLY_CLIENT = "⑮⑲⑳㉒"
 # Случаи, где зовут хотя бы одного клиента: под поломкой клиента повторяются они, прочим она не видна
@@ -297,6 +336,8 @@ CLIENT_CASES = "⑦⑧⑨⑩⑪⑮⑱⑲⑳㉒"
 # ═══ ЗАПРОСЫ К СЛУЖБЕ И КЛИЕНТЫ ═════════════════════════════════════════════════════════════════════════════
 class Run(kit.Run):
     """В копии scripts лежат и программы памяти из vnext/prototype: save-phoenix.py ищет их в своей папке."""
+
+    copy_exe: Path | None = None      # копия службы с функцией сбоя диска; без переключателя она работает как настоящая
 
     def scripts(self, kind: str) -> Path:
         fresh = kind not in self._dirs
@@ -352,11 +393,11 @@ def request_of(db: Path, cmd: str, **keys) -> dict:
     return {**common, **own.get(cmd, section), **keys}
 
 
-def ask(run: Run, db: Path, request: dict) -> Answer:
+def ask(run: Run, db: Path, request: dict, exe: Path | None = None) -> Answer:
     where = db.parent.parent
     path = where / "request.json"
     path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
-    r = subprocess.run([*service_command(run), "memory-write", "--request", str(path)],
+    r = subprocess.run([*service_command(run, exe), "memory-write", "--request", str(path)],
                        env=run.env(where), cwd=str(where),  # env: caller — среду собирает приёмка (case_env)
                        capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
                        timeout=120)
@@ -364,8 +405,8 @@ def ask(run: Run, db: Path, request: dict) -> Answer:
     return Answer(r.returncode, data, r.stdout or "", r.stderr or "")
 
 
-def service_command(run: Run) -> list:
-    return [str(run.exe), "body"]
+def service_command(run: Run, exe: Path | None = None) -> list:
+    return [str(exe or run.exe), "body"]
 
 
 def do(run: Run, db: Path, cmd: str, **keys) -> Answer:
@@ -943,11 +984,33 @@ def case_lock(run) -> tuple:
     return told(checks, *answers)
 
 
+def case_disk(run) -> tuple:
+    chat = {"chat": CHAT, "reader_script": "read-messages.py", "db_option": "", "dbq": "db-q.py"}
+    checks, seen = [], []
+    for tag, step, failure, keys in (
+            ("chat", "проверка нового чата", DISK_ON_CHATS, {**chat, "touch": True}),
+            ("mark", "снимок отметки прочитанного", DISK_ON_CHATS, {**chat, "snapshot": "save"}),
+            ("records", "записи раздела", DISK_ON_RECORDS, {})):
+        _where, db = seat(run, f"disk-{tag}")
+        write_all(db, [
+            ["UPDATE read_cursors SET last_read_id=30 WHERE reader_role=?", [OWNER]],
+            ["INSERT INTO phoenix_read_marks (role, at, read_mark, how, actor) VALUES (?, ?, 10, 'save', ?)",
+             [OWNER, OLD_AT, OWNER]], *([sql, []] for sql in failure)])
+        before = kit.fingerprint(db)
+        r = ask(run, db, request_of(db, "save", body=NEW_TEXT, **keys), Run.copy_exe)
+        seen.append(r)
+        line = f"{mezo_memory.LOST['save']} — сбой на шаге «{step}»: "
+        checks += [(f"{step}: код {r.code}, шаг и причина названы",
+                    r.code == 70 and r.err.startswith(line) and "disk I/O error" in r.err),
+                   (f"{step}: база та же", kit.fingerprint(db) == before)]
+    return told(checks, *seen)
+
+
 CASES = dict(zip(CASE_NAMES, (
     case_save, case_look, case_archive, case_records, case_fields, case_layer, case_records_failure, case_race_save,
     case_race_look, case_race_archive, case_new_chat, case_twins, case_subject, case_versions, case_restore, case_broken_midway,
     case_bad_requests, case_poor_base, case_outcomes, case_lost_fields, case_foreign_hand,
-    case_with_note, case_hour, case_lock),
+    case_with_note, case_hour, case_lock, case_disk),
     strict=True))
 
 
@@ -976,7 +1039,7 @@ def anchored(folder: Path, breaks: dict) -> None:
                               f"{anchor.strip()[:90]!r}")
 
 
-def broken_run(stand, name: str, real_exe: Path, broken_exe: Path | None):
+def broken_run(stand, name: str, real_exe: Path, broken_exe: Path):
     if name in SERVICE_BREAKS:
         return Run(stand, f"break-{name}", {}, broken_exe, exe_is_broken=True, switch=name)
     file, anchor, replacement, _cases = CLIENT_BREAKS[name]
@@ -996,24 +1059,24 @@ def main() -> int:
         real_exe = Path(mezo_wall.locate(kit.SCRIPTS / kit.CLIENT))
     except mezo_wall.WallError as e:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: настоящей службы нет: {e}. Это не «провал» и не «принята».")
-    broken_exe = None
     try:
-        anchored(kit.SERVICE_DIR, {"переключатель": (*SWITCH_HELPER, set()), **SERVICE_BREAKS})
+        extra = {f"вставка в копию {n}": (*edit, set()) for n, edit in enumerate([SWITCH_HELPER, *DISK_EDITS])}
+        anchored(kit.SERVICE_DIR, {**extra, **SERVICE_BREAKS})
         anchored(kit.SCRIPTS, CLIENT_BREAKS)
         stand = kit.Stand(mezo_stand.new("bite-memory-write-"), real_exe, "")
         stand.build_bases()
         mezo_stand.seed_roles(stand.full_db, [OWNER, OTHER, THIRD])
-        if any(name in SERVICE_BREAKS for name in names):
-            edits = [SWITCH_HELPER] + [b[:3] for b in SERVICE_BREAKS.values() if b[0]]
-            broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, edits, stand.root / "broken-service")
+        edits = [SWITCH_HELPER, *DISK_EDITS] + [b[:3] for b in SERVICE_BREAKS.values() if b[0]]
+        broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, edits, stand.root / "broken-service")
     except (kit.Refused, mezo_stand.BrokenServiceRefused) as e:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {kit.plain(str(e))[:400]}. Это не «провал» и не «принята».")
 
+    Run.copy_exe = broken_exe
     results = run_all(Run(stand, "clean", {}, real_exe))
     for case, (ok, detail) in results.items():
         print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {kit.plain(detail)}")
     failed = [case for case, (ok, _d) in results.items() if not ok]
-    if broken_exe is not None:
+    if any(name in SERVICE_BREAKS for name in names):
         control = run_all(Run(stand, "control", {}, broken_exe, exe_is_broken=True))
         off = [case for case, (ok, _d) in control.items() if not ok]
         print(f"\n   контроль: копия службы с поломками без переключателя — {'провалила ' + ' '.join(off) if off else 'как чистая'}")

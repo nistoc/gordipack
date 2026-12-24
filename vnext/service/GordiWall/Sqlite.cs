@@ -104,7 +104,18 @@ public delegate void SqliteFunc(IntPtr ctx, int argc, IntPtr argv);
 public sealed class SqliteException : Exception
 {
     public int Code { get; }
-    public SqliteException(int code, string message) : base(message) => Code = code;
+
+    /// <summary>
+    /// Вместе с запросом пропала вся открытая транзакция: после тяжёлого сбоя (диск, память, место на диске) SQLite
+    /// откатывает её сама. Такой отказ не глушат: следующая запись началась бы заново и сохранилась бы без прежней.
+    /// </summary>
+    public bool TransactionLost { get; }
+
+    public SqliteException(int code, string message, bool transactionLost = false) : base(message)
+    {
+        Code = code;
+        TransactionLost = transactionLost;
+    }
 }
 
 /// <summary>В поле лежит значение типа, который эта служба не читает (REAL или BLOB). Молча превращать в текст нельзя.</summary>
@@ -217,12 +228,18 @@ internal sealed class SqliteDb : IDisposable
         return db;
     }
 
-    private SqliteException Error(int rc) => new(rc, SqliteNative.ReadZeroTerminated(SqliteNative.sqlite3_errmsg(_handle)));
+    /// <summary>Открыта ли транзакция (спрашивается у самой библиотеки).</summary>
+    internal bool InTransaction => CardsNative.sqlite3_get_autocommit(_handle) == 0;
+
+    /// <summary>wasInside — была ли транзакция открыта до отказавшего запроса.</summary>
+    private SqliteException Error(int rc, bool wasInside = false) =>
+        new(rc, SqliteNative.ReadZeroTerminated(SqliteNative.sqlite3_errmsg(_handle)), wasInside && !InTransaction);
 
     public void Exec(string sql)
     {
+        var inside = InTransaction;
         var rc = SqliteNative.sqlite3_exec(_handle, SqliteNative.ZeroTerminated(sql), IntPtr.Zero, IntPtr.Zero, out _);
-        if (rc != 0) throw Error(rc);
+        if (rc != 0) throw Error(rc, inside);
     }
 
     /// <summary>
@@ -321,13 +338,14 @@ internal sealed class SqliteDb : IDisposable
                 if (rc != 0) throw Error(rc);
             }
 
+            var inside = InTransaction;
             var rows = new List<SqliteRow>();
             string[]? names = null;
             while (true)
             {
                 rc = SqliteNative.sqlite3_step(stmt);
                 if (rc == Done) break;
-                if (rc != RowReady) throw Error(rc);
+                if (rc != RowReady) throw Error(rc, inside);
                 var count = SqliteNative.sqlite3_column_count(stmt);
                 names ??= Enumerable.Range(0, count)
                     .Select(c => SqliteNative.ReadZeroTerminated(SqliteNative.sqlite3_column_name(stmt, c))).ToArray();
