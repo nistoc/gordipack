@@ -98,12 +98,13 @@ def records_part(tool, body):
         return None, one_line(e) or type(e).__name__
 
 
-def lost_fields(removed, bodies):
+def lost_fields(removed):
     """Удалённые записи, с которыми пропали поля, проставленные рукой: текст изменился, а перенести поля на
-    новый текст значило бы утверждать непроверенное. Двойник записи, чей текст в разделе остался, — не потеря."""
+    новый текст значило бы утверждать непроверенное; либо одинаковых кусков стало меньше, а поля у них были
+    разные. Осталась запись с тем же текстом и теми же полями (twin_kept) — потери нет."""
     return [r for r in removed
             if (r["source"] or r["expiry_cond"] or r["alive"] != "active" or r["layer"] not in (None, "hot"))
-            and r["body"] not in bodies]
+            and not r["twin_kept"]]
 
 
 def lost_line(record):
@@ -113,7 +114,7 @@ def lost_line(record):
     return f"🔸 «{text.splitlines()[0][:70] if text else ''}»{layer}"
 
 
-def records_lines(records, part, reason, command, dry, only_changes=False):
+def records_lines(records, reason, command, dry, only_changes=False):
     """Строки об итоге сведения записей: одна строка-итог, под ней — записи, потерявшие поля.
 
     reason — почему клиент не прислал куски; command — чем пересобрать рукой; only_changes — молчать, если
@@ -131,7 +132,7 @@ def records_lines(records, part, reason, command, dry, only_changes=False):
         return []
     if not records["before"]:
         return [f"🧩 записи раздела: разобрано {records['total']} записей (первый разбор)"]
-    lost = lost_fields(records["removed"], {p["body"] for p in part["pieces"]})
+    lost = lost_fields(records["removed"])
     return [f"🧩 записи раздела: сохранили номер {records['kept']} · новых {records['added']} · "
             f"удалено {len(records['removed'])} · осиротевших полей {len(lost)}"] \
         + [f"   {lost_line(r)}" for r in lost]
@@ -171,6 +172,7 @@ def _records_ok(records, part):
             and records.get("total") == len(part["pieces"]) == kept + added
             and records["before"] == kept + len(removed)
             and all(isinstance(r, dict) and _count(r.get("id"), 1) and isinstance(r.get("body"), str)
+                    and type(r.get("twin_kept")) is bool
                     and {"subject", "source", "expiry_cond", "alive", "layer"} <= r.keys() for r in removed))
 
 

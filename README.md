@@ -85,7 +85,8 @@ gordipack/
 │   ├── schema_step_order.py · migrations/         ← порядок шагов схемы и сами шаги
 │   ├── read-messages.py · write-message.py        ← лента (read: разрезанный ACK-токен; чтение, подтверждение --ack и запись — тело feed-write службы)
 │   ├── broadcast.py · read-broadcasts.py          ← общий канал
-│   ├── read-phoenix.py · save-phoenix.py          ← воскрешение роли из БД (7 секций)
+│   ├── read-phoenix.py · save-phoenix.py          ← воскрешение роли из БД (7 секций); запись — тело memory-write службы
+│   ├── mezo_memory.py                             ← общая часть инструментов, которые пишут память ролей (вторая копия — vnext/prototype)
 │   ├── guard-all.py (+ guard-utc/-scripts-drift/   ← ВСЕ гарды одним вызовом
 │   │   -write-without-read/-stub-expectations)       («механизм > дисциплина»)
 │   ├── set-rule.py · set-registry.py              ← правила / реестр (инварианты, треки)
