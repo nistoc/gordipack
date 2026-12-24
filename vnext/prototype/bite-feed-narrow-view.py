@@ -74,8 +74,9 @@ HEAD_SECTION = "── ЗАГОЛОВКАМИ ("
 SECOND = "вторая строка записки"   # есть у каждой записки: по ней видно, что напечатано тело, а не заголовок
 
 READFEED = "FeedWriteBody.ReadFeed.cs"
-SWITCH_EDITS = [(READFEED, stand_kit.HELPER_ANCHOR,
-                 stand_kit.HELPER_ANCHOR
+CLASS_HEAD = "internal static partial class FeedWriteBody\n{\n"
+SWITCH_EDITS = [(READFEED, CLASS_HEAD,
+                 CLASS_HEAD
                  + "    /// <summary>Нарочная поломка приёмки bite-feed-narrow-view.py: включена переменной среды.</summary>\n"
                    "    private static bool BiteBroken(string name) =>\n"
                  + f'        Environment.GetEnvironmentVariable("{stand_kit.SWITCH_ENV}") == name;\n\n')]
