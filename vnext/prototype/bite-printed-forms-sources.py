@@ -31,6 +31,9 @@ active) и наказы-файлы планировщика — с раскры�
   ⑱ граница: грязь в столбце basis → НЕ обвиняется (судится только body)
   ⑲ база недоступна → «НЕ ПРОВЕРЕН» (None+err), канона нет → словаря нет (None)
   ⑲б наказ-файл: грязный SKILL.md → 🔴; каталога нет → None, не «чисто»
+  ⑲в снятый наказ узнаётся по обоим написаниям («НАДГРОБИЕ» · «ПОМЕТКА О СНЯТИИ») в шапке, второе — и строчными после знака ⚰️ в начале строки
+  ⑲г встречный: те же слова СТРОКОЙ НИЖЕ шапки, первая строка говорит о пометке (посреди или с этих слов) или без них → наказ живой
+  Р11 новое написание убрано из КОПИИ → ⑲в перестаёт его узнавать, старое узнаётся
   ⑳ контроль: в живой базе не прибавилось следов приёмки (ключи подсадок zzprobe-*, роль ZZ)
   Р1а раскрытие строк выключено → ③ краснеет, ①② как были, ⑧ красный
       (поломка правит только суд источников; раскрытие в суде канона (scan_canon) не испытывает
@@ -406,6 +409,27 @@ case("⑲б наказ-файл: грязный SKILL.md → 🔴 (и относ
 case("⑲б каталога наказов нет → None, не пустое «чисто»",
      mod.scan_tasks(stand / "нет-каталога", KNOWN, sb_scripts, DEFS) is None)
 
+def task_file(name, text):
+    path = stand / "tasks-off" / name / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+off_old = task_file("old-body", "⚰️ НАДГРОБИЕ 01.01: задание снято\nшаг\n")
+off_new = task_file("new-body", "⚰️ ПОМЕТКА О СНЯТИИ 01.01: задание снято\nшаг\n")
+off_desc = task_file("new-desc", "---\nname: x\ndescription: \"ПОМЕТКА О СНЯТИИ: снято\"\n---\n\nшаг\n")
+off_lower = task_file("new-lower", "⚰️ Пометка о снятии 01.01: задание снято\nшаг\n")
+off_desc_lower = task_file("new-desc-lower", "---\nname: x\ndescription: \"⚰️ Пометка о снятии: снято\"\n---\n\nшаг\n")
+on_mention = task_file("mention", "Проверь, у каких записей стоит пометка о снятии\n")
+on_start = task_file("mention-start", "Пометка о снятии: проверь, у каких записей её нет, и допиши\n")
+on_below = task_file("below", "живой наказ\nПОМЕТКА О СНЯТИИ соседа\n")
+on_plain = task_file("plain", "живой наказ\n")
+case("⑲в снятый наказ узнаётся по обоим написаниям (первая строка тела и description)",
+     all(mod.task_tombstoned(p) for p in (off_old, off_new, off_desc, off_lower, off_desc_lower)))
+case("⑲г встречный: слова ниже шапки, упоминание посреди и в начале строки, наказ без них → живой",
+     not any(mod.task_tombstoned(p) for p in (on_below, on_plain, on_mention, on_start)))
+
 # ── обратные ходы ────────────────────────────────────────────────────────────────────
 # Образец из двух строк: строка цикла вместе с первой строкой комментария под ней. Сама строка цикла стоит
 # в испытуемом дважды — в суде источников (judged_lines) и в суде канона (scan_canon); вторая строка образца
@@ -456,6 +480,12 @@ for title, anchor, repl, victim in [
     case(title, bool(victims)
          and any(k.startswith("🔴") for w, k in h if w.startswith("zzprobe-08-seam-dead")),
          " · ".join(victims))
+
+m_r11 = wmod(stand, guard_src, '|ПОМЕТКА О СНЯТИИ|^\\W*(?:description:\\W*)?⚰\\W*(?i:пометка о снятии)")',
+             '")', "Р11 новое написание снятого наказа")
+case("Р11 новое написание убрано → ⑲в его не узнаёт, старое узнаётся",
+     not any(m_r11.task_tombstoned(p) for p in (off_new, off_desc, off_lower, off_desc_lower))
+     and m_r11.task_tombstoned(off_old))
 
 m_r6 = wmod(stand, guard_src, 'if status != "active":', "if False:", "Р6 отбор по status")
 h, _, _ = zz(m_r6, db, KNOWN, sb_scripts, DEFS)

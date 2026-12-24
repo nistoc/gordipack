@@ -211,6 +211,8 @@
 #                выпуск 23.12, час слова владельца: добавлена bite-owner-word-hour.py (своя: базу строит устройством
 #                bite-card-close-answer.py). «Было» 0 104 0 — 42 случая, 61 нарочная поломка (49 проверки, 12 записи) и
 #                строка итога; без службы — отказ, код 2. Снято прогоном исполнителя.
+#                выпуск 23.12, обычные слова в правилах: bite-memory-records.py 0 23 0 → 0 24 0 — случай ⑱б,
+#                «пометка о снятии» в трёх падежах.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -267,7 +269,7 @@ bite-local-paths.py                      Г1     own  0 63 0
 bite-loud-cleanup.py                     Г1     own  0 17 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-records.py                   Г3     done  0 23 0
+bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
 bite-memory-volume.py                    Г1     done  0 46 5
 bite-messages-archive.py                 Г1     done  0 8 0

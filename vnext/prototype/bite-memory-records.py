@@ -477,6 +477,13 @@ def main() -> int:
                subj in ("план", "урок") and dispute is not None and "заголовок называет" in dispute,
                f"получено {subj!r}, спор {dispute!r}")
 
+        withdrawn = [mr.subject_and_dispute(text)[0] for text in
+                     ("У правила стоит пометка о снятии.", "Правило несёт пометку о снятии.",
+                      "Порядок отменён пометкой о снятии.")]
+        record_case("⑱б «пометка о снятии» узнана во всех падежах, как прежнее слово",
+               withdrawn == [mr.subject_and_dispute("Правило несёт надгробие.")[0]] * 3 and "разное" not in withdrawn,
+               f"получено {withdrawn}")
+
         # ⑲ ПОРЧА правила «заголовок решает» на КОПИИ инструмента → случай @CHROME обязан вернуться
         original = TOOL.read_text(encoding="utf-8")
         corrupted = original.replace("    if len(in_head) == 1:", "    if False:")

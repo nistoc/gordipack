@@ -66,8 +66,16 @@ HOT_MARKERS = ("действует", "право", "разрешено", "зап
 # уроков и надгробиям — назначен. Один список на обе группы врал бы в обе стороны.
 ARCHIVE_MARKERS_AGELESS = ("закрыт", "завершён", "завершен", "сделано", "прежн",
                       "было:", "история")
-ARCHIVE_MARKERS_BY_AGE = ("⚰️", "надгробие", "отозван", "снято", "оплачено", "урок")
+ARCHIVE_MARKERS_BY_AGE = ("⚰️", "надгробие", "пометка о снятии", "отозван", "снято", "оплачено", "урок")
 ARCHIVE_MARKERS = ARCHIVE_MARKERS_AGELESS + ARCHIVE_MARKERS_BY_AGE
+# «Пометка» склоняется: «несёт пометку о снятии», «отменён пометкой о снятии». Приметы сравниваются подстрокой, и без
+# приведения к именительному такие строки не узнавались; у слова «надгробие» эти падежи находила сама подстрока.
+WITHDRAWN_NOTE = re.compile(r"помет\w+\s+о\s+снятии")
+
+
+def lowered_for_marks(text: str) -> str:
+    """Текст, с которым сравнивают приметы: строчными, «пометка о снятии» — в именительном падеже."""
+    return WITHDRAWN_NOTE.sub("пометка о снятии", text.lower())
 
 
 RULE_LINE_RE = re.compile(r"^\s*[─═━=*-]{6,}\s*$")
@@ -332,7 +340,7 @@ def advise(body: str, today=None) -> tuple[str, str, bool]:
     такой приговор не изменится сам НИКОГДА, и это надо видеть числом.
     """
     today = today or datetime.datetime.now(datetime.UTC).date()
-    lowered = body.lower()
+    lowered = lowered_for_marks(body)
     hot_hits = [marker for marker in HOT_MARKERS if marker.lower() in lowered]
     archive_hits = [marker for marker in ARCHIVE_MARKERS if marker.lower() in lowered]
     age_days, future_date = freshness_detail(body, today)

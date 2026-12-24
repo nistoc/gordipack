@@ -106,7 +106,7 @@ SUBJECTS = {
     "ошибка": ("ошиб", "🩸", "против себя", "поймал"),
     "замер": ("замер", "померил", "числом", "📏"),
     "инвариант": ("инвариант", "не переучиваться", "🔁"),
-    "надгробие": ("⚰️", "надгробие", "отозван", "снято"),
+    "надгробие": ("⚰️", "надгробие", "пометка о снятии", "отозван", "снято"),
     "указатель": ("бери запросом", "смотри", "живое:", "role-brief"),
 }
 DATE_PATTERNS = (
@@ -117,7 +117,7 @@ DATE_PATTERNS = (
 
 
 def _scores(text: str) -> dict:
-    low = text.lower()
+    low = _ma.lowered_for_marks(text)
     return {name: sum(1 for mark in marks if mark.lower() in low)
             for name, marks in SUBJECTS.items()}
 

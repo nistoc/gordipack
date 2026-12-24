@@ -114,7 +114,7 @@ Pre-commit hook включается в каждом клоне отдельно
   это документ `UPGRADE-YYYY-MM-DD-<тема>.md` и строка о нём в таблице раздела 4 `UPGRADE.md`.
 - Пакет — единственный источник инструментов. Правят в клоне пакета, в контур правку ставит
   `update-tools.py --rev <commit>`. Снятый инструмент не удаляют: он остаётся и отказывает кодом 2, называя
-  новый путь (пример — `vnext/tools/sync-vnext-pair.py`). Устаревший абзац документа заменяют надгробием
+  новый путь (пример — `vnext/tools/sync-vnext-pair.py`). Устаревший абзац документа заменяют пометкой о снятии
   `⚰️ Здесь стояло …` с причиной.
 - Исходы проверок: 0 — чисто, 1 — находки, 2 — проверить не удалось. «Не проверено» не выдаётся за «чисто»
   (шапки `.githooks/pre-commit` и `vnext/prototype/bite-all.py`).
@@ -129,7 +129,7 @@ Pre-commit hook включается в каждом клоне отдельно
   `resolve_db()`). Имена ролей берут из данных контура, а не литералом.
 - Время — UTC с явным суффиксом ` UTC`. SQLite — режим WAL, `PRAGMA busy_timeout=5000`.
 - Приёмка печатает строку на каждый случай (`✅` или `🔴`) и итог. Случаи «нарочная поломка» и «обратный ход»
-  проверяют, что сама приёмка умеет краснеть.
+  проверяют, что сама приёмка умеет проваливаться.
 - Перископ базу только читает: `Mode=ReadOnly` и `PRAGMA query_only = 1`
   (`src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs`), запросы — только SELECT.
 - Лицензия пака — GPL-3.0. `plugins/turn-status` — Apache-2.0.
@@ -151,16 +151,16 @@ Pre-commit hook включается в каждом клоне отдельно
   `bite-printed-forms-sources.py` (exit 2: нет `<контейнер>/CLAUDE.md`). `bite-brief-views.py` с выпуска 24.11
   сходится и на свежем контуре (0 · 19 · 0): строк настоящих соседей в свою базу проверки она не берёт.
 - Код писан под Windows: `winreg`, `ctypes.windll`, `_winapi`. Импорты ленивые, на Linux не мешают. Случаи
-  про файл, занятый процессом (`bite-scratch-folders.py` ⑮, `bite-stand-keep-last.py` ㉑ ㊶), на Linux красные.
+  про файл, занятый процессом (`bite-scratch-folders.py` ⑮, `bite-stand-keep-last.py` ㉑ ㊶), на Linux проваливаются.
   Файлы `.githooks/*` — только с LF (`.gitattributes`).
 - `.githooks/pre-commit` читает рабочее дерево, а не индекс, и `git commit --no-verify` его обходит. Проверить
   уже сделанный commit: `python vnext/tools/guard-donor-literals.py --commit HEAD`.
-- `plugins/turn-status/test/run.js` краснеет, если в среде задана `CLAUDE_PROJECT_DIR` или `TURN_STATUS_DISABLE`
+- `plugins/turn-status/test/run.js` проваливается, если в среде задана `CLAUDE_PROJECT_DIR` или `TURN_STATUS_DISABLE`
   (так бывает внутри сессии Claude Code). Запускайте с `env -u CLAUDE_PROJECT_DIR -u TURN_STATUS_DISABLE`.
 - В `tests/` найденные ошибки `scripts/` стоят как `xfail(strict=True)` с файлом и строкой в причине. Починил такую
   ошибку — тест станет XPASS и уронит CI: сними пометку в том же commit.
 - `tests/test_hooks.py` запускает `hooks/*.json` в PowerShell. Без `pwsh` и `powershell` эти тесты пропускаются
   (skip), в CI выполняются.
 - У `dashboard.py` `--db` по умолчанию относительный (`.mezosync/mezosync.db`). Вне контейнера передавайте его явно.
-- `vnext/prototype/guard-machine-paths.py` на клоне пака сейчас красный (exit 1): 72 пути одной машины в коде
+- `vnext/prototype/guard-machine-paths.py` на клоне пака сейчас находит ошибки (exit 1): 72 пути одной машины в коде
   и примерах, ещё 25 — в прозе. Поэтому в CI его нет.
