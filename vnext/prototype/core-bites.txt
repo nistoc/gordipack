@@ -220,7 +220,7 @@
 #                устройством bite-card-close-answer.py). «Было» 0 55 0 — 22 случая, 32 нарочные поломки (26 службы,
 #                6 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 #                выпуск 24.12, возврат к прежней версии: добавлена bite-update-tools-back.py (своя: учебный пакет и контур
-#                строит git в стенде, служба у него учебная). «Было» 0 28 0 — 16 случаев и 12 нарочных поломок.
+#                строит git в стенде, служба у него учебная). «Было» 0 29 0 — 17 случаев и 12 нарочных поломок.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -261,7 +261,7 @@ bite-find-phoenix-layouts.py             Г1     own  0 6 0
 bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
-bite-guard-verify-line.py                Г2     own  0 16 0
+bite-guard-verify-line.py                Г2     own  0 17 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 30 0
@@ -316,7 +316,7 @@ bite-tool-brevity.py                     Г1     done  0 23 0
 bite-track-close.py                      Г1     done  0 11 0
 bite-two-locks.py                        Г1     own  0 12 0
 bite-unreachable-addressee.py            Г1     done  0 9 0
-bite-update-tools-back.py                Г1     own  0 28 0
+bite-update-tools-back.py                Г1     own  0 29 0
 bite-update-tools-merge.py               Г1     own  0 47 0
 bite-update-tools-rev.py                 Г1     own  0 40 0
 bite-verify-install.py                   Г1     own  0 23 0

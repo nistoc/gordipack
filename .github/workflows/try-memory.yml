@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-update-tools-back.py"}, {"n": 2, "calls": "vnext/prototype/bite-update-tools-neighbours.py"}, {"n": 3, "calls": "vnext/prototype/bite-update-tools-rev.py"}, {"n": 4, "calls": "vnext/prototype/bite-update-tools-merge.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-update-tools-back.py"}, {"n": 2, "calls": "vnext/prototype/bite-guard-verify-line.py"}, {"n": 3, "calls": "vnext/prototype/bite-verify-install.py"}, {"n": 4, "calls": "vnext/prototype/bite-wall-install.py"}]
     defaults:
       run:
         shell: bash

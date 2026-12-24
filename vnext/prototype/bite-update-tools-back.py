@@ -157,6 +157,9 @@ class Contour:
         rows = self.sql("SELECT value FROM meta WHERE key = ?", key)
         return rows[0][0] if rows else None
 
+    def minute(self) -> str:
+        return self.sql("SELECT strftime('%Y-%m-%d %H:%M', 'now')")[0][0] + " UTC"
+
     def set_meta(self, key: str, value: str) -> None:
         self.sql("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, value)
 
@@ -289,9 +292,14 @@ def same_version_again(w: World) -> None:
     c = w.ready.copy("again")
     c.set_meta("template_recorded_at", OLD_HOUR)
     remembered = c.meta("template_previous")
+    before = c.minute()
     code, _ = c.run("--rev", w.third, "--apply")
-    w.case("повтор той же версии", код=code == 0, час=c.meta("template_recorded_at") != OLD_HOUR,
+    w.case("повтор той же версии", код=code == 0, час=before <= c.meta("template_recorded_at") <= c.minute(),
            запись_прежняя=c.meta("template_previous") == remembered)
+    c.set_meta("template_recorded_at", OLD_HOUR)
+    before = c.minute()
+    code, _ = c.run("--rev", w.third, "--record-only")
+    w.case("--record-only пишет час", код=code == 0, час=before <= c.meta("template_recorded_at") <= c.minute())
 
 
 def guarded_table(w: World) -> None:
@@ -357,7 +365,7 @@ SECTIONS = {
     never_updated_by_this_installer: {"нет записи"},
     there_and_back: {"запись", "час двигает --apply", "план ничего не пишет", "что остаётся", "шаг схемы назван", "назад",
                      "снова вперёд"},
-    same_version_again: {"повтор той же версии"},
+    same_version_again: {"повтор той же версии", "--record-only пишет час"},
     guarded_table: {"отказ записи на новой таблице"},
     service_build: {"сборки службы нет", "сборка службы не та"},
     base_too_new: {"прежние инструменты базу не читают"},
