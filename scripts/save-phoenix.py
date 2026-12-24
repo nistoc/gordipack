@@ -1124,7 +1124,7 @@ def main():
         # Новый чат роли: отметку прочитанного служба вернула ДО записи памяти — об этом говорим первым
         for line in answer["touch"]:
             print(line)
-        return answer, mezo_memory.records_lines(answer["records"], reason,
+        return answer, mezo_memory.records_lines(answer["records"], part, reason,
                                                  f"python {tool.as_posix()}{where} --rebuild", args.dry_run,
                                                  only_changes=cmd == "look")
 

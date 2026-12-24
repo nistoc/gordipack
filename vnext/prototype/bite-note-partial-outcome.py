@@ -17,7 +17,7 @@
      записки в базе                                                          РАЗЛИЧАЮЩИЙ
 
 Нарочная поломка «old-line» (--break old-line) возвращает прежнюю строку «записка #уже записана»:
-обязан провалиться ровно ① (код 4 и запись записки от строки не зависят); провалилось другое — код 1.
+① обязан покраснеть, ② и ③ — нет (код 4 и запись записки от строки не зависят).
 
 ЧЕГО НЕ ПРОВЕРЯЕТ: сохранение §plan (тот же цикл, одна строка кода); холостой прогон (там строка
 частичного исхода не печатается); вызов без записки (номера нет — строка говорит словами и без «#»).
@@ -38,7 +38,6 @@ import mezo_stand  # noqa: E402 — песочница
 
 WRITE = str(mezo_target.script("write-message.py"))
 CASES = DIFFER = 0
-FAILED = []      # знаки провалившихся случаев: «①», «②»…
 ROLE = "ZZPARTIAL"
 STATE = "СОСТОЯНИЕ РОЛИ. Достаточно длинный текст, чтобы не сработала защита от обвала."
 OLD_LINE = ('            print(f"⚠️ память (§{section}) НЕ сохранена — {_note_part}, память НЕТ.",',
@@ -49,8 +48,6 @@ def case(title, ok, detail, differ=False):
     global CASES, DIFFER
     CASES += 1
     DIFFER += bool(differ)
-    if not ok:
-        FAILED.append(title[0])
     print(f"{'✅' if ok else '🔴'} {title}")
     print(f"   {detail}")
     return ok
@@ -114,10 +111,10 @@ def main() -> int:
         if OLD_LINE[0] not in text:
             mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: поломку «old-line» не удалось навести — образец не найден в коде")
         copy_path.write_text(text.replace(OLD_LINE[0], OLD_LINE[1], 1), encoding="utf-8")
-        # write-message.py зовёт save-phoenix.py по соседству со своей копией: кладём и его, вместе с его
-        # соседями. Без них сохранение памяти падало бы не от защиты, а от отсутствия файла, и случай ②
-        # проваливался бы не от поломки
-        mezo_stand.copy_tool(mezo_target.script("save-phoenix.py"), copy_path.parent)
+        # write-message.py зовёт save-phoenix.py по соседству со своей копией: кладём и его (без этого
+        # сохранение памяти падало бы не от защиты, а от отсутствия файла, и случай ② краснел бы зря)
+        import shutil
+        shutil.copy2(mezo_target.script("save-phoenix.py"), copy_path.parent / "save-phoenix.py")
         tool = str(copy_path)
         print("🧪 НАРОЧНАЯ ПОЛОМКА «old-line» ВЗВЕДЕНА\n")
 
@@ -153,11 +150,12 @@ def main() -> int:
     print(f"{'✅ СТРОКА ЧАСТИЧНОГО ИСХОДА ПРИНЯТА' if ok else '🔴 НЕ ПРИНЯТА'} — случаев {CASES}, "
           f"различающих {DIFFER}, испытан {mezo_target.label()}")
     print(f"ИТОГ: {'прошла' if ok else 'не прошла'}")
-    if a.break_key:
-        only_first = FAILED == ["①"]
-        print("✅ так и надо: под поломкой провалился ровно случай ①" if only_first else
-              f"⚠️ под поломкой обязан провалиться ровно случай ①, а провалились: {' '.join(FAILED) or 'никто'}")
-        return 0 if only_first else 1
+    if a.break_key and not ok:
+        print("✅ так и надо: под поломкой случаи проваливаются — они судят предмет, а не форму")
+        return 0
+    if a.break_key and ok:
+        print("⚠️ ПОЛОМКА ВЗВЕДЕНА, А ВСЁ ПРОШЛО ПРИЁМКУ — случаи НЕ РАЗЛИЧАЮТ этот дефект")
+        return 1
     return 0 if ok else 1
 
 

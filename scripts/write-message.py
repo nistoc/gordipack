@@ -470,10 +470,10 @@ def times_on_signature_shift(body: str, now_utc):
     return shift, found
 
 
-def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, list]:
+def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> list:
     """Сохранить память ТЕМ ЖЕ действием — и сказать вслух, если она отстала.
 
-    → два списка разделов: сохранить НЕ УДАЛОСЬ · сохранён ли, НЕИЗВЕСТНО (оба пусты, если всё легло).
+    → список разделов, сохранить которые НЕ УДАЛОСЬ (пустой, если всё легло).
     ⚡ Возвращает, а не молчит: исход обязан дойти до кода возврата. См. вставку ниже.
 
     ⛔ Своей копии защит здесь НЕТ НАМЕРЕННО: зовётся ЖИВОЙ save-phoenix.py со всеми его
@@ -482,7 +482,7 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
     """
     import subprocess
     here = Path(__file__).resolve().parent
-    not_saved, unknown = [], []
+    not_saved = []
     # 🔴 ХОЛОСТОЙ ХОД НЕ ПЕРЕХОДИТ ЧЕРЕЗ ГРАНИЦУ ИНСТРУМЕНТА — карточка #473 (@ING),
     # починено 2026-08-30 10:42 UTC. Сохранение памяти идёт ОТДЕЛЬНЫМ ПРОЦЕССОМ, и он
     # открывает СВОЁ соединение с базой. Холостой прогон подменяет соединение ЭТОГО
@@ -526,11 +526,6 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
             # сослаться, поправить, не отправить дубль). Записки в этом вызове не было — решётки нет.
             _note_part = (f"записка #{msg_id} уже записана" if msg_id is not None
                           else "записки в этом вызове не было")
-            if out.returncode == UNKNOWN_SAVE_CODE:
-                # Служба начала запись, а ответ не разобран: текст МОГ лечь, и слова «не сохранена» звали бы повторить
-                print(f"⚠️ сохранена ли память (§{section}), НЕИЗВЕСТНО — {_note_part}.", file=sys.stderr)
-                unknown.append(section)
-                continue
             print(f"⚠️ память (§{section}) НЕ сохранена — {_note_part}, память НЕТ.",
                   file=sys.stderr)
             not_saved.append(section)
@@ -538,7 +533,7 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
     # Отставание называется ВСЛУХ и с числом — но только когда оно ЕСТЬ. Признак, который
     # горит всегда, перестаёт значить что-либо: это довод COORD против вечно-жёлтого.
     if getattr(args, "save_state", None) or getattr(args, "save_plan", None):
-        return not_saved, unknown
+        return not_saved
     try:
         con = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True)
         cols = {r[1] for r in con.execute("PRAGMA table_info(phoenix)")}
@@ -558,7 +553,7 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
                 f"ORDER BY seen DESC LIMIT 1", (args.role,)).fetchone()
         con.close()
         if not row or not row[1]:
-            return not_saved, unknown
+            return not_saved
         section, seen = row
         gap = (datetime.now(timezone.utc).replace(tzinfo=None)
                - datetime.fromisoformat(seen)).total_seconds() / 3600
@@ -590,11 +585,9 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
             print("   (карточка #478): резать текст или уносить в архив ПЕРЕД записью не нужно.")
     except Exception as exc:  # noqa: BLE001 — подсказка не имеет права ронять запись ноты
         print(f"  (подсказку о памяти собрать не удалось: {exc.__class__.__name__})")
-    return not_saved, unknown
+    return not_saved
 
 
-# Код save-phoenix.py «исход неизвестен»: служба начала запись, а ответ не разобран (mezo_memory.UNKNOWN_OUTCOME_CODE)
-UNKNOWN_SAVE_CODE = 7
 NEWLINE = chr(10)
 
 
@@ -1639,7 +1632,7 @@ def main():
     #    вложенное ВНУТРЬ этой же отправки (--ack), прижилось. Разница не в дисциплине.
     # ⚖️ Записка пишется тогда, когда сложилось намерение, о котором стоит сказать другим, —
     #    то есть ровно в тот момент, который и надо было сохранять.
-    not_saved, unknown = _save_phoenix_alongside(args, db_path, msg_id)
+    not_saved = _save_phoenix_alongside(args, db_path, msg_id)
     # ⚡ ЧАСТЬ РАБОТЫ НЕ СДЕЛАНА ⇒ ИСХОД НЕ «УСПЕХ». Находка @OPSSRE (записка #3776):
     # отказ сохранения памяти уходил с кодом 0, и роль, зовущая это в конце смены,
     # видела ноль и уходила — память при этом не сохранена.
@@ -1650,24 +1643,18 @@ def main():
     # 🪤 И ПОЧЕМУ ТЕКСТ ТАКОЙ ГРОМКИЙ: ненулевой код сам по себе провоцирует повтор —
     # роль читает красное как «не ушло» и шлёт записку заново. Контур платил за это
     # дважды за день. Поэтому первым словом сказано, что записка ЗАПИСАНА.
-    if not_saved or unknown:
+    if not_saved:
         # ⚠️ Сначала выпускаем поток вывода: без этого итог из потока ошибок
         # обгоняет и подтверждение записки, и саму причину отказа — читающий
         # видит приговор раньше повода. Замер 24.08 23:26 UTC: без этого порядок
         # был перевёрнут, и «память не сохранена» стояло выше «записка записана».
         sys.stdout.flush()
-        print("\n⛔ ИСХОД: ЧАСТЬ РАБОТЫ НЕ СДЕЛАНА (код 4)." if not_saved
-              else "\n⛔ ИСХОД: СДЕЛАНА ЛИ ЧАСТЬ РАБОТЫ, НЕИЗВЕСТНО (код 4).", file=sys.stderr)
+        print("\n⛔ ИСХОД: ЧАСТЬ РАБОТЫ НЕ СДЕЛАНА (код 4).", file=sys.stderr)
         print(f"   ✅ ЗАПИСКА ЗАПИСАНА — она в базе, ПОВТОРЯТЬ НЕ НАДО.", file=sys.stderr)
-        if not_saved:
-            print(f"   🔴 ПАМЯТЬ НЕ СОХРАНЕНА: {', '.join('§' + s for s in not_saved)}.",
-                  file=sys.stderr)
-            print("   👉 Разбери причину отказа выше и сохрани память отдельным вызовом "
-                  "save-phoenix.py.", file=sys.stderr)
-        if unknown:
-            print(f"   🔴 СОХРАНЕНА ЛИ ПАМЯТЬ, НЕИЗВЕСТНО: {', '.join('§' + s for s in unknown)}.",
-                  file=sys.stderr)
-            print("   👉 Прежде чем повторять, прочитай раздел: save-phoenix.py --read.", file=sys.stderr)
+        print(f"   🔴 ПАМЯТЬ НЕ СОХРАНЕНА: {', '.join('§' + s for s in not_saved)}.",
+              file=sys.stderr)
+        print("   👉 Разбери причину отказа выше и сохрани память отдельным вызовом "
+              "save-phoenix.py.", file=sys.stderr)
         sys.exit(4)
 
     # ── ⚰️ md-ПОЛОВИНА НЕ ПИШЕТСЯ НИКОГДА, даже по явному --md.

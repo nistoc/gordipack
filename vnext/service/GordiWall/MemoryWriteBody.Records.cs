@@ -10,18 +10,16 @@ namespace GordiWall;
 /// с тем, что лежит в таблице.
 ///
 /// Правило сведения: кусок, чей текст совпал с прежней записью дословно, — та же запись. Она сохраняет номер и ВСЕ поля, в
-/// том числе предмет, поставленный рукой; меняются место по порядку, длина раздела и час события, если его теперь видно
-/// точнее (HourOf). Новый текст — новая запись, исчезнувший — запись удаляется, и ответ возвращает её целиком: клиент
-/// называет человеку поля, которые пропали с ней.
+/// том числе предмет, поставленный рукой; меняются только место по порядку и длина раздела. Новый текст — новая запись,
+/// исчезнувший — запись удаляется, и ответ возвращает её целиком: клиент называет человеку поля, которые пропали с ней.
 /// Куски с одинаковым текстом узнаются по тексту и порядку: первый такой кусок раздела — первая такая запись по её месту.
-/// Стало таких кусков меньше — остаются прежде всего записи с полями, проставленными рукой, а не просто первые.
 /// </summary>
 internal static partial class MemoryWriteBody
 {
     private const string LayerDefault = "hot";
 
     private const string UpdatePlace =
-        "UPDATE phoenix_records SET subject=?, body_chars=?, happened_at=?, ord=?, origin_chars=? WHERE id=?";
+        "UPDATE phoenix_records SET subject=?, body_chars=?, ord=?, origin_chars=? WHERE id=?";
     private const string RecordFields =
         "role, section, subject, body, body_chars, happened_at, source, expiry_cond, alive, revoked_at, revoked_note, "
         + "ord, origin_chars, created_by";
@@ -94,8 +92,7 @@ internal static partial class MemoryWriteBody
     }
 
     /// <summary>Ответ: before и total — сколько записей было и стало · kept — сохранили номер · added — новых · removed —
-    /// удалённые записи целиком; twin_kept у такой записи — осталась ли запись с тем же текстом и теми же полями рукой.
-    /// </summary>
+    /// удалённые записи целиком.</summary>
     private static JsonObject MatchRecords(CardsConn conn, Caller who, string section, string body, RecordsPart part)
     {
         // Куски обязаны складываться в текст раздела знак в знак: иначе записи помнили бы не то, что лежит в разделе
@@ -105,34 +102,31 @@ internal static partial class MemoryWriteBody
                                                 + $"против {PyText.Length(body)}");
         var layered = HasColumn(conn, "phoenix_records", "layer");
         var rows = conn.Execute(
-            "SELECT id, created_at, " + RecordFields + (layered ? ", layer" : "")
+            "SELECT id, " + RecordFields + (layered ? ", layer" : "")
             + " FROM phoenix_records WHERE role=? AND section=? ORDER BY ord, id", who.Role, section);
-        var wanted = part.Pieces.CountBy(x => x.Body, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal);
         var free = new Dictionary<string, Queue<SqliteRow>>(StringComparer.Ordinal);
         var same = new Dictionary<string, SqliteRow>(StringComparer.Ordinal);
-        foreach (var twins in rows.GroupBy(x => TextOf(x["body"], "phoenix_records.body"), StringComparer.Ordinal))
+        foreach (var row in rows)
         {
-            var stay = twins.OrderBy(x => HandFields(x, layered) == NoHandFields ? 1 : 0)
-                .Take(wanted.GetValueOrDefault(twins.Key)).ToHashSet();
-            free[twins.Key] = new Queue<SqliteRow>(twins.Where(stay.Contains));
-            same[twins.Key] = twins.First();
+            var text = TextOf(row["body"], "phoenix_records.body");
+            if (!free.TryGetValue(text, out var queue)) free[text] = queue = new Queue<SqliteRow>();
+            queue.Enqueue(row);
+            same.TryAdd(text, row);
         }
 
         var length = (long)PyText.Length(body);
-        var kept = new HashSet<SqliteRow>();
-        long place = 0, added = 0;
+        long place = 0, kept = 0, added = 0;
         foreach (var piece in part.Pieces)
         {
             place++;
             var chars = (long)PyText.Length(piece.Body);
             if (free.TryGetValue(piece.Body, out var queue) && queue.TryDequeue(out var row))
             {
-                kept.Add(row);
+                kept++;
                 var subject = Renamed(row["subject"], part);
-                var hour = HourOf(row, piece.HappenedAt);
-                if (Equals(row["subject"], subject) && Equals(row["body_chars"], chars) && Equals(row["happened_at"], hour)
-                    && Equals(row["ord"], place) && Equals(row["origin_chars"], length)) continue;
-                conn.Execute(UpdatePlace, subject, chars, hour, place, length, row["id"]);
+                if (Equals(row["subject"], subject) && Equals(row["body_chars"], chars) && Equals(row["ord"], place)
+                    && Equals(row["origin_chars"], length)) continue;
+                conn.Execute(UpdatePlace, subject, chars, place, length, row["id"]);
                 continue;
             }
             added++;
@@ -149,10 +143,9 @@ internal static partial class MemoryWriteBody
         }
 
         var removed = new JsonArray();
-        foreach (var row in rows.Where(x => !kept.Contains(x)).OrderBy(x => (long)x["id"]!))
+        foreach (var row in free.Values.SelectMany(q => q).OrderBy(r => (long)r["id"]!))
         {
             conn.Execute(DropRecord, row["id"]);
-            var fields = HandFields(row, layered);
             removed.Add((JsonNode)new JsonObject
             {
                 ["id"] = (long)row["id"]!,
@@ -162,7 +155,6 @@ internal static partial class MemoryWriteBody
                 ["expiry_cond"] = row["expiry_cond"] as string,
                 ["alive"] = row["alive"] as string,
                 ["layer"] = layered ? row["layer"] as string : null,
-                ["twin_kept"] = kept.Any(x => Equals(x["body"], row["body"]) && HandFields(x, layered) == fields),
             });
         }
         return new JsonObject
@@ -170,7 +162,7 @@ internal static partial class MemoryWriteBody
             ["state"] = "done",
             ["before"] = rows.Count,
             ["total"] = part.Pieces.Count,
-            ["kept"] = kept.Count,
+            ["kept"] = kept,
             ["added"] = added,
             ["removed"] = removed,
         };
@@ -178,26 +170,6 @@ internal static partial class MemoryWriteBody
 
     private static object? Renamed(object? subject, RecordsPart part) =>
         subject is string name && part.Renamed.TryGetValue(name, out var current) ? current : subject;
-
-    private static readonly (string, string, string, string, string) NoHandFields = ("", "", "active", "", LayerDefault);
-
-    /// <summary>Поля, которые проставляет рука: источник, условие снятия, снята ли и почему, слой.</summary>
-    private static (string, string, string, string, string) HandFields(SqliteRow row, bool layered) =>
-        (row["source"] as string ?? "", row["expiry_cond"] as string ?? "", row["alive"] as string ?? "active",
-         row["revoked_note"] as string ?? "", layered ? row["layer"] as string ?? LayerDefault : LayerDefault);
-
-    /// <summary>
-    /// Час события у записи с прежним текстом. Клиент угадывает его при каждом вызове, и у даты без года догадка со временем
-    /// меняется: «25.12», записанное 24 декабря, сперва читается прошлым годом, а назавтра — нынешним. Новая догадка верна,
-    /// пока её год не позже года самой записи: то же «15.01» через год читалось бы уже следующим январём.
-    /// </summary>
-    private static object? HourOf(SqliteRow row, string? guess)
-    {
-        var written = row["created_at"] as string ?? "";
-        return guess is { Length: >= 4 } && written.Length >= 4 && string.CompareOrdinal(guess, 0, written, 0, 4) <= 0
-            ? guess
-            : row["happened_at"];
-    }
 
     // ───────────── подкоманды ─────────────
 

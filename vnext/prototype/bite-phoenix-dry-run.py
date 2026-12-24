@@ -26,7 +26,6 @@ memory-write) одной транзакцией, а холостой прого�
 Нарочные поломки (--break; --porcha — синоним), каждая на своей копии save-phoenix.py:
   dry-not-told ..... запрос службе не говорит, что прогон холостой: служба пишет базу     → ② ③ ④ ⑤ ⑥
   dry-says-saved ... строка о записях не знает, что прогон холостой                       → ⑤
-  dry-old-pieces ... записи готовятся по ПРЕЖНЕМУ тексту раздела, а не по поданному         → ① ② ④ ⑥
 
 Живой базы не касается: подставная база (mezo_stand.empty_db), инструменты — копиями в стенде,
 среда — mezo_stand.stand_env. Объявления о правке в КОПИИ гасятся: чужое объявление о правке
@@ -74,8 +73,6 @@ BREAKS = {
         '"dry_run": args.dry_run, "role": role', '"dry_run": False, "role": role')],
         {"②", "③", "④", "⑤", "⑥"}),      # ④: «холостой» уже записал текст — настоящему менять нечего
     "dry-says-saved": ([('--rebuild", args.dry_run,', '--rebuild", False,')], {"⑤"}),
-    "dry-old-pieces": ([("mezo_memory.records_part(tool, text)", "mezo_memory.records_part(tool, prev_body or text)")],
-                       {"①", "②", "④", "⑥"}),
 }
 
 OK = FAIL = 0

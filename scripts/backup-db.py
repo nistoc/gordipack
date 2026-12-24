@@ -223,9 +223,7 @@ LEGAL_SHRINK = {
 # родился ПОСЛЕ замера 26.08 и в перечень выше не попал.
 # ⚖️ В LEGAL_SHRINK таблицу НЕ вносим: тогда и удаление руками прошло бы молча. Различитель —
 # по самим строкам: какие записи пропали (номер, роль, раздел — из ПРЕЖНЕЙ выгрузки) и
-# сохранён ли КАЖДЫЙ такой раздел (phoenix.saved_at) не раньше часа прежней выгрузки — или
-# просмотрен (confirmed_at): отметка взгляда и сохранение того же текста тоже сводят записи с
-# текстом, и отставшие при этом удаляются.
+# сохранён ли КАЖДЫЙ такой раздел (phoenix.saved_at) не раньше часа прежней выгрузки.
 # Граница, названа сразу: пересборка рукой (memory-records.py без сохранения раздела)
 # журнала не пишет — её убыль останется тревогой.
 RECORDS_TABLE = "phoenix_records"
@@ -495,10 +493,10 @@ def records_shrink_verdict(conn, previous_keys, was: int, now: int, since):
     """→ (объяснение, None, 0) или (None, тревога, остаток) для убыли phoenix_records
     (карточка #683).
 
-    Законна, только если КАЖДАЯ пропавшая запись принадлежит разделу, сохранённому или
-    просмотренному (phoenix.saved_at, confirmed_at) не раньше часа прежней выгрузки: такую
-    запись удалила пересборка при сохранении. Иначе — тревога с поимённым перечнем разделов,
-    которых сохранение не объясняет. Остаток (карточка #690) — сколько пропавших записей сохранение не
+    Законна, только если КАЖДАЯ пропавшая запись принадлежит разделу, сохранённому
+    (phoenix.saved_at) не раньше часа прежней выгрузки: такую запись удалила пересборка
+    при сохранении. Иначе — тревога с поимённым перечнем разделов, которых сохранение
+    не объясняет. Остаток (карточка #690) — сколько пропавших записей сохранение не
     объясняет; его сверяет с журналом вызывающий. Записи не разобраны — остаток вся убыль."""
     shrink = was - now
     if previous_keys is None or since is None:
@@ -516,9 +514,7 @@ def records_shrink_verdict(conn, previous_keys, was: int, now: int, since):
         if rid not in current:
             gone[key] = gone.get(key, 0) + 1
     try:
-        columns = {r[1] for r in conn.execute("PRAGMA table_info(phoenix)")}
-        hour = "MAX(saved_at, COALESCE(confirmed_at, ''))" if "confirmed_at" in columns else "saved_at"
-        saved = {(r, s): at for r, s, at in conn.execute(f"SELECT role, section, {hour} FROM phoenix")}
+        saved = {(r, s): at for r, s, at in conn.execute("SELECT role, section, saved_at FROM phoenix")}
     except sqlite3.Error:
         saved = {}
     named = sorted((k for k in gone if saved.get(k) is not None and saved[k] >= since))
@@ -531,12 +527,12 @@ def records_shrink_verdict(conn, previous_keys, was: int, now: int, since):
 
     if unnamed:
         return None, (f"{RECORDS_TABLE} −{shrink} строк — записи пропали у разделов, не"
-                      f" сохранённых и не просмотренных после прежней выгрузки: {listing(unnamed)}; пересборкой"
+                      f" сохранённых после прежней выгрузки: {listing(unnamed)}; пересборкой"
                       " при сохранении памяти НЕ объяснено"), sum(gone[k] for k in unnamed)
     removed = sum(gone.values())
     return (f"{RECORDS_TABLE} −{shrink} — пересборка записей при сохранении памяти"
             f" (save-phoenix.py): ушло записей {removed}, новых {removed - shrink}; разделы"
-            f" сохранены или просмотрены после прежней выгрузки — {listing(named)}"), None, 0
+            f" сохранены после прежней выгрузки — {listing(named)}"), None, 0
 
 
 SEARCH_HEADER_NOTE = ("таблицы поиска в прежней шапке — теперь сверяются выдачей,"

@@ -1,5 +1,5 @@
-# Проба записи памяти ролей через службу. Живёт только в ветке try-memory, в main не вливается.
-name: Проба записи памяти
+# Проба возврата к прежней версии. Живёт только в ветке try-memory, в main не вливается.
+name: Проба возврата к прежней версии
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-archive-move-look.py;vnext/prototype/bite-phoenix-empty.py;vnext/prototype/bite-backup-shrink.py;scripts/bite-phoenix-empty.py"}, {"n": 2, "calls": "vnext/prototype/bite-phoenix-foreign-edit.py;vnext/prototype/bite-phoenix-foreign-edit.py --break off;vnext/prototype/bite-phoenix-foreign-edit.py --break expect;vnext/prototype/bite-phoenix-foreign-edit.py --break crlf;vnext/prototype/bite-phoenix-foreign-edit.py --break aside"}, {"n": 3, "calls": "vnext/prototype/bite-note-partial-outcome.py;vnext/prototype/bite-note-partial-outcome.py --break old-line;vnext/prototype/bite-phoenix-foreign-edit.py --break read;vnext/prototype/bite-phoenix-foreign-edit.py --break screencr;vnext/prototype/bite-phoenix-foreign-edit.py --break bodynl"}, {"n": 4, "calls": "vnext/prototype/bite-phoenix-dry-run.py;vnext/prototype/bite-phoenix-dry-run.py --break dry-old-pieces;vnext/prototype/bite-phoenix-dry-run.py --break dry-not-told;vnext/prototype/bite-phoenix-dry-run.py --break dry-says-saved;vnext/prototype/bite-phoenix-foreign-edit.py --break crnote"}, {"n": 5, "calls": "vnext/prototype/bite-phoenix-confirm.py;vnext/prototype/bite-archive-move-records.py;vnext/prototype/bite-birth-memory-version.py;vnext/prototype/bite-memory-layers.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-update-tools-back.py;vnext/prototype/bite-wall-install.py"}, {"n": 2, "calls": "vnext/prototype/bite-update-tools-merge.py;vnext/prototype/bite-verify-install.py"}, {"n": 3, "calls": "vnext/prototype/bite-update-tools-neighbours.py;vnext/prototype/bite-install-lag.py"}, {"n": 4, "calls": "vnext/prototype/bite-update-tools-rev.py;vnext/prototype/bite-self-update.py"}]
     defaults:
       run:
         shell: bash
