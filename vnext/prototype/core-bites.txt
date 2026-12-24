@@ -219,6 +219,9 @@
 #                выпуск 24.12, запись памяти ролей через службу: добавлена bite-memory-write.py (своя: базу строит
 #                устройством bite-card-close-answer.py). «Было» 0 55 0 — 22 случая, 32 нарочные поломки (26 службы,
 #                6 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
+#                выпуск 24.12, замечания приёмщиков к приёмкам: bite-loud-cleanup.py 0 17 0 → 0 19 0 — случай У11
+#                (пояснение провала У10) и поломка ЛУ7 (повторы без паузы); bite-rules-from-pack.py 0 129 0 → 0 139 0 —
+#                пять прямых проб границы пути и по поломке на каждую.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -273,7 +276,7 @@ bite-lease-read-subcommands.py           Г1     done  0 8 0
 bite-lease-release-tells-waiters.py      Г1     done  0 15 0
 bite-local-dir.py                        Г1     done  0 67 0
 bite-local-paths.py                      Г1     own  0 63 0
-bite-loud-cleanup.py                     Г1     own  0 17 0
+bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
 bite-memory-records.py                   Г3     done  0 24 0
@@ -301,7 +304,7 @@ bite-review-queue.py                     Г1     own  0 7 0
 bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
-bite-rules-from-pack.py                  Г1     done  0 129 0
+bite-rules-from-pack.py                  Г1     done  0 139 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0

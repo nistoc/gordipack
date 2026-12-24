@@ -15,7 +15,8 @@ migrations/20261118-read-batches-columns.py и записывает себя в 
 Случаи (у каждого своя база в стенде; виды базы: «старая» — таблица из четырёх колонок,
 «половина» — нет только acked_at, «без таблицы», «полная» — обе колонки есть):
   ①   чтение ленты на старой базе отказывает кодом 2, называет обе колонки и шаг; база не тронута
-  ②   шаг на старой базе добавляет обе колонки; прежняя строка таблицы цела
+  ①б  на базе, где нет одной колонки из двух, чтение ленты отказывает так же и называет только её
+  ②   шаг на старой базе добавляет обе колонки того типа, что в файле схемы; прежняя строка таблицы цела
   ②б  ВСТРЕЧНЫЙ из критерия: после шага чтение ленты на той же базе работает и пишет shown_max, структура
       базы после чтения та же (это судит и службу: её исходников случай ⑦ не читает)
   ②ж  шаг записал себя в журнал схемы одной строкой, и в ней сказано, что сделано
@@ -72,7 +73,8 @@ SCHEMA_EDIT = re.compile(r"\b(ALTER\s+TABLE|CREATE\s+(?:VIRTUAL\s+)?TABLE|CREATE
 
 TITLES = {
     "①": "① чтение ленты на старой базе отказывает кодом 2, называет обе колонки и шаг; база не тронута",
-    "②": "② шаг на старой базе добавляет обе колонки; прежняя строка таблицы цела",
+    "①б": "①б нет одной колонки из двух: чтение ленты отказывает кодом 2 и называет только её; база не тронута",
+    "②": "② шаг на старой базе добавляет обе колонки того типа, что в файле схемы; прежняя строка таблицы цела",
     "②б": "②б ВСТРЕЧНЫЙ: после шага чтение ленты на той же базе работает, пишет shown_max, структуру не меняет",
     "②ж": "②ж шаг записал себя в журнал схемы одной строкой, и в ней сказано, что сделано",
     "③": "③ повторный прогон шага: «уже сведено», структура и строка журнала те же",
@@ -101,10 +103,10 @@ ALTER_LINE = '                conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {nam
 # (название · файл в копии · [(было, стало)] · какие случаи обязаны упасть)
 BREAKS = (
     ("П1 чтение ленты снова правит схему на ходу (прежний код)", READER_NAME,
-     [(READER_GAP_CALL, OLD_READER_CODE)], ("①", "④в", "⑦")),
+     [(READER_GAP_CALL, OLD_READER_CODE)], ("①", "①б", "④в", "⑦")),
     ("П2 чтение ленты не отказывает, когда колонок нет", READER_NAME,
      [('    if missing:\n        return "в таблице read_batches нет колонок: "',
-       '    if False:\n        return "в таблице read_batches нет колонок: "')], ("①",)),
+       '    if False:\n        return "в таблице read_batches нет колонок: "')], ("①", "①б")),
     ("П3 отсутствие таблицы названо не своими словами", READER_NAME,
      [('    if not have:\n        return "таблицы read_batches нет"\n',
        '    if False:\n        return "таблицы read_batches нет"\n')], ("④в",)),
@@ -135,6 +137,12 @@ BREAKS = (
      [('    if "acked_at" not in batch_columns:\n', "    if False:\n")], ("⑥",)),
     ("П14 шаг не проверяет журнал схемы до работы", f"migrations/{STEP}.py",
      [("    refusal = precheck(db)\n", "    refusal = None\n")], ("⑧",)),
+    ("П15 чтение ленты отказывает, только когда нет обеих колонок", READER_NAME,
+     [('    if missing:\n        return "в таблице read_batches нет колонок: "',
+       '    if len(missing) > 1:\n        return "в таблице read_batches нет колонок: "')], ("①б",)),
+    ("П16 шаг заводит acked_at не того типа", f"migrations/{STEP}.py",
+     [('COLUMNS = (("shown_max", "INTEGER"), ("acked_at", "TEXT"))',
+       'COLUMNS = (("shown_max", "INTEGER"), ("acked_at", "INTEGER"))')], ("②",)),
 )
 
 
@@ -162,6 +170,28 @@ def query(db: Path, sql: str, args=()):
 
 def columns(db: Path) -> list:
     return [row[1] for row in query(db, "PRAGMA table_info(read_batches)")]
+
+
+def column_types(rows) -> dict:
+    """{колонка: объявленный тип} двух поздних колонок — по строкам PRAGMA table_info."""
+    return {row[1]: row[2].upper() for row in rows if row[1] in ("shown_max", "acked_at")}
+
+
+def schema_types() -> dict:
+    """Те же типы — из самого нового файла схемы пакета. Файлов схемы рядом нет — из FULL_TABLE этой приёмки."""
+    files = sorted((Path(__file__).resolve().parents[2] / "schema").glob("mezosync_v*.sql"),
+                   key=lambda f: int(re.search(r"\d+", f.stem).group()))
+    text = FULL_TABLE
+    if files:
+        found = re.search(r"CREATE TABLE IF NOT EXISTS read_batches\s*\(.*?\);", files[-1].read_text(encoding="utf-8"), re.S)
+        if not found:
+            raise NotStarted(f"в {files[-1].name} нет таблицы read_batches — типы колонок сличать не с чем")
+        text = found.group()
+    con = sqlite3.connect(":memory:")
+    con.execute(text)
+    types = column_types(con.execute("PRAGMA table_info(read_batches)"))
+    con.close()
+    return types
 
 
 def structure(db: Path) -> str:
@@ -242,15 +272,26 @@ class Bench:
               and (columns(db), batches(db), structure(db)) == before)
         return ok, f"код {code} · колонок {len(columns(db))} · шаг назван: {STEP in out}"
 
+    def case_1b(self):
+        root, db = self.base("half")
+        before = (columns(db), batches(db), structure(db))
+        code, out = self.read(root, db)
+        same = (columns(db), batches(db), structure(db)) == before
+        said = next((line for line in out.splitlines() if "нет колонок" in line), "—")
+        ok = (code == 2 and "НЕ ЗАПУСТИЛОСЬ" in out and "нет колонок: acked_at" in out and "shown_max" not in said
+              and STEP in out and "Traceback" not in out and same)
+        return ok, f"код {code} · база та же: {same} · сказано: {said.strip()[:120]}"
+
     def case_2(self):
         root, db = self.base("old")
         before = query(db, "SELECT token, role, last_id, issued_at FROM read_batches")
         code, out = self.apply(root, db)
         have = columns(db)
         after = query(db, "SELECT token, role, last_id, issued_at FROM read_batches")
+        types, want = column_types(query(db, "PRAGMA table_info(read_batches)")), schema_types()
         ok = (code == 0 and "ПРИМЕНЕНО" in out and "shown_max" in have and "acked_at" in have
-              and len(before) == 1 and after == before)
-        return ok, f"код {code} · колонки {have} · строка цела: {after == before}"
+              and types == want and len(before) == 1 and after == before)
+        return ok, f"код {code} · колонки {have} · типы {types}, в файле схемы {want} · строка цела: {after == before}"
 
     def case_2b(self):
         root, db = self.base("old")
@@ -368,7 +409,8 @@ class Bench:
 
     def judge(self) -> dict:
         """Все случаи по порядку. → {имя: (прошёл, что видел)}; сбой случая — провал со словом."""
-        plan = (("①", self.case_1), ("②", self.case_2), ("②б", self.case_2b), ("②ж", self.case_2j),
+        plan = (("①", self.case_1), ("①б", self.case_1b), ("②", self.case_2), ("②б", self.case_2b),
+                ("②ж", self.case_2j),
                 ("③", self.case_3), ("④", self.case_4), ("④б", self.case_4b), ("④в", self.case_4v),
                 ("⑤", self.case_5), ("⑥", self.case_6), ("⑦", self.case_7), ("⑧", self.case_8))
         verdicts = {}

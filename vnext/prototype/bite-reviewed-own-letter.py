@@ -124,6 +124,10 @@ def load_letter(path: Path):
     spec = importlib.util.spec_from_file_location("bridge_letter_under_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    missing = [name for name in ("compose", "read_header", "own_letter_sign", "bridge_dirs") if not hasattr(module, name)]
+    if missing:
+        raise NotStarted(f"в {path.name} испытуемой копии нет функций: {', '.join(missing)} — копия старше этой "
+                         f"приёмки, судить её нечем: {path}")
     return module
 
 

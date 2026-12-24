@@ -203,7 +203,7 @@ check	bite-rule-expiry.py	файл=vnext/prototype/guard-rule-expiry.py
 check	bite-rules-annex.py	файл=scripts/rules-from-pack.py
 # мимо: RETIRE_FILL — словарь «дыра в напечатанной команде → значение»: заполняет вывод испытуемого перед запуском
 # не-прочитано: patch_show_duplicate_pack_text — функция по признаку 3 без замены: вставляет две строки по строке-якорю комментария (что якорь один, сверяет сама приёмка)
-check	bite-rules-from-pack.py	файл=scripts/rules-from-pack.py,patch_common_like@scripts/mezo_paths.py,patch_common_first@scripts/mezo_paths.py,patch_common_literal@scripts/mezo_paths.py	мимо=RETIRE_FILL	не-прочитано=1
+check	bite-rules-from-pack.py	файл=scripts/rules-from-pack.py,patch_common_like@scripts/mezo_paths.py,patch_common_first@scripts/mezo_paths.py,patch_common_literal@scripts/mezo_paths.py,ROOT_BREAKS@vnext/prototype/bite-rules-from-pack.py	мимо=RETIRE_FILL	не-прочитано=1	поля=ROOT_BREAKS:2,3
 check	bite-rules-mirror-search.py	файл=vnext/prototype/check-rules-mirror.py
 check	bite-save-phoenix-dryrun-lease.py	файл=scripts/save-phoenix.py
 check	bite-schema-step-wal-tail.py	файл=scripts/migrations/20260808-schema-journal-fingerprint.py
