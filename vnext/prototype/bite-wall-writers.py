@@ -195,14 +195,14 @@ def main() -> int:
         case("⑪", "писатель перечня пишет в таблицу, которой ему не дали, — находка", rc == 1 and said11 in out,
              f"код {rc} (ждём 1); слова «{said11}» {'есть' if said11 in out else 'НЕТ'}")
 
-        # ⑫ память, реестр ролей и таблица без отказа, которую пишет только служба
+        # ⑫ память, права ролей и таблица без отказа, которую пишет только служба
         r = sample_copy(stand, "c12")
         (r / "scripts" / "rolemaker.py").write_text(
-            'def go(con):\n    con.execute("INSERT INTO roles (role) VALUES (1)")\n    con.execute("DELETE FROM phoenix")\n'
+            'def go(con):\n    con.execute("INSERT INTO role_rights (role) VALUES (1)")\n    con.execute("DELETE FROM phoenix")\n'
             '    con.execute("INSERT OR REPLACE INTO role_skill (role) VALUES (1)")\n', encoding="utf-8", newline="\n")
         rc, out = run_tool(TOOL, r)
-        said12 = "scripts/rolemaker.py пишет мимо службы в phoenix, role_skill, roles"
-        case("⑫", "новая программа пишет в память, реестр ролей и навыки ролей — находка, все три таблицы названы",
+        said12 = "scripts/rolemaker.py пишет мимо службы в phoenix, role_rights, role_skill"
+        case("⑫", "новая программа пишет в память, права ролей и навыки ролей — находка, все три таблицы названы",
              rc == 1 and said12 in out, f"код {rc} (ждём 1); слова «{said12}» {'есть' if said12 in out else 'НЕТ'}")
 
         # нарочные поломки — в КОПИИ проверки; у каждой свой случай, обязанный провалиться

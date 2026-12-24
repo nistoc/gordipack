@@ -37,7 +37,6 @@ vnext/prototype/init-group-vnext.py · посев из .sql до включен�
 vnext/prototype/init-group-vnext.py · прототип
 vnext/prototype/migrate-addressee.py · прототип
 vnext/prototype/migrate-addressee-vnext.py · прототип
-vnext/prototype/migrate-live.py · прототип
 vnext/prototype/phoenix-vnext.py · прототип
 vnext/prototype/write-message-vnext.py · прототип
 

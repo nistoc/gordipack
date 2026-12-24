@@ -269,7 +269,7 @@ public static class WriteGuardRecord
     [
         "rules", "owner_words", "phoenix", "phoenix_history", "phoenix_history_archive", "phoenix_archive", "phoenix_records",
         "messages", "messages_archive", "messages_history", "message_addressee", "message_task", "message_thread", "backlog",
-        "backlog_events", "backlog_tests", "tracks", "track_verdicts", "role_rights", "roles"
+        "backlog_events", "backlog_tests", "tracks", "track_verdicts", "role_rights"
     ];
     private static readonly string[] PreviousTables = ["rules", "owner_words"];
     private static readonly string[] Events = ["insert", "update", "delete"];

@@ -271,7 +271,7 @@ check	bite-wall-memory-check.py	файл=scripts/mezo_wall.py
 check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py,READY_BREAKS@scripts/mezo_wall.py,URL_BREAKS@scripts/mezo_wall.py
 # файл: main — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева (входные данные проверки)
 # поля: main — литерал поломок П1–П3 «имя, якорь, замена, …»: образец на месте 2, замена на месте 3
-check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py,main[4]@vnext/tools/guard-wall-writers.py	поля=main:2,3
+check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py,main[4]@vnext/tools/guard-wall-writers.py,main[5]@vnext/tools/guard-wall-writers.py,main[6]@vnext/tools/guard-wall-writers.py	поля=main:2,3
 
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 # мимо: MUTANTS — реестр поломок стоит ниже sys.exit снятой приёмки и не исполняется; файл оставлен как след
@@ -328,7 +328,7 @@ ci	bite-improve-pack.py	поломки службы вкладываются ц�
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
-ci	bite-wall-guard.py	поломки записаны функциями p1–p21 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
+ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────
 service	bite-bridge-layouts.py	не-прочитано=1	служебные правки собирает включение из реестра GROUPS_BREAKS; его образцы сверяет строка check этой приёмки (поля=)

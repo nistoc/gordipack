@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 r"""ПРИЁМКА ОТКАЗА ЗАПИСИ МИМО СЛУЖБЫ (шаг 8а, пункт 3 критерия карточки 806).
 
-ЧТО ПРОВЕРЯЕТ. Двадцать таблиц контура — правила, слова владельца, записки, карточки, наборы задач, память ролей, права, роли — пишет
-служба. На каждой стоят три триггера BEFORE INSERT / UPDATE / DELETE (всего 60), тело триггера зовёт gordi_wall_writes_only('<таблица>')
+ЧТО ПРОВЕРЯЕТ. Девятнадцать таблиц контура — правила, слова владельца, записки, карточки, наборы задач, память ролей, права — пишет
+служба. На каждой стоят три триггера BEFORE INSERT / UPDATE / DELETE (всего 57), тело триггера зовёт gordi_wall_writes_only('<таблица>')
 и отказывает, если функция не вернула 1. Функцию регистрирует служба и поимённо названные писатели (mezo_wall.SANCTIONED_WRITERS),
 каждый — на свои таблицы. Это защита от СЛУЧАЙНОЙ записи, не от умысла. Приёмка судит КОНТУР, собранный init-group.py из этого пакета,
 и включает отказ шагом scripts/migrations/20261203-wall-write-guard.py, вызванным так, как его вызывает рука.
@@ -11,15 +11,15 @@ r"""ПРИЁМКА ОТКАЗА ЗАПИСИ МИМО СЛУЖБЫ (шаг 8а, 
   Отказ и законная запись
   ① до включения: прямая запись SQL в rules и owner_words проходит; состояние «off»; guard-wall.py — код 0 и громкая
     строка «НЕ включён» с командой включения
-  ② включение шагом: код 0, 60 триггеров, состояние «on»; повтор — «уже включён», sqlite_master не изменился
-  ③ прямая запись обычным соединением: INSERT, UPDATE, DELETE на каждой из 20 таблиц — отказ «no such function:
+  ② включение шагом: код 0, 57 триггеров, состояние «on»; повтор — «уже включён», sqlite_master не изменился
+  ③ прямая запись обычным соединением: INSERT, UPDATE, DELETE на каждой из 19 таблиц — отказ «no such function:
     gordi_wall_writes_only», строки не изменились (счёт и отпечаток содержимого)
   ④ все шесть мест записи службы в rules и owner_words при ВКЛЮЧЁННОМ отказе, со сверкой изменившегося поля: set-rule — новое
     правило (INSERT) · новая редакция того же ключа (UPDATE) · --skill-delivery · --revoke; owner-word — add (INSERT) ·
     source (UPDATE). Рука, запись разговора и строки-мишени готовятся ДО включения
   ㉕ команды остальных таблиц при включённом отказе: карточка, пометка и проверка карточки, набор задач и вердикт, записка, ответ с
-    номером карточки, объявление всем, сохранение памяти, перенос раздела в архив, снятие записи памяти, право роли, координатор. Судятся
-    строки: в каждой из 16 таблиц, куда пишет служба, они изменились
+    номером карточки, объявление всем, сохранение памяти, перенос раздела в архив, снятие записи памяти, право роли. Судятся
+    строки: в каждой из 15 таблиц, куда пишет служба, они изменились
   ⑤ обычное соединение: SELECT проходит; PRAGMA integrity_check — ok; копия через backup() несёт все триггеры, и запись в
     копию отказывает
   ⑥ соединение, где функция возвращает 0: отказ с текстом из RAISE — он называет таблицу и команду, которой в неё пишут
@@ -45,7 +45,7 @@ r"""ПРИЁМКА ОТКАЗА ЗАПИСИ МИМО СЛУЖБЫ (шаг 8а, 
   ⑩ пересборка таблицы обычным соединением проходит и уносит три триггера: состояние «broken», guard-wall.py — код 1
     (известная граница: проверка её называет)
   ⑪ --remove: 0 триггеров, прямая запись снова проходит, состояние «off»
-  ⑬ contour_info службы называет то же число триггеров, что и Python, в трёх состояниях (0, 60 и 59 из 60)
+  ⑬ contour_info службы называет то же число триггеров, что и Python, в трёх состояниях (0, 57 и 56 из 57)
   ㉗ прежний набор (шесть триггеров на rules и owner_words, функция без аргумента) назван прежним, а не повреждённым: guard-wall.py — код 0
     и команда «Защитить все»; set-rule.py и писатель из перечня пишут; шаг включения заменяет его полным
   ㉘ каждая таблица базы названа ровно в одном перечне: под отказом либо вне его с причиной. Новая таблица, о которой не решили,
@@ -136,7 +136,7 @@ STEP = "20261203-wall-write-guard.py"
 FN = "gordi_wall_writes_only"
 NO_FN = f"no such function: {FN}"
 GUARD_TABLES = mezo_wall.GUARD_TABLES      # таблицы под отказом
-TOTAL = 60           # триггеров: по три (вставка, правка, удаление) на каждую из 20 таблиц; число написано рукой — ㉘
+TOTAL = 57           # триггеров: по три (вставка, правка, удаление) на каждую из 19 таблиц; число написано рукой — ㉘
 
 CASES = 0
 CLONES = 0
@@ -273,7 +273,7 @@ def prints(db):
 
 
 def changed(before, after):
-    """Таблицы, строки которых изменились; печатается вместо снимка всех двадцати."""
+    """Таблицы, строки которых изменились; печатается вместо снимка всех таблиц."""
     return [t for t in before if before[t] != after.get(t)]
 
 
@@ -402,7 +402,7 @@ def case2(w, rec):
     rc2, out2 = w.step()
     m2 = master(w.db)
     w.snap("on")
-    rec.case("②", "включение шагом: код 0, 60 триггеров, «on»; повтор — «уже включён», sqlite_master не изменился",
+    rec.case("②", "включение шагом: код 0, 57 триггеров, «on»; повтор — «уже включён», sqlite_master не изменился",
              rc == 0 and len(after) == TOTAL and st == "on" and rc2 == 0 and "уже включён" in out2 and m1 == m2,
              f"включение: код {rc}, триггеров {len(after)} (ждём {TOTAL}), состояние {st}; повтор: код {rc2}, "
              f"«уже включён» {'есть' if 'уже включён' in out2 else 'НЕТ'}, sqlite_master "
@@ -420,7 +420,7 @@ def case3(w, rec):
         if not (kind == "err" and NO_FN in msg):
             passed.append(f"{name}: {kind} {str(msg)[:50]}")
     after = prints(w.db)
-    rec.case("③", "прямая запись обычным соединением: вставка, правка и удаление на каждой из 20 таблиц — отказ «no such function», "
+    rec.case("③", "прямая запись обычным соединением: вставка, правка и удаление на каждой из 19 таблиц — отказ «no such function», "
                   "строки не изменились",
              len(ops) == TOTAL and not passed and before == after,
              f"действий {len(ops)} (ждём {TOTAL}), не отказали с нужным текстом: {passed or 'нет'}; строки до и после "
@@ -831,18 +831,18 @@ def case13(w, rec, tmp, pack):
     """⑬ contour_info службы и Python называют одно число."""
     rows = []
     for label, setup, words in (("0", lambda: w.restore("off"), "НЕ включён"),
-                                ("60", lambda: w.restore("on"), "включён"),
-                                ("59", lambda: (w.restore("on"), raw(w.db, "DROP TRIGGER gordi_wall_guard_rules_delete")), "повреждён")):
+                                ("57", lambda: w.restore("on"), "включён"),
+                                ("56", lambda: (w.restore("on"), raw(w.db, "DROP TRIGGER gordi_wall_guard_rules_delete")), "повреждён")):
         setup()
         py_count = len(w.state()[1])
         got, value = contour_info_number(w, tmp, pack)
         rows.append((label, py_count, got, value, words))
     if any(g is None for _, _, g, _, _ in rows):
-        rec.unmeasured("⑬", "contour_info службы называет то же число триггеров, что и Python (0, 60 и 59 из 60)",
+        rec.unmeasured("⑬", "contour_info службы называет то же число триггеров, что и Python (0, 57 и 56 из 57)",
                        "; ".join(f"{lbl}: {val}" for lbl, _, g, val, _ in rows if g is None))
         return
     good = all(py == got and str(py) == lbl and words in val for lbl, py, got, val, words in rows)
-    rec.case("⑬", "contour_info службы называет то же число триггеров, что и Python, в трёх состояниях (0, 60 и 59 из 60)", good,
+    rec.case("⑬", "contour_info службы называет то же число триггеров, что и Python, в трёх состояниях (0, 57 и 56 из 57)", good,
              "; ".join(f"{lbl}: Python {py}, служба {got}, слова «{val}»" for lbl, py, got, val, _ in rows))
 
 
@@ -1340,19 +1340,23 @@ def put_tools(w, pack, *names):
             shutil.copyfile(pack / "vnext" / "prototype" / name, w.py(name))
 
 
-def case25(w, rec, tmp, pack):
+def case25(w, rec, tmp, pack, swap=None):
     """㉕ законные пути остальных таблиц: команды-клиенты службы пишут при включённом отказе. Судится не вывод, а строки: у каждой
-    таблицы, в которую пишет служба, снимок до и после обязан различаться."""
-    title = "законные команды пишут при включённом отказе: карточки, проверки карточек, наборы задач, записки, память, права, роли"
+    таблицы, в которую пишет служба, снимок до и после обязан различаться. swap — как у ④: действие между включением и записями."""
+    title = "законные команды пишут при включённом отказе: карточки, проверки карточек, наборы задач, записки, память, права"
     versions = [("INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason) VALUES ('CORE', 'state', ?, ?, ?, 'CORE', 'save')",
                  (f"прежняя версия {n}", len(f"прежняя версия {n}"), f"2026-10-{n:02d} 09:00:00")) for n in range(1, 13)]
     ready, why = writer_world(w, tmp, versions)          # двенадцать версий: одно сохранение уносит лишние в архив истории
     if not ready:
         rec.case("㉕", title, False, f"отказ не включился: {why}")
         return
+    if swap is not None:
+        swap()
     put_tools(w, pack, "memory-archive.py", "memory-records.py")
     text = tmp / "memory-25.md"
     text.write_text(MEMORY_TEXT, encoding="utf-8", newline="\n")
+    done_when = tmp / "done-when-25.md"
+    done_when.write_text("карточка пробы видна в списке\n", encoding="utf-8", newline="\n")
     before = prints(w.db)
     failed, said = [], []
 
@@ -1365,7 +1369,8 @@ def case25(w, rec, tmp, pack):
     def newest(table):
         return rowq(w.db, f"SELECT max(id) FROM {table}")[0]
 
-    call("backlog.py", "add", "--role", "CORE", "--actor", "COORD", "--title", "проба законной записи", "--body", "тело пробы")
+    call("backlog.py", "add", "--role", "CORE", "--actor", "COORD", "--title", "проба законной записи", "--body", "тело пробы",
+         "--done-when-file", done_when)
     card = newest("backlog")
     call("backlog.py", "comment", card, "--actor", "CORE", "--body", "пометка пробы")
     call("set-registry.py", "test", "--backlog-id", card, "--title", "проба", "--method", "запрос", "--actor", "COORD", "--apply")
@@ -1381,7 +1386,6 @@ def case25(w, rec, tmp, pack):
     call("memory-records.py", "--role", "CORE", "--section", "state", "--revoke", record, "--why", "проба", MEZO_ROLE="CORE")
     call("role-rights.py", "grant", "--role", "CORE", "--right", "проба", "--kind", "once", "--scope", "проба", "--authorized-by", "owner",
          "--granted-at", "2026-12-03 10:00 UTC", "--source-ref", "чат COORD 2026-12-03 10:00 UTC")
-    call("role-rights.py", "coordinator", "--set", "CORE", "--actor", "owner", "--word", "«Назначаю CORE», 2026-12-03 10:00 UTC, чат COORD", "--apply")
     moved = changed(before, prints(w.db))
     silent = [t for t in CLIENT_TABLES if t not in moved]
     rec.notes["㉕"] = "\n".join(said)
@@ -1475,7 +1479,7 @@ def case27(w, rec, tmp, pack):
     rc_gw, out_gw = run([w.py("guard-wall.py"), "--db", w.db], w.env, w.mez)
     loud = "прежним набором" in out_gw and "Защитить все" in out_gw and STEP in out_gw
     service, why = contour_info_field(w, tmp, pack, "write_guard")
-    told = service is not None and "прежним набором" in service and "6 из 60" in service
+    told = service is not None and "прежним набором" in service and "6 из 57" in service
     refused = raw(w.db, "INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-27', 'x', 'coord')")
     passes = raw(w.db, "INSERT INTO messages (writer_role, body_md) VALUES ('CORE', 'прямая запись при прежнем наборе')")
     rc_sr, out_sr = run([w.py("set-rule.py"), "--db", w.db, "--key", "zz-guard-27", "--body", "тело при прежнем наборе", "--locked-by", "coord",
@@ -1653,6 +1657,8 @@ def break_p11(tmp, base, pack):
     w.snaps["pristine"] = base.snaps["pristine"]
     w.restore("pristine")
     state = {"built": None}
+    current = w.mez / "wall" / "current.txt"
+    sound = current.read_bytes()       # имя исправной сборки: ею отказ включают перед ④ и ㉕
 
     def swap():
         try:
@@ -1675,7 +1681,9 @@ def break_p11(tmp, base, pack):
         print(f"🔴 П11 испорченная копия службы не собралась или не встала: {state['built']}")
         return
     out = rec.notes.get("set-rule INSERT", "")
-    case25(w, rec, tmp, pack)          # служба подменена выше и остаётся подменённой; самопроверка регистрирует функцию сама и проходит
+    broken = current.read_bytes()
+    current.write_bytes(sound)
+    case25(w, rec, tmp, pack, swap=lambda: current.write_bytes(broken))
     rest = rec.notes.get("㉕", "")
     caught = rec.results.get("④") is False and NO_FN in out and rec.results.get("㉕") is False and NO_FN in rest
     CAUGHT.append(("П11", caught, True))
