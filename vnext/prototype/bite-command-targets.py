@@ -146,6 +146,13 @@ def main():
         code, out = run_guard(fresh_db(), prompts_lesson)
         case("⑤ урок про мёртвый путь и строка с пометкой о снятии прощены, а не обвинены", code == 0, f"код {code}")
 
+        # ⑤б то же, когда снятое названо обычными словами, без знака и без «НЕ»
+        prompts_retired = tmp / "prompts_retired"
+        prompts_retired.mkdir()
+        (prompts_retired / "retired.md").write_text(f"Пометка о снятии: {ghost} -Full\n", encoding="utf-8")
+        code, out = run_guard(fresh_db(), prompts_retired)
+        case("⑤б «пометка о снятии» рядом с мёртвым путём — не вызов", code == 0, f"код {code}")
+
         # ⑥ МАСКА — не путь. Находка BASELINE: `guard-*.py` не может «существовать».
         prompts_mask = tmp / "prompts_mask"
         prompts_mask.mkdir()
@@ -169,7 +176,7 @@ def main():
         print(f"✅ ПРОВЕРКА ПРИНЯТА — случаев {len(CASES)}, не проверено {len(SKIPPED)} "
               f"({' '.join(SKIPPED)}): на этой системе не поставить")
         return 2
-    print(f"✅ ПРОВЕРКА ПРИНЯТА — случаев {len(CASES)}, из них различающих 5")
+    print(f"✅ ПРОВЕРКА ПРИНЯТА — случаев {len(CASES)}, из них различающих 6")
     return 0
 
 

@@ -21,6 +21,7 @@ scripts/broadcast.py
 scripts/check-copy-asymmetry.py
 scripts/check-errors.py
 scripts/check-retired-mechanism.py
+scripts/clean-words.py
 scripts/check-rules-mirror.py
 scripts/dashboard.py
 scripts/db-q.py
@@ -56,6 +57,7 @@ scripts/mezo_stand.py
 scripts/mezo_wall.py
 scripts/new-bridge-letter.py
 scripts/phoenix_lag.py
+scripts/plain_words.py
 scripts/read-broadcasts.py
 scripts/read-messages.py
 scripts/read-phoenix.py

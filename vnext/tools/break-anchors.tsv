@@ -272,7 +272,7 @@ check	bite-wall-memory-check.py	файл=scripts/mezo_wall.py
 check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py,READY_BREAKS@scripts/mezo_wall.py,URL_BREAKS@scripts/mezo_wall.py
 # файл: main — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева (входные данные проверки)
 # поля: main — литерал поломок П1–П3 «имя, якорь, замена, …»: образец на месте 2, замена на месте 3
-check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py	поля=main:2,3
+check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py,main[4]@vnext/tools/guard-wall-writers.py	поля=main:2,3
 
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 # мимо: MUTANTS — реестр поломок стоит ниже sys.exit снятой приёмки и не исполняется; файл оставлен как след
@@ -312,6 +312,7 @@ skip	bite-skill-sequence.py	образцов нет ни одного читае
 # ── ci: образцы всех поломок сверяет прогон приёмки без ключа, приёмка стоит в .github/workflows/ci.yml ──────────
 ci	bite-card-close-answer.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_client сверяют образцы всех поломок до сборки
 ci	bite-card-turn.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
+ci	bite-clean-words.py	поломки — правки копий scripts/clean-words.py и plain_words.py; broken_text сверяет образцы всех поломок до первого случая, служба не нужна
 ci	bite-core-fixture.py	образцы всех трёх поломок сверяет сам прогон без ключа: образец стоит не ровно так, как ждёт поломка, — отказ «ПРИЁМКА НЕ СОСТОЯЛАСЬ»; у поломки случая ⑬ файл выбирается в прогоне (первая переведённая приёмка из списка ядра), назвать его в «файл=» нельзя
 ci	bite-db-ancestor.py	поломки (а)–(в) — константы ANCHOR_A–C, не реестр; broken() сверяет каждую на уровне модуля в каждом прогоне
 ci	bite-feed-broadcast.py	поломки службы вкладываются в одну копию, поломки печати знаков живут в помощниках SWITCH_EDITS; anchored_service и anchored_client сверяют образцы всех поломок до сборки

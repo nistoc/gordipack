@@ -2,7 +2,7 @@
 r"""ПРИЁМКА ПРОВЕРКИ ПИСАТЕЛЕЙ В rules И owner_words (шаг 8б, пункт Б6): vnext/tools/guard-wall-writers.py.
 
 ЧТО ПРОВЕРЯЕТ. Проверка по тексту судит дерево пакета: файл .py с SQL-записью в rules или owner_words обязан стоять в перечне
-vnext/tools/wall-writers.txt; перечень не должен отставать; имя функции отказа и вызов register_writer( встречаются только в названных
+vnext/tools/wall-writers.txt, рабочая программа scripts/*.py с записью в таблицы записок и карточек — тоже; перечень не должен отставать; имя функции отказа и вызов register_writer( встречаются только в названных
 местах; у «писателя перечня» вызов register_writer( обязан быть. Приёмка гоняет настоящую проверку на МАЛЕНЬКОМ дереве-образце на
 стенде (все случаи, кроме ①, строятся на нём), а случай ① — на самом пакете.
 
@@ -16,11 +16,14 @@ vnext/tools/wall-writers.txt; перечень не должен отстава�
   ⑦ встречный: слова «UPDATE rules» только в докстроке и комментарии — НЕ находка
   ⑧ имя функции отказа вне названных мест — находка
   ⑨ перечень не читается как «путь · вид» — код 2 (не запустилась), а не «прошла»
+  ⑩ рабочая программа пишет в карточки мимо службы и не названа — находка; названа видом «мимо службы» — чисто; названа, а
+     записи в файле нет — перечень отстал; приёмка с такой же записью не судится
 
 НАРОЧНАЯ ПОЛОМКА (в КОПИИ проверки; якорь замены обязан найтись ровно один раз)
   П1 поиск не видит REPLACE INTO → обязан провалиться ⑥
   П2 сверка «писатель перечня зовёт register_writer(» выключена → ④
   П3 сверка «имя функции отказа только в названных местах» выключена → ⑧
+  П4 рабочие программы с записью в записки и карточки не судятся → ⑩
 
 КОДЫ ВЫХОДА: 1 — есть провал; 2 — провалов нет, но что-то не измерено; 0 — всё измерено и прошло.
 
@@ -159,6 +162,25 @@ def main() -> int:
         case("⑨", "перечень не читается как «путь · вид» — код 2, а не «прошла»", rc == 2 and "НЕ ЗАПУСТИЛАСЬ" in out,
              f"код {rc} (ждём 2); слова «НЕ ЗАПУСТИЛАСЬ» {'есть' if 'НЕ ЗАПУСТИЛАСЬ' in out else 'НЕТ'}")
 
+        # ⑩ запись в таблицы записок и карточек мимо службы
+        feed_sql = 'def go(con):\n    con.execute("UPDATE backlog SET title = 1")\n'
+        r10 = sample_copy(stand, "c10")
+        (r10 / "scripts" / "cards.py").write_text(feed_sql, encoding="utf-8", newline="\n")
+        (r10 / "scripts" / "bite-cards.py").write_text(feed_sql, encoding="utf-8", newline="\n")
+        rc, out = run_tool(TOOL, r10)
+        r = sample_copy(stand, "c10-named")
+        shutil.copyfile(r10 / "scripts" / "cards.py", r / "scripts" / "cards.py")
+        lst = r / "vnext" / "tools" / "wall-writers.txt"
+        lst.write_text(lst.read_text(encoding="utf-8") + "scripts/cards.py · мимо службы\n", encoding="utf-8", newline="\n")
+        rc_named, _out = run_tool(TOOL, r)
+        (r / "scripts" / "cards.py").write_text("X = 1\n", encoding="utf-8", newline="\n")
+        rc_stale, out_stale = run_tool(TOOL, r)
+        case("⑩", "запись в карточки мимо службы: не названа — находка, названа — чисто, записи нет — отстал, приёмка не судится",
+             rc == 1 and "scripts/cards.py" in out and "bite-cards.py" not in out and rc_named == 0
+             and rc_stale == 1 and "перечень отстал" in out_stale,
+             f"не названа: код {rc} (ждём 1), файл назван {'да' if 'scripts/cards.py' in out else 'НЕТ'}, приёмка названа "
+             f"{'ДА' if 'bite-cards.py' in out else 'нет'}; названа: код {rc_named} (ждём 0); записи нет: код {rc_stale} (ждём 1)")
+
         # нарочные поломки — в КОПИИ проверки; у каждой свой случай, обязанный провалиться
         src = TOOL.read_text(encoding="utf-8")
         # (имя, якорь в проверке, замена, образец дерева, слово, которое поломанная проверка обязана НЕ назвать, случай)
@@ -168,6 +190,8 @@ def main() -> int:
              "не зовёт mezo_wall.register_writer(", "④", "сверка (4) выключена: писатель перечня без register_writer("),
             ("П3", "if (FN_NAME in text or REGISTER_CALL in text) and not allowed_fn_place(relpath):", "if False:", stand / "c8",
              "scripts/sneaky.py", "⑧", "сверка (3) выключена: имя функции отказа вне названных мест"),
+            ("П4", "    feed = feed_writers(root)\n", "    feed = set()\n", stand / "c10", "scripts/cards.py", "⑩",
+             "рабочие программы с записью в записки и карточки не судятся"),
         ]
         for name, anchor, repl, sample, word, num, what in breaks:
             if src.count(anchor) != 1:

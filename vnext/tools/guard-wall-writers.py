@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""guard-wall-writers — проверка по тексту: кто в пакете пишет в таблицы rules, owner_words и improve_*, назван поимённо.
+"""guard-wall-writers — проверка по тексту: кто в пакете пишет в таблицы rules, owner_words и improve_*, а мимо службы —
+и в таблицы записок и карточек, назван поимённо.
 
     python vnext/tools/guard-wall-writers.py                       # рабочее дерево пакета
     python vnext/tools/guard-wall-writers.py --root <каталог>      # другой корень пакета (приёмка гоняет копию)
@@ -13,11 +14,16 @@
 таблицу мер improve_measures (шаг 20261213-improve-measures.py) пишет только тело improve службы пакета; отказа записи мимо
 службы на них нет, поэтому прямая SQL-запись в них из файла .py ловится только здесь — по тому же перечню.
 
+Записки и карточки (messages, messages_archive, messages_history, backlog, backlog_events) пишет служба; рабочая программа
+scripts/*.py, которая пишет в них сама, обязана быть названным исключением — видом «мимо службы». Приёмки (bite-*.py) и
+помощник стендов mezo_stand.py не судятся: их десятки, и пишут они в подставные базы.
+
 ЧТО СУДИТСЯ (дерево пакета: rules, schema, scripts, templates, tests, vnext; без wall-build, bin, obj, local, __pycache__, .git):
   (1) файл .py со строкой-SQL записи в rules, owner_words, таблицу событий improve_* или improve_measures (INSERT [OR …] INTO · REPLACE INTO ·
       UPDATE · DELETE FROM, имя таблицы буквами) обязан стоять в перечне vnext/tools/wall-writers.txt — строка «путь · вид»; виды: «стенд» (приёмка сеет в
       подставную базу), «писатель перечня» (зовёт mezo_wall.register_writer), «память» (пишет в базу в памяти),
-      «перенос» (пишет в ЧУЖУЮ базу по просьбе её владельца). Файл вне перечня — находка. Строка перечня без такого файла или
+      «перенос» (пишет в ЧУЖУЮ базу по просьбе её владельца), «мимо службы» (рабочая программа пишет записки или карточки
+      сама; про остальные таблицы этот вид ничего не разрешает). Файл вне перечня — находка. Строка перечня без такого файла или
       без такой записи в нём — тоже находка: перечень не должен отставать. Смотрятся строковые константы кода; комментарии и
       докстроки — нет (в них об этих записях только рассказывают);
   (2) места, где имя таблицы приходит из переменной, текстовый поиск не видит: они вписаны в перечень поимённо со словом
@@ -50,16 +56,23 @@ SKIP_DIRS = {"wall-build", "bin", "obj", "local", "__pycache__", ".git"}
 TOP_DIRS = ("rules", "schema", "scripts", "templates", "tests", "vnext")
 SEED_KIND = "посев из .sql до включения отказа"
 VAR_KIND = "имя таблицы из переменной"
-KINDS = ("стенд", "писатель перечня", "память", "перенос", VAR_KIND, SEED_KIND)
+FEED_KIND = "мимо службы"
+KINDS = ("стенд", "писатель перечня", "память", "перенос", FEED_KIND, VAR_KIND, SEED_KIND)
 NO_TEXT_KINDS = (VAR_KIND, SEED_KIND)         # у этих видов SQL-записи в тексте файла нет: проверка требует только, чтобы файл был
 FN_NAME = "gordi_wall_writes_only"
 REGISTER_CALL = "register_writer("
-# SQL-запись в одну из шести таблиц (rules, owner_words, три таблицы событий и таблица мер); имя таблицы буквами, не часть
-# более длинного имени (rules_fts, pack_rules)
-WRITE_RE = re.compile(
-    r"""(?:\bINSERT\s+(?:OR\s+\w+\s+)?INTO|\bREPLACE\s+INTO|\bUPDATE|\bDELETE\s+FROM)\s+["`\[]?(?:main\.)?"""
-    r"""(?:rules|owner_words|improve_classes|improve_events|improve_class_log|improve_measures)\b(?!_)""",
-    re.IGNORECASE)
+
+
+def write_re(*tables):
+    """SQL-запись в одну из таблиц; имя таблицы буквами, не часть более длинного имени (rules_fts, pack_rules)."""
+    return re.compile(
+        r"""(?:\bINSERT\s+(?:OR\s+\w+\s+)?INTO|\bREPLACE\s+INTO|\bUPDATE|\bDELETE\s+FROM)\s+["`\[]?(?:main\.)?"""
+        rf"""(?:{"|".join(tables)})\b(?!_)""",
+        re.IGNORECASE)
+
+
+WRITE_RE = write_re("rules", "owner_words", "improve_classes", "improve_events", "improve_class_log", "improve_measures")
+FEED_RE = write_re("messages", "messages_archive", "messages_history", "backlog", "backlog_events")
 # места, где допустимы имя функции отказа и вызов register_writer( (шаблоны путей от корня пакета, / как разделитель)
 FN_ALLOWED = (
     "scripts/mezo_wall.py", "vnext/prototype/mezo_wall.py",
@@ -119,15 +132,21 @@ def read_list(path):
     return items
 
 
-def writes_in(path):
-    """Есть ли в файле .py строка-SQL записи в rules, owner_words или таблицу событий. Не разобрался — ValueError."""
+def writes_in(path, pattern=WRITE_RE):
+    """Есть ли в файле .py строка-SQL записи: по умолчанию — в rules, owner_words или таблицу событий. Не разобрался — ValueError."""
     try:
         for text, _line in code_strings(path.read_text(encoding="utf-8")):
-            if WRITE_RE.search(text):
+            if pattern.search(text):
                 return True
     except (SyntaxError, UnicodeDecodeError) as e:
         raise ValueError(f"{path.as_posix()}: файл не разобран ({e.__class__.__name__})") from e
     return False
+
+
+def feed_writers(root):
+    """Рабочие программы scripts/*.py, которые пишут записки или карточки сами."""
+    return {rel(root, p) for p in sorted((root / "scripts").glob("*.py"))
+            if not p.name.startswith("bite-") and p.name != "mezo_stand.py" and writes_in(p, FEED_RE)}
 
 
 def allowed_fn_place(relpath):
@@ -153,7 +172,8 @@ def judge(root, list_path):
     items = read_list(list_path)
     listed = {}
     for relpath, kind, n in items:
-        if relpath in listed and listed[relpath][0] != kind and not (set(NO_TEXT_KINDS) & {kind, listed[relpath][0]}):
+        if relpath in listed and listed[relpath][0] != kind \
+                and not ({FEED_KIND, *NO_TEXT_KINDS} & {kind, listed[relpath][0]}):
             findings.append(f"{LIST_NAME}:{n}: файл {relpath} назван в перечне с двумя разными видами")
         listed.setdefault(relpath, (kind, n))
     # (1) файлы с записью ↔ перечень
@@ -165,10 +185,15 @@ def judge(root, list_path):
     for relpath, kind, _n in items:
         kinds_of.setdefault(relpath, set()).add(kind)
     for relpath in sorted(writing):
-        real_kinds = kinds_of.get(relpath, set()) - set(NO_TEXT_KINDS)
+        real_kinds = kinds_of.get(relpath, set()) - {FEED_KIND, *NO_TEXT_KINDS}
         if not real_kinds:
             findings.append(f"файл с SQL-записью в rules, owner_words или таблицу событий improve_* вне перечня: {relpath} — впиши его в {LIST_NAME} с видом "
                             f"(стенд · писатель перечня · память · перенос) или перенеси запись в службу")
+    feed = feed_writers(root)
+    for relpath in sorted(feed):
+        if FEED_KIND not in kinds_of.get(relpath, set()):
+            findings.append(f"рабочая программа пишет записки или карточки мимо службы, а в перечне её нет: {relpath} — перенеси "
+                            f"запись в службу или впиши файл в {LIST_NAME} с видом «{FEED_KIND}» и причиной строкой выше")
     for relpath, kind, n in items:
         path = root / relpath
         if kind in NO_TEXT_KINDS:
@@ -177,6 +202,10 @@ def judge(root, list_path):
             continue
         if not path.is_file():
             findings.append(f"{LIST_NAME}:{n}: строка перечня без файла: {relpath} ({kind})")
+        elif kind == FEED_KIND:
+            if relpath not in feed and VAR_KIND not in kinds_of[relpath]:
+                findings.append(f"{LIST_NAME}:{n}: в файле {relpath} нет SQL-записи в таблицы записок и карточек, а перечень "
+                                f"называет его ({kind}) — перечень отстал")
         elif relpath not in writing and not (kinds_of.get(relpath, set()) & set(NO_TEXT_KINDS)):
             findings.append(f"{LIST_NAME}:{n}: в файле {relpath} нет SQL-записи в rules, owner_words или таблицу событий, а перечень называет его "
                             f"({kind}) — перечень отстал")
@@ -204,11 +233,12 @@ def judge(root, list_path):
         if by_name != names:
             findings.append(f"писатели перечня и mezo_wall.SANCTIONED_WRITERS расходятся: только в {LIST_NAME} — "
                             f"{sorted(by_name - names) or 'нет'}; только в SANCTIONED_WRITERS — {sorted(names - by_name) or 'нет'}")
-    return findings, len(writing), len(items)
+    return findings, len(set(writing) | feed), len(items)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Проверка по тексту: писатели в rules, owner_words и таблицы событий названы в перечне wall-writers.txt",
+    ap = argparse.ArgumentParser(description="Проверка по тексту: писатели в rules, owner_words и таблицы событий, а мимо службы — "
+                                             "и в таблицы записок и карточек, названы в перечне wall-writers.txt",
                                  epilog="Код выхода: 0 — находок нет; 1 — есть находки; 2 — проверить не удалось.")
     ap.add_argument("--root", default=str(HERE.parent.parent), help="корень пакета (по умолчанию — каталог выше vnext/tools)")
     ap.add_argument("--list", dest="list_path", default=None, help=f"перечень (по умолчанию — {LIST_NAME} рядом с этой проверкой)")
@@ -231,9 +261,9 @@ def main(argv=None):
     except (OSError, ImportError, AttributeError) as e:
         say(f"⛔ НЕ ЗАПУСТИЛАСЬ: {e.__class__.__name__}: {e}")
         return 2
-    summary = (f"✅ писатели в rules, owner_words и таблицы событий названы: файлов с записью {n_files}, строк перечня {n_items}, "
+    summary = (f"✅ писатели в rules, owner_words, таблицы событий, записок и карточек названы: файлов с записью {n_files}, строк перечня {n_items}, "
                f"находок нет" if not findings
-               else f"🔴 писатели в rules, owner_words и таблицы событий: находок {len(findings)} (файлов с записью {n_files}, "
+               else f"🔴 писатели в rules, owner_words, таблицы событий, записок и карточек: находок {len(findings)} (файлов с записью {n_files}, "
                     f"строк перечня {n_items})")
     say(summary)
     for f in findings:
