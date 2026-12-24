@@ -70,6 +70,9 @@ r"""bite-archive-move-look — приёмка карточки #605: «взгл�
      след роняет и назван поимённо · контроль-в база недоступна — третий исход «НЕ ПРОВЕРЕНО»,
      код выхода 2 · контроль-г пробная роль на стенде находится (иначе вопрос к живой базе слеп)
 
+③д-поломка собирает КОПИЮ службы, а исходники службы есть только в копии пакета. В контуре их нет:
+   случай не проверяется — «ПРИНЯТА … не проверено 1» и код 2; остальные судятся как всегда.
+
 ⛔ Живого контура НЕ касается: read-phoenix/save-phoenix/memory-archive зовутся
    ТОЛЬКО на подставных базах случаев (схема живой без строк — mezo_stand.empty_db,
    этап Э6, карточка #680), с явным --db на неё. Живая mezosync.db читается напрямую
@@ -95,6 +98,7 @@ SCRIPTS = mezo_target.scripts_root()
 # новая, и копия в S (.mezosync/scripts) получает её только при установке выпуска. До Э6 —
 # из S, по слову карточки #605: тогда помощник брал только new/copy_tool/finish, одинаковые в обеих.
 import mezo_stand  # noqa: E402
+import mezo_wall  # noqa: E402 — есть ли рядом исходники службы (③д-поломка)
 
 LIVE_DB = mezo_paths.live_db()
 READ = SCRIPTS / "read-phoenix.py"
@@ -139,6 +143,8 @@ LIVE_TRACES_BEFORE = mezo_stand.first_traces(LIVE_DB, MARKS, NEED)
 LIVE_ING_PLAN_BEFORE = live_ing_plan_state()
 
 OK = FAIL = 0
+UNCHECKED = 0
+SKIPPED = []   # что и почему не проверено
 
 
 def case(title, ok, detail=""):
@@ -450,40 +456,50 @@ broken_archive_tool = mezo_stand.copy_tool(ARCHIVE, broken_archive_dir)
 # перещёлкнула между отдельными командами».
 second_clock = [("MemoryWriteBody.cs", '        + "VALUES (?,?,?,?,?,?,?,?)";\n',
                  '        + "VALUES (?,?,?,?,datetime(?, \'+1 second\'),?,?,?)";\n')]
-try:
-    mezo_stand.point_client_to(broken_archive_dir, mezo_stand.build_broken_service(
-        ARCHIVE, second_clock, stand / "broken-archive-service"))
-except mezo_stand.BrokenServiceRefused as e:
-    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку ③д вложить некуда — {e}. Это не «поймана» и не «прошла».")
-
-dir3d_broken = stand / "case3d-broken"
-db3d_broken = fresh_case_db(dir3d_broken)
-env3d_broken = stand_env(dir3d_broken)
-body3d_broken = dir3d_broken / "body3d-broken.md"
-body3d_broken.write_text(make_body("③д-поломка"), encoding="utf-8")
-run(SAVE, "--db", str(db3d_broken), "--role", ROLE, "--section", SECTION,
-    "--file", str(body3d_broken), env=env3d_broken)
-time.sleep(1.1)
-rc, out_move3d_broken = run(broken_archive_tool, "--db", str(db3d_broken), "--role", ROLE,
-                            "--section", SECTION, "--move", "1", "--actor", ROLE, env=env3d_broken)
-if rc != 0:
-    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломанный memory-archive --move не перенёс блок "
-                      f"в случае ③д-поломка:\n{out_move3d_broken}")
-con3d_broken = sqlite3.connect(f"file:{db3d_broken.as_posix()}?mode=ro", uri=True)
-try:
-    section_saved3d_b = con3d_broken.execute(
-        "SELECT saved_at FROM phoenix WHERE role=? AND section=?", (ROLE, SECTION)).fetchone()[0]
-    history_saved3d_b = con3d_broken.execute(
-        "SELECT saved_at FROM phoenix_history WHERE role=? AND section=? "
-        "ORDER BY id DESC LIMIT 1", (ROLE, SECTION)).fetchone()[0]
-finally:
-    con3d_broken.close()
-case("③д-поломка (детерминированный сдвиг +1 сек у ИСТОЧНИКА) ДАЁТ ПРОВАЛ: вернувшийся "
-     "второй источник времени рвёт равенство меток переноса",
-     section_saved3d_b != history_saved3d_b,
-     f"phoenix.saved_at={section_saved3d_b} · phoenix_history.saved_at={history_saved3d_b} — "
-     f"строка истории детерминированно отстаёт на секунду; без этой поломки случай ③д "
-     f"ничего не доказывал бы")
+TITLE_3D = ("③д-поломка (детерминированный сдвиг +1 сек у ИСТОЧНИКА) ДАЁТ ПРОВАЛ: вернувшийся "
+            "второй источник времени рвёт равенство меток переноса")
+has_sources = any(mezo_wall.tree_service_dir(start) for start in (SCRIPTS, pathlib.Path(__file__).resolve().parent))
+refusal = None
+if has_sources:
+    try:
+        mezo_stand.point_client_to(broken_archive_dir, mezo_stand.build_broken_service(
+            ARCHIVE, second_clock, stand / "broken-archive-service"))
+    except mezo_stand.BrokenServiceRefused as e:
+        refusal = e
+if not has_sources:
+    UNCHECKED += 1
+    SKIPPED.append("③д-поломка: рядом нет исходников службы")
+    print("⏸ ③д-поломка НЕ ПРОВЕРЕНА: исходников службы здесь нет, собрать её копию с поломкой не из чего")
+elif refusal is not None:
+    case(TITLE_3D, False, f"копия службы с поломкой не построена — {refusal}")
+else:
+    dir3d_broken = stand / "case3d-broken"
+    db3d_broken = fresh_case_db(dir3d_broken)
+    env3d_broken = stand_env(dir3d_broken)
+    body3d_broken = dir3d_broken / "body3d-broken.md"
+    body3d_broken.write_text(make_body("③д-поломка"), encoding="utf-8")
+    run(SAVE, "--db", str(db3d_broken), "--role", ROLE, "--section", SECTION,
+        "--file", str(body3d_broken), env=env3d_broken)
+    time.sleep(1.1)
+    rc, out_move3d_broken = run(broken_archive_tool, "--db", str(db3d_broken), "--role", ROLE,
+                                "--section", SECTION, "--move", "1", "--actor", ROLE, env=env3d_broken)
+    if rc != 0:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломанный memory-archive --move не перенёс блок "
+                          f"в случае ③д-поломка:\n{out_move3d_broken}")
+    con3d_broken = sqlite3.connect(f"file:{db3d_broken.as_posix()}?mode=ro", uri=True)
+    try:
+        section_saved3d_b = con3d_broken.execute(
+            "SELECT saved_at FROM phoenix WHERE role=? AND section=?", (ROLE, SECTION)).fetchone()[0]
+        history_saved3d_b = con3d_broken.execute(
+            "SELECT saved_at FROM phoenix_history WHERE role=? AND section=? "
+            "ORDER BY id DESC LIMIT 1", (ROLE, SECTION)).fetchone()[0]
+    finally:
+        con3d_broken.close()
+    case(TITLE_3D,
+         section_saved3d_b != history_saved3d_b,
+         f"phoenix.saved_at={section_saved3d_b} · phoenix_history.saved_at={history_saved3d_b} — "
+         f"строка истории детерминированно отстаёт на секунду; без этой поломки случай ③д "
+         f"ничего не доказывал бы")
 
 # ── ④ ПРАВКА МИМО ИНСТРУМЕНТА, ПОТОМ штатный перенос — перенос НЕ ОТМЫВАЕТ ──
 dir4 = stand / "case4"
@@ -697,13 +713,13 @@ try:
     ing_plan_after = live_ing_plan_state()
 except (sqlite3.Error, OSError):
     ing_plan_after = None
-UNCHECKED = 0
 CONTROL = "контроль: живая база НЕ ТРОНУТА (строк под пробной ролью приёмки в ней не прибавилось)"
 outcome, names, why = mezo_stand.traces_verdict(LIVE_TRACES_BEFORE,
                                                 mezo_stand.ask_traces(LIVE_DB, MARKS, NEED))
 said = "способ: по своим следам — " + mezo_stand.traces_words(outcome, names, why)
 if outcome == "unknown":
     UNCHECKED += 1
+    SKIPPED.append("контроль живой базы: база не ответила")
     print(f"⏳ {CONTROL}: НЕ ПРОВЕРЕНО")
     print(f"   {said}; «следов нет» НЕ утверждается")
 else:
@@ -734,14 +750,17 @@ for letter, title, ok, detail in mezo_stand.traces_counter_cases(
         planted=db1):
     case(f"контроль-{letter} {title}", ok, detail)
 
-# Исхода «не поставлено» с Э6 нет (его давал только случай ⑤ на живой ING/plan); код 2 теперь —
-# третий исход контроля «база не ответила на вопрос о следах» (карточка #804).
+# Код 2 — часть случаев не проверена: база не ответила на вопрос о следах (карточка #804) либо рядом нет исходников
+# службы, и копию с поломкой собрать не из чего.
 if UNCHECKED:
-    print(f"⏳ НЕ ПРОВЕРЕНО: {UNCHECKED} — база не ответила; прогон выходит кодом 2, а не «прошёл»")
+    print(f"⏳ НЕ ПРОВЕРЕНО: {UNCHECKED} — {'; '.join(SKIPPED)}; прогон выходит кодом 2, а не «прошёл»")
 if FAIL:
     print(f"\n🔴 ИТОГ: {OK} из {OK + FAIL}")
-elif UNCHECKED:
+elif outcome == "unknown":
     print(f"\n⏳ ИТОГ: {OK} из {OK}")
+elif UNCHECKED:
+    print(f"\n⏳ ИТОГ: ПРИНЯТА, {OK} из {OK}; не проверено {UNCHECKED}")
+    mezo_stand.accepted_with_skips()
 else:
     print(f"\n✅ ИТОГ: {OK} из {OK}")
 EXIT_CODE = mezo_stand.exit_code3(FAIL, UNCHECKED)
