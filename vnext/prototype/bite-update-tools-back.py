@@ -102,6 +102,7 @@ def versions(tool: str) -> list[dict]:
         "scripts/alpha.py": "A = 1\n",
         "scripts/own.py": "OWN = 1\n",
         "scripts/set-rule.py": "VERSION = 1\n" + SET_RULE,
+        "scripts/save-phoenix.py": 'SAVE = "UPDATE phoenix SET body = ?"\n',
         "scripts/mezo_wall.py": FAKE_WALL % (("rules",),),
         "scripts/migrations/20260101-first.py": "# первый шаг\n",
         "vnext/prototype/beta.py": "B = 1\n",
@@ -118,6 +119,7 @@ def versions(tool: str) -> list[dict]:
         "scripts/own.py": "OWN = 3\n",
         "scripts/newcomer.py": "N = 3\n",
         "scripts/set-rule.py": "VERSION = 3\n" + SET_RULE,
+        "scripts/save-phoenix.py": "# раздел пишет служба\n",
         "scripts/mezo_wall.py": FAKE_WALL % (("rules", "phoenix"),),
         "scripts/migrations/20260303-third.py": "# третий шаг\n",
         "vnext/prototype/beta.py": "import gamma\nB = 3\n",
@@ -201,7 +203,7 @@ def build_world(home: pathlib.Path, tool: str) -> tuple[Contour, list, dict]:
     (c.mez / "local" / "paths.json").write_text(json.dumps({"prototype_install_dir": "second", "mirror_repo": "mirror"}))
     conn = sqlite3.connect(str(c.db))
     conn.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);"
-                       "CREATE TABLE rules (rule_key TEXT); CREATE TABLE phoenix (role TEXT);"
+                       "CREATE TABLE rules (rule_key TEXT); CREATE TABLE phoenix (role TEXT); CREATE TABLE roles (role TEXT);"
                        "CREATE TABLE schema_migrations (version TEXT);"
                        "INSERT INTO schema_migrations VALUES ('20260101-first');")
     conn.close()
@@ -295,13 +297,14 @@ def same_version_again(w: World) -> None:
 def guarded_table(w: World) -> None:
     c = w.ready.copy("guarded")
     c.sql("CREATE TRIGGER gordi_wall_guard_rules_insert BEFORE INSERT ON rules BEGIN SELECT 1; END")
-    known, _ = c.run("--back")
+    c.sql("CREATE TRIGGER gordi_wall_guard_roles_insert BEFORE INSERT ON roles BEGIN SELECT 1; END")
+    harmless, _ = c.run("--back")       # об отказе на rules вторая версия знает, а в roles сама не пишет
     c.sql("CREATE TRIGGER gordi_wall_guard_phoenix_insert BEFORE INSERT ON phoenix BEGIN SELECT 1; END")
     c.set_meta("template_recorded_at", OLD_HOUR)
     files = c.files()
     code, out = c.run("--back", "--apply")
-    w.case("отказ записи на новой таблице", знакомая_таблица_не_мешает=known == 0, код=code == 1,
-           таблица=bool(lines_with(out, "НЕ СТАВЛЮ", "phoenix")) and not lines_with(out, "НЕ СТАВЛЮ", "rules"),
+    w.case("отказ записи на новой таблице", прочие_не_мешают=harmless == 0, код=code == 1,
+           таблица=bool(lines_with(out, "НЕ СТАВЛЮ", "таблицах phoenix,")),
            команда="20261203-wall-write-guard.py --remove" in out, файлы=c.files() == files,
            час_на_месте=c.meta("template_recorded_at") == OLD_HOUR)
 
@@ -388,6 +391,8 @@ BREAKS = {
     "оставшиеся файлы не названы": ([("        for rel in left_behind:", "        for rel in []:")], {"что остаётся"}),
     "шаги схемы не названы": ([("        if steps_ahead:", "        if False:")], {"шаг схемы назван"}),
     "отказ записи не замечен": ([("        if refusing:", "        if False:")], {"отказ записи на новой таблице"}),
+    "программы версии не читаны": ([('any(re.search(rf"\\b(?:INTO|UPDATE|DELETE\\s+FROM)\\s+{re.escape(table)}\\b", text) '
+                                     'for text in texts)', "texts")], {"отказ записи на новой таблице"}),
     "лежащая сборка не узнана": ([('            return {**out, "kind": "kept",', '            {**out, "kind": "kept",')],
                                  {"план ничего не пишет", "назад", "снова вперёд", "отказ записи на новой таблице",
                                   "прежние инструменты базу не читают"}),

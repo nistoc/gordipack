@@ -937,9 +937,11 @@ def previous_version(recorded: str | None, installed: str | None) -> dict:
     return found if known else {}
 
 
-def tables_refusing_unknown_writers(db: pathlib.Path, wall_mod) -> list[str]:
-    """Таблицы, где база отказывает записи мимо службы, а ставимая версия об этом не знает: её программы пишут в них
-    сами и остановились бы на первой записи. Приставка имён — из ставимой версии; модуля в ней нет — прежняя."""
+def tables_refusing_unknown_writers(db: pathlib.Path, src_dir: pathlib.Path) -> list[str]:
+    """Таблицы, где база отказывает записи мимо службы, а программы ставимой версии пишут в них сами и остановились бы на
+    первой записи. Таблицы, об отказе на которых версия знает (GUARD_TABLES её mezo_wall.py), не в счёт. Запись ищется
+    поиском по тексту: таблицу, чьё имя подставлено из переменной, он не видит."""
+    wall_mod = load_wall_module(src_dir)
     prefix = getattr(wall_mod, "GUARD_PREFIX", "gordi_wall_guard_")
     conn = sqlite3.connect(str(db))
     try:
@@ -947,7 +949,12 @@ def tables_refusing_unknown_writers(db: pathlib.Path, wall_mod) -> list[str]:
             "SELECT DISTINCT tbl_name FROM sqlite_master WHERE type='trigger' AND name GLOB ?", (prefix + "*",))}
     finally:
         conn.close()
-    return sorted(refusing - set(getattr(wall_mod, "GUARD_TABLES", ())))
+    unknown = refusing - set(getattr(wall_mod, "GUARD_TABLES", ()))
+    if not unknown:
+        return []
+    texts = [p.read_text(encoding="utf-8", errors="replace") for p in sorted((src_dir / "scripts").rglob("*.py"))]
+    return sorted(table for table in unknown
+                  if any(re.search(rf"\b(?:INTO|UPDATE|DELETE\s+FROM)\s+{re.escape(table)}\b", text) for text in texts))
 
 
 def reads_the_base(tools: pathlib.Path, db: pathlib.Path) -> str | None:
@@ -1563,7 +1570,7 @@ def main() -> int:
                       f"--apply. Контур не тронут.")
                 return 1
 
-        refusing = tables_refusing_unknown_writers(db, wall.get("mod"))
+        refusing = tables_refusing_unknown_writers(db, src_dir)
         if refusing:
             step = "migrations/20261203-wall-write-guard.py"
             print(f"⛔ НЕ СТАВЛЮ: база отказывает записи мимо службы в таблицах {', '.join(refusing)}, а инструменты версии "
