@@ -629,10 +629,14 @@ def named_folder(root: Path, raw: str):
             return None, f"{part} — ссылка на другое место; по ссылке не меряю и не убираю"
     if not folder.is_dir():
         return None, f"названной папки нет: {folder}"
+    # Вторая сверка — для ссылки, которой is_link_path не узнал. Сличается ровно эта папка: «внутри корня» пропустило бы
+    # ссылку к соседу. same_path здесь не годится: он прошёл бы по той же ссылке с обеих сторон и ответил «совпало».
     try:
-        folder.resolve().relative_to(root.resolve())
-    except (ValueError, OSError):
-        return None, f"названная папка {folder} на деле лежит вне корня черновых папок {root}"
+        real, named = folder.resolve(), root.resolve() / SHORT_TOP / tail[1] / "scratchpad"
+    except OSError as e:
+        return None, f"куда на деле ведёт {folder}, узнать не вышло ({e}) — не меряю и не убираю"
+    if os.path.normcase(real) != os.path.normcase(named):
+        return None, f"названная папка {folder} на деле ведёт в другое место: {real}"
     return Found(SHORT_LAYOUT, top, folder), None
 
 

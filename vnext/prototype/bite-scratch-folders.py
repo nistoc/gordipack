@@ -125,7 +125,7 @@ own-scratch-folders) приёмка сама снимает с копии до �
      подпапка короткой, папки нет, пустой ключ; с --contour — код 2; --brief — та же причина в одной
      строке, код 0; дерево не тронуто
   ㊺ ссылка на месте каталога s, каталога из 12 цифр или scratchpad → код 2, цель цела, в счёт
-     коротких папок ссылка не идёт; ссылка, которой Python не узнал, — отказ «вне корня»
+     коротких папок ссылка не идёт; ссылка, которой Python не узнал, — тоже отказ: и наружу корня, и к соседу внутри
   ㊻ папка по номеру чата и --folder → мерены обе, итог — «СУММА по 2 папкам чата» (замер и --brief)
   ㊼ --contour называет число коротких папок и не меряет их; встречный: нет их — строки нет
 
@@ -467,9 +467,13 @@ BREAKS = {
         "        if False:",
         "ссылка в пути, названном ключом --folder, не замечается"),
     "named-escape-unchecked": (
-        "        folder.resolve().relative_to(root.resolve())",
-        "        pass",
+        "    if os.path.normcase(real) != os.path.normcase(named):",
+        "    if False:",
         "куда названная папка ведёт на деле, не сверяется"),
+    "named-escape-inside-root": (
+        "    if os.path.normcase(real) != os.path.normcase(named):",
+        "    if not real.is_relative_to(root.resolve()):",
+        "неузнанная ссылка в соседнюю папку того же корня проходит: сверяется «внутри корня», а не «ровно эта папка»"),
     "named-dropped": (
         "    return [*found, folder], skipped, None",
         "    return found, skipped, None",
@@ -581,6 +585,7 @@ BREAK_FAILS = {
     "foreign-path-accepted": "㊹",
     "named-link-accepted": "㊺",
     "named-escape-unchecked": "㊺",
+    "named-escape-inside-root": "㊺",
     "named-dropped": "㊷㊸㊻",
     "named-only": "㊻",
     "hint-drops-folder": "㊷",
@@ -1826,17 +1831,18 @@ def main() -> int:
             # ссылка, которой Python не узнал: первая сверка молчит, отказать обязана вторая — по месту на деле
             knows_links, mod.is_link_path = mod.is_link_path, lambda _p: False
             try:
-                blind, why45 = mod.named_folder(root(45), str(short(45, num_third)))
+                blind = {what: mod.named_folder(root(45), str(short(45, number)))
+                         for what, number in (("наружу корня", num_third), ("к соседу внутри корня", num_own))}
             finally:
                 mod.is_link_path = knows_links
-            second = blind is None and beyond in why45
+            passed45 = [what for what, (seen, why) in blind.items() if seen is not None or "на деле ведёт в другое место" not in why]
             after = fingerprint(short(45, num_near)) + fingerprint(far45)
             bad45 = {k: v for k, v in got45.items() if v != (2, True)}
             case("㊺ в пути, названном --folder, ссылка (каталог s, каталог из 12 цифр, scratchpad) → код 2, цель "
-                 "цела, в счёт коротких папок ссылка не идёт; ссылка, которой Python не узнал, → «вне корня»",
-                 not bad45 and counted and second and before == after,
-                 f"отказов {len(got45)}, не так: {bad45 or 'нет'} · в счёт не идут: {counted} · неузнанная ссылка: "
-                 f"{why45!r} · отпечаток целей: "
+                 "цела, в счёт коротких папок ссылка не идёт; ссылка, которой Python не узнал, — наружу и к соседу — тоже отказ",
+                 not bad45 and counted and not passed45 and before == after,
+                 f"отказов {len(got45)}, не так: {bad45 or 'нет'} · в счёт не идут: {counted} · неузнанные ссылки, "
+                 f"которые прошли: {passed45 or 'нет'} · отпечаток целей: "
                  f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
 
         # ── ㊻ папка по номеру чата и названная ──
