@@ -77,10 +77,10 @@ import importlib.util
 import os
 import pathlib
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import mezo_memory  # noqa: E402 — запись памяти у службы контура: вызов и разбор её ответа
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
 
 # ⚖️ РЕЗКА НА БЛОКИ БЕРЁТСЯ У СОСЕДНЕГО ИНСТРУМЕНТА, А НЕ ПИШЕТСЯ ЗАНОВО. Две копии
@@ -384,7 +384,32 @@ def order_line(rows, today=None):
             f"{sum(r[2] for r in fresh)} знаков — сжатие их не уносит")
 
 
-def compact(conn, role, section, actor, dry_run):
+def request_part(body, today=None):
+    """Куски раздела для службы: текст, угаданный предмет и час каждого. Поля, проставленные рукой, сюда не
+    входят: служба держит их у прежней записи с тем же текстом и угаданным не затирает."""
+    chunks, _method = _ma.блоки(body)
+    today = today or datetime.datetime.now(datetime.UTC).date()
+    return {"pieces": [{"body": chunk["тело"], "subject": subject_of_block(chunk["тело"]),
+                        "happened_at": time_of_block(chunk["тело"], today)} for chunk in chunks],
+            "renamed": dict(OLD_SUBJECT_NAMES)}
+
+
+def ask_service(db, cmd, role, actor, section=None, **keys):
+    """Позвать службу → её ответ. Не записано или исход неизвестен — слова и выход с кодом внутри вызова."""
+    look = (f"python {pathlib.Path(__file__).resolve().as_posix()} --db {pathlib.Path(db).as_posix()} "
+            f"--role {role} " + (f"--section {section} --собрать" if section else "--показать"))
+    where = {"section": section} if section else {}
+    return mezo_memory.write(__file__, {"cmd": cmd, "db": str(db), "dry_run": False, "role": role, "actor": actor,
+                                        **where, **keys}, look)
+
+
+def stranger(owner):
+    """Почему записи с таким номером у роли нет: она чужая или её нет вовсе."""
+    return (f"она принадлежит роли {owner}, а чужую память не правят (слово владельца 2026-09-04 13:41 UTC)"
+            if owner else "записи с таким номером нет вовсе")
+
+
+def compact(conn, db, role, section, actor, dry_run):
     """Сжатие слоя hot: записи уходят в warm, пока слой не уложится в порог раздела.
 
     Исходы: 0 — уложилось либо уносить нечего · 3 — унесено что можно, порог НЕ достигнут.
@@ -462,39 +487,32 @@ def compact(conn, role, section, actor, dry_run):
     if dry_run:
         print("⚪ ХОЛОСТОЙ ПРОГОН: база не тронута — это перечень того, что унесёт настоящий вызов")
     elif plan:
-        conn.execute("BEGIN")
-        for _sect, rec in plan:
-            conn.execute("UPDATE phoenix_records SET layer='warm', "
-                         "layer_moved_at=datetime('now'), layer_moved_by=? WHERE id=? AND role=?",
-                         (actor, rec[0], role))
-        conn.commit()
+        conn.close()
+        ask_service(db, "record-layer", role, actor, ids=[rec[0] for _sect, rec in plan], layer="warm",
+                    **{"from": LAYER_DEFAULT})
         print("✅ записано одной транзакцией; текст записей и тело разделов не менялись")
     return 3 if short else 0
 
 
-def move_layer(conn, role, record_id, layer, actor, why):
+def move_layer(conn, db, role, record_id, layer, actor, why):
     """Перенос одной записи рукой роли. Тот же слой — «менять нечего», код 0."""
     row = conn.execute("SELECT layer FROM phoenix_records WHERE id=? AND role=?",
                        (record_id, role)).fetchone()
     if not row:
         other = conn.execute("SELECT role FROM phoenix_records WHERE id=?", (record_id,)).fetchone()
-        sys.exit(f"🔴 НЕ ПЕРЕНЕСЕНО: записи #{record_id} у роли {role} нет — " +
-                 (f"она принадлежит роли {other[0]}, а чужую память не правят" if other
-                  else "записи с таким номером нет вовсе"))
+        sys.exit(f"🔴 НЕ ПЕРЕНЕСЕНО: записи #{record_id} у роли {role} нет — {stranger(other and other[0])}")
     if row[0] == layer:
         print(f"⚪ запись #{record_id}: уже в слое {layer} — менять нечего")
         return 0
-    conn.execute("BEGIN")
-    conn.execute("UPDATE phoenix_records SET layer=?, layer_moved_at=datetime('now'), "
-                 "layer_moved_by=? WHERE id=? AND role=?", (layer, actor, record_id, role))
-    conn.commit()
+    conn.close()
+    ask_service(db, "record-layer", role, actor, ids=[record_id], layer=layer, **{"from": row[0]})
     print(f"✅ запись #{record_id}: слой {row[0]} → {layer}")
     if why:
         print(f"   причина (в печати; в базе не хранится): {why}")
     return 0
 
 
-def rebuild(conn, role, section, actor):
+def rebuild(conn, db, role, section, actor):
     """Разобрать раздел ЗАНОВО после того, как тело изменилось, СОХРАНИВ ручные поля.
 
     ⚡ ЗАЧЕМ ЭТО ЕСТЬ — зазор нашёлся на первом же живом применении, через час после
@@ -509,146 +527,63 @@ def rebuild(conn, role, section, actor):
     Молча перенесённое «условие снятия» на изменившийся текст — это утверждение о том,
     чего никто не проверял; оно хуже пустоты, потому что выглядит проверенным.
     """
-    r = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
-                     (role, section)).fetchone()
-    if not r:
+    body, seen = mezo_memory.read_section(conn, role, section)
+    if body is None:
         sys.exit(f"⛔ У роли {role} нет раздела «{section}»")
-    body = r[0]
     layer_known = has_layer(conn)
     if not layer_known:
         print("⚪ поля СЛОЯ памяти у записей в этой базе нет — шаг схемы не сведён.")
         print("   Работаю без слоя; перенос по слоям в этой базе не действует.")
-        # ⚠️ ПУТЬ ЗАМЕНЁН НА ОБРАЗЕЦ. В правке Э2 здесь стоял путь ЭТОЙ машины
-        # (C:/guts/.atlas/…), а файл уезжает пакетом в чужие контуры, где его нет.
-        # Форма <КОНТУР> — своя же в шапке этого файла, строка 33.
+        # ⚠️ ПУТЬ ЗАМЕНЁН НА ОБРАЗЕЦ: файл уезжает пакетом в чужие контуры, где пути этой машины нет.
+        # Форма <КОНТУР> — своя же в шапке этого файла.
         print("   Свести: python <КОНТУР>/.mezosync/scripts/migrations/"
               "20261115-phoenix-records-layer.py")
-    previous = conn.execute(
-        "SELECT body, subject, happened_at, source, expiry_cond, alive, revoked_at, "
-        "revoked_note" + (", layer" if layer_known else "") +
-        " FROM phoenix_records WHERE role=? AND section=?",
-        (role, section)).fetchall()
-    if not previous:
+    # Записи с полями, проставленными рукой. ⚡ СЛОЙ ВХОДИТ В ЭТОТ ОТБОР НАРАВНЕ С ИСТОЧНИКОМ И СРОКОМ
+    # ГОДНОСТИ (карточка #781, Э2): иначе унесённая из живого запись, у которой есть ТОЛЬКО слой,
+    # терялась бы при правке текста молча.
+    before, had_fields = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(COALESCE(source,'')<>'' OR COALESCE(expiry_cond,'')<>'' "
+        "OR alive<>'active'" + (f" OR layer<>'{LAYER_DEFAULT}'" if layer_known else "") + "), 0) "
+        "FROM phoenix_records WHERE role=? AND section=?", (role, section)).fetchone()
+    if not before:
         sys.exit(f"⛔ У {role}·{section} записей нет — это первый разбор, зови --разобрать")
-    # ручные поля прежних записей, ключ — ТЕЛО дословно
-    # ⚡ СЛОЙ ВХОДИТ В ЭТОТ ОТБОР НАРАВНЕ С ИСТОЧНИКОМ И СРОКОМ ГОДНОСТИ (карточка #781, Э2).
-    # Прежде условие знало только источник, срок и снятие с хода — и запись, у которой есть
-    # ТОЛЬКО слой, в отбор не попадала ВОВСЕ. Её слой при правке текста уходил в значение
-    # по умолчанию МОЛЧА: ни переноса, ни строки о потере. Это и есть класс, ради которого
-    # этап заведён: поле исчезает без признака, а счёт потерь о нём не знает.
-    had_fields = {}
-    for row in previous:
-        rec_body, subj, when, src, cond, alive, rev_at, rev_note = row[:8]
-        layer = row[8] if layer_known else LAYER_DEFAULT
-        if src or cond or alive != "active" or layer != LAYER_DEFAULT:
-            had_fields[rec_body] = (current_subject(subj), when, src, cond, alive, rev_at, rev_note, layer)
 
     chunks, method = _ma.блоки(body)
-    today = datetime.datetime.now(datetime.UTC).date()
-    new_bodies = {chunk["тело"] for chunk in chunks}
-    orphaned = [rec_body for rec_body in had_fields if rec_body not in new_bodies]
+    part = request_part(body)
+    conn.close()
+    # ⚡ АДРЕС ЗАПИСИ ДЕРЖИТСЯ ЗА ЕЁ ТЕЛО, А НЕ ЗА ПОРЯДОК (задача #532, находка TAXO): запись, чей текст
+    # совпал дословно, служба оставляет под её номером и со всеми полями, новые куски вставляет, записи
+    # исчезнувших кусков удаляет. Иначе правка выше по тексту сдвигала бы номера, и роль, взявшая номер
+    # из списка до сохранения памяти, проставляла бы поля ЧУЖОЙ записи — с ответом «✅».
+    answer = ask_service(db, "records", role, actor, section, seen=seen, records=part)
+    lost = mezo_memory.lost_fields(answer["removed"], {p["body"] for p in part["pieces"]})
 
     print("=" * 88)
-    print(f"ПЕРЕСБОРКА {role}·{section}: {len(previous)} записей → {len(chunks)}")
+    print(f"ПЕРЕСБОРКА {role}·{section}: {answer['before']} записей → {answer['total']}")
     print(f"РЕЗАНО: {method}")
     print("=" * 88)
-
-    conn.execute("BEGIN")
-    # ⚡ АДРЕС ЗАПИСИ ДЕРЖИТСЯ ЗА ЕЁ ТЕЛО, А НЕ ЗА ПОРЯДОК. Здесь стояло DELETE всех
-    # записей раздела и вставка заново — и номера ПЕРЕИСПОЛЬЗОВАЛИСЬ (id без
-    # AUTOINCREMENT выдаётся как max+1). Правка тела ВЫШЕ по тексту сдвигала все записи
-    # на единицу, и обращение по прежнему номеру молча попадало в СОСЕДНЮЮ запись —
-    # с зелёным ответом.
-    # 🩸 Найдено @TAXO опытом на копии (задача #532, 04.09 19:00 UTC). Опасно потому,
-    # что инструмент САМ печатает «--поля <id>»: роль смотрит список → сохраняет память
-    # (ежедневно) → проставляет условие снятия ЧУЖОЙ записи и получает ✅.
-    # ⚖️ И почему это не ловилось проверкой: у @TAXO дважды подряд номера НЕ менялись —
-    # её записи лежали последними в таблице. ⇒ ПРИЗНАК УСТОЙЧИВОСТИ УПРАВЛЯЛСЯ ЧУЖИМИ
-    # ДЕЙСТВИЯМИ: стои́т другой роли записать между двумя вызовами — и номера уедут.
-    # 👉 Чиним ПРИЧИНУ: запись, чьё тело совпало дословно, СОХРАНЯЕТ свой номер
-    # (обновляются только порядок и длина источника). Новые куски вставляются, исчезнувшие
-    # удаляются. Тогда правка выше по тексту не трогает адреса неизменённых записей.
-    previous_by_body = {}
-    for row in conn.execute(
-            "SELECT id, body FROM phoenix_records WHERE role=? AND section=?",
-            (role, section)):
-        previous_by_body.setdefault(row[1], []).append(row[0])
-
-    fields_kept, ids_kept, new_count = 0, 0, 0
-    used_ids = set()
-    for n, chunk in enumerate(chunks, 1):
-        free_ids = previous_by_body.get(chunk["тело"], [])
-        old_id = next((i for i in free_ids if i not in used_ids), None)
-        manual_fields = had_fields.get(chunk["тело"])
-        if manual_fields:
-            subj, when, src, cond, alive, rev_at, rev_note, layer = manual_fields
-            fields_kept += 1
-        else:
-            subj, when, src, cond, alive, rev_at, rev_note, layer = (
-                subject_of_block(chunk["тело"]), time_of_block(chunk["тело"], today),
-                None, None, "active", None, None, LAYER_DEFAULT)
-        if old_id is not None:
-            used_ids.add(old_id)
-            ids_kept += 1
-            # ⚖️ СЛОЯ В ЭТОМ ОБНОВЛЕНИИ НЕТ НАМЕРЕННО, И ЭТО НЕ ЗАБЫВЧИВОСТЬ.
-            # Запись найдена по НОМЕРУ, и слой уже лежит на этой самой строке — не трогая
-            # его, мы сохраняем его ТОЧНО. А перенос из отбора ручных полей ключуется ТЕЛОМ,
-            # и у двух записей с дословно одинаковыми телами он мог бы их перепутать.
-            # Правило: что можно сохранить по номеру — сохраняем по номеру, не по телу.
-            conn.execute(
-                "UPDATE phoenix_records SET subject=?, body_chars=?, happened_at=?, "
-                "source=?, expiry_cond=?, alive=?, revoked_at=?, revoked_note=?, "
-                "ord=?, origin_chars=? WHERE id=?",
-                (subj, chunk["знаков"], when, src, cond, alive, rev_at, rev_note, n, len(body),
-                 old_id))
-        else:
-            new_count += 1
-            # у новой записи слой ставится явно — чтобы редкий случай «тел-двойников
-            # больше, чем свободных номеров» не уронил слой в значение по умолчанию молча
-            conn.execute(
-                "INSERT INTO phoenix_records (role, section, subject, body, body_chars, "
-                "happened_at, source, expiry_cond, alive, revoked_at, revoked_note, "
-                "ord, origin_chars, created_by" + (", layer" if layer_known else "") +
-                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?" + (",?" if layer_known else "") + ")",
-                (role, section, subj, chunk["тело"], chunk["знаков"], when, src, cond, alive, rev_at,
-                 rev_note, n, len(body), actor) + ((layer,) if layer_known else ()))
-    # исчезнувшие: их тела больше нет в разделе
-    all_previous_ids = {i for id_list in previous_by_body.values() for i in id_list}
-    to_remove = all_previous_ids - used_ids
-    for i in to_remove:
-        conn.execute("DELETE FROM phoenix_records WHERE id=?", (i,))
-    conn.commit()
-
-    assembled = "".join(chunk["тело"] for chunk in chunks)
-    print(f"  🔗 НОМЕРА СОХРАНЕНЫ у {ids_kept} записей · новых {new_count} · "
-          f"удалено {len(to_remove)}")
+    print(f"  🔗 НОМЕРА СОХРАНЕНЫ у {answer['kept']} записей · новых {answer['added']} · "
+          f"удалено {len(answer['removed'])}")
     print("     ⚖️ номер держится за ТЕЛО: правка выше по тексту больше не сдвигает")
     print("        адреса неизменённых записей (задача #532, находка @TAXO)")
     # ⚖️ СТРОКА ОБЯЗАНА РАЗЛИЧАТЬ «ПЕРЕНОСИТЬ БЫЛО НЕЧЕГО» И «НИЧЕГО НЕ СОВПАЛО».
     # Прежде обе давали «уцелели у 0» — одинаково при исправной работе роли без ручных
     # полей и при полном несовпадении границ (пункт ④ задачи #532).
-    had_fields_count = len(had_fields)
-    if not had_fields_count:
+    if not had_fields:
         print("  ⚪ ручных полей не было ни у одной записи — переносить было НЕЧЕГО")
         print("     (это не то же, что «ничего не совпало»: там поля были и пропали)")
     else:
-        print(f"  ✅ ручные поля уцелели у {fields_kept} из {had_fields_count} записей, "
+        print(f"  ✅ ручные поля уцелели у {had_fields - len(lost)} из {had_fields} записей, "
               f"что их несли (тело совпало дословно)")
-    if orphaned:
+    if lost:
         # ⛔ ПОТЕРЯ НАЗЫВАЕТСЯ ПОИМЁННО, А НЕ ЧИСЛОМ: число сообщает, что что-то пропало,
         # имя — ЧТО ИМЕННО переставить рукой. Без имён роль не знает, куда смотреть.
-        print(f"  ⚠️ ПОЛЯ ПОТЕРЯНЫ у {len(orphaned)} записей — их текст изменился, "
+        print(f"  ⚠️ ПОЛЯ ПОТЕРЯНЫ у {len(lost)} записей — их текст изменился, "
               f"и переносить поля было бы утверждением о непроверенном:")
-        layers_lost = 0
-        for rec_body in orphaned:
-            first_line = rec_body.strip().splitlines()[0] if rec_body.strip() else ""
-            lost_layer = had_fields[rec_body][7]
-            mark = ""
-            if lost_layer != LAYER_DEFAULT:
-                layers_lost += 1
-                mark = f"  [слой был: {lost_layer}]"
-            print(f"       🔸 «{first_line[:70]}»{mark}")
+        for record in lost:
+            print(f"       {mezo_memory.lost_line(record)}")
         print("     👉 проставь заново: --поля <id> --источник … --условие …")
+        layers_lost = sum(record["layer"] not in (None, LAYER_DEFAULT) for record in lost)
         if layers_lost:
             # ⚡ СЛОЙ НАЗЫВАЕТСЯ ОТДЕЛЬНОЙ СТРОКОЙ, А НЕ ТОНЕТ В ОБЩЕМ ЧИСЛЕ ПОЛЕЙ:
             # он один решает, читается запись при пробуждении или нет. Потеряв его молча,
@@ -657,17 +592,15 @@ def rebuild(conn, role, section, actor):
                   f"в живой слой «{LAYER_DEFAULT}». Перенеси заново, если унос был намеренным")
     else:
         print("  ✅ осиротевших полей нет — ни одна запись с полями не изменилась")
-    print(f"  сборка: {len(assembled)} = тело {len(body)}  "
-          f"{'✅ сходится знак в знак' if assembled == body else '🔴 РАСХОЖДЕНИЕ'}")
-    return 0 if assembled == body else 1
+    # Куски, которые не складываются в текст раздела, служба не записывает вовсе: до этой строки дело не дошло бы
+    print(f"  сборка: {sum(chunk['знаков'] for chunk in chunks)} = тело {len(body)}  ✅ сходится знак в знак")
+    return 0
 
 
-def parse(conn, role, section, actor):
-    r = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
-                     (role, section)).fetchone()
-    if not r:
+def parse(conn, db, role, section, actor):
+    body, seen = mezo_memory.read_section(conn, role, section)
+    if body is None:
         sys.exit(f"⛔ У роли {role} нет раздела «{section}»")
-    body = r[0]
     existing_count = conn.execute(
         "SELECT COUNT(*) FROM phoenix_records WHERE role=? AND section=?",
         (role, section)).fetchone()[0]
@@ -686,26 +619,20 @@ def parse(conn, role, section, actor):
                  "   Посмотреть: --показать · снять запись: --снять <id> · "
                  "дописать поля: --поля <id>")
     chunks, method = _ma.блоки(body)
-    today = datetime.datetime.now(datetime.UTC).date()
+    part = request_part(body)
+    conn.close()
+    ask_service(db, "records", role, actor, section, seen=seen, records=part)
     print("=" * 84)
     print(f"РАЗБОР {role}·{section}: {len(body)} знаков → {len(chunks)} записей")
     print(f"РЕЗАНО: {method}")
     print("=" * 84)
-    conn.execute("BEGIN")
-    total = 0
     subject_counts = {}
-    for n, chunk in enumerate(chunks, 1):
-        subj = subject_of_block(chunk["тело"])
-        when = time_of_block(chunk["тело"], today)
+    for n, (chunk, piece) in enumerate(zip(chunks, part["pieces"]), 1):
+        subj = piece["subject"]
         subject_counts[subj] = subject_counts.get(subj, 0) + 1
-        total += chunk["знаков"]
-        conn.execute(
-            "INSERT INTO phoenix_records (role, section, subject, body, body_chars, "
-            "happened_at, source, expiry_cond, alive, ord, origin_chars, created_by) "
-            "VALUES (?,?,?,?,?,?,?,?,'active',?,?,?)",
-            (role, section, subj, chunk["тело"], chunk["знаков"], when, None, None, n, len(body), actor))
-        print(f"  {n:3}. {subj:{SUBJECT_WIDTH}} {chunk['знаков']:>6}б  {when or 'часа нет':10}  {chunk['тема'][:44]}")
-    conn.commit()
+        print(f"  {n:3}. {subj:{SUBJECT_WIDTH}} {chunk['знаков']:>6}б  {piece['happened_at'] or 'часа нет':10}  "
+              f"{chunk['тема'][:44]}")
+    total = sum(chunk["знаков"] for chunk in chunks)
     print("-" * 84)
     print(f"предметы: " + " · ".join(f"{k} {v}" for k, v in sorted(subject_counts.items())))
     print(f"сумма знаков записей {total} · длина тела {len(body)} · "
@@ -982,7 +909,7 @@ def main() -> int:
     a = ap.parse_args()
 
     db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
-    conn = sqlite3.connect(str(db))
+    conn = mezo_memory.open_to_read(db)
     if not has_table(conn):
         step = mezo_paths.live_scripts(__file__) / "migrations" / "20260904-phoenix-records.py"
         sys.exit("⛔ В этой базе нет записей памяти. Накати шаг:\n"
@@ -1013,13 +940,13 @@ def main() -> int:
             sys.exit("⛔ --слой не сочетается с --сжать: сжатие само уносит hot → warm")
         if not has_layer(conn):
             refuse_no_layer("сжатие")
-        return compact(conn, role, a.section, actor, a.dry_run)
+        return compact(conn, db, role, a.section, actor, a.dry_run)
     if a.move is not None:
         if not a.layer:
             sys.exit("⛔ --перенести называет запись, а КУДА — ключ --слой {hot,warm,permanent}")
         if not has_layer(conn):
             refuse_no_layer("перенос по слоям")
-        return move_layer(conn, role, a.move, a.layer, actor, a.why)
+        return move_layer(conn, db, role, a.move, a.layer, actor, a.why)
     if a.dry_run:
         sys.exit("⛔ --dry-run работает только с --сжать")
     if a.layer and not has_layer(conn):
@@ -1027,57 +954,32 @@ def main() -> int:
     if a.rebuild:
         if not a.section:
             sys.exit("⛔ нужен --section")
-        return rebuild(conn, role, a.section, actor)
+        return rebuild(conn, db, role, a.section, actor)
     if a.parse:
         if not a.section:
             sys.exit("⛔ нужен --section")
-        parse(conn, role, a.section, actor)
+        parse(conn, db, role, a.section, actor)
         return 0
     if a.revoke is not None:
-        cur = conn.execute("UPDATE phoenix_records SET alive='revoked', "
-                           "revoked_at=datetime('now'), revoked_note=? "
-                           "WHERE id=? AND role=?",
-                           (a.why or "снято рукой роли", a.revoke, role))
-        # ⚡ НЕ ТРОНУТО ≠ СДЕЛАНО. Без этой проверки чужой или несуществующий номер даёт
-        # зелёную строку и ноль изменений: молчащий отказ читается как успех, и роль
-        # уходит уверенная, что запись снята. Отвечает ПОИМЁННО, чем именно не сошлось.
-        if cur.rowcount == 0:
-            existing = conn.execute("SELECT role FROM phoenix_records WHERE id=?",
-                                (a.revoke,)).fetchone()
-            conn.rollback()
-            sys.exit(f"🔴 НЕ СНЯТО: записи #{a.revoke} у роли {role} нет — " +
-                     (f"она принадлежит роли {existing[0]}, а чужую память не правят "
-                      f"(слово владельца 2026-09-04 13:41 UTC)" if existing
-                      else "записи с таким номером нет вовсе"))
-        conn.commit()
+        conn.close()
+        answer = ask_service(db, "record-revoke", role, actor, id=a.revoke, note=a.why or "снято рукой роли")
+        # ⚡ НЕ ТРОНУТО ≠ СДЕЛАНО: чужой или несуществующий номер обязан кончиться отказом, а не «✅» и нулём
+        # изменений — иначе роль уйдёт уверенная, что запись снята. Отвечает ПОИМЁННО, чем именно не сошлось.
+        if not answer["changed"]:
+            sys.exit(f"🔴 НЕ СНЯТО: записи #{a.revoke} у роли {role} нет — {stranger(answer['owner'])}")
         print(f"⚰️ запись #{a.revoke} помечена снятой. Тело НЕ удалено: снятое читается "
               "отбором --снятые, потому что «чем снято» дороже самого снятия")
         return 0
     if a.fields is not None:
-        updates, values = [], []
-        for attr_name, column in (("source", "source"), ("condition", "expiry_cond"),
-                             ("subject", "subject")):
-            v = getattr(a, attr_name, None)
-            if column == "subject":
-                v = current_subject(v)
-            if v:
-                updates.append(f"{column}=?")
-                values.append(v)
-        if not updates:
+        fields = {"source": a.source or None, "expiry_cond": a.condition or None,
+                  "subject": current_subject(a.subject) or None}
+        if not any(fields.values()):
             sys.exit("⛔ нечего дописывать: назови --источник, --условие или --предмет")
-        values += [a.fields, role]
-        cur = conn.execute(f"UPDATE phoenix_records SET {', '.join(updates)} "
-                           "WHERE id=? AND role=?", values)
-        if cur.rowcount == 0:  # тот же класс, что и у --снять: см. комментарий выше
-            existing = conn.execute("SELECT role FROM phoenix_records WHERE id=?",
-                                (a.fields,)).fetchone()
-            conn.rollback()
-            sys.exit(f"🔴 НЕ ДОПИСАНО: записи #{a.fields} у роли {role} нет — " +
-                     (f"она принадлежит роли {existing[0]}, а чужую память не правят "
-                      f"(слово владельца 2026-09-04 13:41 UTC)" if existing
-                      else "записи с таким номером нет вовсе"))
-        conn.commit()
-        print(f"✅ запись #{a.fields}: дописано полей {len(updates)}")
+        conn.close()
+        answer = ask_service(db, "record-fields", role, actor, id=a.fields, **fields)
+        if not answer["changed"]:  # тот же класс, что и у --снять: см. комментарий выше
+            sys.exit(f"🔴 НЕ ДОПИСАНО: записи #{a.fields} у роли {role} нет — {stranger(answer['owner'])}")
+        print(f"✅ запись #{a.fields}: дописано полей {sum(v is not None for v in fields.values())}")
         return 0
     if a.assemble:
         if not a.section:

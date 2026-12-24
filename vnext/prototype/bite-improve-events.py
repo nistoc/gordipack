@@ -29,7 +29,9 @@ update-tools.py — и текста отказа git внутри его отк�
 тело feed-write (подкоманда read-ack), а событие пишет клиент после её ответа. Поэтому ⑦ read-messages меряется только
 при настоящей службе: эталон — копия scripts с той же заглушкой помощника и адресом настоящей службы; у подставной
 службы вызов тела feed-write подставное тело передаёт настоящей (переменная IMPROVE_FEED_EXE), а запрос improve, как
-прежде, пишет в журнал. Без службы ⑦ read-messages и поломка read-messages-no-record — «НЕ ИЗМЕРЕНО». ⑧ сличает
+прежде, пишет в журнал. Без службы ⑦ read-messages и поломка read-messages-no-record — «НЕ ИЗМЕРЕНО». Так же ⑦
+save-phoenix: сверку версии делает сам скрипт, но первое сохранение раздела, без которого сверять не с чем, пишет
+служба (тело memory-write). ⑧ сличает
 read-messages.py с эталоном без службы, как прежде: у обоих код 69 и одна строка. Ожидания случаев не менялись.
 
 Случаи (строка итога на каждый; у ⑦ — по строке на программу, всего 17):
@@ -171,7 +173,8 @@ def record_refusal(script_file, db, place, text, exit_code, *, program=None):
 FAKE_BODY = '''# -*- coding: utf-8 -*-
 """Подставное тело службы приёмки bite-improve-events.py: `python body improve --request <файл>`.
 Дописывает запрос в журнал IMPROVE_FAKE_LOG одной строкой JSON, шумит в оба потока, ждёт IMPROVE_FAKE_SLEEP секунд
-и выходит кодом IMPROVE_FAKE_CODE. Базу не открывает. Вызов другого тела при IMPROVE_FEED_EXE передаёт настоящей службе."""
+и выходит кодом IMPROVE_FAKE_CODE. Базу не открывает. Вызов другого тела передаёт настоящей службе (IMPROVE_FEED_EXE);
+её нет — отвечает кодом 69, «службы нет»: чужой запрос в журнал improve не попадает."""
 import json
 import os
 import sys
@@ -179,8 +182,10 @@ import time
 
 args = sys.argv[1:]
 feed = os.environ.get("IMPROVE_FEED_EXE")
-if feed and args[:1] != ["improve"]:
-    # не тело improve (подтверждение прочтения read-messages.py — тело feed-write) исполняет настоящая служба
+if args[:1] != ["improve"]:
+    # не тело improve (подтверждение прочтения — feed-write, память роли — memory-write) исполняет настоящая служба
+    if not feed:
+        sys.exit(69)
     import subprocess
     sys.exit(subprocess.run([feed, "body", *args]).returncode)
 with open(args[args.index("--request") + 1], encoding="utf-8") as f:
@@ -479,7 +484,7 @@ class Program:
     actor: str
     text: object              # строка или функция от каталога случая
     env: dict
-    feed: bool = False        # отказ даёт тело feed-write службы: ⑦ меряется только при настоящей службе
+    feed: bool = False        # без тела feed-write или memory-write службы до отказа не дойти: ⑦ — только при ней
 
 
 PROGRAMS = [
@@ -499,7 +504,8 @@ PROGRAMS = [
     Program("⑦ save-phoenix", "save-phoenix.py", "save-phoenix.py", seed_roles,
             ["--role", "ALPHA", "--section", "state", "--body", "вторая правка раздела", "--expect-version", "999"],
             [SAVE_FIRST], "tool:save-phoenix:version-mismatch", "save-phoenix.py", 1, "ALPHA",
-            "сверка --expect-version не сошлась: раздел ALPHA/state, названа версия id=999, новейшая id=1", {}),
+            "сверка --expect-version не сошлась: раздел ALPHA/state, названа версия id=999, новейшая id=1", {},
+            feed=True),
 ]
 PROGRAM_BY_KEY = {p.key: p for p in PROGRAMS}
 
@@ -1293,7 +1299,7 @@ def main() -> int:
         expected = BREAKS[name][3]
         service_break = target.startswith("service:")
         tag = SERVICE_TAG if service_break else target
-        # отказ read-messages.py --ack даёт тело feed-write службы: без неё и клиентскую поломку мерить нечем
+        # до отказа программы с feed без службы не дойти: и клиентскую поломку мерить тогда нечем
         feed_break = target in {p.file for p in PROGRAMS if p.feed}
         if (service_break or feed_break) and real_exe is None:
             skipped_breaks += 1

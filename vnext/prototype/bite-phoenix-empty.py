@@ -53,9 +53,13 @@
   · испытуемый — mezo_target.script("save-phoenix.py"), если mezo_target лежит рядом (vnext-tools:
     читается MEZO_SCRIPTS_ROOT); иначе (.mezosync/scripts, где mezo_target нет) — save-phoenix.py
     рядом с приёмкой. Какая копия испытана, печатается первой строкой;
-  · write-message.py, набор .py подставного контура ⑭⑮ и соседи поломок ⑯⑰ (mezo_paths.py,
-    dryrun.py) берутся из каталога ИСПЫТУЕМОГО, а не из каталога приёмки: из vnext-tools случаи
-    ⑭⑮ иначе не нашли бы write-message.py, а поломки ⑯⑰ шли бы с соседями чужой версии.
+  · write-message.py, набор .py подставного контура ⑭⑮ и соседи поломок ⑯⑰ (их находит
+    mezo_stand.copy_tool) берутся из каталога ИСПЫТУЕМОГО, а не из каталога приёмки: из
+    vnext-tools случаи ⑭⑮ иначе не нашли бы write-message.py, а поломки ⑯⑰ шли бы с соседями
+    чужой версии.
+  · чистку версий делает служба, поэтому поломка ⑰ правит КОПИЮ её исходников
+    (mezo_stand.build_broken_service), а испытуемый зовёт сборку этой копии. В контуре исходников
+    нет, там ⑰ не проверяется: «ПРИНЯТА … не проверен 1 (⑰)» и код 2.
 
 ⛔ Живой базы не касается: своя временная база в песочнице.
 """
@@ -447,10 +451,13 @@ def main() -> int:
                    f"⛔ НЕ ЗАПУЩЕНЫ: не найден {WM}. Молча пропустить нельзя — "
                    "это был бы успех без опыта")
 
+    # Копии инструмента в ⑯ и ⑰ лежат вне контура, а сосед-проверка объявлений о правке (lease.py) спрашивает его
+    # каталог: без среды копия отвечает «контейнер группы НЕ НАЙДЕН» раньше, чем дойдёт до испытуемого.
+    copy_env = mezo_stand.stand_env(os.path.join(tmp, "контур"))
+
     # ⑯ ОБРАТНЫЙ ХОД ПО ПОРОГУ. Ослабляем порог и требуем, чтобы инцидент ПРОСКОЧИЛ.
     #    Без этого случая ⑦ означал бы «сегодня отказало», а не «отказало из-за порога».
     broken_dir = os.path.join(tmp, "порог-ослаблен")
-    os.makedirs(broken_dir, exist_ok=True)
     source_text = open(SAVE, encoding="utf-8").read()
     weakened = source_text.replace("SHRINK_HARD = 0.40", "SHRINK_HARD = 0.99", 1)
     if weakened == source_text:
@@ -458,19 +465,14 @@ def main() -> int:
                    "⛔ НЕ ЗАПУСТИЛСЯ: строки порога в инструменте нет — он менялся, "
                    "правь приёмку. Успех без опыта здесь недопустим")
     else:
-        broken_path = os.path.join(broken_dir, "save-phoenix.py")
+        broken_path = str(mezo_stand.copy_tool(SAVE, broken_dir))
         with open(broken_path, "w", encoding="utf-8") as f:
             f.write(weakened)
-        import shutil as _sh2
-        for neighbor in ("mezo_paths.py", "dryrun.py"):
-            neighbor_src = os.path.join(TOOLS, neighbor)
-            if os.path.exists(neighbor_src):
-                _sh2.copy(neighbor_src, os.path.join(broken_dir, neighbor))
         p = os.path.join(tmp, "n.db")
         build(p, [("RCC", "state", BIG)])
         r = subprocess.run([sys.executable, broken_path, "--db", p, "--role", "RCC",
                             "--section", "state", "--body", BIG[:int(len(BIG) * 0.39)]],
-                           capture_output=True, text=True, encoding="utf-8")
+                           capture_output=True, text=True, encoding="utf-8", env=copy_env)
         ok &= case("⑯ ОБРАТНЫЙ ХОД: порог ослаблен — инцидент ПРОСКАКИВАЕТ",
                    r.returncode == 0,
                    f"код ослабленного {r.returncode} против отказа у настоящего — "
@@ -480,28 +482,32 @@ def main() -> int:
     #    обязана потеряться. Поломка СИНТАКСИЧЕСКИ ВЕРНА: сломать сам запрос значило бы
     #    испытывать падение, а не предмет (моя же ошибка при первом прогоне поломок).
     broken_cleanup_dir = os.path.join(tmp, "чистка-сломана")
-    os.makedirs(broken_cleanup_dir, exist_ok=True)
-    corruption = source_text.replace("ORDER BY body_chars DESC, id DESC LIMIT 1",
-                             "ORDER BY body_chars ASC, id DESC LIMIT 1", 1)
-    if corruption == source_text:
+    corruption_path = str(mezo_stand.copy_tool(SAVE, broken_cleanup_dir))
+    shortest_kept = [("MemoryWriteBody.Save.cs", "ORDER BY body_chars DESC, id DESC LIMIT 1",
+                      "ORDER BY body_chars ASC, id DESC LIMIT 1")]
+    # В контур ставится готовая служба, исходников рядом нет: ломать нечего — случай не проверен, а не провален.
+    # Исходники есть, а копия не построилась (якорь пропал, сборка не вышла) — провал, как и прежде.
+    has_sources = any(mezo_wall.tree_service_dir(start) for start in (TOOLS, HERE))
+    refusal = None
+    if has_sources:
+        try:
+            mezo_stand.point_client_to(broken_cleanup_dir, mezo_stand.build_broken_service(
+                SAVE, shortest_kept, os.path.join(tmp, "служба-сломана")))
+        except mezo_stand.BrokenServiceRefused as e:
+            refusal = e
+    if not has_sources:
+        print("⏸ ⑰ НЕ ПРОВЕРЕН: исходников службы здесь нет, собрать её копию со сломанной чисткой не из чего")
+    elif refusal is not None:
         ok &= case("⑰ ОБРАТНЫЙ ХОД: чистка без «самой длинной» — длинная ТЕРЯЕТСЯ", False,
-                   "⛔ НЕ ЗАПУСТИЛСЯ: места чистки в инструменте нет — правь приёмку")
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: копия службы со сломанной чисткой не построена — {refusal}")
     else:
-        corruption_path = os.path.join(broken_cleanup_dir, "save-phoenix.py")
-        with open(corruption_path, "w", encoding="utf-8") as f:
-            f.write(corruption)
-        import shutil as _sh3
-        for neighbor in ("mezo_paths.py", "dryrun.py"):
-            neighbor_src = os.path.join(TOOLS, neighbor)
-            if os.path.exists(neighbor_src):
-                _sh3.copy(neighbor_src, os.path.join(broken_cleanup_dir, neighbor))
         p = os.path.join(tmp, "o.db")
         build(p, [("RCC", "state", BIG)])
         codes2 = []
         for i in range(13):
             r = subprocess.run([sys.executable, corruption_path, "--db", p, "--role", "RCC",
                                 "--section", "state", "--body", mid_text + f"\nправка {i}"],
-                               capture_output=True, text=True, encoding="utf-8")
+                               capture_output=True, text=True, encoding="utf-8", env=copy_env)
             codes2.append(r.returncode)
         remaining = versions(p)
         long_intact2 = any(v[1] == len(BIG) for v in remaining)
@@ -513,10 +519,17 @@ def main() -> int:
                    differ=True)
 
     print()
-    print(f"✅ ЗАЩИТА ПРИНЯТА — случаев {CASES}, различающих {DIFFERENTIATING}, "
-          "у каждого различающего контроль" if ok
-          else "🔴 ЗАЩИТА НЕ ПРИНЯТА")
-    return 0 if ok else 1
+    if not ok:
+        print("🔴 ЗАЩИТА НЕ ПРИНЯТА")
+        return 1
+    accepted = (f"✅ ЗАЩИТА ПРИНЯТА — случаев {CASES}, различающих {DIFFERENTIATING}, "
+                "у каждого различающего контроль")
+    if not has_sources:
+        print(f"{accepted}; не проверен 1 (⑰): он идёт из копии пакета, где лежат исходники службы; код 2")
+        mezo_stand.accepted_with_skips()
+        return 2
+    print(accepted)
+    return 0
 
 
 if __name__ == "__main__":

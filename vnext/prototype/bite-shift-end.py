@@ -76,7 +76,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -467,9 +466,7 @@ def cases_save(st, results, broken_dir):
 
     # Сбой проверки: копия save-phoenix.py рядом с испорченным guard-shift-end.py.
     lone = broken_dir / "lone"
-    lone.mkdir()
-    runner = lone / "save-phoenix.py"
-    shutil.copyfile(st.tool, runner)
+    runner = mezo_stand.copy_tool(st.tool, lone)
     (lone / "guard-shift-end.py").write_text("def (:\n", encoding="utf-8")
     code, out = st.save("BITE702B", "state", FULL, tool=runner)
     problems = []
@@ -862,8 +859,7 @@ def main():
         bdir.mkdir()
         guard_run = bdir / "guard-shift-end.py"
         guard_run.write_text(src.replace(anchor, broken), encoding="utf-8")
-        runner = bdir / "save-phoenix.py"
-        shutil.copyfile(tool, runner)
+        runner = mezo_stand.copy_tool(tool, bdir)
         env = dict(env, PYTHONPATH=str(tool.parent) + os.pathsep + env.get("PYTHONPATH", ""))
     else:
         env = dict(env, PYTHONPATH=str(tool.parent) + os.pathsep + env.get("PYTHONPATH", ""))

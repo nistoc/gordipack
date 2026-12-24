@@ -24,7 +24,6 @@
 """
 from __future__ import annotations
 
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -209,26 +208,22 @@ def main() -> int:
     #     строки phoenix_history СНОВА берёт время ОТДЕЛЬНЫМ источником — но
     #     ДЕТЕРМИНИРОВАННЫМ сдвигом +1 сек, а не редкой удачей настоящего
     #     перещёлкивания секунды, чтобы поломка ловилась КАЖДЫЙ прогон, а не
-    #     раз в сколько-то попыток ─────────────────────────────────────────────
+    #     раз в сколько-то попыток. Строку истории пишет служба, поэтому ломается
+    #     КОПИЯ её исходников, а испытуемый save-phoenix.py зовёт сборку этой копии ─
     broken_save_dir = mezo_stand.new("bite-confirm-broken-")
     broken_save = mezo_stand.copy_tool(SAVE, broken_save_dir)
-    original_text = broken_save.read_text(encoding="utf-8")
-    TARGET = (
-        '            VALUES (?,?,?,?,?,?,?,?)\n'
-        '        """, (role, args.section, body, now, action_time, actor,\n'
-    )
-    if TARGET not in original_text:
-        print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: место записи saved_at строки истории не найдено "
-              "в испытуемом save-phoenix.py — переименовали, поломка ⑩ бьёт мимо", file=sys.stderr)
-        sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
-    broken_text = original_text.replace(
-        TARGET,
-        # ПОРЧА: saved_at строки истории детерминированно сдвинут на +1 сек
-        # относительно action_time, использованного для phoenix.saved_at/confirmed_at —
-        # имитация «секунда перещёлкнула между отдельными командами SQL».
-        '            VALUES (?,?,?,?,datetime(?, \'+1 second\'),?,?,?)\n'
-        '        """, (role, args.section, body, now, action_time, actor,\n')
-    broken_save.write_text(broken_text, encoding="utf-8")
+    # ПОРЧА: saved_at строки истории детерминированно сдвинут на +1 сек относительно часа
+    # действия, взятого для phoenix.saved_at/confirmed_at, — имитация «секунда перещёлкнула
+    # между отдельными командами SQL».
+    second_clock = [("MemoryWriteBody.cs", '        + "VALUES (?,?,?,?,?,?,?,?)";\n',
+                     '        + "VALUES (?,?,?,?,datetime(?, \'+1 second\'),?,?,?)";\n')]
+    try:
+        broken_exe = mezo_stand.build_broken_service(SAVE, second_clock, broken_save_dir / "service-broken")
+        mezo_stand.point_client_to(broken_save_dir, broken_exe)
+    except mezo_stand.BrokenServiceRefused as e:
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку ⑩ вложить некуда — {e}. Это не «поймана» и не «прошла».",
+              file=sys.stderr)
+        sys.exit(mezo_stand.finish(2))
 
     db10 = broken_save_dir / "copy10.db"
     mezo_stand.empty_db(LIVE_DB, db10)

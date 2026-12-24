@@ -43,14 +43,14 @@ internal static partial class FeedWriteBody
         return a;
     }
 
-    private static string Req(JsonElement r, string key)
+    internal static string Req(JsonElement r, string key)
     {
         if (!r.TryGetProperty(key, out var v) || v.ValueKind != JsonValueKind.String)
             throw new BodyRequestException($"в запросе нужен ключ «{key}» (строка)");
         return v.GetString()!;
     }
 
-    private static bool Flag(JsonElement r, string key)
+    internal static bool Flag(JsonElement r, string key)
     {
         if (!r.TryGetProperty(key, out var v) || v.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new BodyRequestException($"в запросе нужен ключ «{key}» (true или false)");

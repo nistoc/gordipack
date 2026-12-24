@@ -1159,15 +1159,15 @@ def main() -> int:
         case("④ ПОЛОМКА (b) (при отказе службы файлы всё равно копируются) ЛОВИТСЯ СЛУЧАЕМ ④", not goodb,
              f"суждение ④ на сломанной копии: {'сошлось (ПЛОХО)' if goodb else 'не сошлось'} — {detb}")
 
-        # (c) update-tools судит о втором каталоге по установленным файлам, а не по источнику
+        # (c) update-tools ищет соседей файла второго каталога в установленном тексте, а не в тексте источника
         rc9b, _, mez9 = build_contour(pack_a, tmp / "c9", env)
         src_c = (mez9 / "scripts" / "update-tools.py").read_text(encoding="utf-8")
-        anchor_c = 'for p in sorted(linked_dir.glob("*.py")) if (second_dir / p.name).is_file()'
+        anchor_c = "imported_modules(linked_dir / name)"
         if src_c.count(anchor_c) != 1:
             print("⛔ НЕ ЗАПУСТИЛАСЬ: в update-tools.py нет ровно одного якоря поломки (c) — она била бы мимо")
             return 2
         (mez9 / "scripts" / "update-tools-broken-c.py").write_text(
-            src_c.replace(anchor_c, 'for p in second_dir.glob("*.py")'), encoding="utf-8", newline="\n")
+            src_c.replace(anchor_c, "imported_modules(second_dir / name)"), encoding="utf-8", newline="\n")
         goodc, detc = case7(mez9, pack_a, "update-tools-broken-c.py")
         CAUGHT.append(("(c) второй каталог судится по установленным файлам", not goodc))
         case("⑦ ПОЛОМКА (c) (модуль службы во второй каталог судится по установленному тексту) ЛОВИТСЯ СЛУЧАЕМ ⑦",

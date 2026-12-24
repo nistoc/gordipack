@@ -15,7 +15,9 @@ r"""ПРИЁМКА отбора записей памяти по слову: р�
 чужой, если в то же окно писал кто-то ещё.
 
 Какую копию испытываем — тем же рычагом, что у соседних приёмок (карточка #148):
-MEZO_SCRIPTS_ROOT (mezo_target.py). Схему берёт из базы, названной MEZO_LIVE_DB (только чтение).
+MEZO_SCRIPTS_ROOT (mezo_target.py). ⚠️ При запуске рукой случаю ⑦ нужна ОДНА плоская папка: в пакете find-phoenix.py
+лежит в scripts/, а memory-records.py и memory-archive.py — в vnext/prototype/, и на любой из этих папок порознь ответ —
+отказ кодом 2. Такую папку собирает init-group.py (<контур>/.mezosync/scripts). Схему берёт из базы, названной MEZO_LIVE_DB (только чтение).
 
 Случаи:
   ① три написания русского слова (строчные · Прописная · ВСЕ ПРОПИСНЫЕ) дают ОДНО число,
@@ -246,9 +248,11 @@ RENAMED_BREAKS = [
     ("отбор", "vnext/prototype/memory-records.py", "if _fold(query) in old or _fold(query) in new:", "if False:"),
     ("показ", "vnext/prototype/memory-records.py", "        subj = current_subject(subj)\n        if subj != by_hint:",
      "        if subj != by_hint:"),
-    ("пересборка", "vnext/prototype/memory-records.py", "had_fields[rec_body] = (current_subject(subj), when,",
-     "had_fields[rec_body] = (subj, when,"),
-    ("запись", "vnext/prototype/memory-records.py", "                v = current_subject(v)", "                pass"),
+    # сводит записи служба; прежние имена предметов она узнаёт из словаря, который присылает инструмент
+    ("пересборка", "vnext/prototype/memory-records.py", '            "renamed": dict(OLD_SUBJECT_NAMES)}',
+     '            "renamed": {}}'),
+    ("запись", "vnext/prototype/memory-records.py", '"subject": current_subject(a.subject) or None}',
+     '"subject": a.subject or None}'),
     ("поиск", "scripts/find-phoenix.py", "    match_query = _with_both_subject_names(match_query, tokens)\n", ""),
 ]
 

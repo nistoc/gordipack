@@ -439,28 +439,22 @@ case("③д одна метка времени на действие --move: mov
      f"phoenix_history.saved_at={history_saved3d} — три разных вызова datetime('now') "
      f"тремя разными командами SQL заменены ОДНИМ значением move_time")
 
-# ── ③д-поломка: у ИСТОЧНИКА (memory-archive.py) saved_at строки истории СНОВА
-#     берёт время ОТДЕЛЬНЫМ вызовом — детерминированным сдвигом +1 сек, чтобы
-#     поломка ловилась КАЖДЫЙ прогон, а не редкой удачей перещёлкнувшей секунды ─
+# ── ③д-поломка: у ИСТОЧНИКА saved_at строки истории СНОВА берёт время ОТДЕЛЬНЫМ
+#     вызовом — детерминированным сдвигом +1 сек, чтобы поломка ловилась КАЖДЫЙ прогон,
+#     а не редкой удачей перещёлкнувшей секунды. Перенос пишет служба, поэтому ломается
+#     КОПИЯ её исходников, а копия memory-archive.py зовёт сборку этой копии ────────
 broken_archive_dir = stand / "broken-archive-source-time"
 broken_archive_tool = mezo_stand.copy_tool(ARCHIVE, broken_archive_dir)
-archive_original_text = broken_archive_tool.read_text(encoding="utf-8")
-ARCHIVE_HISTORY_BLOCK = (
-    '            "INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, "\n'
-    '            "actor, reason, prev_chars) VALUES (?,?,?,?,?,?,?,?)",\n'
-)
-if ARCHIVE_HISTORY_BLOCK not in archive_original_text:
-    print("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: строка записи истории переноса не найдена в "
-          "испытуемом memory-archive.py — переименовали, поломка ③д бьёт мимо", file=sys.stderr)
-    sys.exit(mezo_stand.finish(1))   # сломана сама приёмка, а не среда — потому не код 2
-archive_broken_text = archive_original_text.replace(
-    ARCHIVE_HISTORY_BLOCK,
-    # ПОРЧА: saved_at строки истории переноса детерминированно сдвинут на +1 сек
-    # относительно move_time, использованного для phoenix_archive.moved_at и
-    # phoenix.saved_at — имитация «секунда перещёлкнула между отдельными командами».
-    '            "INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, "\n'
-    '            "actor, reason, prev_chars) VALUES (?,?,?,?,datetime(?, \'+1 second\'),?,?,?)",\n')
-broken_archive_tool.write_text(archive_broken_text, encoding="utf-8")
+# ПОРЧА: saved_at строки истории переноса детерминированно сдвинут на +1 сек относительно часа
+# переноса, взятого для phoenix_archive.moved_at и phoenix.saved_at, — имитация «секунда
+# перещёлкнула между отдельными командами».
+second_clock = [("MemoryWriteBody.cs", '        + "VALUES (?,?,?,?,?,?,?,?)";\n',
+                 '        + "VALUES (?,?,?,?,datetime(?, \'+1 second\'),?,?,?)";\n')]
+try:
+    mezo_stand.point_client_to(broken_archive_dir, mezo_stand.build_broken_service(
+        ARCHIVE, second_clock, stand / "broken-archive-service"))
+except mezo_stand.BrokenServiceRefused as e:
+    mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку ③д вложить некуда — {e}. Это не «поймана» и не «прошла».")
 
 dir3d_broken = stand / "case3d-broken"
 db3d_broken = fresh_case_db(dir3d_broken)

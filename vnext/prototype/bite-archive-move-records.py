@@ -43,7 +43,7 @@ r"""bite-archive-move-records — приёмка карточки #627: пере
 
 ⚖️ ПОЧЕМУ ОТДЕЛЬНЫЙ ФАЙЛ, А НЕ НОВЫЙ СЛУЧАЙ В bite-archive-move-look.py: та приёмка
 судит ДРУГОЙ слой (archive_move_look() в read-phoenix.py — согласование confirmed_at/
-saved_at), и её якоря (ARCHIVE_HISTORY_BLOCK и др.) уже держат тонкий баланс десятка
+saved_at), и её якоря уже держат тонкий баланс десятка
 нарочных поломок. Предмет карточки #627 — phoenix_records, слой, которого та приёмка
 вообще не касается. Смешивание в один файл усложнило бы обе приёмки без выгоды.
 
@@ -51,6 +51,10 @@ saved_at), и её якоря (ARCHIVE_HISTORY_BLOCK и др.) уже держа
    find-phoenix зовутся ТОЛЬКО на КОПИЯХ базы (sqlite3 backup API из режима
    только-чтения), с явным --db на копию. Живая mezosync.db читается напрямую
    (mode=ro) лишь для вопроса о своих следах и справочного числа записей до/после.
+
+⚙️ Раздел, архив, версию и записи одной транзакцией пишет служба (тело memory-write, подкоманда
+   archive-move); memory-archive.py режет текст и присылает ей записи раздела, которые готовит
+   сосед memory-records.py. Поломки ⑤ и ⑥ бьют в эту подготовку: записей не прислали · сосед упал.
 
 ⚠️ Случаи ⑤ и ⑥ проверяют НАЛИЧИЕ починки карточки #627 (анкер REBUILD_CALL_LINE и
    сам приём с memory-records.py-соседом) — на версии memory-archive.py ДО этой
@@ -66,7 +70,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import pathlib
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -274,10 +277,9 @@ case("③ find-phoenix по слову из УНЕСЁННОГО куска: к�
 # ⚖️ save-phoenix.py сама зовёт --разобрать первым сохранением (карточка #525) — чтобы
 # честно поставить «записей ещё не было», стираем их рукой ПОСЛЕ сохранения (прямой SQL,
 # как поступает bite-memory-records.py при порче на КОПИИ). Без этого случая не видно,
-# что _rebuild_records_after_move() сама различает «первый разбор» и rebuild — если бы
-# она ошибочно звала ТОЛЬКО rebuild() (который отказывает при нуле прежних записей —
-# см. parse()/rebuild() memory-records.py), первый перенос в жизни роли ломал бы
-# пересборку систематически, и об этом узнавали бы только через сутки.
+# что перенос заводит записи и там, где их ещё не было: сведение, отказывающее при нуле
+# прежних записей, ломало бы первый перенос в жизни роли, и об этом узнавали бы
+# только через сутки.
 dir4 = stand / "case4"
 db4 = fresh_case_db(dir4)
 env4 = stand_env(dir4)
@@ -309,14 +311,14 @@ case(f"④ и здесь число записей = числу блоков ({n
 broken_dir = stand / "broken-no-rebuild"
 broken_tool = mezo_stand.copy_tool(ARCHIVE, broken_dir)
 original_text = broken_tool.read_text(encoding="utf-8")
-REBUILD_CALL_LINE = "    _rebuild_records_after_move(db_path, role, section, actor)\n"
+REBUILD_CALL_LINE = "    part, why = mezo_memory.records_part(tool, new_body)\n"
 if REBUILD_CALL_LINE not in original_text:
-    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка вызова пересборки после переноса не найдена в "
+    mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: строка подготовки записей раздела не найдена в "
                       "испытуемом memory-archive.py — переименовали, поломка ⑤ бьёт мимо "
                       "(это ожидаемо на версии ДО починки карточки #627 — предмета ещё нет)")
 broken_text = original_text.replace(
     REBUILD_CALL_LINE,
-    "    pass  # ПОРЧА bite-archive-move-records (⑤): пересборку из переноса убрали\n")
+    "    part, why = None, None  # ПОРЧА bite-archive-move-records (⑤): записи из переноса убрали\n")
 broken_tool.write_text(broken_text, encoding="utf-8")
 
 dir5 = stand / "case5"
@@ -341,30 +343,20 @@ case("⑤ поломка НЕ ТРОГАЕТ сам перенос: «✅ ПЕР
      "о записях — НЕТ (пересборка не звалась вовсе)",
      "✅ ПЕРЕНЕСЕНО" in out_move5 and "записи раздела:" not in out_move5)
 
-# ── ⑥ НАРОЧНАЯ ПОЛОМКА: memory-records.py бросает исключение при пересборке ──
+# ── ⑥ НАРОЧНАЯ ПОЛОМКА: memory-records.py бросает исключение, готовя записи ──
 # Подкладываем ЧИСТУЮ (не порченную ⑤) копию ARCHIVE рядом с ПОДМЕНЁННЫМ
 # memory-records.py в НОВЫЙ каталог: испытуемый memory-archive.py грузит соседа
 # ИЗ СВОЕГО каталога (Path(__file__).with_name("memory-records.py")), значит в
 # песочнице возьмёт песочный — приёмом bite-memory-archive.py против «испытываем
 # не то, что чиним».
 raise_dir = stand / "broken-records-raises"
-raise_dir.mkdir(parents=True, exist_ok=True)
-shutil.copy2(ARCHIVE, raise_dir / "memory-archive.py")
-shutil.copy2(pathlib.Path(mezo_paths.__file__), raise_dir / "mezo_paths.py")
+raising_archive = mezo_stand.copy_tool(ARCHIVE, raise_dir)
 raising_records = (
-    "def has_table(conn):\n"
-    "    return True\n"
-    "\n"
-    "def rebuild(conn, role, section, actor):\n"
-    "    raise RuntimeError('ПОРЧА bite-archive-move-records (⑥): memory-records.py "
-    "бросает исключение нарочно')\n"
-    "\n"
-    "def parse(conn, role, section, actor):\n"
+    "def request_part(body, today=None):\n"
     "    raise RuntimeError('ПОРЧА bite-archive-move-records (⑥): memory-records.py "
     "бросает исключение нарочно')\n"
 )
 (raise_dir / "memory-records.py").write_text(raising_records, encoding="utf-8")
-raising_archive = raise_dir / "memory-archive.py"
 
 dir6 = stand / "case6"
 db6 = fresh_case_db(dir6)
@@ -380,8 +372,8 @@ case("⑥ ПОЛОМКА «пересборка бросает исключен�
 case("⑥ и предупреждение НАПЕЧАТАНО громко (не проглочено молча)",
      "НЕ ПЕРЕСОБРАНЫ" in out_move6 and "ПОРЧА bite-archive-move-records" in out_move6)
 case("⑥ код выхода --move ОСТАЁТСЯ 0: отказ вторичного слоя не проваливает уже "
-     "состоявшийся перенос (решение по образцу save-phoenix.py::rebuild_records — "
-     "она тоже не влияет на код выхода)",
+     "состоявшийся перенос (так же у save-phoenix.py: записи раздела на код выхода "
+     "не влияют)",
      rc == 0, f"код выхода {rc}")
 con6 = sqlite3.connect(f"file:{db6.as_posix()}?mode=ro", uri=True)
 try:

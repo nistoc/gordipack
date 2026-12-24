@@ -70,6 +70,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -303,6 +304,18 @@ def closure_of_prototype_links(scripts_dir: pathlib.Path, proto_dir: pathlib.Pat
         want |= {m + ".py" for m in re.findall(r"^\s*import\s+([a-z_][a-z0-9_]*)",
                                                body, re.M)}
     return closure
+
+
+def imported_modules(path: pathlib.Path) -> set[str]:
+    """Модули, которые файл зовёт настоящим `import` — на любой глубине, внутри функций тоже. Разбор, а не поиск
+    по строкам: слово import в описании файла соседом не считается. Файл не разбирается — звать ему нечего."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except SyntaxError:
+        return set()
+    names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and not n.level}
+    return {name.split(".")[0] for name in names}
 
 
 # ВОЗВРАТ PROTO (третий возврат, карточка #609, находка COORD, записка #5232): на Windows
@@ -1167,17 +1180,22 @@ def main() -> int:
                 elif not in_second:
                     out_of_scope.append(rel)    # звена у нас нет, и звено его не зовёт вовсе
 
-        # СЛУЖБА И ВТОРОЙ КАТАЛОГ: тонкий клиент (owner-word.py) зовёт `import mezo_wall` изнутри main(), и
-        # ни одна котировка "имя.py" его не выдаёт. Если файл, лежащий во втором каталоге, В ВЕРСИИ ИСТОЧНИКА
-        # импортирует mezo_wall, а самого mezo_wall.py там нет, — он приезжает строкой «+»: иначе клиент там не
-        # подключит модуль. ⚠️ Судим по тексту ИСТОЧНИКА, а не установленного файла: установленный ещё прежний,
-        # и по нему модуль приехал бы только со второго запуска — на один запуск позже самого клиента.
-        if second_dir is not None and linked_dir.is_dir() and (linked_dir / "mezo_wall.py").is_file() \
-                and not (second_dir / "mezo_wall.py").exists() \
-                and any(re.search(r"^\s*import\s+mezo_wall\b", p.read_text(encoding="utf-8", errors="replace"), re.M)
-                        for p in sorted(linked_dir.glob("*.py")) if (second_dir / p.name).is_file()):
-            src_index[second_rel("mezo_wall.py")] = linked_dir / "mezo_wall.py"
-            git_rel_of[second_rel("mezo_wall.py")] = "vnext/prototype/mezo_wall.py"
+        # СОСЕДИ ВТОРОГО КАТАЛОГА: файл, лежащий там, зовёт модуль пакета обычным import (owner-word.py — mezo_wall,
+        # memory-archive.py — mezo_memory), и ни одна котировка "имя.py" его не выдаёт. Модуля там нет — он
+        # приезжает строкой «+» вместе с теми, кого зовёт сам: иначе клиент там не подключит модуль. ⚠️ Судим по
+        # тексту ИСТОЧНИКА, а не установленного файла: установленный ещё прежний, и по нему модуль приехал бы
+        # только со второго запуска — на один запуск позже самого клиента.
+        if second_dir is not None and linked_dir.is_dir():
+            shipped = {p.name for p in linked_dir.glob("*.py")}
+            asking = [name for name in sorted(shipped) if (second_dir / name).is_file()]
+            settled = set(asking)
+            for name in asking:                 # перечень растёт по ходу: приехавший модуль тоже зовёт соседей
+                for module in sorted(imported_modules(linked_dir / name)):
+                    if module + ".py" in shipped and module + ".py" not in settled:
+                        settled.add(module + ".py")
+                        asking.append(module + ".py")
+                        src_index[second_rel(module + ".py")] = linked_dir / (module + ".py")
+                        git_rel_of[second_rel(module + ".py")] = f"vnext/prototype/{module}.py"
 
         fingerprints = json.loads(got.get("template_files_sha") or "{}")
 

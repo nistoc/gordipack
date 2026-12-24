@@ -4,8 +4,9 @@
 ПРИЁМКА: возврат отметки прочитанного при новом чате роли (карточка #466, пункт ①, третий круг;
 план — комментарий карточки 2026-10-31 10:08 UTC).
 
-Предмет: scripts/read_mark.py, его вызовы в save-phoenix.py и machine_layer.py, касание нового чата
-при чтении ленты в службе (FeedWriteBody.ReadTouch.cs, клиент — read-messages.py), шаг схемы
+Предмет: касание нового чата в службе при чтении ленты и при записи памяти (FeedWriteBody.ReadTouch.cs,
+клиенты — read-messages.py и save-phoenix.py), снимок отметки прочитанного при сохранении памяти
+(FeedWriteBody.ReadSnapshot.cs), прогноз возврата в machine_layer.py (scripts/read_mark.py), шаг схемы
 migrations/20261031-read-mark-at-save.py и mezo_stand.stand_env (номер чата стенду не передаётся).
 
 СТЕНД «B» (синтетический, empty_db + seed_roles; данных живого контура в нём нет):
@@ -30,12 +31,13 @@ migrations/20261031-read-mark-at-save.py и mezo_stand.stand_env (номер ч�
 незаписанные сессии вне этого стенда · приёмки, копирующие базу мимо mezo_stand.
 
 СЛУЖБА. Чтение ленты (read-messages.py во всех режимах) и подтверждение прочтения делает служба, тело feed-write, —
-вместе с касанием нового чата. На Python касаются только save-phoenix.py и прогноз машинного слоя (read_mark.py). Копии
-инструментов на стенде находят службу по адресу, который пишет mezo_stand.copy_tool от испытуемого места; её у
+вместе с касанием нового чата; запись памяти (save-phoenix.py) — тело memory-write: касание, текст и снимок одной
+транзакцией. На Python остались прогноз машинного слоя и образец касания (read_mark.py; образец судит случай K5b).
+Копии инструментов на стенде находят службу по адресу, который пишет mezo_stand.copy_tool от испытуемого места; её у
 испытуемого места нет — приёмка отказывается мерить кодом 2: каждый вызов читающего ответил бы отказом кодом 69.
 Поломка вида «service:<файл>» правит КОПИЮ исходников службы (mezo_stand.build_broken_service, одна сборка на прогон)
-и подставляется клиентам стенда (mezo_stand.point_client_to). Замысел, который судят и случаи с чтением, и случаи с
-save-phoenix.py, ломается в обеих половинах сразу; поломка только одной половины там прошла бы незамеченной.
+и подставляется клиентам стенда (mezo_stand.point_client_to). Замысел, который судят и случаи службы, и прогноз
+машинного слоя, ломается в обоих местах сразу; поломка только одного места там прошла бы незамеченной.
 """
 import argparse
 import os
@@ -85,9 +87,6 @@ TOOLS = ("read-messages.py", "save-phoenix.py", "read-phoenix.py")
 # Ожидания записаны ДО прогона; поломка, поймавшая не те случаи, — находка, а не успех.
 BREAKS = {
     "seen-lookup": ("нет поиска в chat_seen и ключа таблицы: известный чат возвращает отметку снова", [
-        ("read_mark.py", "    role = role.upper()\n    if _seen(conn, role, chat):\n        return []\n",
-         "    role = role.upper()\n"),
-        ("read_mark.py", "        if _seen(conn, role, chat):\n            conn.rollback()\n            return []\n", ""),
         ("service:FeedWriteBody.ReadTouch.cs", "        if (conn.One(ChatSeenRow, role, chat) is not null) return [];\n", ""),
         ("service:FeedWriteBody.ReadTouch.cs",
          "            if (conn.One(ChatSeenRow, role, chat) is not null)\n            {\n",
@@ -98,32 +97,29 @@ BREAKS = {
     # новым и получает возврат (ожидание дописано после первого прогона поломок 31.10 — проверку
     # отметки в K10 и K10b добавила позже, чем записала ожидания)
     ], {"K2", "K3", "K4", "K10", "K10b", "K11a", "K11b", "K21", "K21b", "KS", "K16", "D2a"}),
-    "foreign-chat": ("first_touch не смотрит, за кем записан чат", [
-        ("read_mark.py", "    if foreign:                        # чужой чат",
-         "    if False:                        # чужой чат"),
+    "foreign-chat": ("касание не смотрит, за кем записан чат", [
         ("service:FeedWriteBody.ReadTouch.cs", "        if (foreign.Count > 0)\n",
          "        if (foreign.Count > 0 && role.Length == 0)\n"),
     ], {"K6", "K9b", "D2b", "K6b"}),
     "save-no-touch": ("save-phoenix не зовёт проверку нового чата", [
-        ("save-phoenix.py", 'read_mark_call("first_touch", conn, role, "save-phoenix")', "[]"),
+        ("save-phoenix.py", "return read_mark_request(conn, touch=actor == role and not args.dry_run,",
+         "return read_mark_request(conn, touch=False,"),
     ], {"K8", "K50"}),
     "remember-actor": ("снимок пишется и чужой рукой (--actor)", [
-        ("read_mark.py", "    if actor.upper() != role or not tables_ready(conn):", "    if not tables_ready(conn):"),
+        ("service:FeedWriteBody.ReadSnapshot.cs",
+         "        if (hand != role || !TouchTables.All(TableNames(conn).Contains)) return [];\n",
+         "        if (!TouchTables.All(TableNames(conn).Contains)) return [];\n"),
     ], {"K9a"}),
     "remember-owner": ("снимок не смотрит, за кем записан чат", [
-        ("read_mark.py", "        foreign, mine_too = foreign_owners(conn, chat, role)\n        if foreign:\n"
-                         "            return _shared_lines(chat, role, foreign, \"снимок отметки прочитанного не записан\") if mine_too else []\n"
-                         "        if not _seen",
-         "        if not _seen"),
+        ("service:FeedWriteBody.ReadSnapshot.cs", "            if (foreign.Count > 0)\n                return !mineToo\n",
+         "            if (foreign.Count > 0 && role.Length == 0)\n                return !mineToo\n"),
     ], {"K9c", "K9d"}),
     "restore-moves": ("--restore пишет снимок", [
-        ("save-phoenix.py", '(["↩ снимок отметки прочитанного не сдвинут: это возврат версии (--restore)"]\n                      if args.restore else\n                      read_mark_call("remember", conn, role, actor, "save", at=action_time))',
-         'read_mark_call("remember", conn, role, actor, "save", at=action_time)'),
-        ("save-phoenix.py", '(["↩ снимок отметки прочитанного не сдвинут: это возврат версии (--restore)"]\n                          if args.restore else\n                          read_mark_call("remember", conn, role, actor, "same-body"))',
-         'read_mark_call("remember", conn, role, actor, "same-body")'),
+        ("save-phoenix.py", '    reader["snapshot"] = None\n', "    pass  # ПОЛОМКА restore-moves\n"),
     ], {"K10", "K10b"}),
     "confirm-silent": ("--confirm не пишет снимок", [
-        ("save-phoenix.py", 'read_mark_call("remember", conn, role, actor, "confirm")', "[]"),
+        ("save-phoenix.py", '"look", prev_body, reader_keys("confirm"), how="confirm",',
+         '"look", prev_body, reader_keys(None), how="confirm",'),
     ], {"K11a", "K8"}),
     "seed-all-kinds": ("посев берёт отрезки всех видов", [
         ("migration", "AND {MOVING_SEGMENT} AND at < ?", "AND at < ?"),
@@ -140,9 +136,9 @@ BREAKS = {
     "forecast-silent": ("машинный слой молчит о возврате", [
         ("machine_layer.py", "            out.extend(_read_mark_forecast(conn, role))\n", ""),
     ], {"K7", "K17", "K18"}),
-    # archive-silent, nowhere-silent, promise-always, no-seen-without-mark, no-audit: их случаи касаются чата чтением
-    # ленты, поломка правит службу. Те же строки и таблицы save-phoenix.py (read_mark.py) сверяет со службой приёмка
-    # bite-feed-read-nokey.py, случай Н5
+    # archive-silent, nowhere-silent, promise-always, no-seen-without-mark, no-audit: строки и таблицы касания служба
+    # пишет одним местом и при чтении ленты, и при записи памяти; с образцом на Python (read_mark.py) её сверяет
+    # приёмка bite-feed-read-nokey.py, случай Н5
     "archive-silent": ("строка об архиве молчит", [
         ("service:FeedWriteBody.ReadTouch.cs", "        if (archived != 0)\n",
          "        if (archived != 0 && n < 0)\n"),
@@ -167,15 +163,14 @@ BREAKS = {
     "no-chat-is-new": ("«номера нет — значит новый чат»", [
         ("read_mark.py", '    value = (os.environ.get(CHAT_ENV) or "").strip().lower()\n    return value or None',
          '    value = (os.environ.get(CHAT_ENV) or "").strip().lower()\n    return value or "чат-без-номера"'),
+        ("service:FeedWriteBody.ReadTouch.cs", "        return value.Length == 0 ? null : value;\n",
+         '        return value.Length == 0 ? "чат-без-номера" : value;\n'),
     ], {"K7"}),
-    # no-void, void-no-acked: K50 касается чата через save-phoenix.py, остальные случаи — чтением ленты
     "no-void": ("возврат не гасит выдачи прежнего чата", [
-        ("read_mark.py", '            if "read_batches" in _tables(conn):', '            if False:'),
         ("service:FeedWriteBody.ReadTouch.cs", '                if (TableNames(conn).Contains("read_batches"))\n',
          '                if (TableNames(conn).Contains("read_batches") && voided < 0)\n'),
     ], {"K16", "K16b", "K50", "KS"}),
     "void-no-acked": ("гашение без acked_at: перевыдача отдаёт погашенный ключ — запирание", [
-        ("read_mark.py", "                    conn.execute(\"UPDATE read_batches SET acked_at = datetime('now') \"\n                                 \"WHERE token = ?\", (token,))\n", ""),
         ("service:FeedWriteBody.ReadTouch.cs", "                        conn.Execute(MarkBatch, batch[0]);\n", ""),
     ], {"K16", "K16b", "KS"}),
     "refusal-text": ("служба не проверяет погашенный ключ: отказа с командой нет", [
@@ -183,25 +178,27 @@ BREAKS = {
          "        var refusal = (string?)null;\n"),
     ], {"K16b", "KS"}),
     "remember-unseen": ("снимок пишется и без строки chat_seen (решение ①)", [
-        ("read_mark.py", "        if not _seen(conn, role, chat):\n            return [", "        if False:\n            return ["),
+        ("service:FeedWriteBody.ReadSnapshot.cs", "            if (conn.One(ChatSeenRow, role, chat) is null)\n",
+         "            if (conn.One(ChatSeenRow, role, chat) is null && role.Length == 0)\n"),
     ], {"D1"}),
     "owner-history-first": ("история реестра решает раньше текущей записи (решение ②)", [
         ("read_mark.py", '        rows = conn.execute("SELECT DISTINCT upper(role) FROM role_sessions "\n                            "WHERE lower(trim(transcript_id)) = ? ORDER BY 1", (chat,)).fetchall()\n        if rows:\n            return [r[0] for r in rows]\n',
          '        row = conn.execute("SELECT role FROM role_sessions_history WHERE lower(trim(transcript_id)) = ? "\n                           "ORDER BY id DESC LIMIT 1", (chat,)).fetchone()\n        if row:\n            return [row[0].upper()]\n'
          '        rows = conn.execute("SELECT DISTINCT upper(role) FROM role_sessions "\n                            "WHERE lower(trim(transcript_id)) = ? ORDER BY 1", (chat,)).fetchall()\n        if rows:\n            return [r[0] for r in rows]\n'),
+        ("service:FeedWriteBody.ReadTouch.cs", "            var rows = conn.Execute(ChatOwners, chat);\n",
+         "            var rows = conn.Execute(conn.One(ChatOwnerHistory, chat) is null ? ChatOwners : ChatOwnerHistory, chat);\n"),
     ], {"D2a", "K9c"}),
     "no-seen-without-mark": ("без снимка строка chat_seen не пишется (находка 5)", [
         ("service:FeedWriteBody.ReadTouch.cs", "            mark = conn.One(LatestMark, role);\n",
          "            mark = conn.One(LatestMark, role);\n            if (mark is null)\n            {\n"
-         "                conn.Rollback();\n                return [];\n            }\n"),
+         "                CancelTouch(conn, a.Inside);\n                return [];\n            }\n"),
     ], {"F5"}),
     "seed-foreign-hand": ("час посева — confirmed_at/saved_at раздела, кто бы ни писал", [
         ("migration", "    if last_save is None or last_save[0].upper() == role:\n        base = saved_at\n    else:\n        base = own_save",
          "    base = saved_at\n    own_confirm = conn.execute(\"SELECT confirmed_at FROM phoenix WHERE role = ? AND section = 'state'\", (role,)).fetchone()[0]"),
     ], {"K15b"}),
     # big-silent, nokey-lines-late, index-note-stale: строки касания и указатель печатает служба, поломка правит копию
-    # её исходников. Строку о большом окне у save-phoenix.py (read_mark.py) сверяет с телом приёмка
-    # bite-feed-read-nokey.py (случай Н5, ветка «большое окно»)
+    # её исходников
     "big-silent": ("строка «окно большое — начни с --wake» молчит", [
         ("service:FeedWriteBody.ReadTouch.cs", "        if (n > BigWindowNotes || size > BigWindowBytes)\n",
          "        if ((n > BigWindowNotes || size > BigWindowBytes) && n < 0)\n"),
@@ -245,10 +242,10 @@ BREAKS = {
          "                owners = rows.Take(1).Select(r => r[0]).ToList();\n"),
     ], {"K6b", "K9d"}),
     "remember-cursor-late": ("снимок: отметка прочитанного проверяется после проверки чата", [
-        ("read_mark.py", "    cur = _cursor(conn, role)\n    if cur is None:\n        return []\n    chat = chat_id()\n",
-         "    cur = _cursor(conn, role)\n    chat = chat_id()\n"),
-        ("read_mark.py", "            + _reader_cmd(conn, role)]\n    conn.execute(",
-         "            + _reader_cmd(conn, role)]\n    if cur is None:\n        return []\n    conn.execute("),
+        ("service:FeedWriteBody.ReadSnapshot.cs", "        if (conn.One(CursorRow, role)?[0] is not { } cur) return [];\n",
+         "        var cur = conn.One(CursorRow, role)?[0];\n"),
+        ("service:FeedWriteBody.ReadSnapshot.cs", "        conn.Execute(InsertSnapshot,",
+         "        if (cur is null) return [];\n        conn.Execute(InsertSnapshot,"),
     ], {"F6"}),
     "index-note-stale": ("указатель после возврата пишет «отметка НЕ сдвинута»", [
         ("service:FeedWriteBody.ReadIndex.cs", "        var markNote = markReturned\n",

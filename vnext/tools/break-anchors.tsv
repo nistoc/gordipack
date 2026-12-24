@@ -40,7 +40,7 @@ check	bite-addressee-repeat.py	файл=scripts/write-message.py
 check	bite-addressee.py	файл=vnext/prototype/schema_vnext.sql,M3-флаг-протёк-в-index@vnext/prototype/feed.py
 check	bite-aia-e3-findings.py	файл=weakened#1@scripts/set-rule.py,weakened#2@vnext/prototype/guard-printed-forms.py,weakened#3@scripts/export-rules.py,weakened#4@scripts/update-tools.py
 check	bite-all-verdict.py	файл=vnext/prototype/bite-all.py
-check	bite-archive-move-look.py	файл=scripts/read-phoenix.py,модуль#1@vnext/prototype/memory-archive.py
+check	bite-archive-move-look.py	файл=scripts/read-phoenix.py
 check	bite-archive-move-records.py	файл=vnext/prototype/memory-archive.py
 check	bite-backlog-reviewer.py
 check	bite-backup-restore.py	файл=scripts/backup-db.py,weaken_self#1@vnext/prototype/bite-backup-restore.py
@@ -129,8 +129,7 @@ check	bite-memory-layers.py	не-прочитано=5	без-образца=П11
 # мимо: finder_copy — помощник, которому поломку отдаёт запись RENAMED_BREAKS; её образцы сверены по полям
 check	bite-memory-records-case.py	файл=vnext/prototype/memory-records.py	мимо=finder_copy	поля=RENAMED_BREAKS:3,4,2
 check	bite-memory-records.py	файл=vnext/prototype/memory-records.py
-# не-прочитано: build_broken_save_phoenix — поломка no-hook кладётся re.sub по шаблону (что якорь один, сверяет сама приёмка)
-check	bite-memory-search.py	файл=scripts/find-phoenix.py	не-прочитано=1
+check	bite-memory-search.py	файл=scripts/find-phoenix.py,build_broken_save_phoenix@scripts/save-phoenix.py
 check	bite-memory-section-refs.py	файл=vnext/prototype/guard-memory-section-refs.py
 check	bite-memory-volume.py	файл=scripts/guard-all.py
 check	bite-messages-archive.py	файл=scripts/mezo_refs.py
@@ -155,7 +154,6 @@ check	bite-pack-copy-paths.py	файл=vnext/prototype/mezo_paths.py	поля=BR
 check	bite-pack-rule-expiry.py	файл=rules/universal.sql,scripts/rules-from-pack.py	мимо=strip_expiry	не-прочитано=2	поля=BREAKS:2	без-образца=insert-drops-expiry	поломок=BREAKS
 check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-changed-vs-gone.py	файл=scripts/save-phoenix.py
-check	bite-phoenix-confirm.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-empty.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-file-time.py	файл=scripts/save-phoenix.py
@@ -285,6 +283,7 @@ none	bite-db-snapshot.py	мимо=make_mutant_analyzer	замена правит
 none	bite-gordi-door.py	мимо=_strip_noise	замены по шаблону чистят вывод испытуемого перед сравнением; текст испытуемого не правится
 # мимо: main — замена «перевод строки → ⏎» правит вывод испытуемого для печати
 none	bite-memory-lag.py	мимо=main	единственная замена правит вывод испытуемого для печати в одну строку; текст испытуемого не правится
+none	bite-phoenix-confirm.py	единственная поломка (⑩) правит копию службы, её образец читается сам; текст save-phoenix.py не правится
 # мимо: _without_substitutions, _without_format_args, _without_target_name — замены по шаблону нормализуют строки при разборе
 # мимо: main — замены правят собственный список образцов приёмки в памяти
 none	bite-plain-words.py	мимо=_without_substitutions,_without_format_args,_without_target_name,main	замены правят собственный список образцов приёмки в памяти и нормализуют строки при разборе; образец main#2 совпадает со строкой measure-old-words.py, но прогон этот файл не правит
@@ -326,6 +325,7 @@ ci	bite-improve-close.py	поломки службы вкладываются ц
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
 ci	bite-wall-guard.py	поломки записаны функциями p1–p21 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 

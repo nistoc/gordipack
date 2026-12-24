@@ -1,0 +1,905 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""bite-memory-write.py — приёмка записи памяти ролей через службу контура (тело memory-write).
+
+    python vnext/prototype/bite-memory-write.py                  # все случаи и все нарочные поломки
+    python vnext/prototype/bite-memory-write.py --break <имя>    # случаи и одна нарочная поломка
+
+ЧТО СУДИТСЯ. Служба vnext/service/GordiWall/MemoryWriteBody*.cs — запросом напрямую, а где важны слова для роли, — через
+клиентов: save-phoenix.py (и write-message.py --save-state), memory-archive.py, memory-records.py и их общую часть
+mezo_memory.py. База, копии программ и среда случая — устройством bite-card-close-answer.py. Живой базы приёмка не касается.
+Настоящей службы нет — отказ, код 2.
+
+Случаи — в CASE_NAMES (строка итога на каждый), нарочные поломки и случаи, которые каждая обязана провалить, —
+в SERVICE_BREAKS и CLIENT_BREAKS. Поломки службы вложены в ОДНУ копию исходников и включаются переменной среды
+BITE_MEMORY_WRITE_BREAK; без неё копия обязана пройти все случаи (контроль). Поломки клиентов — заменой в копии программ.
+Под поломкой службы повторяются все случаи, кроме судящих слова клиента (ONLY_CLIENT); под поломкой клиента — только
+те, что его зовут (CLIENT_CASES).
+
+ЧУЖАЯ ЗАПИСЬ ПОСРЕДИ ВЫЗОВА. Клиенту подставлена программа RACE_BODY: она пишет в базу чужую правку и только потом зовёт
+настоящую службу. Так между чтением клиента и записью службы всегда стоит чужая запись — без ожиданий и без удачи.
+
+⚖️ ГРАНИЦЫ: занятость базы дольше предела ожидания и сбой после фиксации не воспроизводятся (как клиент читает ответ о них,
+судит случай ⑲ на подставной службе); скорость не меряется.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import os
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_memory  # noqa: E402 — чтение раздела и его отпечатка — тем же кодом, что у клиентов
+import mezo_stand  # noqa: E402
+import mezo_wall  # noqa: E402
+
+kit = importlib.import_module("bite-card-close-answer")   # база, копии scripts и среда случая — одним устройством
+records_tool = importlib.import_module("memory-records")  # куски раздела для запроса — тем же кодом, что у клиентов
+SWITCH_ENV = "BITE_MEMORY_WRITE_BREAK"
+kit.SWITCH_ENV = SWITCH_ENV
+kit.DROP_ENV = kit.DROP_ENV | {SWITCH_ENV}
+OWNER, OTHER, THIRD = kit.OWNER, kit.OTHER, kit.THIRD      # ALPHA — чья память, BETA — чужая рука
+OLD_SUBJECT, NEW_SUBJECT = next(iter(records_tool.OLD_SUBJECT_NAMES.items()))
+
+SECTION = "state"
+RIVAL_AT = "2026-01-02 03:04:05"      # час чужой записи: отказ обязан его назвать
+OLD_AT = "2026-01-01 08:00:00"
+# По этим словам отказа служба отвечает чату исходом «расхождение», а не общим «тело отказало»
+MISMATCH_MARKS = next(tool for tool in json.loads((kit.SERVICE_DIR.parent / "contract" / "gordi-contract.json").read_text(
+    encoding="utf-8"))["tools"] if tool["name"] == "memory_write")["variants"]["save"]["exec"]["mismatch_when"]
+CHAT = "5f0c1d2e-0000-4000-8000-00000000c0de"
+RIGHTS = "## Права\n\nмерж — после приёмки\n\n"
+PLAN = "## План\n\nшаг первый\n\n"
+NEW_PLAN = "## План\n\nшаг второй\n\n"
+LESSON = "## Урок\n\nсверяй до записи\n"
+TWIN = "## Повтор\n\nодно и то же\n\n"
+TEXT = RIGHTS + PLAN + LESSON
+NEW_TEXT = RIGHTS + NEW_PLAN + LESSON
+RIVAL_TEXT = TEXT + "\n## Чужое\n\nправка другого чата\n"
+
+# Чужая запись между чтением клиента и записью службы
+RACE_BODY = '''# -*- coding: utf-8 -*-
+import json, os, sqlite3, subprocess, sys
+if sys.argv[1] == "memory-write":
+    con = sqlite3.connect(os.environ["MEMORY_DB"])
+    for sql, params in json.loads(os.environ["MEMORY_RIVAL"]):
+        con.execute(sql, params)
+    con.commit()
+    con.close()
+sys.exit(subprocess.run([*json.loads(os.environ["MEMORY_REAL_SERVICE"]), *sys.argv[1:]]).returncode)
+'''
+
+# Служба, отвечающая тем, что ей велено
+SAID_BODY = '''# -*- coding: utf-8 -*-
+import json, os, sys
+code, out, err = json.loads(os.environ["MEMORY_SAID"])
+sys.stdout.buffer.write(out.encode("utf-8"))
+sys.stderr.buffer.write(err.encode("utf-8"))
+sys.exit(code)
+'''
+
+# ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случаи) ══════════════════════════════════════════════
+MAIN = "MemoryWriteBody.cs"
+SAVE = "MemoryWriteBody.Save.cs"
+RECORDS = "MemoryWriteBody.Records.cs"
+ARCHIVE = "MemoryWriteBody.Archive.cs"
+SWITCH_HELPER = (
+    MAIN, "internal static partial class MemoryWriteBody\n{\n",
+    "internal static partial class MemoryWriteBody\n{\n"
+    "    private static bool BiteBroken(string name) =>\n"
+    f"        Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") == name;\n\n")
+SERVICE_BREAKS = {
+    "seen-not-checked": (
+        MAIN, "        if (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal) || version != seen.Version)\n",
+        "        if (!BiteBroken(\"seen-not-checked\")\n"
+        "            && (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal)\n"
+        "                || (version != seen.Version && !BiteBroken(\"version-not-checked\"))))\n", {"⑧", "⑨", "⑩", "⑪"}),
+    "version-not-checked": (None, None, None, {"⑧"}),        # живёт в замене seen-not-checked: одно место кода
+    "winner-not-named": (
+        MAIN, "$\"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})\"",
+        "(BiteBroken(\"winner-not-named\") ? \"версия уже другая\"\n"
+        "                    : $\"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})\")", {"⑧", "⑨", "⑩"}),
+    "read-version-not-named": (
+        MAIN, "$\"версии id={s}\"", "(BiteBroken(\"read-version-not-named\") ? \"прежнего текста\" : $\"версии id={s}\")",
+        {"⑧", "⑨", "⑩"}),
+    "foreign-hand-allowed": (
+        MAIN, "        if (string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;\n",
+        "        if (BiteBroken(\"foreign-hand-allowed\") || string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;\n",
+        {"㉑"}),
+    "snapshot-before-touch": (
+        SAVE, "            var touched = Touch(conn, p, who, a.Touch, a.Chat);\n            var at = Now(conn);\n\n",
+        "            if (BiteBroken(\"snapshot-before-touch\"))\n            {\n"
+        "                Snapshot(conn, p, a.Chat, who.Actor, a.Snapshot, Now(conn));\n"
+        "                a = a with { Snapshot = null };\n            }\n"
+        "            var touched = Touch(conn, p, who, a.Touch, a.Chat);\n            var at = Now(conn);\n\n", {"⑪"}),
+    "touch-survives-refusal": (
+        SAVE, "            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n",
+        "            if (BiteBroken(\"touch-survives-refusal\"))\n            {\n"
+        "                Touch(conn, p, who, a.Touch, a.Chat);\n                conn.Commit();\n                Begin(conn);\n"
+        "            }\n            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n", {"⑪"}),
+    "look-renews-text-age": (
+        SAVE, "            if (looked) conn.Execute(UpdateLook, at, who.Role, a.Section);\n",
+        "            if (looked) conn.Execute(BiteBroken(\"look-renews-text-age\")\n"
+        "                ? UpdateLook.Replace(\"confirmed_at = ?\", \"confirmed_at = ?1, saved_at = ?1\", StringComparison.Ordinal)\n"
+        "                : UpdateLook, at, who.Role, a.Section);\n", {"②"}),
+    "versions-not-archived": (
+        SAVE, "                    conn.Execute(MoveVersions, who.Actor,",
+        "                    if (!BiteBroken(\"versions-not-archived\")) conn.Execute(MoveVersions, who.Actor,", {"⑭"}),
+    "longest-version-lost": (
+        SAVE, "                    conn.Execute(DropMovedVersions, who.Role,",
+        "                    conn.Execute(BiteBroken(\"longest-version-lost\")\n"
+        "                        ? DropMovedVersions.Replace(\"body_chars DESC\", \"body_chars\", StringComparison.Ordinal)\n"
+        "                        : DropMovedVersions, who.Role,", {"⑭"}),
+    "save-in-parts": (
+        SAVE, "            p.Step = \"журнал\";\n            conn.Execute(InsertAudit, who.Actor, \"save_phoenix\",",
+        "            if (BiteBroken(\"save-in-parts\"))\n            {\n                conn.Commit();\n                Begin(conn);\n"
+        "            }\n            p.Step = \"журнал\";\n            conn.Execute(InsertAudit, who.Actor, \"save_phoenix\",", {"⑯"}),
+    "empty-text-saved": (
+        SAVE, "        if (PyText.Strip(a.Body).Length == 0) throw",
+        "        if (PyText.Strip(a.Body).Length == 0 && !BiteBroken(\"empty-text-saved\")) throw", {"⑰"}),
+    "chars-not-counted": (
+        ARCHIVE, "            if (total != PyText.Length(before))\n",
+        "            if (total != PyText.Length(before) && !BiteBroken(\"chars-not-counted\"))\n", {"③"}),
+    "archive-in-parts": (
+        ARCHIVE, "                p.Step = \"версия раздела\";\n",
+        "                if (BiteBroken(\"archive-in-parts\"))\n                {\n                    conn.Commit();\n"
+        "                    Begin(conn);\n                }\n                p.Step = \"версия раздела\";\n", {"⑯"}),
+    "archive-hours-differ": (
+        ARCHIVE, "(long)PyText.Length(rest), at, who.Actor, reason,",
+        "(long)PyText.Length(rest),\n                             BiteBroken(\"archive-hours-differ\") ? \"2001-01-01 00:00:00\" : at, "
+        "who.Actor, reason,", {"③"}),
+    "records-failure-loses-text": (
+        RECORDS, "            conn.Db.Exec(\"ROLLBACK TO memory_records\");\n            conn.Db.Exec(\"RELEASE memory_records\");\n",
+        "            if (BiteBroken(\"records-failure-loses-text\"))\n            {\n                conn.Rollback();\n            }\n"
+        "            else\n            {\n                conn.Db.Exec(\"ROLLBACK TO memory_records\");\n"
+        "                conn.Db.Exec(\"RELEASE memory_records\");\n            }\n", {"⑦"}),
+    "pieces-not-checked": (
+        RECORDS, "        if (!string.Equals(joined, body, StringComparison.Ordinal))\n",
+        "        if (!string.Equals(joined, body, StringComparison.Ordinal) && !BiteBroken(\"pieces-not-checked\"))\n", {"④"}),
+    "records-rebuilt-anew": (
+        RECORDS, "            if (free.TryGetValue(piece.Body, out var queue)",
+        "            if (!BiteBroken(\"records-rebuilt-anew\") && free.TryGetValue(piece.Body, out var queue)", {"①", "②", "⑫"}),
+    "twins-order-lost": (
+        RECORDS, "\" FROM phoenix_records WHERE role=? AND section=? ORDER BY ord, id\"",
+        "\" FROM phoenix_records WHERE role=? AND section=? ORDER BY \"\n"
+        "            + (BiteBroken(\"twins-order-lost\") ? \"ord DESC\" : \"ord, id\")", {"⑫"}),
+    "twin-fields-empty": (
+        RECORDS, "            var twin = same.GetValueOrDefault(piece.Body);\n",
+        "            var twin = BiteBroken(\"twin-fields-empty\") ? null : same.GetValueOrDefault(piece.Body);\n", {"⑫"}),
+    "subject-guessed-again": (
+        RECORDS, "                var subject = Renamed(row[\"subject\"], part);\n",
+        "                var subject = BiteBroken(\"subject-guessed-again\") ? piece.Subject : Renamed(row[\"subject\"], part);\n",
+        {"⑬"}),
+    "old-name-kept": (
+        RECORDS, "        subject is string name && part.Renamed",
+        "        !BiteBroken(\"old-name-kept\") && subject is string name && part.Renamed", {"⑬"}),
+    "fields-wiped": (
+        RECORDS, "conn => conn.Execute(FieldsUpdate, source,",
+        "conn => conn.Execute(BiteBroken(\"fields-wiped\")\n"
+        "                             ? FieldsUpdate.Replace(\"COALESCE(?, source)\", \"?\", StringComparison.Ordinal)\n"
+        "                             : FieldsUpdate, source,", {"⑤"}),
+    "stranger-record-revoked": (
+        RECORDS, "conn => conn.Execute(RevokeUpdate, Now(conn),",
+        "conn => conn.Execute(BiteBroken(\"stranger-record-revoked\")\n"
+        "            ? RevokeUpdate.Replace(\"role=?\", \"? IS NOT NULL\", StringComparison.Ordinal) : RevokeUpdate, Now(conn),", {"⑤"}),
+    "layer-half-moved": (
+        RECORDS, "                if (conn.RowCount != 1)\n",
+        "                if (conn.RowCount != 1 && !BiteBroken(\"layer-half-moved\"))\n", {"⑥"}),
+    "no-table-as-failure": (
+        RECORDS, "        if (!HasTable(conn, \"phoenix_records\")) return",
+        "        if (!BiteBroken(\"no-table-as-failure\") && !HasTable(conn, \"phoenix_records\")) return", {"⑱"}),
+}
+CLIENT_BREAKS = {
+    "records-failure-silent": (
+        "mezo_memory.py", "    if records[\"state\"] == \"failed\":\n        return [", "    if records[\"state\"] == \"failed\":\n"
+        "        return [] if True else [", {"⑦", "㉒"}),
+    "answer-not-checked": (
+        "mezo_memory.py", "    return answer if _answer_ok(answer, request) else None\n", "    return answer\n", {"⑲"}),
+    "unknown-as-refusal": (
+        "mezo_memory.py", "    elif code in (1, 64) or (code == 70 and said and said[0].startswith(lost)):\n",
+        "    elif code in (1, 64, 70):\n", {"⑲"}),
+    "lost-fields-silent": (
+        "mezo_memory.py", "        + [f\"   {lost_line(r)}\" for r in lost]\n", "        + []\n", {"⑳"}),
+    "archive-of-versions-forgotten": (
+        "save-phoenix.py", "        tables.append(\"phoenix_history_archive\")\n", "        pass\n", {"⑮"}),
+    "failure-line-not-passed-on": (
+        "write-message.py", "splitlines():\n            print(f\"  {line}\")\n",
+        "splitlines():\n            if \"НЕ ПЕРЕСОБРАНЫ\" not in line:\n                print(f\"  {line}\")\n", {"㉒"}),
+}
+BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
+
+CASE_NAMES = {
+    "①": "сохранение: текст, версия, журнал и записи — одним часом; записи с прежним текстом сохранили номер; холостой прогон "
+         "базы не меняет",
+    "②": "взгляд без правки: час взгляда новый, час текста и версии прежние; отставшие записи догнали текст",
+    "③": "перенос в архив: куски, укороченный текст и версия — одним часом; знаки не сошлись — отказ, база та же",
+    "④": "записи заново: по тексту раздела; куски, не складывающиеся в текст, — отказ, база та же",
+    "⑤": "поля одной записи: не названное не тронуто; снятие хранит текст; чужая и несуществующая запись — «не сделано»",
+    "⑥": "слой: названные записи переходят все или ни одна",
+    "⑦": "сбой записей не отменяет сохранения: текст и версия записаны, записи прежние, напечатана команда — и она работает",
+    "⑧": "чужая запись посреди сохранения: отказ с номером и часом чужой версии, база не тронута; правка с возвратом и правка "
+         "без версии тоже замечены",
+    "⑨": "чужая запись посреди отметки взгляда: тот же отказ",
+    "⑩": "чужая запись посреди переноса в архив и посреди разбора на записи: тот же отказ",
+    "⑪": "новый чат: отказ не трогает отметку прочитанного; удачное сохранение возвращает её, и снимок равен возвращённой",
+    "⑫": "одинаковые куски держат свои поля по порядку, лишнему достаются поля его двойника",
+    "⑬": "предмет, названный рукой, остаётся; прежнее имя предмета меняется на нынешнее",
+    "⑭": "версии: в истории последние десять и самая длинная, прочие — в архиве под своими номерами",
+    "⑮": "клиент: --history говорит о версиях в архиве, --restore возвращает версию оттуда",
+    "⑯": "сбой посреди записи: код 70, шаг назван, база та же — у сохранения, взгляда и переноса",
+    "⑰": "негодный запрос: код 64, база та же",
+    "⑱": "контур без поздних таблиц: память пишется, о том, чего нет, сказано",
+    "⑲": "клиент различает «не записано» и «исход неизвестен» — у трёх программ",
+    "⑳": "клиент называет записи, потерявшие поля",
+    "㉑": "чужая рука: сохранить раздел можно, и версия помнит её; переносить в архив и править записи — нет",
+    "㉒": "память, сохранённая вместе с запиской: сбой записей не отменяет ни того, ни другого, и строка о нём с командой "
+         "доходит до вывода write-message.py",
+}
+ONLY_CLIENT = "⑮⑲⑳㉒"
+# Какие случаи зовут клиента: под его поломкой повторяются только они, прочим она не видна
+CLIENT_CASES = {"mezo_memory.py": "⑦⑲⑳㉒", "save-phoenix.py": "⑮", "write-message.py": "㉒"}
+
+
+# ═══ ЗАПРОСЫ К СЛУЖБЕ И КЛИЕНТЫ ═════════════════════════════════════════════════════════════════════════════
+class Run(kit.Run):
+    """В копии scripts лежат и программы памяти из vnext/prototype: save-phoenix.py ищет их в своей папке."""
+
+    def scripts(self, kind: str) -> Path:
+        fresh = kind not in self._dirs
+        folder = super().scripts(kind)
+        if fresh:
+            put_memory_tools(folder)
+        return folder
+
+
+def put_memory_tools(folder: Path) -> None:
+    for name in ("memory-archive.py", "memory-records.py", "guard-phoenix-volume.py"):
+        shutil.copyfile(HERE / name, folder / name)
+
+
+@dataclass
+class Answer:
+    code: int
+    data: dict
+    out: str
+    err: str
+
+
+def at_section(db: Path, role: str = OWNER) -> tuple:
+    """→ (текст раздела, что прочитано) — тем же кодом, что у клиентов."""
+    conn = mezo_memory.open_to_read(db)
+    try:
+        return mezo_memory.read_section(conn, role, SECTION)
+    finally:
+        conn.close()
+
+
+NO_CHAT = {"touch": False, "chat": None, "reader_script": None, "db_option": None, "dbq": None, "snapshot": None}
+
+
+def request_of(db: Path, cmd: str, **keys) -> dict:
+    """Годный запрос подкоманды; keys — что в нём названо иначе."""
+    role = keys.get("role", OWNER)
+    body, seen = at_section(db, role)
+    text = keys.get("body", body)
+    common = {"cmd": cmd, "db": str(db), "dry_run": False, "role": role, "actor": role}
+    section = {"section": SECTION, "seen": seen,
+               "records": records_tool.request_part(text) if isinstance(text, str) else None}
+    own = {
+        "save": {**section, **NO_CHAT, "body": text, "reason": "save", "keep_versions": 10,
+                 "archive_rule": "проба: сверх десяти", "audit_diff": "проба"},
+        "look": {**section, **NO_CHAT, "how": "confirm", "audit_diff": "взгляд пробы"},
+        "archive-move": {**section, "body": text, "reason": "archive-move", "moved": []},
+        "records": section,
+        "record-fields": {"id": 1, "source": None, "expiry_cond": None, "subject": None},
+        "record-revoke": {"id": 1, "note": "снято пробой"},
+        "record-layer": {"ids": [1], "layer": "warm", "from": "hot"},
+    }
+    return {**common, **own.get(cmd, section), **keys}
+
+
+def ask(run: Run, db: Path, request: dict) -> Answer:
+    where = db.parent.parent
+    path = where / "request.json"
+    path.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
+    r = subprocess.run([*service_command(run), "memory-write", "--request", str(path)],
+                       env=run.env(where), cwd=str(where),  # env: caller — среду собирает приёмка (case_env)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                       timeout=120)
+    data = json.loads(r.stdout) if r.returncode == 0 else {}
+    return Answer(r.returncode, data, r.stdout or "", r.stderr or "")
+
+
+def service_command(run: Run) -> list:
+    return [str(run.exe), "body"]
+
+
+def do(run: Run, db: Path, cmd: str, **keys) -> Answer:
+    return ask(run, db, request_of(db, cmd, **keys))
+
+
+def seat(run: Run, tag: str, text: str = TEXT) -> tuple[Path, Path]:
+    """Каталог случая и база, где раздел уже сохранён через службу."""
+    where, db = run.base(tag)
+    r = do(run, db, "save", body=text)
+    if r.code != 0:
+        raise RuntimeError(f"раздел не посажен: код {r.code} · {r.err.strip()[:200]}")
+    return where, db
+
+
+def client(run: Run, where: Path, db: Path, tool: str, *args, kind: str = "real", **env):
+    return kit.run_py(run.scripts(kind) / tool, ["--db", db, "--role", OWNER, "--section", SECTION, *args],
+                      env=run.env(where, MEZO_ROLE=OWNER, **env), cwd=where)
+
+
+def rival(text: str = RIVAL_TEXT, *, version: bool = True) -> list:
+    """Чужая запись раздела: [запрос, поля] — текст и (version) его версия."""
+    done = [["UPDATE phoenix SET body=?, saved_at=? WHERE role=? AND section=?", [text, RIVAL_AT, OWNER, SECTION]]]
+    if version:
+        done.append(["INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason, prev_chars) "
+                     "VALUES (?, ?, ?, ?, ?, ?, 'save', NULL)", [OWNER, SECTION, text, len(text), RIVAL_AT, OTHER]])
+    return done
+
+
+def write_all(db: Path, statements: list) -> None:
+    con = sqlite3.connect(str(db))
+    for sql, params in statements:
+        con.execute(sql, params)
+    con.commit()
+    con.close()
+
+
+def raced(run: Run, where: Path, db: Path, tool: str, *args, **env) -> tuple:
+    """Позвать клиента так, что чужая запись легла между его чтением и записью службы. → (исход, номер чужой версии,
+    осталась ли база такой, какой её сделала чужая запись)."""
+    twin = where / "twin.db"
+    shutil.copyfile(db, twin)
+    write_all(twin, rival())
+    (where / "body").write_text(RACE_BODY, encoding="utf-8")
+    r = client(run, where, db, tool, *args, kind="fake", MEMORY_DB=db, MEMORY_RIVAL=json.dumps(rival()),
+               MEMORY_REAL_SERVICE=json.dumps(service_command(run)), **env)
+    number = kit.read_rows(twin, "SELECT MAX(id) FROM phoenix_history")[0][0]
+    return r, number, kit.fingerprint(db) == kit.fingerprint(twin)
+
+
+# ═══ ЧТО ЛЕЖИТ В БАЗЕ ═══════════════════════════════════════════════════════════════════════════════════════
+def text_row(db: Path) -> tuple:
+    return kit.read_rows(db, "SELECT body, saved_at, confirmed_at FROM phoenix WHERE role=? AND section=?", OWNER, SECTION)[0]
+
+
+def versions(db: Path, table: str = "phoenix_history") -> list:
+    return kit.read_rows(db, f"SELECT id, body, saved_at, actor, reason, prev_chars FROM {table} WHERE role=? AND section=? "
+                             "ORDER BY id", OWNER, SECTION)
+
+
+def records(db: Path, field: str = "body") -> list:
+    """Поле каждой записи раздела — по порядку записей."""
+    return [r[0] for r in kit.read_rows(db, f"SELECT {field} FROM phoenix_records WHERE role=? AND section=? ORDER BY ord",
+                                        OWNER, SECTION)]
+
+
+def journal(db: Path, action: str) -> int:
+    return kit.read_rows(db, "SELECT COUNT(*) FROM audit_log WHERE action=?", action)[0][0]
+
+
+def told(checks: list, *runs) -> tuple:
+    """(True / False, подробность): checks — [(что, верно ли)]; при провале — концы вывода программ."""
+    bad = [name for name, ok in checks if not ok]
+    if not bad:
+        return True, f"сверено {len(checks)}: " + "; ".join(name for name, _ok in checks)[:300]
+    return False, "не сошлось: " + "; ".join(bad) + "".join(kit.tail(r) for r in runs)
+
+
+# ═══ СЛУЧАИ ═════════════════════════════════════════════════════════════════════════════════════════════════
+def case_save(run) -> tuple:
+    _where, db = run.base("save")
+    before = kit.fingerprint(db)
+    dry = do(run, db, "save", body=TEXT, dry_run=True)
+    dry_same = kit.fingerprint(db) == before
+    first = do(run, db, "save", body=TEXT)
+    ids = records(db, "id")
+    second = do(run, db, "save", body=NEW_TEXT)
+    at = second.data.get("saved_at")
+    last = versions(db)[-1:]
+    return told([
+        ("холостой прогон: ответ полный, база та же", dry.code == 0 and dry_same
+         and dry.data["stored"] == {"chars": len(TEXT), "sha256": mezo_memory.text_sha(TEXT)} and dry.data["records"]["total"] == 3),
+        ("первое сохранение", first.code == 0 and first.data["records"]["before"] == 0 and len(ids) == 3),
+        ("текст, час текста и час взгляда", text_row(db) == (NEW_TEXT, at, at)),
+        ("версия с тем же часом, рукой и прежним размером", last == [(second.data.get("version"), NEW_TEXT, at, OWNER, "save", len(TEXT))]),
+        (f"строк журнала {journal(db, 'save_phoenix')}", journal(db, "save_phoenix") == 2),
+        ("записи складываются в текст", "".join(records(db)) == NEW_TEXT),
+        ("номера у прежнего текста те же", len(ids) == 3 and [records(db, "id")[n] for n in (0, 2)] == [ids[0], ids[2]]),
+        ("удалённая запись названа целиком", [x["body"] for x in second.data.get("records", {}).get("removed", [])] == [PLAN]),
+    ], dry, first, second)
+
+
+def case_look(run) -> tuple:
+    _where, db = seat(run, "look")
+    kit.write_rows(db, "UPDATE phoenix SET saved_at=?, confirmed_at=NULL", OLD_AT)
+    kit.write_rows(db, "DELETE FROM phoenix_records WHERE body=?", PLAN)
+    r = do(run, db, "look")
+    seen_once = text_row(db)
+    again = do(run, db, "look", how="same-body", audit_diff=None)
+    synced = r.data.get("records", {})
+    return told([
+        ("час взгляда записан, час текста прежний", r.code == 0 and seen_once == (TEXT, OLD_AT, r.data["at"])),
+        ("новых версий нет", len(versions(db)) == 1),
+        ("отставшая запись догнала", (synced.get("kept"), synced.get("added")) == (2, 1) and "".join(records(db)) == TEXT),
+        ("журнал — только у взгляда по просьбе", again.code == 0 and journal(db, "confirm_phoenix") == 1),
+    ], r, again)
+
+
+def case_archive(run) -> tuple:
+    _where, db = seat(run, "archive")
+    kit.write_rows(db, "UPDATE phoenix SET saved_at=?, confirmed_at=?", OLD_AT, OLD_AT)
+    before = kit.fingerprint(db)
+    piece = {"topic": "План", "body": PLAN}
+    short = do(run, db, "archive-move", body=RIGHTS, moved=[piece])
+    same = kit.fingerprint(db) == before
+    r = do(run, db, "archive-move", body=RIGHTS + LESSON, moved=[piece])
+    at = r.data.get("saved_at")
+    moved = kit.read_rows(db, "SELECT topic, body, body_chars, moved_at, moved_by, origin_saved_at FROM phoenix_archive")
+    return told([
+        ("знаки не сошлись — отказ, база та же", short.code == 1 and "Знаки не сошлись" in short.err and same),
+        ("кусок в архиве помнит час своего текста", moved == [("План", PLAN, len(PLAN), at, OWNER, OLD_AT)]),
+        ("раздел укорочен, час взгляда прежний", text_row(db) == (RIGHTS + LESSON, at, OLD_AT)),
+        ("версия с тем же часом", [v[1:5] for v in versions(db)[-1:]] == [(RIGHTS + LESSON, at, OWNER, "archive-move")]),
+        ("записи сведены с укороченным текстом", "".join(records(db)) == RIGHTS + LESSON),
+        ("итог архива", (r.data.get("archive_pieces"), r.data.get("archive_chars")) == (1, len(PLAN))),
+    ], short, r)
+
+
+def case_records(run) -> tuple:
+    _where, db = seat(run, "records")
+    kit.write_rows(db, "DELETE FROM phoenix_records")
+    before = kit.fingerprint(db)
+    wrong = do(run, db, "records", records=records_tool.request_part(NEW_TEXT))
+    same = kit.fingerprint(db) == before
+    r = do(run, db, "records")
+    return told([
+        ("чужие тексту куски — отказ, база та же", wrong.code == 70 and "куски не складываются" in wrong.err and same),
+        ("разобрано по тексту раздела", r.code == 0 and (r.data["before"], r.data["added"]) == (0, 3) and "".join(records(db)) == TEXT),
+        ("новых версий нет", len(versions(db)) == 1),
+    ], wrong, r)
+
+
+def case_fields(run) -> tuple:
+    _where, db = seat(run, "fields")
+    theirs = do(run, db, "save", role=OTHER, body=TEXT)
+    first, second = records(db, "id")[:2]
+    stranger = kit.read_rows(db, "SELECT MIN(id) FROM phoenix_records WHERE role=?", OTHER)[0][0]
+    named = do(run, db, "record-fields", id=first, source="чат пробы", expiry_cond="когда закроют")
+    renamed = do(run, db, "record-fields", id=first, subject="предмет рукой")
+    row = kit.read_rows(db, "SELECT source, expiry_cond, subject, body FROM phoenix_records WHERE id=?", first)[0]
+    gone = do(run, db, "record-revoke", id=second, note="заменено")
+    revoked = kit.read_rows(db, "SELECT alive, revoked_note, revoked_at IS NOT NULL, body FROM phoenix_records WHERE id=?", second)[0]
+    before = kit.fingerprint(db)
+    alien, nobody = do(run, db, "record-revoke", id=stranger, note="чужая"), do(run, db, "record-revoke", id=10 ** 6, note="нет такой")
+    return told([
+        ("названные поля легли, прочие не тронуты", theirs.code == named.code == renamed.code == 0
+         and row == ("чат пробы", "когда закроют", "предмет рукой", RIGHTS)),
+        ("снятая запись хранит текст", gone.data.get("changed") == 1 and revoked == ("revoked", "заменено", 1, PLAN)),
+        ("чужая — не сделано, хозяин назван", (alien.data.get("changed"), alien.data.get("owner")) == (0, OTHER)),
+        ("нет такой — не сделано", (nobody.data.get("changed"), nobody.data.get("owner", "")) == (0, None)),
+        ("база от обоих та же", kit.fingerprint(db) == before),
+    ], named, renamed, gone, alien, nobody)
+
+
+def case_layer(run) -> tuple:
+    _where, db = seat(run, "layer")
+    first, second, third = records(db, "id")
+    kit.write_rows(db, "UPDATE phoenix_records SET layer='permanent' WHERE id=?", second)
+    before = kit.fingerprint(db)
+    mixed = do(run, db, "record-layer", ids=[first, second])
+    same = kit.fingerprint(db) == before
+    r = do(run, db, "record-layer", ids=[first, third])
+    hands = kit.read_rows(db, "SELECT layer_moved_at, layer_moved_by FROM phoenix_records WHERE id IN (?, ?)", first, third)
+    return told([
+        ("одна не в том слое — отказ, база та же", mixed.code == 1 and f"запись #{second}" in mixed.err and same),
+        ("названные перенесены", r.code == 0 and records(db, "layer") == ["warm", "permanent", "warm"]),
+        ("час и рука переноса", hands == [(r.data.get("at"), OWNER)] * 2),
+    ], mixed, r)
+
+
+REFUSE_RECORDS = ("CREATE TRIGGER bite_no_records BEFORE INSERT ON phoenix_records "
+                  "BEGIN SELECT RAISE(ABORT, 'нарочный отказ записей'); END")
+FAILURE_LINE = re.compile(r"записи раздела НЕ ПЕРЕСОБРАНЫ: .*нарочный отказ записей.* пересобери рукой: python (\S+) (.+)")
+
+
+def case_records_failure(run) -> tuple:
+    where, db = seat(run, "records-failure")
+    kept = kit.read_rows(db, "SELECT id, body FROM phoenix_records ORDER BY id")
+    kit.write_rows(db, REFUSE_RECORDS)
+    r = client(run, where, db, "save-phoenix.py", "--body", NEW_TEXT)
+    written, count = text_row(db)[0] == NEW_TEXT, len(versions(db))
+    records_same = kit.read_rows(db, "SELECT id, body FROM phoenix_records ORDER BY id") == kept
+    said = FAILURE_LINE.search(r.out)
+    kit.write_rows(db, "DROP TRIGGER bite_no_records")
+    fixed = (kit.run_py(Path(said[1]), shlex.split(said[2]), env=run.env(where, MEZO_ROLE=OWNER), cwd=where) if said else r)
+    return told([
+        (f"код {r.code}, текст записан", r.code == 0 and written), (f"версий {count}", count == 2),
+        ("записи прежние", records_same), ("сбой назван, команда напечатана", bool(said)),
+        ("команда пересобрала записи", bool(said) and fixed.code == 0 and "".join(records(db)) == NEW_TEXT),
+    ], r, fixed)
+
+
+def refused(r, number: int, untouched: bool, lost: str) -> list:
+    """Отказ из-за чужой записи: код 1, что НЕ записано, номер, час и рука чужой версии; база — какой её оставили."""
+    return [(f"код {r.code}, «{lost}»", r.code == 1 and f"{lost}: раздел {OWNER}/{SECTION} изменён другим вызовом" in r.err),
+            (f"названа версия {number}, её час и рука",
+             f"последняя версия id={number}, сохранена {RIVAL_AT} UTC (сохранил {OTHER})" in r.err),
+            ("по словам отказа служба ответит «расхождение»", any(mark in r.err for mark in MISMATCH_MARKS)),
+            ("база не тронута", untouched)]
+
+
+def case_race_save(run) -> tuple:
+    where, db = seat(run, "race-save")
+    r, number, untouched = raced(run, where, db, "save-phoenix.py", "--body", NEW_TEXT)
+    checks = refused(r, number, untouched, mezo_memory.LOST["save"])
+    late = []
+    for name, statements in (("правка с возвратом замечена", rival() + rival(TEXT)),
+                             ("правка без версии замечена", rival(version=False))):
+        _where, other = seat(run, "race-seen")
+        request = request_of(other, "save", body=NEW_TEXT)
+        write_all(other, statements)
+        before = kit.fingerprint(other)
+        late.append(ask(run, other, request))
+        checks.append((name, late[-1].code == 1 and kit.fingerprint(other) == before))
+    checks.append(("у правки без версии назван час", f"текст сохранён {RIVAL_AT} UTC, новой версии у него нет" in late[1].err))
+    return told(checks, r, *late)
+
+
+def case_race_look(run) -> tuple:
+    where, db = seat(run, "race-look")
+    r, number, untouched = raced(run, where, db, "save-phoenix.py", "--confirm")
+    return told(refused(r, number, untouched, mezo_memory.LOST["look"]), r)
+
+
+def case_race_archive(run) -> tuple:
+    where, db = seat(run, "race-archive")
+    r, number, untouched = raced(run, where, db, "memory-archive.py", "--move", 2)
+    _where, other = seat(run, "race-records")
+    request = request_of(other, "records")
+    write_all(other, rival())
+    before = kit.fingerprint(other)
+    parsed = ask(run, other, request)
+    return told(refused(r, number, untouched, mezo_memory.LOST["archive-move"])
+                + refused(parsed, versions(other)[-1][0], kit.fingerprint(other) == before, mezo_memory.LOST["records"]), r, parsed)
+
+
+def case_new_chat(run) -> tuple:
+    where, db = seat(run, "new-chat")
+    kit.write_rows(db, "UPDATE read_cursors SET last_read_id=30 WHERE reader_role=?", OWNER)
+    kit.write_rows(db, "INSERT INTO phoenix_read_marks (role, at, read_mark, how, actor) VALUES (?, ?, 10, 'save', ?)",
+                   OWNER, OLD_AT, OWNER)
+    r, _number, untouched = raced(run, where, db, "save-phoenix.py", "--body", NEW_TEXT, CLAUDE_CODE_SESSION_ID=CHAT)
+    done = client(run, where, db, "save-phoenix.py", "--body", NEW_TEXT, CLAUDE_CODE_SESSION_ID=CHAT)
+    mark = kit.read_rows(db, "SELECT last_read_id FROM read_cursors WHERE reader_role=?", OWNER)[0][0]
+    chat = kit.read_rows(db, "SELECT role, cursor_before, cursor_after, source FROM chat_seen")
+    snapshots = kit.read_rows(db, "SELECT read_mark, how, chat_id FROM phoenix_read_marks ORDER BY id")
+    return told([
+        ("отказ: отметка, чат и журнал не тронуты", r.code == 1 and untouched), ("отказ о возврате молчит", "→ #10" not in r.out),
+        (f"сохранение вернуло отметку: {mark}", done.code == 0 and mark == 10 and "#30 → #10" in done.out),
+        ("чат записан", chat == [(OWNER, 30, 10, "save-phoenix")]),
+        ("снимок равен возвращённой отметке", snapshots[1:] == [(10, "save", CHAT)]
+         and "запомнена отметка прочитанного #10" in done.out),
+    ], r, done)
+
+
+def case_twins(run) -> tuple:
+    _where, db = seat(run, "twins", TWIN + PLAN + TWIN)
+    ids = records(db, "id")
+    for number, source in zip(ids, ("первый", "между", "второй"), strict=True):
+        kit.write_rows(db, "UPDATE phoenix_records SET source=? WHERE id=?", source, number)
+    r = do(run, db, "save", body=TWIN + NEW_PLAN + TWIN)
+    after, same_ids = records(db, "source"), records(db, "id")
+    more = do(run, db, "save", body=TWIN + NEW_PLAN + TWIN + TWIN)
+    grown = records(db, "source")
+    less = do(run, db, "save", body=TWIN + NEW_PLAN)
+    return told([
+        (f"поля по порядку: {after}", r.code == 0 and after == ["первый", None, "второй"]),
+        ("номера прежние", [same_ids[0], same_ids[2]] == [ids[0], ids[2]]),
+        (f"лишнему — поля двойника: {grown}", more.code == 0 and grown == ["первый", None, "второй", "первый"]),
+        ("убраны последние, и они названы", records(db, "source") == ["первый", None]
+         and [x["source"] for x in less.data.get("records", {}).get("removed", [])] == ["второй", "первый"]),
+    ], r, more, less)
+
+
+def case_subject(run) -> tuple:
+    _where, db = seat(run, "subject")
+    first, second = records(db, "id")[:2]
+    kit.write_rows(db, "UPDATE phoenix_records SET subject='предмет рукой' WHERE id=?", first)
+    kit.write_rows(db, "UPDATE phoenix_records SET subject=? WHERE id=?", OLD_SUBJECT, second)
+    r = do(run, db, "save", body=TEXT + "\nещё строка\n")
+    names = records(db, "subject")
+    return told([("названный рукой остался", r.code == 0 and names[0] == "предмет рукой"),
+                 ("прежнее имя заменено нынешним", names[1] == NEW_SUBJECT)], r)
+
+
+def old_versions(db: Path) -> list:
+    """Двенадцать прежних версий раздела, самая длинная — вторая. → их номера."""
+    kit.write_rows(db, "DELETE FROM phoenix_history")
+    for n in range(12):
+        body = f"версия {n}" + ("" if n != 1 else " длинная" * 200)
+        kit.write_rows(db, "INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason) "
+                           "VALUES (?, ?, ?, ?, ?, ?, 'save')", OWNER, SECTION, body, len(body), OLD_AT, OWNER)
+    return [v[0] for v in versions(db)]
+
+
+def case_versions(run) -> tuple:
+    _where, db = seat(run, "versions")
+    ids = old_versions(db)
+    r = do(run, db, "save", body=NEW_TEXT)
+    left, moved = [v[0] for v in versions(db)], versions(db, "phoenix_history_archive")
+    return told([
+        ("в истории последние десять и самая длинная", left == [ids[1], *ids[3:], r.data.get("version")]),
+        ("прочие в архиве под своими номерами", [v[:2] for v in moved] == [(ids[0], "версия 0"), (ids[2], "версия 2")]),
+        (f"ответ: унесено {r.data.get('archived')}", r.data.get("archived") == 2),
+    ], r)
+
+
+def case_restore(run) -> tuple:
+    where, db = seat(run, "restore")
+    ids = old_versions(db)
+    do(run, db, "save", body=NEW_TEXT)
+    listed = client(run, where, db, "save-phoenix.py", "--history")
+    r = client(run, where, db, "save-phoenix.py", "--restore", ids[2])
+    return told([("--history назвал версии в архиве", listed.code == 0 and "ещё 2 версий в архиве истории" in listed.out),
+                 ("версия из архива возвращена", r.code == 0 and text_row(db)[0] == "версия 2"),
+                 ("в истории сказано, что это возврат", versions(db)[-1][4] == f"restore {ids[2]}")], listed, r)
+
+
+def case_broken_midway(run) -> tuple:
+    checks, seen = [], []
+    for cmd, table, step, keys in (
+            ("save", "audit_log", "журнал", {"body": NEW_TEXT}), ("look", "audit_log", "журнал", {}),
+            ("archive-move", "phoenix_history", "версия раздела",
+             {"body": RIGHTS + LESSON, "moved": [{"topic": "План", "body": PLAN}]})):
+        _where, db = seat(run, f"midway-{cmd}")
+        kit.write_rows(db, f"CREATE TRIGGER bite_stop BEFORE INSERT ON {table} "
+                           "BEGIN SELECT RAISE(ABORT, 'нарочный отказ посреди записи'); END")
+        before = kit.fingerprint(db)
+        r = do(run, db, cmd, **keys)
+        seen.append(r)
+        line = f"{mezo_memory.LOST[cmd]} — сбой на шаге «{step}»: "
+        checks += [(f"{cmd}: код {r.code}, шаг назван", r.code == 70 and r.err.startswith(line) and "нарочный отказ" in r.err),
+                   (f"{cmd}: база та же", kit.fingerprint(db) == before)]
+    return told(checks, *seen)
+
+
+def case_bad_requests(run) -> tuple:
+    _where, db = seat(run, "bad")
+    before = kit.fingerprint(db)
+    save, no_seen = request_of(db, "save", body=NEW_TEXT), request_of(db, "save", body=NEW_TEXT)
+    del no_seen["seen"]
+    bad = [
+        ("нет прочитанного", no_seen), ("подкоманды такой нет", {**save, "cmd": "merge"}),
+        ("куски без прежних имён", {**save, "records": {"pieces": []}}), ("куски не названы вовсе", {**save, "records": 1}),
+        ("версий держать ноль", {**save, "keep_versions": 0}), ("снимок с чужим именем", {**save, "snapshot": "seed"}),
+        ("текст пуст", {**save, "body": " \n", "records": None}), ("чат без команд подсказок", {**save, "chat": CHAT}),
+        ("взгляд без вида", request_of(db, "look", how=None)), ("переносить нечего", request_of(db, "archive-move", moved=[])),
+        ("слоя такого нет", request_of(db, "record-layer", layer="cold")), ("номер не целое", request_of(db, "record-layer", ids=["1"])),
+        ("полей не названо", request_of(db, "record-fields")),
+    ]
+    codes = [(name, ask(run, db, request).code) for name, request in bad]
+    return told([(f"{name}: код {code}", code == 64) for name, code in codes]
+                + [("база та же", kit.fingerprint(db) == before)])
+
+
+def case_poor_base(run) -> tuple:
+    where, db = seat(run, "poor")
+    con = sqlite3.connect(str(db))
+    for (view,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'view'").fetchall():
+        con.execute(f'DROP VIEW "{view}"')
+    for name in ("phoenix_records_fts", "phoenix_records", "phoenix_history_archive", "phoenix_history", "phoenix_read_marks",
+                 "chat_seen", "read_batch_voids"):
+        con.execute(f"DROP TABLE {name}")
+    con.execute("ALTER TABLE phoenix DROP COLUMN confirmed_at")
+    con.commit()
+    con.close()
+
+    def body() -> str:
+        return kit.read_rows(db, "SELECT body FROM phoenix")[0][0]
+
+    r = client(run, where, db, "save-phoenix.py", "--body", NEW_TEXT, CLAUDE_CODE_SESSION_ID=CHAT)
+    saved = body() == NEW_TEXT
+    looked = do(run, db, "look")
+    moved = do(run, db, "archive-move", body=RIGHTS + LESSON, moved=[{"topic": "План", "body": NEW_PLAN}])
+    return told([
+        ("текст записан", r.code == 0 and saved), ("сказано, что истории нет", "ИСТОРИИ НЕТ" in r.err),
+        ("сказано, что записей нет", "слой записей памяти не заведён" in r.out),
+        ("взгляду лечь некуда", looked.code == 0 and looked.data["looked"] is False and looked.data["records"]["state"] == "no-table"),
+        ("перенос без версии", moved.code == 0 and moved.data["version"] is None and body() == RIGHTS + LESSON),
+    ], r, looked, moved)
+
+
+def case_outcomes(run) -> tuple:
+    where, db = seat(run, "outcomes")
+    (where / "body").write_text(SAID_BODY, encoding="utf-8")
+    first = records(db, "id")[0]
+    lost = mezo_memory.LOST["save"]
+    clients = {"save-phoenix.py": ("--body", NEW_TEXT), "memory-archive.py": ("--move", 2),
+               "memory-records.py": ("--revoke", first, "--why", "проба")}
+    other_total = {"dry_run": False, "saved_at": OLD_AT, "version": 2, "archived": 0, "looked": True, "touch": [], "mark": [],
+                   "records": {"state": "done", "before": 3, "total": 9, "kept": 9, "added": 0, "removed": []},
+                   "stored": {"chars": len(NEW_TEXT), "sha256": mezo_memory.text_sha(NEW_TEXT)}}
+    rows = [
+        *((f"{tool}: ответ не разобран", tool, (0, "не JSON\n", ""), 7, "исход неизвестен") for tool in clients),
+        ("ответ о другом числе записей", "save-phoenix.py", (0, json.dumps(other_total) + "\n", ""), 7, "исход неизвестен"),
+        ("сбой после фиксации", "save-phoenix.py", (70, "", "запись состоялась, но ответ о ней собрать не удалось\n"), 7,
+         "исход неизвестен"),
+        ("сбой до фиксации", "save-phoenix.py", (70, "", f"{lost} — сбой на шаге «журнал»: проба\n"), 70, f"⛔ {lost} — сбой"),
+        ("отказ", "save-phoenix.py", (1, "", f"{lost}: проба\n"), 1, f"⛔ {lost}: проба"),
+        ("служба старше клиента", "save-phoenix.py", (64, "", "такого тела нет\n"), 64, "служба не приняла запрос"),
+    ]
+    checks, seen = [], []
+    for name, tool, said, code, words in rows:
+        r = client(run, where, db, tool, *clients[tool], kind="fake", MEMORY_SAID=json.dumps(said))
+        seen.append(r)
+        checks.append((f"{name}: код {r.code}", r.code == code and words in r.err and "Traceback" not in r.err))
+    alone = kit.copy_scripts(run.root / f"no-service-{len(run._dirs)}", run.broken)
+    put_memory_tools(alone)
+    for tool in clients:
+        r = kit.run_py(alone / tool, ["--db", db, "--role", OWNER, "--section", SECTION, *clients[tool]],
+                       env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
+        seen.append(r)
+        checks.append((f"{tool}: службы нет — код {r.code}", r.code == 69 and "скажи владельцу" in r.err))
+    checks.append(("база та же, что до вызовов", text_row(db)[0] == TEXT and len(versions(db)) == 1))
+    return told(checks, *seen)
+
+
+def case_lost_fields(run) -> tuple:
+    where, db = seat(run, "lost-fields")
+    kit.write_rows(db, "UPDATE phoenix_records SET source='чат пробы', layer='warm' WHERE body=?", PLAN)
+    r = client(run, where, db, "save-phoenix.py", "--body", NEW_TEXT)
+    return told([("итог записей", r.code == 0 and "сохранили номер 2 · новых 1 · удалено 1 · осиротевших полей 1" in r.out),
+                 ("запись названа первой строкой и слоем", "🔸 «## План»  [слой был: warm]" in r.out)], r)
+
+
+def case_foreign_hand(run) -> tuple:
+    _where, db = seat(run, "foreign-hand")
+    first = records(db, "id")[0]
+    before = kit.fingerprint(db)
+    tries = [do(run, db, cmd, actor=OTHER, **keys) for cmd, keys in (
+        ("archive-move", {"body": RIGHTS + LESSON, "moved": [{"topic": "План", "body": PLAN}]}), ("records", {}),
+        ("record-fields", {"id": first, "source": "чужое"}), ("record-revoke", {"id": first}), ("record-layer", {"ids": [first]}))]
+    same = kit.fingerprint(db) == before
+    r = do(run, db, "save", actor=OTHER, body=NEW_TEXT)
+    return told([(f"коды {[t.code for t in tries]}", all(t.code == 1 and "роль разбирает только свою" in t.err for t in tries)),
+                 ("база та же", same),
+                 ("сохранение чужой рукой: версия её помнит", r.code == 0 and versions(db)[-1][3] == OTHER)], *tries, r)
+
+
+def case_with_note(run) -> tuple:
+    where, db = seat(run, "with-note")
+    kit.write_rows(db, REFUSE_RECORDS)
+    text = where / "state.md"
+    text.write_text(NEW_TEXT, encoding="utf-8", newline="\n")
+    r = kit.run_py(run.scripts("real") / "write-message.py",
+                   ["--db", db, "--role", OWNER, "--to", OTHER, "--body", "проба: память вместе с запиской", "--save-state", text],
+                   env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
+    notes = kit.read_rows(db, "SELECT COUNT(*) FROM messages WHERE writer_role=?", OWNER)[0][0]
+    return told([(f"код {r.code}, записок {notes}", r.code == 0 and notes == 1),
+                 ("текст памяти записан", text_row(db)[0] == NEW_TEXT),
+                 ("строка о сбое записей с командой — в выводе", bool(FAILURE_LINE.search(r.out)))], r)
+
+
+CASES = dict(zip(CASE_NAMES, (
+    case_save, case_look, case_archive, case_records, case_fields, case_layer, case_records_failure, case_race_save,
+    case_race_look, case_race_archive, case_new_chat, case_twins, case_subject, case_versions, case_restore, case_broken_midway,
+    case_bad_requests, case_poor_base, case_outcomes, case_lost_fields, case_foreign_hand,
+    case_with_note),
+    strict=True))
+
+
+# ═══ ПРОГОН И СУД ═══════════════════════════════════════════════════════════════════════════════════════════
+def run_all(run, only: str | None = None) -> dict:
+    """Случай → (прошёл ли, подробность); сбой самого случая — его провал, а не трасса."""
+    results = {}
+    for case, func in CASES.items():
+        if only is not None and case not in only:
+            continue
+        try:
+            results[case] = func(run)
+        except Exception as e:  # noqa: BLE001
+            results[case] = False, f"сбой случая: {e.__class__.__name__}: {str(e)[:200]}"
+    return results
+
+
+def anchored(folder: Path, breaks: dict) -> None:
+    """Образец каждой поломки обязан встретиться в своём файле ровно один раз — иначе ломать нечего."""
+    for name, (file, anchor, _replacement, _cases) in breaks.items():
+        if file is None:
+            continue
+        n = (folder / file).read_bytes().decode("utf-8").replace("\r\n", "\n").count(anchor)
+        if n != 1:
+            raise kit.Refused(f"поломку «{name}» вложить некуда: образец встретился в {file} {n} раз, а нужно ровно 1 — "
+                              f"{anchor.strip()[:90]!r}")
+
+
+def broken_run(stand, name: str, real_exe: Path, broken_exe: Path | None):
+    if name in SERVICE_BREAKS:
+        return Run(stand, f"break-{name}", {}, broken_exe, exe_is_broken=True, switch=name)
+    file, anchor, replacement, _cases = CLIENT_BREAKS[name]
+    text = (kit.SCRIPTS / file).read_bytes().decode("utf-8").replace("\r\n", "\n")
+    return Run(stand, f"break-{name}", {file: text.replace(anchor, replacement)}, real_exe)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="приёмка записи памяти ролей через службу контура")
+    ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES,
+                    help="только одна нарочная поломка (без ключа — все случаи и все поломки)")
+    a = ap.parse_args()
+    names = [a.break_name] if a.break_name else BREAK_NAMES
+    print(f"⚖️ испытуется: MemoryWriteBody*.cs службы ({kit.SERVICE_DIR}) и клиенты save-phoenix.py, memory-archive.py, "
+          "memory-records.py, write-message.py")
+    try:
+        real_exe = Path(mezo_wall.locate(kit.SCRIPTS / kit.CLIENT))
+    except mezo_wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: настоящей службы нет: {e}. Это не «провал» и не «принята».")
+    broken_exe = None
+    try:
+        anchored(kit.SERVICE_DIR, {"переключатель": (*SWITCH_HELPER, set()), **SERVICE_BREAKS})
+        anchored(kit.SCRIPTS, CLIENT_BREAKS)
+        stand = kit.Stand(mezo_stand.new("bite-memory-write-"), real_exe, "")
+        stand.build_bases()
+        mezo_stand.seed_roles(stand.full_db, [OWNER, OTHER, THIRD])
+        if any(name in SERVICE_BREAKS for name in names):
+            edits = [SWITCH_HELPER] + [b[:3] for b in SERVICE_BREAKS.values() if b[0]]
+            broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, edits, stand.root / "broken-service")
+    except (kit.Refused, mezo_stand.BrokenServiceRefused) as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {kit.plain(str(e))[:400]}. Это не «провал» и не «принята».")
+
+    results = run_all(Run(stand, "clean", {}, real_exe))
+    for case, (ok, detail) in results.items():
+        print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {kit.plain(detail)}")
+    failed = [case for case, (ok, _d) in results.items() if not ok]
+    if broken_exe is not None:
+        control = run_all(Run(stand, "control", {}, broken_exe, exe_is_broken=True))
+        off = [case for case, (ok, _d) in control.items() if not ok]
+        print(f"\n   контроль: копия службы с поломками без переключателя — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
+        for case in off:
+            print(f"   {case}: {kit.plain(control[case][1])}")
+        failed += [f"контроль-{case}" for case in off]
+
+    caught = 0
+    judged = "".join(case for case in CASES if case not in ONLY_CLIENT)
+    for name in names:
+        expected = (SERVICE_BREAKS.get(name) or CLIENT_BREAKS.get(name))[3]
+        broken = run_all(broken_run(stand, name, real_exe, broken_exe),
+                         CLIENT_CASES[CLIENT_BREAKS[name][0]] if name in CLIENT_BREAKS else judged)
+        fell = {case for case, (ok, _d) in broken.items() if not ok}
+        caught += fell == expected
+        print(f"{'✅' if fell == expected else '🔴'} нарочная поломка «{name}»: провалились {' '.join(sorted(fell)) or 'никто'} · "
+              f"ждали ровно {' '.join(sorted(expected))}")
+        if fell != expected:
+            for case in sorted(fell | expected):
+                print(f"   {case}: {kit.plain(broken[case][1])}")
+
+    good = not failed and caught == len(names)
+    print(f"\n{'✅ ПРИНЯТА' if good else '🔴 НЕ ПРИНЯТА'} — ИТОГ: случаев пройдено "
+          f"{sum(ok for ok, _d in results.values())} из {len(CASES)}" + (f", провалено {' '.join(failed)}" if failed else "")
+          + f" · нарочных поломок провалили ровно свои случаи {caught} из {len(names)}")
+    return mezo_stand.finish(0 if good else 1)
+
+
+if __name__ == "__main__":
+    started = time.monotonic()
+    code = main()
+    print(f"   время прогона: {time.monotonic() - started:.0f} с")
+    sys.exit(code)
