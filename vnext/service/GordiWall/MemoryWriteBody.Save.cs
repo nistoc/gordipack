@@ -7,10 +7,11 @@ namespace GordiWall;
 /// <summary>
 /// Подкоманды save и look тела «memory-write» — перенос записи из scripts/save-phoenix.py.
 ///
-/// save: касание нового чата своей транзакцией → сверка прочитанного под замком → текст раздела и час (saved_at и, где
-/// колонка есть, confirmed_at) → версия в phoenix_history и вынос лишних версий в phoenix_history_archive → журнал →
-/// снимок отметки прочитанного → записи раздела → фиксация. Снимок и записи — в своих точках возврата: их сбой назван
-/// строкой ответа и сохранения не отменяет, как и прежде.
+/// save — одна транзакция: сверка прочитанного под замком → касание нового чата (возврат отметки прочитанного) → текст
+/// раздела и час (saved_at и, где колонка есть, confirmed_at) → версия в phoenix_history и вынос лишних версий в
+/// phoenix_history_archive → журнал → снимок отметки прочитанного → записи раздела → фиксация. Касание, снимок и записи —
+/// в своих точках возврата: их сбой назван в ответе и сохранения не отменяет, как и прежде. Отказанный вызов не меняет
+/// ничего: ни памяти, ни отметки.
 /// look: текст не менялся, роль его перечитала. how = "confirm" — отметка взгляда по просьбе (со строкой журнала);
 /// "same-body" — подан тот же текст (без строки журнала). Записи раздела при этом догоняют текст, если отстали.
 ///
@@ -62,13 +63,11 @@ internal static partial class MemoryWriteBody
         const string lost = "память роли НЕ записана";
         return Write(io, who, lost, (conn, p) =>
         {
-            p.Step = "сверка прочитанного";
-            CheckSeen(io, conn, p, who, a.Section, a.Seen, lost);
-            Touch(conn, p, who, a.Touch, a.Chat);
             p.Step = "начало записи";
             Begin(conn);
             p.Step = "сверка прочитанного под замком";
-            var (before, _) = CheckSeen(io, conn, p, who, a.Section, a.Seen, lost);
+            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
+            var touched = Touch(conn, p, who, a.Touch, a.Chat);
             var at = Now(conn);
 
             p.Step = "текст раздела";
@@ -106,7 +105,7 @@ internal static partial class MemoryWriteBody
                 ["version"] = version,
                 ["archived"] = archived,
                 ["looked"] = looked,
-                ["touch"] = Lines(p.Told),
+                ["touch"] = Lines(touched),
                 ["mark"] = Lines(mark),
                 ["records"] = records,
                 ["stored"] = Stored(conn, who.Role, a.Section),
@@ -125,14 +124,12 @@ internal static partial class MemoryWriteBody
         const string lost = "отметка взгляда НЕ записана";
         return Write(io, who, lost, (conn, p) =>
         {
-            p.Step = "сверка прочитанного";
-            CheckSeen(io, conn, p, who, a.Section, a.Seen, lost);
-            Touch(conn, p, who, a.Touch, a.Chat);
             p.Step = "начало записи";
             Begin(conn);
             p.Step = "сверка прочитанного под замком";
-            var (body, _) = CheckSeen(io, conn, p, who, a.Section, a.Seen, lost);
+            var (body, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
             if (body is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{a.Section} нет — смотреть нечего");
+            var touched = Touch(conn, p, who, a.Touch, a.Chat);
             var at = Now(conn);
             p.Step = "отметка взгляда";
             var looked = HasColumn(conn, "phoenix", "confirmed_at");
@@ -150,20 +147,25 @@ internal static partial class MemoryWriteBody
                 ["dry_run"] = who.DryRun,
                 ["at"] = at,
                 ["looked"] = looked,
-                ["touch"] = Lines(p.Told),
+                ["touch"] = Lines(touched),
                 ["mark"] = Lines(mark),
                 ["records"] = records,
             };
         });
     }
 
-    /// <summary>Касание нового чата — своей транзакцией ДО записи памяти: снимок отметки прочитанного ниже обязан лечь на уже
-    /// возвращённую отметку, иначе окно прежнего чата пропало бы. Чужая рука и холостой прогон не касаются.</summary>
-    private static void Touch(CardsConn conn, Progress p, Caller who, bool wanted, TouchArgs chat)
+    /// <summary>Касание нового чата — в той же транзакции ДО снимка отметки прочитанного: снимок обязан лечь на уже возвращённую
+    /// отметку, иначе окно прежнего чата пропало бы. Чужая рука и холостой прогон не касаются. Возвращает строки для
+    /// печати: они верны только после фиксации, поэтому при отказе и сбое их не печатают.</summary>
+    private static List<string> Touch(CardsConn conn, Progress p, Caller who, bool wanted, TouchArgs chat)
     {
-        if (!wanted || who.DryRun) return;
+        if (!wanted || who.DryRun) return [];
         p.Step = "проверка нового чата";
-        p.Told = TouchNewChat(conn, chat).Lines;
+        var lines = TouchNewChat(conn, chat).Lines;
+        // Тяжёлый сбой (диск, повреждённая база) SQLite гасит откатом всей транзакции: писать дальше без замка нельзя
+        if (!conn.InTransaction)
+            throw new InvalidOperationException("транзакция записи оборвалась: " + string.Join(" ", lines));
+        return lines;
     }
 
     /// <summary>Снимок отметки прочитанного в точке возврата: его сбой — строка, память сохраняется без него.</summary>

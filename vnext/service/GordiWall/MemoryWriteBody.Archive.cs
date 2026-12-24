@@ -46,7 +46,7 @@ internal static partial class MemoryWriteBody
             p.Step = "начало записи";
             Begin(conn);
             p.Step = "сверка прочитанного под замком";
-            var (before, savedAt) = CheckSeen(io, conn, p, who, section, seen, lost);
+            var (before, savedAt) = CheckSeen(io, conn, who, section, seen, lost);
             if (before is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{section} нет");
             // Счёт знаков ДО записи: унесённое и оставшееся обязаны составить прежний текст, иначе перенос потерял бы часть
             var total = PyText.Length(rest) + moved.Sum(m => PyText.Length(m.Body));

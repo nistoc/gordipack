@@ -53,9 +53,12 @@
   · испытуемый — mezo_target.script("save-phoenix.py"), если mezo_target лежит рядом (vnext-tools:
     читается MEZO_SCRIPTS_ROOT); иначе (.mezosync/scripts, где mezo_target нет) — save-phoenix.py
     рядом с приёмкой. Какая копия испытана, печатается первой строкой;
-  · write-message.py, набор .py подставного контура ⑭⑮ и соседи поломок ⑯⑰ (mezo_paths.py,
-    dryrun.py) берутся из каталога ИСПЫТУЕМОГО, а не из каталога приёмки: из vnext-tools случаи
-    ⑭⑮ иначе не нашли бы write-message.py, а поломки ⑯⑰ шли бы с соседями чужой версии.
+  · write-message.py, набор .py подставного контура ⑭⑮ и соседи поломок ⑯⑰ (их находит
+    mezo_stand.copy_tool) берутся из каталога ИСПЫТУЕМОГО, а не из каталога приёмки: из
+    vnext-tools случаи ⑭⑮ иначе не нашли бы write-message.py, а поломки ⑯⑰ шли бы с соседями
+    чужой версии.
+  · чистку версий делает служба, поэтому поломка ⑰ правит КОПИЮ её исходников
+    (mezo_stand.build_broken_service), а испытуемый зовёт сборку этой копии.
 
 ⛔ Живой базы не касается: своя временная база в песочнице.
 """
@@ -450,7 +453,6 @@ def main() -> int:
     # ⑯ ОБРАТНЫЙ ХОД ПО ПОРОГУ. Ослабляем порог и требуем, чтобы инцидент ПРОСКОЧИЛ.
     #    Без этого случая ⑦ означал бы «сегодня отказало», а не «отказало из-за порога».
     broken_dir = os.path.join(tmp, "порог-ослаблен")
-    os.makedirs(broken_dir, exist_ok=True)
     source_text = open(SAVE, encoding="utf-8").read()
     weakened = source_text.replace("SHRINK_HARD = 0.40", "SHRINK_HARD = 0.99", 1)
     if weakened == source_text:
@@ -458,14 +460,9 @@ def main() -> int:
                    "⛔ НЕ ЗАПУСТИЛСЯ: строки порога в инструменте нет — он менялся, "
                    "правь приёмку. Успех без опыта здесь недопустим")
     else:
-        broken_path = os.path.join(broken_dir, "save-phoenix.py")
+        broken_path = str(mezo_stand.copy_tool(SAVE, broken_dir))
         with open(broken_path, "w", encoding="utf-8") as f:
             f.write(weakened)
-        import shutil as _sh2
-        for neighbor in ("mezo_paths.py", "dryrun.py"):
-            neighbor_src = os.path.join(TOOLS, neighbor)
-            if os.path.exists(neighbor_src):
-                _sh2.copy(neighbor_src, os.path.join(broken_dir, neighbor))
         p = os.path.join(tmp, "n.db")
         build(p, [("RCC", "state", BIG)])
         r = subprocess.run([sys.executable, broken_path, "--db", p, "--role", "RCC",
@@ -480,21 +477,16 @@ def main() -> int:
     #    обязана потеряться. Поломка СИНТАКСИЧЕСКИ ВЕРНА: сломать сам запрос значило бы
     #    испытывать падение, а не предмет (моя же ошибка при первом прогоне поломок).
     broken_cleanup_dir = os.path.join(tmp, "чистка-сломана")
-    os.makedirs(broken_cleanup_dir, exist_ok=True)
-    corruption = source_text.replace("ORDER BY body_chars DESC, id DESC LIMIT 1",
-                             "ORDER BY body_chars ASC, id DESC LIMIT 1", 1)
-    if corruption == source_text:
+    corruption_path = str(mezo_stand.copy_tool(SAVE, broken_cleanup_dir))
+    shortest_kept = [("MemoryWriteBody.Save.cs", "ORDER BY body_chars DESC, id DESC LIMIT 1",
+                      "ORDER BY body_chars ASC, id DESC LIMIT 1")]
+    try:
+        mezo_stand.point_client_to(broken_cleanup_dir, mezo_stand.build_broken_service(
+            SAVE, shortest_kept, os.path.join(tmp, "служба-сломана")))
+    except mezo_stand.BrokenServiceRefused as e:
         ok &= case("⑰ ОБРАТНЫЙ ХОД: чистка без «самой длинной» — длинная ТЕРЯЕТСЯ", False,
-                   "⛔ НЕ ЗАПУСТИЛСЯ: места чистки в инструменте нет — правь приёмку")
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: копия службы со сломанной чисткой не построена — {e}")
     else:
-        corruption_path = os.path.join(broken_cleanup_dir, "save-phoenix.py")
-        with open(corruption_path, "w", encoding="utf-8") as f:
-            f.write(corruption)
-        import shutil as _sh3
-        for neighbor in ("mezo_paths.py", "dryrun.py"):
-            neighbor_src = os.path.join(TOOLS, neighbor)
-            if os.path.exists(neighbor_src):
-                _sh3.copy(neighbor_src, os.path.join(broken_cleanup_dir, neighbor))
         p = os.path.join(tmp, "o.db")
         build(p, [("RCC", "state", BIG)])
         codes2 = []

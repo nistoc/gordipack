@@ -37,7 +37,6 @@ import os
 import pathlib
 import random
 import re
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -168,11 +167,10 @@ def ensure_subject(base_db: pathlib.Path) -> tuple[pathlib.Path, str, bool]:
                                 + [(FOREIGN_ROLE, "state", FOREIGN_BODY)]):
         body_file = seed_dir / f"{role}-{section}.md"
         body_file.write_text(body, encoding="utf-8")
-        # ⚡ save-phoenix.py САМА пересобирает phoenix_records ТЕМ ЖЕ ходом (хук
-        # rebuild_records — карточка #525 часть А): первое сохранение раздела без
-        # предыдущих записей вызывает её же parse(), отдельный --разобрать не нужен
-        # и после хука только мешает («уже N записей» — находка первого же прогона
-        # на pcK).
+        # ⚡ Сохранение раздела САМО сводит phoenix_records с текстом ТЕМ ЖЕ ходом
+        # (карточка #525 часть А), и первое сохранение их заводит: отдельный --разобрать
+        # не нужен и после сохранения только мешает («уже N записей» — находка первого же
+        # прогона на pcK).
         save_env = dict(os.environ, PYTHONIOENCODING="utf-8")
         r = subprocess.run([sys.executable, str(save_tool), "--db", str(seeded_db),
                             "--role", role, "--section", section,
@@ -344,11 +342,10 @@ def main() -> int:
         db_copy = sandbox / "mezosync.db"
         mezo_stand.snapshot_db(DB, db_copy)  # DB — подставная база ensure_subject(), не живая (Э6)
         # инструмент и его сосед-резак кладутся РЯДОМ: инструмент импортирует резак
-        # от своего расположения, значит в песочнице он возьмёт песочный.
-        for filename in ("memory-records.py", "memory-archive.py", "mezo_paths.py"):
-            if (HERE / filename).is_file():
-                shutil.copy2(HERE / filename, sandbox / filename)
-        tool_copy = sandbox / "memory-records.py"
+        # от своего расположения, значит в песочнице он возьмёт песочный. Соседей по import
+        # и адрес службы кладёт copy_tool.
+        tool_copy = mezo_stand.copy_tool(HERE / "memory-records.py", sandbox)
+        mezo_stand.copy_tool(HERE / "memory-archive.py", sandbox)
 
         c = sqlite3.connect(db_copy)
         # ⑩ ломаем ОДНУ запись: сборка обязана перестать сходиться
@@ -492,11 +489,11 @@ def main() -> int:
             record_case("⑲ ПОРЧА правила заголовка: образец не найден — ОПЫТ НЕ ПОСТАВЛЕН", False,
                    "порча не легла; прогон бессмыслен, а не успешен")
         else:
-            patched_copy = mezo_stand.new("bite-memory-records-patch-") / "memory-records.py"
+            patched_copy = mezo_stand.copy_tool(TOOL, mezo_stand.new("bite-memory-records-patch-"))
             patched_copy.write_text(corrupted, encoding="utf-8")
             # инструмент подгружает соседа (резак блоков) ИЗ СВОЕГО каталога — без него копия
             # не поднимется, и порча упадёт ДО суда: поймано первым прогоном 20:29 UTC
-            shutil.copy(TOOL.parent / "memory-archive.py", patched_copy.parent)
+            mezo_stand.copy_tool(TOOL.parent / "memory-archive.py", patched_copy.parent)
             subj2, _ = _load_module(patched_copy).subject_and_dispute(chrome_case)
             record_case("⑲ ПОРЧА правила заголовка → «🪤 УРОКИ…» снова становится «пометка о снятии»",
                    subj2 == "пометка о снятии",

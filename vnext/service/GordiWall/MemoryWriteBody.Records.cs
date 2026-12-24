@@ -12,6 +12,7 @@ namespace GordiWall;
 /// Правило сведения: кусок, чей текст совпал с прежней записью дословно, — та же запись. Она сохраняет номер и ВСЕ поля, в
 /// том числе предмет, поставленный рукой; меняются только место по порядку и длина раздела. Новый текст — новая запись,
 /// исчезнувший — запись удаляется, и ответ возвращает её целиком: клиент называет человеку поля, которые пропали с ней.
+/// Куски с одинаковым текстом узнаются по тексту и порядку: первый такой кусок раздела — первая такая запись по её месту.
 /// </summary>
 internal static partial class MemoryWriteBody
 {
@@ -102,7 +103,7 @@ internal static partial class MemoryWriteBody
         var layered = HasColumn(conn, "phoenix_records", "layer");
         var rows = conn.Execute(
             "SELECT id, " + RecordFields + (layered ? ", layer" : "")
-            + " FROM phoenix_records WHERE role=? AND section=? ORDER BY id", who.Role, section);
+            + " FROM phoenix_records WHERE role=? AND section=? ORDER BY ord, id", who.Role, section);
         var free = new Dictionary<string, Queue<SqliteRow>>(StringComparer.Ordinal);
         var same = new Dictionary<string, SqliteRow>(StringComparer.Ordinal);
         foreach (var row in rows)
@@ -185,7 +186,7 @@ internal static partial class MemoryWriteBody
         {
             Begin(conn);
             p.Step = "сверка прочитанного под замком";
-            var (body, _) = CheckSeen(io, conn, p, who, section, seen, lost);
+            var (body, _) = CheckSeen(io, conn, who, section, seen, lost);
             if (body is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{section} нет");
             p.Step = "записи раздела";
             var done = MatchRecords(conn, who, section, body, part);

@@ -32,7 +32,8 @@ internal static partial class MemoryWriteBody
     private const string TableRow = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?";
     private const string ColumnRow = "SELECT 1 FROM pragma_table_info(?) WHERE name=?";
     private const string SectionRow = "SELECT body, saved_at FROM phoenix WHERE role=? AND section=?";
-    private const string LastVersion = "SELECT MAX(id) FROM phoenix_history WHERE role=? AND section=?";
+    private const string LastVersion =
+        "SELECT id, saved_at, actor FROM phoenix_history WHERE role=? AND section=? ORDER BY id DESC LIMIT 1";
     private const string InsertAudit = "INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?, ?, ?, ?)";
     private const string InsertVersion =
         "INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason, prev_chars) "
@@ -88,7 +89,7 @@ internal static partial class MemoryWriteBody
     private static TouchArgs ParseTouch(JsonElement r, string role)
     {
         var a = new TouchArgs(OptText(r, "chat"), role, "save-phoenix", OptText(r, "reader_script"),
-                              OptText(r, "db_option"), OptText(r, "dbq"));
+                              OptText(r, "db_option"), OptText(r, "dbq"), Inside: true);
         if (a.Chat is not null && (a.ReaderScript is null || a.DbOption is null || a.DbQ is null))
             throw new BodyRequestException("при номере чата нужны ключи «reader_script», «db_option» и «dbq» (строки)");
         return a;
@@ -104,12 +105,10 @@ internal static partial class MemoryWriteBody
 
     // ───────────── исполнение ─────────────
 
-    /// <summary>Ход записи: имя текущего шага — для строки сбоя; строки касания нового чата, уже записанные в базу, — их
-    /// человек обязан увидеть и при отказе; прошла ли фиксация.</summary>
+    /// <summary>Ход записи: имя текущего шага — для строки сбоя; прошла ли фиксация.</summary>
     private sealed class Progress
     {
         public string Step = "открытие базы";
-        public List<string> Told = [];
         public bool Committed;
     }
 
@@ -165,7 +164,6 @@ internal static partial class MemoryWriteBody
         {
             io.PrintErr($"{lost} — сбой на шаге «{p.Step}»: {reason}; служба отменила всю запись, текст раздела и его "
                         + "записи прежние");
-            foreach (var line in p.Told) io.PrintErr(line);
         }
         return Bodies.InternalErrorCode;
     }
@@ -178,18 +176,21 @@ internal static partial class MemoryWriteBody
     /// возвратом, после которой текст прежний, а чужая запись между чтением и этим вызовом была.
     /// </summary>
     private static (string? Body, object? SavedAt) CheckSeen(
-        BodyOutput io, CardsConn conn, Progress p, Caller who, string section, Seen seen, string lost)
+        BodyOutput io, CardsConn conn, Caller who, string section, Seen seen, string lost)
     {
         var row = conn.One(SectionRow, who.Role, section);
         var body = row is null ? null : TextOf(row[0], "phoenix.body");
-        var version = HasTable(conn, "phoenix_history") ? conn.One(LastVersion, who.Role, section)?[0] as long? : null;
+        var last = HasTable(conn, "phoenix_history") ? conn.One(LastVersion, who.Role, section) : null;
+        var version = last?[0] as long?;
         if (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal) || version != seen.Version)
         {
-            io.PrintErr($"{lost}: раздел {who.Role}/{section} изменён другим вызовом, пока шёл этот — последняя версия "
-                        + $"{(version is { } v ? $"id={v}" : "не записана")}, прочитана была "
-                        + $"{(seen.Version is { } s ? $"id={s}" : "без номера")}. Прочитай раздел заново, внеси правку и "
-                        + "повтори");
-            foreach (var line in p.Told) io.PrintErr(line);
+            // Называем версию, которая успела раньше: по номеру и часу её находят одной командой
+            var now = version is { } v ? $"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})"
+                : row is null ? "раздела больше нет"
+                : $"текст сохранён {row[1]} UTC, версии с номером у него нет";
+            io.PrintErr($"{lost}: раздел {who.Role}/{section} изменён другим вызовом, пока шёл этот — {now}; "
+                        + $"прочитана была {(seen.Version is { } s ? $"id={s}" : "версия без номера")}. Прочитай раздел "
+                        + "заново, внеси правку и повтори");
             throw new CardsExit(1);
         }
         return (body, row?[1]);

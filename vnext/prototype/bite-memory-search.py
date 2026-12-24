@@ -136,10 +136,10 @@ acceptance-isolated-from-live): 0 — все проверенные случаи
     есть только в тексте) на сломанной копии не находит уровень 2 и падает мимо
     кода 3 → проваливается РОВНО случай в). Остальные случаи по-прежнему зовут
     живой find-phoenix.py.
-  · no-hook — в копии save-phoenix.py закомментирован единственный вызов
-    `rebuild_records(args.db, role, args.section, actor)`. Случай д) на сломанной
-    копии не получает строку «🧩 записи раздела» после сохранения → проваливается
-    РОВНО случай д). memory-records.py и find-phoenix.py в этом прогоне не тронуты.
+  · no-hook — копия save-phoenix.py не режет текст раздела на записи и сохраняет его
+    без них. Случай д) на сломанной копии не получает строку «🧩 записи раздела»
+    после сохранения → проваливается РОВНО случай д). memory-records.py и
+    find-phoenix.py в этом прогоне не тронуты.
   Флаг --tool-dir подменяет каталог, откуда случаи БЕЗ поломки берут find-phoenix.py
   и save-phoenix.py (по умолчанию — живой .mezosync/scripts; нужен для ручной
   проверки другой копии инструментов). На нарочные поломки не влияет: у каждой из
@@ -373,35 +373,28 @@ NO_PREFIX_RETRY_REPLACEMENT = (
 )
 
 
+NO_HOOK_ANCHOR = "        part, reason = mezo_memory.records_part(tool, text)\n"
+NO_HOOK_REPLACEMENT = (
+    "        part, reason = None, None  # ПОЛОМКА no-hook: текст раздела на записи не режется\n"
+)
+
+
 def build_broken_save_phoenix(sandbox_name: str) -> tuple[Path, dict]:
-    """Сломанная копия save-phoenix.py: единственный вызов пересборки слоя записей
-    закомментирован. Модули-соседи (mezo_paths, dryrun, а через mezo_paths —
-    транзитивно lease) едут через mezo_stand.copy_tool — они подключены обычным
-    import. Возвращает (путь к копии, окружение с MEZO_CONTAINER) — lease.check()
-    внутри resolve_db() сам просит каталог группы (второй замок mezo_paths.py),
-    и без переменной копия падает на этом раньше, чем дойдёт до самой поломки."""
+    """Сломанная копия save-phoenix.py: сохраняет текст раздела, а на записи его не режет.
+    Соседей и адрес службы кладёт mezo_stand.copy_tool. Возвращает (путь к копии, окружение
+    с MEZO_CONTAINER) — lease.check() внутри resolve_db() сам просит каталог группы (второй
+    замок mezo_paths.py), и без переменной копия падает на этом раньше, чем дойдёт до самой
+    поломки."""
     live_tool = LIVE_SCRIPTS / SAVE_PHOENIX_NAME
     sandbox = mezo_stand.new(sandbox_name)
     broken = mezo_stand.copy_tool(live_tool, sandbox)
     text = broken.read_text(encoding="utf-8")
-    # 🩹 Якорь — СТРОКА ВЫЗОВА с любыми аргументами, а не дословный текст (карточка #659,
-    # возврат по ①, 26.09): дословный якорь «rebuild_records(args.db, role, args.section,
-    # actor)» умер, когда вызов оброс аргументами dry=… и preview=… (карточка #656), и
-    # поломка no-hook с тех пор молча не ставилась — нашёл помощник прогоном поломок.
-    anchor_re = re.compile(r"^    rebuild_records\(args\.db, role, args\.section, actor[^\n]*\)\n",
-                           re.MULTILINE)
-    found = anchor_re.findall(text)
-    if len(found) != 1:
+    if text.count(NO_HOOK_ANCHOR) != 1:
         raise SystemExit(
-            f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь нарочной поломки найден {len(found)} раз в {broken.name} "
-            "(ждали ровно один; живой инструмент, видимо, поправили под рукой) — обратный ход "
-            "ставить не на чем, успех был бы ложным. Перечитай save-phoenix.py и обнови якорь.")
-    patched = anchor_re.sub(
-        lambda m: "    # " + m.group(0)[4:].rstrip("\n") + "  # ПОЛОМКА no-hook: вызов снят\n",
-        text, count=1)
-    if patched == text:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена нарочной поломки no-hook не сработала")
-    broken.write_text(patched, encoding="utf-8")
+            f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь нарочной поломки найден {text.count(NO_HOOK_ANCHOR)} раз в "
+            f"{broken.name} (ждали ровно один) — обратный ход ставить не на чем, успех был бы ложным. "
+            "Перечитай save-phoenix.py и обнови якорь.")
+    broken.write_text(text.replace(NO_HOOK_ANCHOR, NO_HOOK_REPLACEMENT), encoding="utf-8")
     env = os.environ.copy()
     env["MEZO_CONTAINER"] = str(CONTAINER)
     return broken, env

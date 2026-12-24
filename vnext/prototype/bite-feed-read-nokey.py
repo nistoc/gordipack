@@ -13,8 +13,9 @@ r"""bite-feed-read-nokey.py — приёмка переноса режимов �
 ЧТО СУДИТСЯ. Тонкий клиент scripts/read-messages.py в режимах --to-me, --index, --pass-by-index и --wake и подкоманды
 read-to-me и read-index тела feed-write службы (vnext/service/GordiWall/FeedWriteBody.Read{Mode,Touch,Index,ToMe}.cs,
 FeedWriteBody.Urgency.cs, LocalTime.cs, PyText.cs). Обычное чтение (подкоманда read-feed, её судит
-bite-feed-narrow-view.py), save-phoenix.py и касание на Python (scripts/read_mark.py) здесь — соседи: случаи зовут их,
-чтобы сверить, что две реализации касания нового чата понимают друг друга. База — своя, во временном каталоге mezo_stand: самый свежий schema/mezosync_v*.sql и все шаги STEPS из
+bite-feed-narrow-view.py) и save-phoenix.py (тело memory-write той же службы) здесь — соседи: случаи зовут их, чтобы
+сверить, что касание нового чата при чтении и при записи памяти понимают друг друга. Функция read_mark.first_touch
+(scripts/read_mark.py) — образец: инструменты её больше не зовут, с ней сверяет службу случай Н5. База — своя, во временном каталоге mezo_stand: самый свежий schema/mezosync_v*.sql и все шаги STEPS из
 scripts/schema_step_order.py; роли HELM, OMEGA, KEEL и RUDDER посажены mezo_stand.seed_roles. Каждый случай кладёт
 записки, отметки прочитанного, снимки, выдачи и реестр чатов прямо в свою копию базы. Испытуемое зовётся из КОПИИ
 каталога scripts пакета. Живой базы приёмка не касается.
@@ -47,9 +48,9 @@ build_broken_service); иначе — «НЕ ЗАПУСТИЛАСЬ», код 2.
   Н1  номер чата только от клиента: служба запущена с другим номером и без номера, у клиента номер заглавными и
       с пробелами по краям — одна строка chat_seen с номером клиента строчными, один возврат, второй вызов без возврата
   Н2  тело коснулось первым (--index), затем обычное чтение и save-phoenix.py — второго возврата нет; таблицы
-  Н3  Python коснулся первым (save-phoenix.py), затем обычное чтение и --index — второго возврата нет
+  Н3  запись памяти коснулась первой (save-phoenix.py), затем обычное чтение и --index — второго возврата нет
   Н4  два процесса одного нового чата разом под чужим замком записи — один возврат, одна строка журнала, без сбоя
-  Н5  обе реализации касания на одинаковых стендах, 10 ветвей — строки и таблицы совпадают
+  Н5  служба и образец на Python на одинаковых стендах, 10 ветвей — строки и таблицы совпадают
   Н6  проход под замком: держатель замка поднял отметку выше показанного — «уже дальше показанного», отметка его
   Н7  замок держат дольше предела ожидания — код 70 со строкой тела, «проход НЕ записан», отметка не тронута
   Н8  --wake с возвратом — указатель и рамка говорят «её вернула строка возврата»
@@ -319,7 +320,7 @@ BASE_EDITS = [
     (LOCALTIME, "        OperatingSystem.IsWindows() ? CrtLocal(utc, out loc) : ZoneInfoLocal(utc, out loc);\n",
      "        FeedWriteBody.BiteZoneSet() ? FeedWriteBody.BiteZone(utc, out loc) : OperatingSystem.IsWindows() ? "
      "CrtLocal(utc, out loc) : ZoneInfoLocal(utc, out loc);\n"),
-    fail_point(READTOUCH, "            conn.Commit();\n        }\n        catch (Exception)\n", "touch-before-commit",
+    fail_point(READTOUCH, "            KeepTouch(conn, a.Inside);\n        }\n        catch (Exception)\n", "touch-before-commit",
                "            "),
     fail_point(READTOUCH, "        var feed = conn.One(WindowInFeed, low, high)!;\n", "touch-window", "        "),
     fail_point(READTOME, "        if (fresh.Count > 0)\n        {\n            conn.Db.Exec(\"BEGIN IMMEDIATE\");\n",
@@ -394,13 +395,13 @@ SERVICE_BREAKS = {
                                          "fresh, batch[1]);\n",
                               '                        conn.Execute(InsertVoid, batch[0], role, '
                               'BiteBroken("voids-chat-case") ? a.Chat : chat, cur, fresh, batch[1]);\n')],
-                        {"Н2", "Н5", "Н20"}),
+                        {"Н2", "Н3", "Н5", "Н20"}),
     "lines-before-commit": ([swap(READTOUCH, '            BiteFail("touch-before-commit");\n',
                                   EARLY_LINE + '            BiteFail("touch-before-commit");\n'),
                              swap(READMODE, "                foreach (var line in touch.Lines) io.Print(line);\n",
                                   "                foreach (var line in touch.Lines.Skip(BiteEarlyPrinted && touch.Lines.Count > 0 "
                                   "&& touch.Lines[0].StartsWith(ReturnedPrefix, StringComparison.Ordinal) ? 1 : 0)) "
-                                  "io.Print(line);\n")], {"Н14"}),
+                                  "io.Print(line);\n")], {"Н3", "Н14"}),
     "fail-says-untouched": ([swap(READTOUCH, "        !committed\n",
                                   '        !committed || BiteBroken("fail-says-untouched")\n')], {"Н17"}),
     "cut-line-lost": ([swap(READINDEX, "        if (rows.Count < inScope)\n",
@@ -500,7 +501,7 @@ BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 CASE_NAMES = {
     "Н1": "номер чата только от клиента (служба с другим номером и без номера)",
     "Н2": "тело коснулось первым, затем обычное чтение и save-phoenix.py — второго возврата нет",
-    "Н3": "Python коснулся первым, затем обычное чтение и указатель — второго возврата нет",
+    "Н3": "запись памяти коснулась первой, затем обычное чтение и указатель — второго возврата нет",
     "Н4": "два процесса одного нового чата разом — один возврат",
     "Н5": "обе реализации касания на одинаковых стендах — строки и таблицы совпадают",
     "Н6": "проход под замком: отметка держателя выше показанного не понижается",
@@ -1184,8 +1185,8 @@ def case_body_first(run: Run) -> tuple:
     return c.result()
 
 
-def case_python_first(run: Run) -> tuple:
-    """Н3: Python коснулся первым (save-phoenix.py), затем обычное чтение и --index."""
+def case_memory_first(run: Run) -> tuple:
+    """Н3: запись памяти коснулась первой (save-phoenix.py), затем обычное чтение и --index."""
     c = Checks()
     where, db = seeded(run, "n3", RETURN_SEED)
     mark_id = last_snapshot(db)
@@ -1889,7 +1890,7 @@ class Part:
 
 PARTS = [
     Part("Н1", "real", case_chat_from_client), Part("Н2", "real", case_body_first),
-    Part("Н3", "real", case_python_first), Part("Н4", "real", case_two_processes), Part("Н5", "real", case_same_lines),
+    Part("Н3", "real", case_memory_first), Part("Н4", "real", case_two_processes), Part("Н5", "real", case_same_lines),
     Part("Н6", "real", case_pass_under_lock), Part("Н7", "real", case_lock_timeout),
     Part("Н8", "real", case_wake_returned), Part("Н9", "fake", case_wake_unknown), Part("Н10", "fake", case_wake_6_and_70),
     Part("Н11", "fake", case_wake_swallowed), Part("Н12", "fake", case_foreign_nonce),

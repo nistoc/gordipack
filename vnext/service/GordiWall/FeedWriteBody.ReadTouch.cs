@@ -10,7 +10,8 @@ namespace GordiWall;
 /// отметка прочитанного возвращается к снимку при сохранении памяти (последняя строка phoenix_read_marks), если прежний
 /// чат успел подтвердить ленту дальше снимка; неподтверждённые выдачи ключей прежнего чата гасятся; строка chat_seen
 /// пишется всегда, даже без снимка. Всё это — одна транзакция BEGIN IMMEDIATE, а проверка chat_seen повторяется уже под
-/// её замком: параллельные вызовы одного чата дают один возврат.
+/// её замком: параллельные вызовы одного чата дают один возврат. Запись памяти зовёт касание ВНУТРИ своей транзакции
+/// (Inside): возврат отметки, текст раздела и снимок отметки записываются вместе или никак.
 ///
 /// Сбой касания ДО фиксации (база занята дольше пяти секунд, не целое там, где сравнивают, и прочее) становится одной
 /// строкой «⚠️ проверка нового чата НЕ выполнилась (причина) — отметка прочитанного не тронута», и чтение идёт дальше —
@@ -23,9 +24,11 @@ internal static partial class FeedWriteBody
     private const string TouchSource = "read-messages";
 
     /// <summary>Что нужно касанию от запроса: номер чата, роль, источник и три куска команд для подсказок (они
-    /// печатаются только при номере чата, без него — null).</summary>
+    /// печатаются только при номере чата, без него — null). Inside — транзакция уже открыта вызывающим: касание идёт в
+    /// точке возврата, а фиксирует его вызывающий.</summary>
     internal sealed record TouchArgs(
-        string? Chat, string Role, string Source, string? ReaderScript, string? DbOption, string? DbQ);
+        string? Chat, string Role, string Source, string? ReaderScript, string? DbOption, string? DbQ,
+        bool Inside = false);
 
     private const string TablesList = "SELECT name FROM sqlite_master WHERE type='table'";
 
@@ -67,7 +70,7 @@ internal static partial class FeedWriteBody
     private const long BigWindowBytes = 200 * 1024;
 
     /// <summary>
-    /// Строки касания и исход: Touched — транзакция касания зафиксирована в этом вызове; Returned — она вернула отметку
+    /// Строки касания и исход: Touched — касание записано в этом вызове; Returned — оно вернуло отметку
     /// прочитанного назад. Признак возврата берётся из исхода, а не из текста строк: при сбое после фиксации строки
     /// заменены одной ⚠️, а возврат уже записан.
     /// </summary>
@@ -97,10 +100,11 @@ internal static partial class FeedWriteBody
         catch (Exception e)
         {
             // Транзакция касания не должна пережить сбой: дальше идёт своя запись вызова, и её фиксация унесла бы
-            // недописанное касание. Внутри FirstTouch откат уже был; здесь — на случай, если сам откат не прошёл
+            // недописанное касание. Внутри FirstTouch откат уже был; здесь — на случай, если сам откат не прошёл.
+            // Чужую транзакцию (Inside) касание не трогает: её судьбу решает вызывающий
             try
             {
-                conn.Rollback();
+                if (!a.Inside) conn.Rollback();
             }
             catch (SqliteException)
             {
@@ -129,11 +133,29 @@ internal static partial class FeedWriteBody
         return value.Length == 0 ? null : value;
     }
 
+    /// <summary>Отменить касание: своя транзакция откатывается целиком, внутри чужой — только до точки возврата.</summary>
+    private static void CancelTouch(CardsConn conn, bool inside)
+    {
+        if (!inside)
+        {
+            conn.Rollback();
+            return;
+        }
+        conn.Db.Exec("ROLLBACK TO new_chat");
+        conn.Db.Exec("RELEASE new_chat");
+    }
+
+    private static void KeepTouch(CardsConn conn, bool inside)
+    {
+        if (inside) conn.Db.Exec("RELEASE new_chat");
+        else conn.Commit();
+    }
+
     private static HashSet<string> TableNames(CardsConn conn) =>
         conn.Execute(TablesList).Select(r => r[0]).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     /// <summary>read_mark.first_touch(conn, role, источник): строки для печати; пустой список — ничего не случилось.
-    /// onCommit зовётся сразу после фиксации транзакции касания; его значение — вернула ли она отметку назад.</summary>
+    /// onCommit зовётся сразу после записи касания; его значение — вернуло ли оно отметку назад.</summary>
     private static List<string> FirstTouch(CardsConn conn, TouchArgs a, Action<bool> onCommit)
     {
         var chat = ChatOf(a.Chat);
@@ -152,7 +174,7 @@ internal static partial class FeedWriteBody
                     + "Оставь номер за одной ролью"];
         }
 
-        conn.Db.Exec("BEGIN IMMEDIATE");
+        conn.Db.Exec(a.Inside ? "SAVEPOINT new_chat" : "BEGIN IMMEDIATE");
         object? cur;
         SqliteRow? mark;
         object? fresh;
@@ -163,14 +185,14 @@ internal static partial class FeedWriteBody
             // повторная проверка под замком: параллельные вызовы одного чата дают один возврат
             if (conn.One(ChatSeenRow, role, chat) is not null)
             {
-                conn.Rollback();
+                CancelTouch(conn, a.Inside);
                 return [];
             }
             cur = conn.One(CursorRow, role)?[0];
             // роль не заведена — заводит только --register
             if (cur is null)
             {
-                conn.Rollback();
+                CancelTouch(conn, a.Inside);
                 return [];
             }
             mark = conn.One(LatestMark, role);
@@ -196,11 +218,11 @@ internal static partial class FeedWriteBody
                     + $"id={PyText.Show(snap[0])} ({PyText.Show(snap[2])} UTC, {PyText.Show(snap[3])}); погашено выдач: {voided}");
             }
             conn.Execute(InsertChatSeen, role, chat, cur, fresh, mark?[0], a.Source);
-            conn.Commit();
+            KeepTouch(conn, a.Inside);
         }
         catch (Exception)
         {
-            conn.Rollback();
+            CancelTouch(conn, a.Inside);
             throw;
         }
         onCommit(lower);
