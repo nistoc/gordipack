@@ -53,7 +53,7 @@ check	bite-bridge-letter-fields.py	файл=patched#1@scripts/bridge_letter.py,p
 # не-прочитано: main#3 — замена по шаблону (re.sub)
 check	bite-bridge-own-letters.py	файл=main#1@scripts/bridge_letter.py,main#2@scripts/bridge_letter.py,scripts/guard-all.py	не-прочитано=1
 # мимо: set_with — замена по шаблону правит вывод испытуемого перед сравнением, не копию файла
-check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with
+check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with	поля=GUARD_BREAKS:2,3
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
@@ -118,7 +118,7 @@ check	bite-loud-cleanup.py	файл=vnext/prototype/mezo_stand.py	мимо=main
 check	bite-machine-paths.py	файл=vnext/prototype/guard-machine-paths.py	мимо=main
 check	bite-md-phase.py	файл=scripts/read-phoenix.py
 check	bite-measure-rhythm.py	файл=vnext/prototype/measure-rhythm.py
-check	bite-memory-archive-nodate.py	файл=vnext/prototype/memory-archive.py
+check	bite-memory-archive-nodate.py	файл=vnext/prototype/memory-archive.py,SELF_BREAKS@vnext/prototype/bite-memory-archive-nodate.py	поля=SELF_BREAKS:2,3
 # мимо: STALE_ARCHIVE_BREAK, SEED_OFF_BREAK — имена двух поломок стенда (ключи --break), не реестры
 # без-образца: stale-archive (архив роли на копии не чищен), seed-off (посев недостающего выключен) — поломки стенда, не текста; держит их прогон приёмки с --break
 check	bite-memory-history-fold.py	файл=vnext/prototype/memory-history-fold.py	мимо=STALE_ARCHIVE_BREAK,SEED_OFF_BREAK	без-образца=stale-archive,seed-off
