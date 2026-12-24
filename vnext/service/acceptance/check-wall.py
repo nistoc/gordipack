@@ -25,7 +25,7 @@
 полем (К2, К1б), «не запустилось» не выбирается подстрокой (К3), чужая и выдуманная метка продолжения — отказ (К-метка).
 Случаи с телом инструмента работают на ЗАГЛУШКАХ в черновом каталоге; случай К7 — на своей копии базы стенда.
 
-Часть II карточки 791: сборка называет свой commit (К4), пустая запись установщика названа прямо (К5), незнакомый
+Часть II карточки 791: сборка называет свой commit и адрес исходника (К4, встречный К4б), пустая запись установщика названа прямо (К5), незнакомый
 аргумент — отказ (К6), читающий вызов меняет только служебные таблицы, перечисленные в договоре, сводка по ВСЕМ
 таблицам до и после (К8); в раздел карточки 787 добавлены случаи TAXO E9 (переименованный общий аргумент выбора
 контура) и E10 (перечень значений у общего аргумента).
@@ -450,6 +450,18 @@ def strip_credentials(url):
     return re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/]*@", r"\1", url.strip())
 
 
+def build_line(answer):
+    """Строка «commit сборки» ответа contour_info: только она говорит об исходнике службы. Адрес пакета из таблицы meta
+    контура стоит в строке «источник: пакет» и обычно тот же самый."""
+    import re
+    return next((x for x in answer.splitlines() if re.search(r"commit сборки \.+ ", x)), "")
+
+
+def names_origin(answer, origin):
+    """Назвала ли служба адрес origin адресом СВОЕГО исходника. origin нет — называть нечего."""
+    return origin is None or strip_credentials(origin) in build_line(answer)
+
+
 def git_out(cwd, *argv):
     """Вывод git в каталоге или None, если git не ответил."""
     try:
@@ -681,13 +693,15 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
     picked = None
     for role in ("PROTO", "COORD", "CORE", "ING", "STUD", "TAXO", "OPSSRE", "RCC"):
         s7, t7 = w7.call("feed_read", {carg: CONTOUR_STAND, "role": role})
-        # партия короче предела в одну часть и ложится: делить нечего, судить не на ней
-        if "[begin-of-batch]" in s7.get("text", "") and s7.get("outcome") == "partial":
+        # партия целиком в первой части — делить нечего, судить не на ней: и когда часть одна, и когда во вторую ушла
+        # только строка с ключом, а метка конца осталась в первой
+        text7 = s7.get("text", "")
+        if "[begin-of-batch]" in text7 and "[end-of-batch]" not in text7 and s7.get("outcome") == "partial":
             picked = (role, s7)
             break
     if picked is None:
         v3.add("791-К7", False, "лента через стену на малом пределе: ключ подтверждения собирается из двух половин и подтверждается",
-               "ПРОВЕРЯТЬ НЕЧЕМ: ни у одной проверенной роли на копии базы непрочитанное не длиннее %d знаков — случай не может пройти молча"
+               "ПРОВЕРЯТЬ НЕЧЕМ: ни у одной проверенной роли на копии базы партия не делится на части при пределе %d знаков — случай не может пройти молча"
                % STUB_LIMIT)
         w7.close()
     else:
@@ -737,24 +751,39 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
                "ПРОВЕРЯТЬ НЕЧЕМ: git не ответил в дереве %s — сверить commit не с чем" % root_dir)
     else:
         same = built == head
-        ok4 = (same and "vnext/service/GordiWall" in out4
-               and (origin is None or strip_credentials(origin) in out4)
+        ok4 = (same and "vnext/service/GordiWall" in build_line(out4)
+               and names_origin(out4, origin)
                and server_commit == head)
         why = ""
         if not same:
             why = ("\nПЕРЕСОБРАТЬ: сборка сделана из другого commit (или не из git), чем HEAD этого дерева. "
                    "dotnet build %s, затем запустить приёмку снова" % os.path.join(SERVICE, "GordiWall"))
         v3.add("791-К4", ok4, "contour_info называет commit сборки (равен HEAD дерева) и адрес исходника; serverInfo несёт тот же commit",
-               "commit в ответе: %s\nHEAD дерева ........ %s\nстрока пути исходника есть: %s · адрес origin в ответе: %s\n"
+               "commit в ответе: %s\nHEAD дерева ........ %s\nв строке «commit сборки»: путь исходника есть: %s · адрес origin есть: %s\n"
                "serverInfo.build_commit: %s%s"
                % (built or ("НЕ НАЙДЕН (в ответе: %s)" % [l for l in out4.splitlines() if "commit сборки" in l][:1]), head,
-                  "vnext/service/GordiWall" in out4,
-                  (strip_credentials(origin) in out4) if origin else "origin не задан",
+                  "vnext/service/GordiWall" in build_line(out4),
+                  names_origin(out4, origin) if origin else "origin не задан",
                   server_commit, why))
+
+    # Встречный случай: адрес в ответе ЕСТЬ, но назвала его строка «источник: пакет», а не строка сборки. Служба, собранная
+    # без адреса, на рабочем контуре отвечает именно так: адрес пакета в таблице meta контура — тот же, что origin копии.
+    import sqlite3
+    other = "https://example.org/pack-of-contour.git"
+    db4, mp4 = stand_copy(work, manifest, "k4")
+    c4 = sqlite3.connect(db4)
+    c4.execute("DELETE FROM meta WHERE key = 'template_source'")
+    c4.execute("INSERT INTO meta (key, value) VALUES ('template_source', ?)", (other,))
+    c4.commit()
+    c4.close()
+    _, out4b, _ = run_mode(args.exe, args.contract, mp4, ["contour_info", "--" + carg, CONTOUR_STAND])
+    v3.add("791-К4б", bool(build_line(out4b)) and other in out4b and not names_origin(out4b, other),
+           "встречный к К4: адрес, который назвала только строка «источник: пакет», адресом исходника службы не считается",
+           "адрес пакета на своей копии стенда: %s\nв ответе он есть: %s · строка «commit сборки» есть: %s · принят за адрес исходника (ждали: нет): %s"
+           % (other, other in out4b, bool(build_line(out4b)), names_origin(out4b, other)))
 
     # ───────────── К5: хранилище ответило, записи установщика нет — так и сказано (находка С5)
     db5, mp5 = stand_copy(work, manifest, "k5")
-    import sqlite3
     c5 = sqlite3.connect(db5)
     removed5 = c5.execute("DELETE FROM meta WHERE key LIKE 'template_%'").rowcount
     c5.commit()
@@ -851,8 +880,8 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
                 after = table_digests(db8)
                 changed = set(k for k in before if before[k] != after.get(k))
                 if s8.get("outcome") not in ("passed", "partial"):
-                    problems8.append("%s%s: пробный вызов дал исход %s — замер недействителен"
-                                     % (name, label, s8.get("outcome")))
+                    problems8.append("%s%s: пробный вызов дал исход %s — замер недействителен; причина: %s"
+                                     % (name, label, s8.get("outcome"), s8.get("error") or "служба не назвала"))
                 if not role or (must_touch in changed if must_touch else changed):
                     break
             any_write = any_write or bool(changed)
