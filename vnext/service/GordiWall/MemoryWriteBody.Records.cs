@@ -53,7 +53,6 @@ internal static partial class MemoryWriteBody
             if (item.ValueKind != JsonValueKind.Object) throw new BodyRequestException("ключ «pieces»: в списке не объект");
             pieces.Add(new Piece(Req(item, "body"), Req(item, "subject"), OptText(item, "happened_at")));
         }
-        if (pieces.Count == 0) throw new BodyRequestException("ключ «pieces»: список пуст");
         var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in names.EnumerateObject())
         {

@@ -358,12 +358,7 @@ SERVICE_BREAKS = {
                             'Flag(r, "register"),')], {"Н1"}),
     "touch-source": ([swap(READTOUCH, '    private const string TouchSource = "read-messages";\n',
                            '    private static string TouchSource => BiteBroken("touch-source") ? "feed-write" : '
-                           '"read-messages";\n'),
-                      swap(READTOUCH, "        // строки «👉 прочитай ленту» у источника read-messages нет: вызов и есть "
-                                      "чтение ленты\n        return lines;\n",
-                           '        if (BiteBroken("touch-source"))\n'
-                           '            lines.Add($"   👉 прочитай ленту: python {a.ReaderScript} --role {role}{a.DbOption}");\n'
-                           "        return lines;\n")], {"Н1", "Н2", "Н5", "Н20"}),
+                           '"read-messages";\n')], {"Н1", "Н2", "Н5", "Н20"}),
     "chat-not-normalized": ([swap(READTOUCH, '        var value = PyText.Lower(PyText.Strip(raw ?? ""));\n',
                                   '        var value = BiteBroken("chat-not-normalized") ? raw ?? "" : '
                                   'PyText.Lower(PyText.Strip(raw ?? ""));\n')], {"Н1", "Н2", "Н3", "Н5", "Н20"}),
