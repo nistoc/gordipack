@@ -120,7 +120,7 @@ DATE_PATTERNS = (
 
 
 def _scores(text: str) -> dict:
-    low = text.lower()
+    low = _ma.lowered_for_marks(text)
     return {name: sum(1 for mark in marks if mark.lower() in low)
             for name, marks in SUBJECTS.items()}
 
