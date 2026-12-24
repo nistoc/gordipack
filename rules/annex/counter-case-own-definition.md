@@ -18,7 +18,7 @@
 - общее у обоих — «Общее у обоих»
 - родство с remeasure-before-ask и уроком карточки #497 — «Родня в своде и границы»
 
-## Прежняя редакция v1 (внутренние слова заменены, прежний текст — в истории git)
+## Прежняя редакция v1 (внутренние слова заменены; прежний текст — в пакете: `git show 09a8fcb:rules/annex/counter-case-own-definition.md`)
 
 ```text
 🔒 counter-case-own-definition [locked_by=coord, v1]
