@@ -87,7 +87,9 @@ FORMAT_EXAMPLE = re.compile(r"формат|например|вида\b|обра�
 # только вместе с совпавшим смещением.
 DEADLINE_WORD = re.compile(
     "стоп|срок|остановк|прекра|не ранее|не раньше|не позже|дедлайн|"
-    "сверки прекращ|окончани|пауз|возврат|стартует|проснусь|пробужден", re.I)
+    "сверки прекращ|окончани|пауз|возврат|стартует|проснусь|пробужден|держ(?:у|ать|им) до", re.I)
+# 25.12.2026: «держу до <дата> UTC» — законная строка о черновой папке (шапка scratch-folders.py), час в ней необязателен.
+# Поэтому дата без часов судится теми же двумя признаками, что и метка с часами: впереди прогона И слово срока рядом.
 # ⚡ 05.09 03:15 UTC: словарь пополнен словами ПАУЗЫ. Слово владельца 04.09 22:57 «ЧЕРЕЗ 4 ЧАСА.
 # Не раньше» девять ролей записали как «не раньше 02:57 UTC» / «возврат 03:07 UTC» / «проснусь
 # 03:11 UTC» — и после наступления часа записка #4745 (PROTO) покраснела, #4746 (STUD) и #4754
@@ -99,7 +101,7 @@ DEADLINE_WORD = re.compile(
 # остановка службы, не срок. ⚡ КЛАСС: признак «слово есть в строке» у длинной строки
 # срабатывает почти всегда — 819 знаков вмещают любой словарь. Поймано не мной, а пунктом
 # ⑤ критерия @COORD: «исчезнуть должны ТОЛЬКО ложные, с разбором каждого».
-ОКНО_СЛОВ = 50
+WORD_WINDOW = 50
 # Час прогона — ОДИН на весь прогон, а не по вызову: иначе два раздела судились бы разными
 # «сейчас», и приёмка не смогла бы воспроизвести приговор.
 NOW = None
@@ -117,7 +119,7 @@ def check_section(body, saved_at, ref_label="saved_at", now=None):
     """Метки, опережающие reference-точку (saved_at секции / timestamp ноты) на целое
     число часов ⇒ локальное под «UTC». Плюс дата-без-часов, опережающая КАЛЕНДАРНО."""
     out = []
-    сейчас = now or NOW or datetime.utcnow()
+    now_hour = now or NOW or datetime.utcnow()
     try:
         saved = datetime.strptime(saved_at[:19], "%Y-%m-%d %H:%M:%S")
     except (ValueError, TypeError):
@@ -127,8 +129,8 @@ def check_section(body, saved_at, ref_label="saved_at", now=None):
             t = parse(m)
             if t is None or t <= saved:
                 continue                       # прошлое — это история, а не дефект
-            рядом = line[max(0, m.start() - ОКНО_СЛОВ):m.end() + ОКНО_СЛОВ]
-            if t > сейчас and DEADLINE_WORD.search(рядом):
+            near = line[max(0, m.start() - WORD_WINDOW):m.end() + WORD_WINDOW]
+            if t > now_hour and DEADLINE_WORD.search(near):
                 # карточка #516: событие, которое ЕЩЁ НЕ СЛУЧИЛОСЬ, записать было нечем ⇒
                 # это названный срок. Говорю вслух, а не молчу: читающий не должен гадать,
                 # почему строка с меткой прошла мимо суда.
@@ -143,7 +145,7 @@ def check_section(body, saved_at, ref_label="saved_at", now=None):
                 # ⚡ КЛАСС: сильный признак, взятый В ОДИНОЧКУ, гасит и то, что ищет.
                 # Слово срока рядом с меткой — не украшение, а вторая половина признака.
                 out.append((f"🟢 НАЗВАННЫЙ СРОК, не метка события: час в БУДУЩЕМ от прогона "
-                            f"({сейчас:%Y-%m-%d %H:%M} UTC) И слово срока рядом — не судится",
+                            f"({now_hour:%Y-%m-%d %H:%M} UTC) И слово срока рядом — не судится",
                             f":{i}", line.strip()[:100]))
                 continue
             delta = t - saved
@@ -153,7 +155,7 @@ def check_section(body, saved_at, ref_label="saved_at", now=None):
                     if FORMAT_EXAMPLE.search(line):
                         out.append((f"🟡 похоже на ОБРАЗЕЦ ФОРМАТА (+{hours} ч к {ref_label}) — "
                                     f"не метка события, чинить нечего", f":{i}", line.strip()[:100]))
-                    elif DEADLINE_WORD.search(рядом):
+                    elif DEADLINE_WORD.search(near):
                         out.append((f"🟡 похоже на НАСТУПИВШИЙ СРОК (+{hours} ч к {ref_label}, "
                                     f"слово срока РЯДОМ с меткой): сильный признак «в будущем» "
                                     f"уже не работает — судить глазами", f":{i}", line.strip()[:100]))
@@ -173,7 +175,14 @@ def check_section(body, saved_at, ref_label="saved_at", now=None):
             days = (d - saved.date()).days
             if days <= 0:
                 continue                       # сегодня или прошлое reference-точки — не дефект
-            tag = "🟡 похоже на ОБРАЗЕЦ ФОРМАТА" if FORMAT_EXAMPLE.search(line) else "🔴 ДАТА БЕЗ ЧАСОВ ОПЕРЕЖАЕТ"
+            deadline = DEADLINE_WORD.search(line[max(0, m.start() - WORD_WINDOW):m.end() + WORD_WINDOW])
+            if deadline and d > now_hour.date():
+                out.append((f"🟢 НАЗВАННЫЙ СРОК без часа: дата ВПЕРЕДИ прогона ({now_hour:%Y-%m-%d %H:%M} UTC) "
+                            f"И слово срока рядом — не судится", f":{i}", line.strip()[:100]))
+                continue
+            tag = ("🟡 похоже на ОБРАЗЕЦ ФОРМАТА" if FORMAT_EXAMPLE.search(line)
+                   else "🟡 похоже на НАСТУПИВШИЙ СРОК без часа" if deadline
+                   else "🔴 ДАТА БЕЗ ЧАСОВ ОПЕРЕЖАЕТ")
             out.append((f"{tag}: +{days} сут. к {ref_label} ({saved_at[:10]}, без времени "
                         f"сдвиг мельче часа не виден)", f":{i}", line.strip()[:100]))
     return out
@@ -688,6 +697,20 @@ def selftest():
     cases += 1
     print(f"{'✅' if good else '🔴'} карточка #516 ⑤: та же метка СО СЛОВОМ срока рядом → 🟢 "
           f"→ получено {''.join(kinds) or 'ничего'} (ждём ровно 🟢)")
+
+    # ⑥–⑧ СРОК БЕЗ ЧАСА: строка о черновой папке, которую scratch-folders.py называет законной. Три случая — одна и та
+    #    же дата: слово рядом и дата впереди · слова нет · дата наступила.
+    HOLD_LINE, HOLD_SAVED = "scratchpad/p3 держу до 2027-01-17 UTC: разбор", "2026-12-17 22:48:00"
+    for label, text, hour, want, what in (
+            ("⑥", HOLD_LINE, datetime(2026, 12, 25, 3, 0), "🟢", "дата без часа впереди прогона, рядом «держу до»"),
+            ("⑦", HOLD_LINE.replace("держу до", "обновлено"), datetime(2026, 12, 25, 3, 0), "🔴", "та же дата без слова срока"),
+            ("⑧", HOLD_LINE, datetime(2027, 1, 18, 3, 0), "🟡", "тот же срок после наступления")):
+        kinds = [k[0] for k, _, _ in check_section(text, HOLD_SAVED, now=hour)]
+        good = kinds == [want]
+        ok &= good
+        cases += 1
+        print(f"{'✅' if good else '🔴'} срок без часа {label}: {what} → получено {''.join(kinds) or 'ничего'} "
+              f"(ждём ровно {want})")
 
     # Ноль случаев — это КРАСНЫЙ, замаскированный под зелёный. Отказываем вслух.
     if cases == 0:
