@@ -48,6 +48,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
+      # Отметка начала для последнего шага задания — «Приёмки не трогали файлы пакета».
+      - name: Отметка начала проверок
+        run: touch "$RUNNER_TEMP/bites-start"
+
       - name: Синтаксис всех .py (compileall, SyntaxWarning — ошибка)
         working-directory: pack
         run: python -W error::SyntaxWarning -m compileall -q .
@@ -440,6 +444,21 @@ jobs:
             exit 0
           fi
           exit "$code"
+
+      # Та же сверка, что в наборе вне CI (bites-outside-ci.yml): приёмка не вправе менять файлы пакета даже на время.
+      # Перезапись прежним текстом git не видит — она видна по времени изменения. Прочее из .gitignore не в счёт.
+      - name: Приёмки не трогали файлы пакета
+        if: ${{ always() }}
+        working-directory: pack
+        run: |
+          git ls-files -z | xargs -0 sh -c 'find "$@" -maxdepth 0 -newer "$0"' "$RUNNER_TEMP/bites-start" > "$RUNNER_TEMP/touched.txt"
+          git status --porcelain --untracked-files=all >> "$RUNNER_TEMP/touched.txt"
+          if [ -s "$RUNNER_TEMP/touched.txt" ]; then
+            echo "🔴 за время проверок изменены или оставлены файлы пакета:"
+            cat "$RUNNER_TEMP/touched.txt"
+            exit 1
+          fi
+          echo "✅ ни один файл пакета не изменён за время проверок"
 
   node:
     name: Node (turn-status, srcclient)
