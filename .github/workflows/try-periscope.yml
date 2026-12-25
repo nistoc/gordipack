@@ -1,0 +1,66 @@
+# Проба Перископа. Живёт только в ветке try-periscope, в main не вливается.
+name: Проба Перископа через службу
+
+on:
+  push:
+    branches: [try-periscope]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: try-periscope
+  cancel-in-progress: true
+
+jobs:
+  try:
+    name: Проба ${{ matrix.os }} ${{ matrix.shard.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/try-first.py"}]
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: pack
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Сборка службы
+        working-directory: pack
+        run: |
+          python scripts/mezo_wall.py build
+          python scripts/mezo_wall.py check
+          python -m pip install -q -r tests/requirements.txt
+      - name: Приёмки
+        env:
+          CALLS: ${{ matrix.shard.calls }}
+        run: |
+          python pack/scripts/init-group.py --name ci --path "$GITHUB_WORKSPACE/.mezosync" --domain data-platform --roles coord core stud taxo > init.txt 2>&1 || { cat init.txt; exit 1; }
+          set +e; mkdir -p logs; bad=0
+          IFS=';' read -ra list <<< "$CALLS"
+          for c in "${list[@]}"; do
+            [ -z "$c" ] && continue
+            set -- $c; n=$(basename "$1" .py)$(printf %s "${*:2}" | tr -c "a-zA-Z0-9" "_")
+            s=$(date +%s); timeout 1500 python pack/$c > logs/$n.txt 2>&1; code=$?
+            echo "── $c: код $code, секунд $(( $(date +%s) - s )), ✅ $(grep -c '✅' logs/$n.txt), 🔴 $(grep -c '🔴' logs/$n.txt)"
+            grep -a 'ПОДТВЕРДИЛОСЬ\|^ИТОГ' logs/$n.txt | cut -c1-200; if [ $code -ne 0 ] && ! grep -aq '» ПОДТВЕРДИЛОСЬ' logs/$n.txt; then bad=1; grep -n '🔴' logs/$n.txt | head -40; tail -25 logs/$n.txt; fi
+          done
+          echo "── конец приёмок"; exit $bad
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.shard.n }}
+          path: logs

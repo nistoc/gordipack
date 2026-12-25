@@ -36,9 +36,9 @@ public sealed class SnapshotRefreshService(
         {
             try
             {
-                Refresh();
+                Refresh(stoppingToken);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 // Ошибка одного тика не должна убивать службу: база могла
                 // на секунду оказаться занята, источник — исчезнуть.
@@ -49,7 +49,7 @@ public sealed class SnapshotRefreshService(
     }
 
     /// <summary>Пересобрать снимок немедленно (таймер и ручное «обновить»).</summary>
-    public void Refresh()
+    public void Refresh(CancellationToken cancel = default)
     {
         var path = sources.ActivePath;
         if (path is null)
@@ -71,7 +71,7 @@ public sealed class SnapshotRefreshService(
             return;
         }
 
-        using var c = sources.OpenActive();
+        using var c = sources.OpenActive(cancel);
         var caps = SchemaCapabilities.Probe(c);
 
         var snapshot = new PeriscopeSnapshot(
