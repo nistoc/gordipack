@@ -20,6 +20,7 @@ for i in range(3000):
     con.execute("INSERT INTO phoenix_records (role, section, subject, body, body_chars, ord, created_by) VALUES ('CORE','state',?,?,?,?,'CORE')",
                 (f"предмет {i} {words[i % 14]}", text, len(text), i)) if i < 800 else None
 con.commit(); con.close()
+shutil.copytree(PACK / "vnext/prototype", root / "box" / "vnext-tools", ignore=shutil.ignore_patterns("__pycache__"))   # раскладка контура: find-phoenix.py берёт там memory-archive.py
 sides = {}
 for side in ("old", "new"):
     folder = root / side / "scripts"
@@ -53,6 +54,8 @@ for name, sets in (("db-q.py", [(q,) for q in QUERIES] + [(q, "--limit", "100000
             x, y = (tuple(re.sub(r"[\d.,]+ с\b", "<время> с", v) if isinstance(v, str) else v for v in w) for w in (x, y))
         said = (a.stdout.strip() or a.stderr.strip() or "<молчит>").splitlines()
         print(f"  {name} {' '.join(args)[:60]} · код {a.returncode} · знаков {len(a.stdout)} · {said[0][:90]} … {said[-1][:90]}")
+        if "Traceback" in a.stderr or "Traceback" in b.stderr:
+            sys.exit(f"замер негоден: программа упала — {(a.stderr + b.stderr)[-1500:]}")
         if x == y: same += 1
         else:
             other += 1
