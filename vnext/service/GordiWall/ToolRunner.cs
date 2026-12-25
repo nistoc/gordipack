@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -225,7 +224,7 @@ public sealed class ToolRunner(Contract contract, Manifest manifest, bool readOn
         if (exec.Builtin != "contour_info")
             return Answer.Refuse($"встроенного ответчика «{exec.Builtin}» нет", contour.Id, ToolingVersion(contour));
 
-        Func<string, StorageResult> ask = sql => AskStorage(contour, sql);
+        Func<string, int, StorageResult> ask = (sql, limit) => AskStorage(contour, sql, limit);
         var install = InstallRecord.Read(ask);
         var manifestFields = ContourReport.ManifestBlock(_manifest, contour, install);
         var judgeFields = ContourReport.JudgeBlock(_contract, RulesRecord.Read(ask), WriteGuardRecord.Read(ask, contour.ToolDirs.GetValueOrDefault("runtime")), RulesStatusRecord.Read(ask));
@@ -589,34 +588,72 @@ public sealed class ToolRunner(Contract contract, Manifest manifest, bool readOn
 
     // ──────────────────── версия тулинга: спрашиваем ХРАНИЛИЩЕ контура
 
-    private static string ToolingVersion(ContourInfo contour)
+    private string ToolingVersion(ContourInfo contour)
     {
         // Общее поле ответа «версия тулинга» берётся ТОЛЬКО из хранилища; нечем взять — пустая строка, а не догадка.
         // Одно чтение на вызов. Правило отбора значения одно с InstallRecord.Read (InstallRecord.PickVersion): ответ contour_info
         // берёт оба поля версии из ОДНОГО чтения, а этот метод — для остальных ответов.
         // Граница (договор 2.2.1, карточка 823): общее поле — значение строки meta.template_commit как есть; целость записи установки оно не проверяет.
-        var asked = AskStorage(contour, "SELECT value FROM meta WHERE key='template_commit'");
-        return asked.Ok && asked.Rows.Count == 1 ? InstallRecord.PickVersion(asked.Rows[0][0]) : "";
+        var asked = AskStorage(contour, "SELECT value FROM meta WHERE key='template_commit'", 10);
+        return asked.Ok && asked.Rows.Count == 1 && asked.Rows[0].Length == 1 ? InstallRecord.PickVersion(asked.Rows[0][0]) : "";
     }
 
-    private const int StorageBusyMs = 5000;
-
     /// <summary>
-    /// Один читающий запрос к хранилищу контура. Базу служба открывает сама и только на чтение; ответ — все строки целиком
-    /// либо отказ с причиной, неполного ответа не бывает.
+    /// Один читающий запрос к хранилищу контура через штатный читающий инструмент (db-q.py). Ничего не меняет.
+    /// Ответ разбирается недоверчиво (StorageResult.Parse): число строк сверено с шапкой, слова об обрезании, пустой ответ
+    /// и неразбираемая форма дают отказ с причиной, а не значение из усечённого чтения. limit — явный предел строк запроса.
     /// </summary>
-    private static StorageResult AskStorage(ContourInfo contour, string sql)
+    private StorageResult AskStorage(ContourInfo contour, string sql, int limit)
     {
+        if (!contour.ToolDirs.TryGetValue("runtime", out var dir))
+            return StorageResult.Fail("хранилище не ответило: у контура не объявлен каталог инструментов «runtime»");
+        var script = Path.Combine(dir, "db-q.py");
+        if (!File.Exists(script))
+            return StorageResult.Fail($"хранилище не ответило: читающего инструмента db-q.py нет на месте: {script}");
+
         try
         {
-            using var db = SqliteDb.OpenReadOnly(contour.Storage, StorageBusyMs);
-            using var statement = SqliteStatement.Prepare(db, sql)!;
-            var rows = new List<string?[]>();
-            while (statement.Step())
-                rows.Add([.. statement.Row().Select(v => v is null ? null : Convert.ToString(v, CultureInfo.InvariantCulture))]);
-            return new StorageResult(true, rows, "");
+            var psi = new ProcessStartInfo
+            {
+                FileName = _manifest.Python,
+                WorkingDirectory = dir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardErrorEncoding = new UTF8Encoding(false),
+            };
+            psi.ArgumentList.Add(script);
+            psi.ArgumentList.Add("--db");
+            psi.ArgumentList.Add(contour.Storage);
+            psi.ArgumentList.Add("--limit");
+            psi.ArgumentList.Add(limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add(sql);
+            foreach (var key in psi.Environment.Keys.Where(k => k.StartsWith("MEZO_", StringComparison.OrdinalIgnoreCase)).ToList())
+                psi.Environment.Remove(key);
+            psi.Environment["PYTHONUTF8"] = "1";
+            psi.Environment["PYTHONIOENCODING"] = "utf-8";
+
+            using var p = Process.Start(psi);
+            if (p is null) return StorageResult.Fail("хранилище не ответило: процесс читающего инструмента не запустился");
+            var stdoutTask = p.StandardOutput.ReadToEndAsync();
+            var stderrTask = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(20_000))
+            {
+                try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                return StorageResult.Fail("хранилище не ответило: читающий инструмент не уложился в 20 с и остановлен");
+            }
+            var stdout = stdoutTask.GetAwaiter().GetResult();
+            var stderr = stderrTask.GetAwaiter().GetResult();
+            if (p.ExitCode != 0)
+            {
+                var first = stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "(поток ошибок пуст)";
+                if (first.Length > 160) first = first[..160] + "…";
+                return StorageResult.Fail($"хранилище не ответило: читающий инструмент вернул код {p.ExitCode}: {first}");
+            }
+            return StorageResult.Parse(stdout, stderr);
         }
-        catch (SqliteException e)
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
         {
             return StorageResult.Fail("хранилище не ответило: " + e.Message);
         }

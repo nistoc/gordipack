@@ -744,7 +744,8 @@ def select(conn, role, query=None, on_date=None, revoked=False, no_condition=Fal
         params.append(layer)
         heading.append(f"слой {layer}")
     if query:
-        # регистр сворачивает fold службы — теми же правилами, что _fold: lower() базы кириллицы не знает (карточка #784)
+        # регистр сворачивает Python, а не база: см. _fold и карточку #784
+        conn.create_function("fold", 1, _fold, deterministic=True)
         clauses.append("(fold(subject) LIKE fold(?) OR fold(body) LIKE fold(?))")
         params += [f"%{query}%", f"%{query}%"]
         # спрошено новое или прежнее имя предмета — берутся записи под обоими

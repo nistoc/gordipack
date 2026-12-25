@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """guard-wall — служба установлена: есть текущая сборка, она цела, её отпечаток записан в meta.wall_digest;
-и показано состояние отказа записи мимо службы (триггеры на таблицах mezo_wall.GUARD_TABLES).
+и показано состояние отказа записи мимо службы (триггеры на таблицах rules и owner_words).
 
     python <контур>/.mezosync/scripts/guard-wall.py                # проверка (без самопроверки службы)
     python <контур>/.mezosync/scripts/guard-wall.py --deep         # плюс самопроверка службы (дорогая)
@@ -17,10 +17,8 @@
   3) отпечаток сборки равен ключу meta.wall_digest (его пишут init-group.py и update-tools.py --apply).
 Нет mezo_wall.py (контур прежнего выпуска) — «в этом выпуске службы нет», код 0.
 
-ВТОРАЯ ЧАСТЬ СУДА — отказ записи мимо службы (mezo_wall.guard_state), четыре состояния:
-  · «on» (все триггеры на месте, текст верный) — проверка прошла;
-  · «previous» (стоит прежний набор — только rules и owner_words) — проверка ПРОШЛА, но печатает строку «⚠️ …» с перечнем
-    незащищённых таблиц и той же командой: полный набор ставят ею, обновление пакета его не ставит;
+ВТОРАЯ ЧАСТЬ СУДА — отказ записи мимо службы (mezo_wall.guard_state), три состояния:
+  · «on» (шесть триггеров, текст верный) — проверка прошла;
   · «off» (триггеров нет) — проверка ПРОШЛА, но печатает строку «⚠️ отказ записи мимо службы НЕ включён» с точной
     командой включения; общий прогон пробрасывает строки на ⚠️ в свой вывод — это заметно, но не провал;
   · «broken» (чего-то не хватает, лишнее, или текст не тот) — проверка ПРОВАЛИЛАСЬ, код 1, названо, чего не хватает.
@@ -72,7 +70,7 @@ def remove_command(scripts_dir, db) -> str:
 
 
 def judge_guard(scripts_dir, db) -> tuple[str, str]:
-    """(исход, слова) для отказа записи мимо службы: «ok» (включён) · «off» (не включён) и «previous» (прежний набор) — проверка проходит ·
+    """(исход, слова) для отказа записи мимо службы: «ok» (включён) · «off» (не включён, проверка проходит) ·
     «broken» (повреждён) · «absent» (в выпуске mezo_wall.py без отказа записи) · «unread» (база не читается)."""
     scripts_dir, db = Path(scripts_dir), Path(db)
     if not (scripts_dir / "mezo_wall.py").is_file():
@@ -91,9 +89,7 @@ def judge_guard(scripts_dir, db) -> tuple[str, str]:
     if state == "on":
         return "ok", words
     if state == "off":
-        return "off", f"⚠️ отказ записи мимо службы НЕ включён (запись правил, памяти, ленты и карточек мимо службы проходит). Включить: {enable_command(scripts_dir, db)}"
-    if state == "previous":
-        return "previous", f"⚠️ {words}. Защитить все: {enable_command(scripts_dir, db)}"
+        return "off", f"⚠️ отказ записи мимо службы НЕ включён (запись в rules и owner_words мимо службы проходит). Включить: {enable_command(scripts_dir, db)}"
     return "broken", f"{words}; чинить: {enable_command(scripts_dir, db)}"
 
 
@@ -104,8 +100,8 @@ def judge(scripts_dir, db, deep: bool = False) -> tuple[str, str]:
     if outcome == "fail":
         # самое опасное состояние: службы нет или она негодна, а отказ записи мимо службы ВКЛЮЧЁН — писать нечем.
         g_out, _g_words = judge_guard(scripts_dir, db)
-        if g_out in ("ok", "previous"):
-            words = (f"{words}; при этом отказ записи мимо службы ВКЛЮЧЁН, писать в контуре сейчас нечем; "
+        if g_out == "ok":
+            words = (f"{words}; при этом отказ записи мимо службы ВКЛЮЧЁН, писать правила и слова в контуре сейчас нечем; "
                      f"снять: {remove_command(scripts_dir, db)}")
         return outcome, words
     if outcome != "ok":
@@ -126,7 +122,7 @@ def judge(scripts_dir, db, deep: bool = False) -> tuple[str, str]:
         tail += f"; {g_words}"
     if r_out == "ok":
         tail += f"; {r_words}"
-    if g_out in ("off", "previous"):
+    if g_out == "off":
         return "ok", f"{words}{tail}" + chr(10) + g_words
     return "ok", f"{words}{tail}"
 

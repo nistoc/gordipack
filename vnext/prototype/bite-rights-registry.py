@@ -246,13 +246,14 @@ def run(db, guard=GUARD, role=None):
     return (r.stdout or "") + (r.stderr or ""), r.returncode
 
 
-def broken_copy(key, folder):
-    """Копия проверки со ВЗВЕДЁННЫМ дефектом — в каталоге стенда, вместе с соседями, которых она подключает."""
+def broken_copy(key):
+    """Копия проверки со ВЗВЕДЁННЫМ дефектом. Лежит РЯДОМ с оригиналом — иначе
+    её импорты (mezo_paths) ищутся во временном каталоге и копия не запускается вовсе."""
     old, new = BREAKS[key]
     text = GUARD.read_text(encoding="utf-8")
     if old not in text:
         return None, f"порчу «{key}» НЕ УДАЛОСЬ навести: образец не найден в коде"
-    copy_path = mezo_stand.copy_tool(GUARD, Path(folder) / "broken" / key)
+    copy_path = HERE / f"~bite-rights-{key}.py"
     copy_path.write_text(text.replace(old, new, 1), encoding="utf-8")
     return copy_path, ""
 
@@ -260,19 +261,22 @@ def broken_copy(key, folder):
 def run_break(key, db, expected, role=None, absent=False):
     """Три исхода, а не два: копия не запустилась — это НЕ «дефект пойман».
     absent=True — поломка ловится по ПРОПАЖЕ строки (порча «silent-missing»)."""
-    copy_path, trouble = broken_copy(key, Path(db).parent)
+    copy_path, trouble = broken_copy(key)
     if copy_path is None:
         case(f"⑨ порча «{key}»", False, trouble)
         return
-    out, code = run(db, copy_path, role)
-    if not out.strip():
-        case(f"порча «{key}» → {expected}", False,
-             "копия НЕ ЗАПУСТИЛАСЬ (пустой вывод) — это не «дефект пойман»")
-        return
-    caught = (expected not in out) if absent else (expected in out)
-    case(f"порча «{key}» проваливает СВОЙ случай "
-         f"({'пропала строка: ' if absent else ''}{expected})", caught,
-         "" if caught else f"копия отработала, но случай не провалился:\n   {out[:400]}")
+    try:
+        out, code = run(db, copy_path, role)
+        if not out.strip():
+            case(f"порча «{key}» → {expected}", False,
+                 "копия НЕ ЗАПУСТИЛАСЬ (пустой вывод) — это не «дефект пойман»")
+            return
+        caught = (expected not in out) if absent else (expected in out)
+        case(f"порча «{key}» проваливает СВОЙ случай "
+             f"({'пропала строка: ' if absent else ''}{expected})", caught,
+             "" if caught else f"копия отработала, но случай не провалился:\n   {out[:400]}")
+    finally:
+        copy_path.unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -284,7 +288,7 @@ def main() -> int:
     guard = GUARD
     copy_path = None
     if a.break_key:
-        copy_path, trouble = broken_copy(a.break_key, tmp)
+        copy_path, trouble = broken_copy(a.break_key)
         if copy_path is None:
             print(f"⛔ {trouble}")
             return 2
@@ -743,6 +747,8 @@ def main() -> int:
             return 0
         return 0 if OK else 1
     finally:
+        if copy_path:
+            copy_path.unlink(missing_ok=True)
         if OK and not a.break_key:
             mezo_stand.remove_tree(tmp)
         else:

@@ -707,7 +707,7 @@ def main(wake_half=None):
     # 8 мёртвых lowercase-строк в read_cursors были именно этим).
     role = args.role.upper()
 
-    conn = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True, timeout=5)
+    conn = sqlite3.connect(str(db_path), timeout=5)
     gap = batches_table_gap(conn)
     if gap:
         conn.close()

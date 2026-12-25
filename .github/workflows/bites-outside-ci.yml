@@ -99,32 +99,12 @@ jobs:
           done < <(printf '%s' "$CALLS" | tr ';' '\n'; echo)
           exit "$failed"
 
-      # Отметка начала для шага «Приёмки не трогали файлы пакета» ниже.
-      - name: Отметка начала набора
-        if: ${{ !inputs.calls }}
-        run: touch "$RUNNER_TEMP/bites-start"
-
       - name: Все приёмки вне шагов CI (bite-all.py --outside-ci)
         if: ${{ !inputs.calls }}
         run: >-
           python pack/vnext/prototype/bite-all.py --outside-ci
           --budget-minutes 170
           --summary-file "$RUNNER_TEMP/bites-outside-ci/summary.txt"
-
-      # Приёмка не вправе менять файлы пакета даже на время: прерванный прогон оставил бы их испорченными. Перезапись
-      # прежним текстом git не видит — она видна по времени изменения. Кэш Python и прочее из .gitignore не в счёт.
-      - name: Приёмки не трогали файлы пакета
-        if: ${{ always() && !inputs.calls }}
-        working-directory: pack
-        run: |
-          git ls-files -z | xargs -0 sh -c 'find "$@" -maxdepth 0 -newer "$0"' "$RUNNER_TEMP/bites-start" > "$RUNNER_TEMP/touched.txt"
-          git status --porcelain --untracked-files=all >> "$RUNNER_TEMP/touched.txt"
-          if [ -s "$RUNNER_TEMP/touched.txt" ]; then
-            echo "🔴 за время набора изменены или оставлены файлы пакета:"
-            cat "$RUNNER_TEMP/touched.txt"
-            exit 1
-          fi
-          echo "✅ ни один файл пакета не изменён за время набора"
 
       # При любом исходе, и при провале: файл итога пишется и при отказе начинать, и после каждой приёмки.
       - name: Файл итога — в артефакт

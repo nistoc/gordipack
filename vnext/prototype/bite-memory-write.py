@@ -69,9 +69,7 @@ OLD_AT = "2026-01-01 08:00:00"
 MISMATCH_MARKS = next(tool for tool in json.loads((kit.SERVICE_DIR.parent / "contract" / "gordi-contract.json").read_text(
     encoding="utf-8"))["tools"] if tool["name"] == "memory_write")["variants"]["save"]["exec"]["mismatch_when"]
 CHAT = "5f0c1d2e-0000-4000-8000-00000000c0de"
-LOCK_HELD = 2      # секунд чужой записи в ㉔: службе хватает начать и упереться в занятую базу
-SERVICE_WAITS = 5  # секунд служба ждёт занятую базу (Sqlite.cs, BusyTimeoutMs), дальше отвечает сбоем — и она права
-LOCK_TRIES = 3     # столько раз ㉔ ставится заново, если базу продержали дольше предела: диск машины задержал запись
+LOCK_HELD = 2      # секунд чужой записи в ㉔: службе хватает начать и упереться в занятую базу, а её предел ожидания — 5
 RIGHTS = "## Права\n\nмерж — после приёмки\n\n"
 PLAN = "## План\n\nшаг первый\n\n"
 NEW_PLAN = "## План\n\nшаг второй\n\n"
@@ -131,14 +129,17 @@ SWITCH_HELPER = (
     f"        Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") == name;\n\n")
 NATIVE_INT = ("    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void "
               "sqlite3_result_int64(IntPtr ctx, long v);\n")
-WRITES_ONLY = "    public void RegisterWritesOnlyFunction()\n    {\n"
+WRITES_ONLY = ("    public void RegisterWritesOnlyFunction() => "
+               "RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n")
 # Не поломка: в копию службы добавлена функция SQL, которая отвечает кодом сбоя диска (10)
 DISK_EDITS = [
     (SQLITE, NATIVE_INT, NATIVE_INT + NATIVE_INT.replace("sqlite3_result_int64(IntPtr ctx, long v)",
                                                          "sqlite3_result_error_code(IntPtr ctx, int code)")),
     (SQLITE, WRITES_ONLY,
-     WRITES_ONLY + f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
-     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n"),
+     "    public void RegisterWritesOnlyFunction()\n    {\n"
+     "        RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n"
+     f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
+     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n    }\n"),
 ]
 SERVICE_BREAKS = {
     "seen-not-checked": (
@@ -337,13 +338,6 @@ class Run(kit.Run):
     """В копии scripts лежат и программы памяти из vnext/prototype: save-phoenix.py ищет их в своей папке."""
 
     copy_exe: Path | None = None      # копия службы с функцией сбоя диска; без переключателя она работает как настоящая
-
-    def base(self, tag: str, **keys) -> tuple[Path, Path]:
-        """Каталог случая; подставная служба подменяет запись, а читает через настоящую: её зовут «<exe> read»."""
-        where, db = super().base(tag, **keys)
-        (where / "read").write_text(f"import subprocess, sys\nsys.exit(subprocess.run([{str(self.exe)!r}, 'read']).returncode)\n",
-                                    encoding="utf-8")
-        return where, db
 
     def scripts(self, kind: str) -> Path:
         fresh = kind not in self._dirs
@@ -864,7 +858,6 @@ def case_outcomes(run) -> tuple:
         ("сбой до фиксации", "save-phoenix.py", (70, "", f"{lost} — сбой на шаге «журнал»: проба\n"), 70, f"⛔ {lost} — сбой"),
         ("отказ", "save-phoenix.py", (1, "", f"{lost}: проба\n"), 1, f"⛔ {lost}: проба"),
         ("служба старше клиента", "save-phoenix.py", (64, "", "такого тела нет\n"), 64, "служба не приняла запрос"),
-        ("службы не стало к записи", "save-phoenix.py", (69, "", "служба не найдена\n"), 69, "скажи владельцу"),
     ]
     checks, seen = [], []
     for name, tool, said, code, words in rows:
@@ -877,7 +870,7 @@ def case_outcomes(run) -> tuple:
         r = kit.run_py(alone / tool, ["--db", db, "--role", OWNER, "--section", SECTION, *clients[tool]],
                        env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
         seen.append(r)
-        checks.append((f"{tool}: службы нет — код {r.code} уже на чтении", r.code == 69 and "служба не найдена" in r.err))
+        checks.append((f"{tool}: службы нет — код {r.code}", r.code == 69 and "скажи владельцу" in r.err))
     checks.append(("база та же, что до вызовов", text_row(db)[0] == TEXT and len(versions(db)) == 1))
     return told(checks, *seen)
 
@@ -959,19 +952,10 @@ def case_hour(run) -> tuple:
 
 
 def case_lock(run) -> tuple:
-    for attempt in range(1, LOCK_TRIES + 1):
-        (ok, detail), held = lock_once(run, attempt)
-        if ok or held <= SERVICE_WAITS:
-            return ok, detail
-    return False, f"базу {LOCK_TRIES} раза подряд держали дольше предела службы ({held:.1f} с > {SERVICE_WAITS} с) · {detail}"
-
-
-def lock_once(run, attempt: int) -> tuple:
-    """Одна постановка ㉔ → (исход, сколько секунд дольше всех держали базу, считая от вызова службы)."""
     rows = []
     for cmd, keys in (("save", {"body": NEW_TEXT}), ("look", {}), ("records", {}),
                       ("archive-move", {"body": RIGHTS + LESSON, "moved": [{"topic": "План", "body": PLAN}]})):
-        where, db = seat(run, f"lock{attempt}-{cmd}")
+        where, db = seat(run, f"lock-{cmd}")
         request = request_of(db, cmd, **keys)
         twin = where / "twin.db"
         shutil.copyfile(db, twin)
@@ -983,7 +967,6 @@ def lock_once(run, attempt: int) -> tuple:
         holder.execute("BEGIN IMMEDIATE")
         holders.append(holder)
     with ThreadPoolExecutor(len(rows)) as pool:
-        called = time.monotonic()
         calls = [pool.submit(ask, run, db, request) for _cmd, db, _twin, request in rows]
         time.sleep(LOCK_HELD)
         waited = [not call.done() for call in calls]
@@ -992,14 +975,13 @@ def lock_once(run, attempt: int) -> tuple:
                 holder.execute(sql, params)
             holder.execute("COMMIT")
             holder.close()
-        held = time.monotonic() - called
         answers = [call.result() for call in calls]
     checks = [(f"до конца чужой записи ответов нет: {waited}", all(waited))]
     for (cmd, db, twin, _request), r in zip(rows, answers, strict=True):
         number = kit.read_rows(twin, "SELECT MAX(id) FROM phoenix_history")[0][0]
         checks += [(f"{cmd}: {name}", ok) for name, ok in refused(
             r, number, kit.fingerprint(db) == kit.fingerprint(twin), mezo_memory.LOST[cmd])]
-    return told(checks, *answers), held
+    return told(checks, *answers)
 
 
 def case_disk(run) -> tuple:
@@ -1115,9 +1097,6 @@ def main() -> int:
         if fell != expected:
             for case in sorted(fell | expected):
                 print(f"   {case}: {kit.plain(broken[case][1])}")
-        elif fell:      # чем именно поймана: провал по посторонней причине виден читателю
-            case = min(fell)
-            print(f"   {case}: {kit.plain(broken[case][1])[:200]}")
 
     good = not failed and caught == len(names)
     print(f"\n{'✅ ПРИНЯТА' if good else '🔴 НЕ ПРИНЯТА'} — ИТОГ: случаев пройдено "

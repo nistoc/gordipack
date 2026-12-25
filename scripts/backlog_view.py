@@ -20,6 +20,8 @@ list --role <та же роль>`, а разошлись бы они молча 
 отсутствие сводки не вправе отказывать сильнее, чем сама сводка (норма @TAXO 13:18 UTC).
 """
 
+import sqlite3
+
 from backlog import (OPEN_STATUSES, PRIORITY_ORDER,      # ЕДИНСТВЕННЫЙ источник предиката
                      active_pool_tracks, pool_sort_key,  # и порядка «пул первым» (шаг 0, 27.08)
                      live_and_overdue, pool_open_ids)    # и просрочки объявлений (П②, 27.08)
@@ -143,13 +145,10 @@ def reminder_block(db_path, role, top=5):
     видно, и это честнее тихого пропуска.
     """
     try:
-        import mezo_read
-        conn = mezo_read.connect(db_path, __file__, quiet=True)
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         try:
             return reminder_lines(conn, role, top)
         finally:
             conn.close()
-    except (ImportError, SystemExit) as e:       # SystemExit — mezo_read.NoService
-        return [f"⚠️ список открытых карточек НЕ ПОКАЗАН (служба контура не ответила: {e}) — зови backlog.py list сам"]
     except Exception as e:                       # noqa: BLE001
         return [f"⚠️ список открытых карточек НЕ ПОКАЗАН ({type(e).__name__}) — зови backlog.py list сам"]

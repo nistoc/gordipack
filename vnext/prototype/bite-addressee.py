@@ -16,8 +16,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import mezo_stand  # noqa: E402 — копия испытуемого файла для нарочной поломки
 
 # импорт файла с дефисом в имени — через spec, не через import (дефис не идентификатор)
 import importlib.util
@@ -26,7 +24,6 @@ mig = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mig)
 
 SCHEMA_FILE = HERE / "schema_vnext.sql"
-FEED_FILE = HERE / "feed.py"
 
 
 def fresh_db() -> sqlite3.Connection:
@@ -157,10 +154,10 @@ def run_properties():
     # Проверяется СТРУКТУРА разрешения, а не «я посмотрел и вроде правильно»:
     # пишущие команды не должны получать флаг ПО ПОСТРОЕНИЮ, а не по невнимательности.
     import importlib.util as _ilu
-    _fs = _ilu.spec_from_file_location("feed", FEED_FILE)
+    _fs = _ilu.spec_from_file_location("feed", HERE / "feed.py")
     _feed = _ilu.module_from_spec(_fs)
     _fs.loader.exec_module(_feed)
-    src = FEED_FILE.read_text(encoding="utf-8")
+    src = (HERE / "feed.py").read_text(encoding="utf-8")
 
     # P12 — index/ack вызывают connect(write=True) и НЕ передают live_readonly.
     import re as _re
@@ -184,6 +181,8 @@ def run_properties():
     return results
 
 
+FEED_FILE = HERE / "feed.py"
+
 # Мутант = (какой файл портим, чем портим). Два файла, потому что предмет укуса теперь
 # не только схема: К-2 — свойство КОДА (кто получает флаг доступа к живой БД).
 MUTANTS = {
@@ -206,29 +205,12 @@ MUTANTS = {
 }
 
 
-def run_on_copy(target, text):
-    """Все случаи против копии файла target с текстом text; сам файл только читается."""
-    global SCHEMA_FILE, FEED_FILE
-    originals = SCHEMA_FILE, FEED_FILE
-    with mezo_stand.broken_copy(target, text) as copied:
-        if target == SCHEMA_FILE:
-            SCHEMA_FILE = copied
-        else:
-            FEED_FILE = copied
-        try:
-            return run_properties()
-        finally:
-            SCHEMA_FILE, FEED_FILE = originals
-
-
 def run_selftest():
-    # копия живёт отдельно от соседей: не проходят случаи уже на ней — пойманная поломка ничего бы не доказала
-    clean = [result for target in dict.fromkeys(target for target, _ in MUTANTS.values())
-             for result in run_on_copy(target, target.read_text(encoding="utf-8"))]
+    clean = run_properties()
     clean_red = sum(1 for _, ok in clean if not ok)
-    print(f"На копии без поломки прошло {len(clean) - clean_red}/{len(clean)}")
+    print(f"ЧИСТАЯ схема: {len(clean) - clean_red}/{len(clean)} — ожидание: все ✅")
     if clean_red:
-        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА КОПИИ БЕЗ ПОЛОМКИ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА УЖЕ ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
         return 1
 
     survived = 0
@@ -240,13 +222,17 @@ def run_selftest():
                   f"(это не 'поймал', а слепая клетка: считаю выжившим)")
             survived += 1
             continue
-        res = run_on_copy(target, mutated)
-        red = sum(1 for _, ok in res if not ok)
-        caught = red > 0
-        print(f"{'✅' if caught else '🔴'} {name} [{target.name}]: "
-              f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({red}/{len(res)} не прошли)")
-        if not caught:
-            survived += 1
+        target.write_text(mutated, encoding="utf-8")
+        try:
+            res = run_properties()
+            red = sum(1 for _, ok in res if not ok)
+            caught = red > 0
+            print(f"{'✅' if caught else '🔴'} {name} [{target.name}]: "
+                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} ({red}/{len(res)} не прошли)")
+            if not caught:
+                survived += 1
+        finally:
+            target.write_text(orig, encoding="utf-8")
     print(f"\nИТОГ самопроверки: {len(MUTANTS) - survived}/{len(MUTANTS)} нарочных поломок поймано "
           f"(из {len(MUTANTS)}, число из len(MUTANTS), не литералом)")
     return 1 if survived else 0

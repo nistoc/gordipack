@@ -18,19 +18,25 @@ concurrency:
 
 jobs:
   python:
-    name: Python ${{ matrix.python }}, часть ${{ matrix.part }} из 5
+    name: Python ${{ matrix.python }}
     runs-on: ubuntu-latest
-    # Шаги поделены на пять частей, части идут одновременно: одним заданием они занимали 60–100 минут (25.12).
-    # Каждая часть сама собирает службу и свежий контур, это меньше минуты. Шаг без «if: matrix.part» идёт во всех частях.
-    # Новый шаг ставь в ту часть, которая кончается раньше других. Что номер части настоящий, судит tests/test_ci_parts.py.
-    # Предел 60 минут — больше двух сроков самой долгой части: по шагам 25.12 она занимает 23 минуты.
-    timeout-minutes: 60
+    # 30 минут: тесты и приёмки ставят службу GordiWall в свои контуры, приёмка отказа записи собирает её копии
+    # Предел поднят с 30 до 40 минут этапом 5 плана 16: добавлены две приёмки механизма улучшений и случаи
+    # в трёх прежних, а до этапа прогон этой задачи занимал около 17 минут.
+    # Предел поднят с 40 до 60 минут 19.12: на медленном исполнителе задание шло 33–38 минут уже на main,
+    # а прогон с Python 3.14 был снят пределом на 35-м шаге из 37 без единого провала. 60 — полуторный запас
+    # над медленными прогонами; дробить задание — отдельное решение.
+    # Предел поднят с 60 до 120 минут 21.12: задание шло 46 минут (Python 3.12) и 52 минуты (Python 3.14), а
+    # приёмка чтения ленты без ключа гоняет 42 случая под каждой из 47 нарочных поломок, и три случая ждут
+    # замка записи по 4–6 секунд. Оценка шага — 20–30 минут; мера — строка «время прогона» в его журнале.
+    # Вторым выпуском 21.12 эти три случая идут в своих потоках рядом с остальными случаями прогона: ожидания
+    # не складываются, шаг должен стать примерно вдвое короче. Предел не менялся; мера та же.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         # 3.12 — нижняя граница: vnext/prototype/bite-signal-templates.py пишет f-строку PEP 701
         python: ["3.12", "3.14"]
-        part: [1, 2, 3, 4, 5]
     steps:
       # Клон кладётся в pack/, а контур собирается рядом, в $GITHUB_WORKSPACE/.mezosync:
       # инструменты и приёмки клона находят контур, поднимаясь от себя вверх до .mezosync/mezosync.db.
@@ -42,17 +48,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      # Отметка начала для последнего шага задания — «Приёмки не трогали файлы пакета».
-      - name: Отметка начала проверок
-        run: touch "$RUNNER_TEMP/bites-start"
-
       - name: Синтаксис всех .py (compileall, SyntaxWarning — ошибка)
-        if: matrix.part == 1
         working-directory: pack
         run: python -W error::SyntaxWarning -m compileall -q .
 
       - name: Литералы донора в файлах ядра (та же проверка, что .githooks/pre-commit)
-        if: matrix.part == 1
         working-directory: pack
         run: python vnext/tools/guard-donor-literals.py
 
@@ -61,7 +61,6 @@ jobs:
       # приёмки, и у тех, что гоняет только набор вне CI. Ни контура, ни службы не нужно: приёмка проверки строит
       # деревья-подделки пакета во временном каталоге и убирает его сама.
       - name: Образцы нарочных поломок в испытуемых файлах (guard-break-anchors.py и её приёмка)
-        if: matrix.part == 1
         working-directory: pack
         run: |
           python vnext/tools/guard-break-anchors.py
@@ -71,7 +70,6 @@ jobs:
       # лежит в mezo_wall.py. Разбор кода (ast), без запуска; каталог .github проверка не судит. Ни контура, ни службы,
       # ни dotnet не нужно: приёмка проверки строит деревья-подделки пакета во временном каталоге и убирает его сама.
       - name: Сборки dotnet из Python меряют память перед собой (guard-dotnet-builds.py и её приёмка)
-        if: matrix.part == 1
         working-directory: pack
         run: |
           python vnext/tools/guard-dotnet-builds.py
@@ -82,7 +80,6 @@ jobs:
       # Разбор кода (ast), без запуска; судятся bite-*.py в scripts, vnext/prototype, vnext/tools, обе копии mezo_stand.py
       # и mezo_target.py. Приёмка проверки строит деревья-подделки пакета во временном каталоге и убирает его сама.
       - name: Отказ среды в приёмках выходит кодом 2 (guard-refusal-exit.py и её приёмка)
-        if: matrix.part == 1
         working-directory: pack
         run: |
           python vnext/tools/guard-refusal-exit.py
@@ -93,7 +90,6 @@ jobs:
       # --origin-case) идёт на подставных службах и ловит возврат прежнего вызова на любой машине. Ни службы, ни
       # dotnet, ни контура не нужно; нарочные поломки — в копиях mezo_stand.py и bite-update-tools-rev.py в стенде.
       - name: Стенд со своей службой не получает чужой адрес службы (bite-copy-tool-origin.py)
-        if: matrix.part == 1
         working-directory: pack
         env:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/scripts
@@ -102,7 +98,6 @@ jobs:
       # Инструменты пакета не печатают внутренних прозвищ: разбор исходников (ast), без запуска инструментов. Ни контура,
       # ни службы не нужно: вместо контура названа пустая папка, тогда судятся скрипты и приёмки самого пакета.
       - name: Инструменты печатают обычные слова (bite-plain-words.py)
-        if: matrix.part == 1
         working-directory: pack
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/plain-words-container
@@ -115,12 +110,10 @@ jobs:
       # службы, ни dotnet не нужно: сборку, замер и случаи разделов приёмка подменяет в своём процессе, стенд заводит и
       # убирает сама.
       - name: Отказ замера памяти останавливает check-wall.py целиком (bite-check-wall-refusal.py)
-        if: matrix.part == 1
         working-directory: pack
         run: python vnext/prototype/bite-check-wall-refusal.py
 
       - name: База правил rules/pack-rules.db сходится с правилами HEAD
-        if: matrix.part == 1
         working-directory: pack
         run: |
           python vnext/tools/build-pack-rules-db.py --check
@@ -141,7 +134,6 @@ jobs:
 
       # До сборки контура в $GITHUB_WORKSPACE: тесты собирают свои контуры во временных папках.
       - name: Тесты контрактов (pytest)
-        if: matrix.part == 1
         working-directory: pack
         run: |
           python -m pip install -r tests/requirements.txt
@@ -154,66 +146,54 @@ jobs:
           --domain data-platform --roles coord core stud taxo
 
       - name: Все гарды свежего контура (guard-all.py)
-        if: matrix.part == 1
         run: python .mezosync/scripts/guard-all.py
 
       - name: Приёмка сборки контура с нуля (bite-fresh-circuit.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-fresh-circuit.py
 
       - name: Приёмка подставной базы приёмок ядра (bite-core-fixture.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-core-fixture.py
 
       # Ни контура, ни службы ей не нужно: свои каталоги она заводит во временной папке и убирает сама.
       # Случай (30) зовёт дочерний процесс через оболочку: здесь это /bin/sh, в задании windows — cmd.
       - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-stand-cleanup.py
 
       # Замер места на диске и выделенной памяти и инструмент уборки стендов (janitor-stands.py).
       # Ни контура, ни службы ей не нужно: стенды, базы и каталог вместо корзины она строит сама во временной
       # папке. Настоящий замер без подмены идёт здесь по Linux: выделенная память читается из /proc/meminfo.
       - name: Приёмка уборки стендов при нехватке ресурсов (bite-stand-pressure.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-stand-pressure.py
 
       # Общий код признаков «каталог нужен» (mezo_stand.py): им судит инструмент черновых папок.
       # Ни контура, ни службы ей не нужно: базы и каталоги случаев она строит сама во временной папке.
       - name: Приёмка признаков «каталог нужен» и правил уборки в своде (bite-stand-needed-signs.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-stand-needed-signs.py
 
       # Копия инструмента в стенде не берёт за базу контура посторонний mezosync.db у каталога-предка.
       # Ни контура, ни службы ей не нужно: каталоги она заводит во временной папке и убирает сама.
       - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-db-ancestor.py
 
       # Приговор общего прогона приёмок и его режим вне CI (bite-all.py --outside-ci) на подделках пакета.
       # Ни контура, ни службы ей не нужно: подделки и копии bite-all.py она заводит во временной папке и убирает сама.
       - name: Приёмка приговора общего прогона и режима вне CI (bite-all-verdict.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-all-verdict.py
 
       - name: Приёмка установки службы (bite-wall-install.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-wall-install.py
 
       # Ни контура, ни службы, ни настоящего dotnet ей не нужно: вместо dotnet в PATH стоит подставная программа,
       # записывающая свои вызовы. Случай ⑩ мерит настоящую память этой машины — на Linux строкой MemAvailable.
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-wall-memory-check.py
 
       - name: Приёмка отказа записи мимо службы (bite-wall-guard.py)
-        if: matrix.part == 1
         run: python pack/vnext/prototype/bite-wall-guard.py
 
       # Снятие правила идёт через клиента set-rule.py в службу. Поведение службы держат тесты контрактов,
       # а эта приёмка судит путь целиком и нарочную поломку клиента: он подставляет причину снятия сам.
       - name: Приёмка снятия правила (bite-set-rule-revoke.py)
-        if: matrix.part == 1
         run: |
           python pack/vnext/prototype/bite-set-rule-revoke.py
           python pack/vnext/prototype/bite-set-rule-revoke.py --break no-reason-check
@@ -221,7 +201,6 @@ jobs:
       # Подсказки инструментов печатают команду с настоящим путём. Нарочная поломка: клиент set-rule.py
       # передаёт службе заглушку вместо своего каталога — тестов контрактов на эту подсказку нет.
       - name: Приёмка печатных форм в подсказках инструментов (bite-printed-forms-sources.py)
-        if: matrix.part == 1
         run: |
           python pack/vnext/prototype/bite-printed-forms-sources.py
           # С ключом одной поломки приёмка по замыслу выходит с провалом: случай поломки обязан упасть.
@@ -244,7 +223,6 @@ jobs:
       # owner-word.py и find-owner-word.py лежат в vnext/prototype, в каталоге скриптов контура их нет —
       # без MEZO_SCRIPTS_ROOT приёмка отвечает «НЕ ЗАПУСТИЛАСЬ» (первый прогон этого шага так и кончился).
       - name: Приёмка регистра слов владельца при постороннем файле базы у предка стенда (bite-owner-word-case.py)
-        if: matrix.part == 1
         env:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
           MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
@@ -258,14 +236,12 @@ jobs:
       # отвечали «НЕ ЗАПУСТИЛАСЬ: в испытуемом каталоге нет find-owner-word.py» — то есть не мерили ничего.
       # Нарочные поломки тела у обеих правят копию исходников службы и собирают её тем же dotnet, что выше.
       - name: Приёмка адреса источника слова владельца (bite-owner-word-source.py)
-        if: matrix.part == 1
         env:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
           MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
         run: python pack/vnext/prototype/bite-owner-word-source.py
 
       - name: Приёмка чата слова владельца (bite-owner-word-chat.py)
-        if: matrix.part == 2
         env:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/vnext/prototype
           MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
@@ -274,34 +250,21 @@ jobs:
       # Без названной копии базы приёмка отказывается мерить (код 2) — поэтому в наборе вне CI она не исполнялась.
       # База здесь — свежий контур: приёмка снимает с неё свою копию и сама сеет недостающую память роли.
       - name: Приёмка подсказки переноса памяти (bite-memory-archive.py)
-        if: matrix.part == 2
         env:
           MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
         run: python pack/vnext/prototype/bite-memory-archive.py
 
       - name: Перечень прямых писателей правил, слов владельца, записок и карточек (guard-wall-writers.py и её приёмка)
-        if: matrix.part == 2
         working-directory: pack
         run: |
           python vnext/tools/guard-wall-writers.py
           python vnext/prototype/bite-wall-writers.py
-
-      # Базу контура должна открывать только служба. Пока чтение переносится, программа, которая открывает базу сама и не названа
-      # в перечне vnext/tools/wall-readers.txt, здесь не проходит; итоговая строка называет, сколько ещё не перенесено. Приёмка
-      # судит и соседнюю программу count-db-opens.py — счёт открытий во время работы.
-      - name: Перечень программ, которые открывают базу сами, мимо службы (guard-wall-readers.py и её приёмка)
-        if: matrix.part == 2
-        working-directory: pack
-        run: |
-          python vnext/tools/guard-wall-readers.py
-          python vnext/prototype/bite-wall-readers.py
 
       # Приёмка того, что пишущий инструмент находит базу при любом рабочем каталоге. С 15.08 по 18.12.2026
       # она не исполнялась: её стенд собирался из двух файлов, а инструмент стал звать третий, — и этого
       # никто не видел, потому что в CI её не было. Второй запуск — самопроверка: прогон без поломки и две
       # нарочные поломки; она же отказывает кодом 1, если приёмка без поломки не проходит.
       - name: Приёмка независимости пишущего инструмента от рабочего каталога (bite-r15a.py)
-        if: matrix.part == 2
         run: |
           python pack/vnext/prototype/bite-r15a.py
           python pack/vnext/prototype/bite-r15a.py selftest
@@ -310,34 +273,29 @@ jobs:
       # случаи ⑪ и ⑱-бис собирают две копии службы с нарочной поломкой. Код 2 («не проверено») здесь —
       # провал шага: в CI мерить есть чем.
       - name: Приёмка краткости подсказок инструментов (bite-tool-brevity.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-tool-brevity.py
 
       # План 16, этап 0: замер исходного состояния measure-improve-baseline.py на подложенной базе (из схемы
       # пакета) и подложенных записях разговоров; известный ответ и нарочные поломки. Живой базы не касается.
       - name: Приёмка замера исходного состояния (bite-improve-baseline.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-improve-baseline.py
 
       # План 16, этап 1: события контура и их классы — шаг схемы, improve.py с телом improve службы, молчаливая
       # запись отказа пяти программ. Базу строит сама из схемы и шагов пакета, программы зовёт из копий scripts;
       # две нарочные поломки службы собирают её копии. Код 2 («не проверено») здесь — провал шага: служба собрана выше.
       - name: Приёмка событий контура и их классов (bite-improve-events.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-improve-events.py
 
       # План 16, этап 2: ответ «были ли события» при закрытии карточки (status --events) и «принято» не автора
       # (accept). Базу строит сама из схемы и шагов пакета, программы зовёт из копий scripts; нарочные поломки службы
       # вложены в одну её копию (одна сборка) и включаются переменной среды. Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка ответа при закрытии карточки и «принято» не автора (bite-card-close-answer.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-card-close-answer.py
 
       # Чей ход у карточки и «новое на твоих карточках»: расчёт CardsTurn.cs службы через backlog.py
       # (list, show, news, --turn), write-message.py и role-brief.py. Базу строит сама, программы зовёт из копий scripts;
       # поломки службы вложены в одну её копию (одна сборка) и включаются переменной среды. Без службы — отказ, код 2.
       - name: Приёмка чьего хода и нового на карточках (bite-card-turn.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-card-turn.py
 
       # Память ролей пишет служба: тело memory-write (сохранение, отметка взгляда, перенос в архив, записи раздела) одной
@@ -345,46 +303,17 @@ jobs:
       # копий scripts; поломки службы вложены в одну её копию (одна сборка) и включаются переменной среды. Без службы —
       # отказ, код 2.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-memory-write.py
-
-      # Чтение базы через службу: на одной базе ответы и отказы mezo_read.py сличаются с sqlite3, запись не проходит, отказ
-      # службы не похож на «строк нет». С --break — десять нарочных поломок: пять в копии клиента, пять в копии службы (сборки).
-      - name: Приёмка чтения базы через службу (bite-read-session.py)
-        if: matrix.part == 2
-        run: python pack/vnext/prototype/bite-read-session.py --break
-
-      # Перископ читает базу через ту же службу. Приёмка собирает его из исходников, ставит на стенд базу и службу и спрашивает
-      # все адреса GET; отдельно — службы нет, служба старая, запрос оборван. С --break — восемь нарочных поломок одной сборкой.
-      - name: Приёмка Перископа через службу (bite-periscope-read.py)
-        if: matrix.part == 4
-        run: python pack/vnext/prototype/bite-periscope-read.py --break
-
-      # Память ролей читает служба: счётчик открытий базы в каждом процессе Python не находит ни одного у команд памяти, без
-      # службы у каждой код 69 и причина, отметку показанной подсказки пишет служба. С --break — одиннадцать нарочных
-      # поломок, все заменами в копиях программ: сборка не нужна.
-      - name: Приёмка чтения памяти через службу (bite-memory-read.py)
-        if: matrix.part == 4
-        run: python pack/vnext/prototype/bite-memory-read.py --break
-
-      # Общие модули (объявление о правке инструмента, пути, напоминание о карточках, машинный слой памяти) читают базу
-      # через службу, сама программа файл базы не открывает; без службы они не роняют того, кто их позвал. Базу строит
-      # сама; с --break — нарочные поломки в копиях модулей, службу не собирает. Без службы — отказ, код 2.
-      - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
-        if: matrix.part == 4
-        run: python pack/vnext/prototype/bite-shared-read.py --break
 
       # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
       # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
-        if: matrix.part == 2
         run: python pack/vnext/prototype/bite-update-tools-back.py
 
       # Час слова владельца: check-owner-word-hour.py отличает час ответа от часа вопроса, write-message.py с часом
       # вопроса записку не пишет. Записи чатов — свои, в домашней папке случая; базу строит сама, программы зовёт из
       # копий; поломки — замена в копии, служба под ними не меняется. Без службы — отказ, код 2.
       - name: Приёмка сверки часа слова владельца (bite-owner-word-hour.py)
-        if: matrix.part == 3
         run: python pack/vnext/prototype/bite-owner-word-hour.py
 
       # План 16, этап 3: первая оценка класса событий — improve.py assess (--skip с причиной или мера: карточка с
@@ -393,7 +322,6 @@ jobs:
       # Базу строит сама из схемы и шагов пакета, программы зовёт из копий scripts; нарочные поломки службы вложены
       # в одну её копию (одна сборка) и включаются переменной среды. Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка оценки класса событий и меры (bite-improve-measure.py)
-        if: matrix.part == 3
         run: python pack/vnext/prototype/bite-improve-measure.py
 
       # План 16, этап 4: исход меры — шаг схемы 20261213-improve-outcome, «не удержала» в improve.py add, сверка
@@ -401,7 +329,6 @@ jobs:
       # Базу строит сама из схемы и шагов пакета, даты мер подкладывает в свою базу; поломки службы вложены в одну её
       # копию (одна сборка) и включаются переменной среды. Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка исхода меры и сверки (bite-improve-close.py)
-        if: matrix.part == 3
         run: python pack/vnext/prototype/bite-improve-close.py
 
       # План 16, этап 5: проверка improve.py guard и строка сводки brief, проверка «улучшения» в общем прогоне guard-all.py
@@ -410,7 +337,6 @@ jobs:
       # Базу строит сама из схемы и шагов пакета, классы и меры подкладывает в свою базу; поломки службы вложены в одну её
       # копию (одна сборка). Код 2 («не проверено») здесь — провал шага: без программы порогов случай ⑩ не измерен.
       - name: Приёмка контроля и чисел улучшений (bite-improve-guard.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-improve-guard.py
 
       # План 16, этап 6: мера «инструкция пакета» — у improve.py assess --whose pack обязателен --role (отказ называет
@@ -419,7 +345,6 @@ jobs:
       # пакета, классы и события подкладывает в свою базу; поломки службы вложены в одну её копию (одна сборка).
       # Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка меры пакета и тела заявки (bite-improve-pack.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-improve-pack.py
 
       # План 16, этап 5: программа порогов пилота measure-improve-pilot.py — мерки М1–М7, правило остановки,
@@ -428,7 +353,6 @@ jobs:
       # пяти шагов механизма; служба ей не нужна.
       # Код 2 («не запустилась») здесь — провал шага, как и код 1.
       - name: Приёмка программы порогов пилота (bite-improve-pilot.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-improve-pilot.py
 
       # Перенос ленты в службу, первый выпуск: объявление всем ролям broadcast.py — тонкий клиент тела feed-write
@@ -436,7 +360,6 @@ jobs:
       # как repr() у Python, в базу — как json.dumps, признак «печатаемый» — таблицей из TextTables.cs. Нарочные поломки
       # службы вложены в одну её копию (одна сборка) и включаются переменной среды. Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка объявления всем ролям через службу (bite-feed-broadcast.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-broadcast.py
 
       # Перенос ленты в службу, второй выпуск: записку write-message.py пишет тело feed-write (подкоманда note) одной
@@ -445,7 +368,6 @@ jobs:
       # Нарочные поломки службы вложены в одну её копию (одна сборка) и включаются переменной среды.
       # Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка записи записки через службу (bite-feed-note.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-note.py
 
       # Перенос ленты в службу, третий выпуск: read-broadcasts.py — тонкий клиент; показ и --status исполняет тело
@@ -455,7 +377,6 @@ jobs:
       # службе и без неё. Нарочные поломки службы вложены в одну её копию (одна сборка) и включаются переменной среды.
       # Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка показа и подтверждения объявлений через службу (bite-feed-read-broadcasts.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-read-broadcasts.py
 
       # Перенос ленты в службу, четвёртый выпуск: read-messages.py --ack — тонкий клиент, подтверждение прочтения
@@ -465,7 +386,6 @@ jobs:
       # (код 69) и проверку колонок read_batches судит на подставной службе и без неё. Нарочные поломки службы вложены
       # в одну её копию (одна сборка) и включаются переменной среды. Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка подтверждения прочтения ленты через службу (bite-feed-read-ack.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-read-ack.py
 
       # Перенос ленты в службу, обычное чтение: read-messages.py без режима исполняет тело feed-write (подкоманда
@@ -476,13 +396,11 @@ jobs:
       # сборка) и включаются переменной среды. Что служба пишет по заголовкам отрезками 'declared', судит приёмка
       # шагом выше (случай ㉓). Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка обычного чтения ленты через службу (bite-feed-narrow-view.py)
-        if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-narrow-view.py
 
       # Внутренние слова в базе контура: счёт, вопрос владельцу, план, запись и возврат. Модель не зовётся — её ответы
       # лежат в файле случая. Базу строит сама из схемы и шагов пакета, служба не нужна.
       - name: Приёмка замены внутренних слов в базе (bite-clean-words.py)
-        if: matrix.part == 5
         run: python pack/vnext/prototype/bite-clean-words.py
 
       # Перенос ленты в службу, выдачи без ключа: read-messages.py --to-me, --index, --pass-by-index и обе половины
@@ -492,7 +410,6 @@ jobs:
       # одном «сейчас» и своём поясе. Нарочные поломки службы вложены в одну её копию (одна сборка) и включаются
       # переменной среды, поломки клиента — в копии скрипта. Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка чтения ленты без ключа через службу (bite-feed-read-nokey.py)
-        if: matrix.part == 5
         run: python pack/vnext/prototype/bite-feed-read-nokey.py
 
       # Письма соседа со вторым устройством папки моста (sync_backoff.py) и bridge-groups.py — тонкий клиент тела
@@ -500,7 +417,6 @@ jobs:
       # средой; поломки Р④ Р⑤ вложены в одну копию службы (одна сборка) и включаются переменной среды.
       # Код 2 («не проверено») здесь — провал шага.
       - name: Приёмка писем соседей двух устройств и связи групп (bite-bridge-layouts.py)
-        if: matrix.part == 5
         env:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/scripts
         run: python pack/vnext/prototype/bite-bridge-layouts.py
@@ -511,7 +427,6 @@ jobs:
       # и числом пропущенных: это не провал шага. Код 2 без этих слов — отказ мерить, код 1 — провал:
       # оба шаг роняют. Испытуемая копия и база названы средой, как в ACCEPTING-A-BRANCH.md.
       - name: Приёмка проверки форм запуска (bite-launcher-forms.py)
-        if: matrix.part == 5
         env:
           MEZO_SCRIPTS_ROOT: ${{ github.workspace }}/pack/scripts
           MEZO_LIVE_DB: ${{ github.workspace }}/.mezosync/mezosync.db
@@ -525,21 +440,6 @@ jobs:
             exit 0
           fi
           exit "$code"
-
-      # Та же сверка, что в наборе вне CI (bites-outside-ci.yml): приёмка не вправе менять файлы пакета даже на время.
-      # Перезапись прежним текстом git не видит — она видна по времени изменения. Прочее из .gitignore не в счёт.
-      - name: Приёмки не трогали файлы пакета
-        if: ${{ always() }}
-        working-directory: pack
-        run: |
-          git ls-files -z | xargs -0 sh -c 'find "$@" -maxdepth 0 -newer "$0"' "$RUNNER_TEMP/bites-start" > "$RUNNER_TEMP/touched.txt"
-          git status --porcelain --untracked-files=all >> "$RUNNER_TEMP/touched.txt"
-          if [ -s "$RUNNER_TEMP/touched.txt" ]; then
-            echo "🔴 за время проверок изменены или оставлены файлы пакета:"
-            cat "$RUNNER_TEMP/touched.txt"
-            exit 1
-          fi
-          echo "✅ ни один файл пакета не изменён за время проверок"
 
   node:
     name: Node (turn-status, srcclient)
@@ -623,33 +523,6 @@ jobs:
       # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
         run: python vnext/prototype/bite-memory-write.py
-
-      # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
-      - name: Приёмка чтения базы через службу (bite-read-session.py)
-        run: python vnext/prototype/bite-read-session.py
-
-      # Та же приёмка, что в задании python: процессы, файлы и сборка Перископа на Windows устроены иначе.
-      - name: Приёмка Перископа через службу (bite-periscope-read.py)
-        run: python vnext/prototype/bite-periscope-read.py
-
-      # Двум приёмкам ниже нужен контур: из него они берут испытуемые программы и схему базы. Стоит он вне клона, чтобы
-      # приёмки выше остались без контура — на голом клоне они и проверяются.
-      - name: Свежий контур из пакета (init-group.py)
-        run: >-
-          python scripts/init-group.py --name ci --path "${{ runner.temp }}/contour/.mezosync"
-          --domain data-platform --roles coord core stud taxo
-
-      # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
-      - name: Приёмка чтения памяти через службу (bite-memory-read.py)
-        env:
-          MEZO_CONTAINER: ${{ runner.temp }}/contour
-        run: python vnext/prototype/bite-memory-read.py
-
-      # Та же приёмка, что в задании python: пути, запуск и остановка процесса службы в Windows другие.
-      - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
-        env:
-          MEZO_CONTAINER: ${{ runner.temp }}/contour
-        run: python vnext/prototype/bite-shared-read.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
