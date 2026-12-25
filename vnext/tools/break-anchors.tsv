@@ -180,7 +180,7 @@ check	bite-read-mark.py	мимо=BREAK	не-прочитано=11
 # без-образца: return, break, pass, return-no-full, first-line, declared-return, declared-layer-return — правка по строкам; место — строка-якорь, которую сама приёмка обязана найти ровно раз (иначе отказ «НЕ ЛЕГЛА»)
 check	bite-read-phoenix-sections.py	файл=scripts/read-phoenix.py	мимо=BREAKS,BREAK_FAILS	без-образца=return,break,pass,return-no-full,first-line,declared-return,declared-layer-return	поломок=BREAKS
 # мимо: judge — подмены в копии клиента, которыми ставятся случаи ⑨ и ⑩; место замены не одно — случай сам говорит об этом
-check	bite-read-session.py	файл=CLIENT_BREAKS@scripts/mezo_read.py,SERVICE_BREAKS[1]@vnext/service/GordiWall/ReadSession.cs,SERVICE_BREAKS[2]@vnext/service/GordiWall/SqliteStatement.cs,SERVICE_BREAKS[3]@vnext/service/GordiWall/Sqlite.cs	мимо=judge	поля=CLIENT_BREAKS:2,3;SERVICE_BREAKS:3,4
+check	bite-read-session.py	файл=CLIENT_BREAKS@scripts/mezo_read.py,SERVICE_BREAKS[1]@vnext/service/GordiWall/ReadSession.cs,SERVICE_BREAKS[2]@vnext/service/GordiWall/SqliteStatement.cs,SERVICE_BREAKS[3]@vnext/service/GordiWall/ReadSession.cs,SERVICE_BREAKS[4]@vnext/service/GordiWall/Sqlite.cs	мимо=judge	поля=CLIENT_BREAKS:2,3;SERVICE_BREAKS:3,4
 check	bite-recycle-bin-checks.py	файл=vnext/prototype/mezo_stand.py	поля=BREAKS:3,4
 check	bite-refs-check-entry.py	файл=scripts/refs_check.py
 check	bite-remove-rows-shrink.py	файл=weaken@scripts/backup-db.py,weaken_remove_tool@scripts/remove-rows.py

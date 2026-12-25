@@ -235,6 +235,9 @@
 #                bite-actor-role-hint.py: 0 30 0 → 0 32 0, случаи ⑯ и ⑰ появились 05.12. Сверены все строки перечня:
 #                24 по журналу CI, 76 отдельными прогонами на Linux; иначе там только две приёмки, чьи случаи о Windows
 #                (bite-loud-cleanup.py и bite-recycle-bin-checks.py).
+#                выпуск 25.12, чтение базы через службу: добавлена bite-read-session.py (своя: базу строит из схемы
+#                источника и сеет сама). «Было» 0 16 0 — 12 случаев, у ③, ⑥ и ⑩ по две строки; поломки — только с
+#                ключом --break, он стоит в шаге CI.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -311,6 +314,7 @@ bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
+bite-read-session.py                     Г1     own  0 16 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
 bite-recycle-bin-checks.py               Г1     own   0 21 0
 bite-review-queue.py                     Г1     own  0 7 0

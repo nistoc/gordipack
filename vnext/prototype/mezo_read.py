@@ -93,7 +93,7 @@ class _Service:
             raise _refuse(f"{exe.as_posix()} не запустился: {e}", quiet) from e
         hello = self.ask({"protocol": PROTOCOL, "program": Path(sys.argv[0]).name, "role": os.environ.get("MEZO_ROLE", "")},
                          silence="служба не знает режима чтения: она старше этой программы. Обновите контур: update-tools.py --apply")
-        if hello.get("protocol") != PROTOCOL or "error" in hello:
+        if "error" in hello or not hello.get("protocol", 0) >= PROTOCOL:   # служба новее программы её понимает
             self.stop()
             reason = hello.get("error", {}).get("internal") or f"служба назвала версию разговора {hello.get('protocol')}"
             raise _refuse(f"{reason}. Обновите контур: update-tools.py --apply", quiet)
