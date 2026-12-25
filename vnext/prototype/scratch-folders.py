@@ -112,7 +112,8 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
        оттуда. Сам инструмент этого не делает (решение 25.12.2026): корзина помнит адрес, с
        которого папку убрали, и вернула бы её по короткому пути, а не на прежнее место, —
        такое решает хозяин папки, зная, что теряет.
-  «убрать» — всё остальное.
+  «убрать» — всё остальное. Ссылка (symlink, junction) ВНУТРИ подпапки переносу не мешает: Корзина уносит её саму и
+       по ней не идёт; план называет её путь и цель, чтобы хозяин папки знал об этом до уборки.
 
 КОПИЯ БАЗЫ КООРДИНАЦИИ — файл с заголовком «SQLite format 3» И таблицей messages.
   Не по имени файла: мусор с именем mezosync.db копией не считается, а снимок с любым
@@ -268,6 +269,7 @@ class TreeScan:
     denied: list = field(default_factory=list)
     unreadable: list = field(default_factory=list)    # (путь, причина)
     is_link: bool = False
+    links: list = field(default_factory=list)         # ссылки внутри дерева: (путь от его верха, куда ведёт)
     truncated: bool = False                           # обход оборван по времени (--brief)
 
     @property
@@ -342,6 +344,25 @@ def is_link_path(p: Path) -> bool:
         return os.path.islink(p) or bool(getattr(os.path, "isjunction", lambda _x: False)(p))
     except OSError:
         return False
+
+
+def link_target(path: str) -> str:
+    """Куда ведёт ссылка — словами; не прочиталась — так и говорим."""
+    try:
+        return os.readlink(path).removeprefix("\\\\?\\")
+    except OSError:
+        return "цель не читается"
+
+
+def links_words(links) -> str:
+    """Ссылки внутри подпапки. Корзина уносит саму ссылку и не идёт по ней (опыт с junction 25.12.2026 02:58 UTC: файл
+    цели на месте, ссылка лежит в Корзине внутри папки), поэтому это не отказ, а строка плана."""
+    if not links:
+        return ""
+    path, target = links[0]
+    more = f" и ещё {len(links) - 1}" if len(links) > 1 else ""
+    return (f" · внутри ссылка на другое место: {path} → {target}{more}; в Корзину уйдёт сама ссылка, "
+            f"её цель остаётся")
 
 
 def has_messages_table(path: str) -> bool:
@@ -431,6 +452,7 @@ def scan_tree(top: Path, deadline: float | None = None, exact: bool = True) -> T
             if is_link_entry(entry):
                 # ссылку не проходим (она ведёт за пределы папки) и её собственный час не
                 # берём: её появление уже сдвинуло час правки каталога, где она лежит
+                scan.links.append((os.path.relpath(path, top_s), link_target(path)))
                 continue
             try:
                 is_dir = entry.is_dir(follow_symlinks=False)
@@ -817,7 +839,7 @@ def decide(scan: TreeScan, refs, now: float, signs=()):
         return REFUSE, "отказ: нет доступа"
     if scan.unreadable:
         return REFUSE, f"отказ: не читается ({scan.unreadable[0][1]})"
-    return REMOVE, "убрать"
+    return REMOVE, "убрать" + links_words(scan.links)
 
 
 def measure_folder(scratch: Path, index: dict, now: float, sources=None):

@@ -138,6 +138,7 @@ own-scratch-folders) приёмка сама снимает с копии до �
   ㊿ папка чата не на том томе, что назван буквой диска в её пути → уборка не начата, код 2; встречный: все на
      своём томе — уборка идёт. Судит функции: второго тома у стенда нет, том подменён
   Ⓐ --contour называет каталог из 16 знаков, который сам ссылка, и не меряет его; цель цела
+  Ⓑ ссылка внутри подпапки, которую пора убрать → в плане названы её путь и цель; встречный: ссылки нет — слов нет
 
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — словарь BREAKS, ожидаемые провалы каждой записаны ДО
 прогона в BREAK_FAILS; прогон с --break печатает ожидание до случаев и сверяет с фактом
@@ -518,6 +519,10 @@ BREAKS = {
         "    if short_count:",
         "    if False:",
         "сводка контура молчит о коротких папках"),
+    "inner-link-silent": (
+        "    if not links:",
+        "    if True:",
+        "ссылка внутри подпапки не названа: план говорит «убрать» и молчит о ней"),
 }
 
 # В какой файл копии ложится поломка: по умолчанию — в копию инструмента; поломки общего кода
@@ -566,7 +571,7 @@ BREAK_FAILS = {
     "small-size-in-gb": "⑯㉕㊻㊾",
     "root-copies-dropped": "⑰",
     "folder-unchecked": "⑱",
-    "links-followed": "⑲",
+    "links-followed": "⑲Ⓑ",
     "contour-roles-silent": "⑳",
     "ref-errors-apply-proceeds": "㉑㉟",
     "apply-any-db": "㉑",
@@ -626,6 +631,9 @@ BREAK_FAILS = {
     "merged-names-twice": "㊾",
     "volume-unchecked": "㊿",
     "contour-link-top-silent": "Ⓐ",
+    # 📋 Ссылка внутри подпапки — записано 25.12.2026 ~03:05 UTC, ДО первого прогона случая Ⓑ. Прогон добавил Ⓑ к
+    # «links-followed»: обход, идущий по ссылке, её не называет.
+    "inner-link-silent": "Ⓑ",
 }
 
 
@@ -1445,7 +1453,8 @@ def main() -> int:
             targets = (tgt_top / "keep.txt").is_file() and (tgt_in / "keep.txt").is_file()
             case("⑲ ссылка верхнего уровня → «отказ: ссылка на другое место» и на месте; подпапка со "
                  "ссылкой внутри убрана; цели обеих ссылок целы; код 1",
-                 code == 1 and d_top == "отказ: ссылка на другое место" and d_with == "убрать"
+                 # решение — до « · »: слова о ссылке внутри, что идут следом, судит случай Ⓑ
+                 code == 1 and d_top == "отказ: ссылка на другое место" and d_with.split(" · ")[0] == "убрать"
                  and top_left and with_moved and targets,
                  f"код {code} (ждём 1) · верхняя ссылка: «{d_top}», на месте: {top_left} · подпапка "
                  f"со ссылкой: «{d_with}», в подменной корзине: {with_moved} · цели целы: {targets}")
@@ -2016,6 +2025,36 @@ def main() -> int:
                  f"код {code} · каталог назван: {named} · в итоге одна папка: {'ИТОГ: папок 1 ' in out} · отпечаток "
                  f"цели: {'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)} · встречный: код "
                  f"{c_n}, строки нет: {'сам ссылка на другое место' not in o_n}")
+
+        # ── Ⓑ ссылка внутри подпапки ──
+        junction_b = True
+        target_b, holder, plain = SANDBOX / f"jb-{token}", n("with"), n("plain")
+        try:
+            folder(target_b, "keep", size=MIB)
+            top_b = folder(scratch("B"), holder)
+            (top_b / "sub").mkdir()
+            make_junction(target_b, top_b / "sub" / "out")
+            for d in (top_b / "sub", top_b):          # не age(): os.walk прошёл бы по ссылке
+                touch(d, 2 * DAY)
+            folder(scratch("B"), plain)
+        except (OSError, ImportError, AttributeError) as e:
+            junction_b = False
+            unmeasured("Ⓑ ссылка внутри подпапки названа в плане уборки",
+                       f"ссылку-junction создать не вышло ({e}) — случай не подделывается")
+        if junction_b:
+            before = fingerprint(target_b)
+            code, out, _t = run_tool(tool, stand, root("B"), trash("B"), "--role", role)
+            after = fingerprint(target_b)
+            row_with = next((l for l in lines_of(out) if holder in l and "убрать" in l), "")
+            row_plain = next((l for l in lines_of(out) if plain in l and "убрать" in l), "")
+            named = (f"внутри ссылка на другое место: {os.path.join('sub', 'out')} → {target_b}" in row_with
+                     and "её цель остаётся" in row_with)
+            silent = bool(row_plain) and "внутри ссылка" not in row_plain
+            case("Ⓑ ссылка внутри подпапки, которую пора убрать → в плане названы её путь и цель; цель цела; "
+                 "встречный: ссылки нет — слов нет",
+                 code == 0 and named and silent and before == after,
+                 f"код {code} · ссылка названа: {named} · соседняя подпапка без лишних слов: {silent} · отпечаток цели: "
+                 f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
 
         # ═══ ИТОГ: счёт случаев и покрытие поломками — из словаря, а не числом в тексте ═══
         covered = set().union(*(set(v) for v in BREAK_FAILS.values()))
