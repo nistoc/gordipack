@@ -9,6 +9,9 @@ md-phase.py — фаза перехода md → база в ЭТОМ конту
 только этот инструмент. Что значит каждая фаза в контуре — в самом правиле; инструмент значений
 не толкует, он хранит число и показывает, что из него напечатает шапка.
 
+Базу читает и пишет служба контура (mezo_read.py, отметки md-phase и md-phase-clear): строка meta и строка журнала правок
+ложатся одной транзакцией. Холостой прогон отметку не зовёт вовсе.
+
 ЗАПУСК:
     python <КОНТУР>/.mezosync/scripts/md-phase.py                         # показать
     python <КОНТУР>/.mezosync/scripts/md-phase.py --set 4 --actor COORD   # записать фазу 1–4
@@ -23,10 +26,11 @@ target meta.md_phase, diff «было → стало»). Рука — флаг -
 пути (--db или рядом со скриптом): отказ общего разбора пути или открытия файла, файл не создаётся ·
 2 — отказ словами, база не тронута: фаза не из 1–4 · правила перехода в базе нет или оно снято
 (фаза без правила шапке не нужна, и запись учила бы, что переход идёт) · рука не названа · нет
-таблицы meta.
+таблицы meta · 69 — службы контура нет или она отказала, причина в потоке ошибок.
 """
 
 import argparse
+import atexit
 import importlib.util
 import os
 import sqlite3
@@ -35,6 +39,7 @@ from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import dryrun
+import mezo_read
 
 HERE = Path(__file__).resolve().parent
 
@@ -131,13 +136,28 @@ def show(conn, db):
             print(f"   👉 записать: python {HERE.as_posix()}/md-phase.py --set <1–4> --actor <РОЛЬ>")
 
 
-def audit(conn, actor, action, diff):
-    cur = conn.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?,?,?,?)",
-                       (actor, action, f"meta.{MD_PHASE_KEY}", diff))
-    return cur.lastrowid
+class AsWritten:
+    """База, в которой признак фазы уже такой, каким его сделала бы запись: холостой прогон печатает по ней ту же шапку."""
+
+    def __init__(self, conn, value):
+        self.conn, self.value = conn, value
+
+    def execute(self, sql, params=()):
+        if params == (MD_PHASE_KEY,):
+            return self.conn.execute("SELECT :value WHERE :value IS NOT NULL", {"value": self.value})
+        return self.conn.execute(sql, params)
 
 
-def set_phase(conn, raw, actor_flag):
+def write(conn, dry, value, actor):
+    """Записать фазу (None — убрать признак). Возврат: (номер строки журнала правок, база для показа шапки)."""
+    if dry:
+        row = conn.execute("SELECT coalesce(max(id), 0) + 1 FROM audit_log").fetchone()[0]
+        return row, AsWritten(conn, value)
+    done = conn.mark("md-phase-clear", actor=actor) if value is None else conn.mark("md-phase", actor=actor, value=value)
+    return done["results"][0][0][0], conn
+
+
+def set_phase(conn, raw, actor_flag, dry):
     value = (raw or "").strip()
     if value not in PHASES:
         refuse(f"фаза «{raw}» не из 1, 2, 3, 4.")
@@ -154,18 +174,15 @@ def set_phase(conn, raw, actor_flag):
         print(f"✅ уже записано: meta.{MD_PHASE_KEY} = {value} — менять нечего, журнал правок не тронут")
         print(f"   шапка read-phoenix.py печатает: {header_line(conn)}")
         return
-    conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (MD_PHASE_KEY, value))
     was = "—" if old is None else str(old)
-    row = audit(conn, actor, "md_phase_set", f"{was} → {value}")
-    conn.commit()
+    row, conn = write(conn, dry, value, actor)
     print(f"✅ записано: meta.{MD_PHASE_KEY} = {value} (было: {was}) · рука: {actor} · "
           f"строка журнала правок {row}")
     print(f"   шапка read-phoenix.py печатает: {header_line(conn)}")
     print("   Текст шапки сменился — каждая роль увидит её целиком при следующем чтении своей памяти.")
 
 
-def clear_phase(conn, actor_flag):
+def clear_phase(conn, actor_flag, dry):
     old = stored_value(conn)
     if old is False:
         refuse("таблицы meta в базе нет — убирать нечего и негде.")
@@ -173,9 +190,7 @@ def clear_phase(conn, actor_flag):
         print(f"✅ признака meta.{MD_PHASE_KEY} в базе нет — убирать нечего, журнал правок не тронут")
         return
     actor = pick_actor(actor_flag)
-    conn.execute("DELETE FROM meta WHERE key = ?", (MD_PHASE_KEY,))
-    row = audit(conn, actor, "md_phase_clear", f"{old} → —")
-    conn.commit()
+    row, conn = write(conn, dry, None, actor)
     print(f"✅ убрано: meta.{MD_PHASE_KEY} (было: {old}) · рука: {actor} · строка журнала правок {row}")
     print(f"   шапка read-phoenix.py печатает: {header_line(conn)}")
 
@@ -193,16 +208,19 @@ def main():
     args = ap.parse_args()
 
     db = str(resolve_db(args.db, __file__))
-    writes = args.set_to is not None or args.clear
-    try:  # mode=rw: connect НЕ создаёт пустую базу при опечатке пути
-        conn = dryrun.connect(f"file:{db}?mode=rw" if writes else f"file:{db}?mode=ro",
-                              args.dry_run and writes, uri=True)
+    dry = args.dry_run and (args.set_to is not None or args.clear)
+    if dry:
+        print(dryrun.BANNER, file=sys.stderr)
+    try:
+        conn = mezo_read.connect(db, __file__)
     except sqlite3.OperationalError:
         sys.exit(f"ERR: БД не найдена: {db}")
+    if dry:
+        atexit.register(dryrun._finish, conn)
     if args.set_to is not None:
-        set_phase(conn, args.set_to, args.actor)
+        set_phase(conn, args.set_to, args.actor, dry)
     elif args.clear:
-        clear_phase(conn, args.actor)
+        clear_phase(conn, args.actor, dry)
     else:
         show(conn, db)
 
