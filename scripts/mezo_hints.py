@@ -26,32 +26,19 @@
     перезаписывается заново при каждом полном показе. Вопрос здесь только «видела ли
     роль ЭТОТ текст недавно», а не «когда были все разы».
 
-ЧТЕНИЕ НА mode=ro / `db_path` — для инструментов без пишущего соединения. Часть
-инструментов координации открывает базу ТОЛЬКО ДЛЯ ЧТЕНИЯ (role-brief.py и подобные —
-`sqlite3.connect("file:...?mode=ro", uri=True)` через `resolve_db(..., readonly=True)`,
-карточка #391): им есть чем читать отметку «эта роль это видела», но нечем её записать —
-`conn.execute(INSERT...)` на таком соединении падает `sqlite3.OperationalError: attempt
-to write a readonly database`. Для них — необязательный именованный параметр `db_path`:
-путь к ТОЙ ЖЕ живой базе, по которому подсказка, если запись через `conn` не удалась,
-открывает СВОЁ короткое соединение (обычное, не ro), делает INSERT OR REPLACE, коммитит
-и сразу закрывает — и только ради этой одной отметки; `conn` вызывающего при этом не
-трогается (ни commit, ни rollback на нём после неудачи). Это НЕ меняет характер самого
-вызова инструмента: то, что инструмент показывает роли (полный текст подсказки или
-строка-ссылка), не зависит от того, как записалась отметка, — отметка показа сама по
-себе служебная и не часть ответа инструмента. `db_path` не передан — поведение то же,
-что и раньше: неудачная запись на ro-соединении, как и любая другая беда базы,
-откатывается в сторону полного текста, ничего не падает.
+КТО ПИШЕТ ОТМЕТКУ — служба контура, отдельным коротким соединением; этот помощник своих соединений
+с базой не заводит. Откуда берётся путь базы:
+  · `conn` — соединение чтения через службу (mezo_read.connect): отметка уходит через него же;
+  · `conn` — ещё sqlite3: путь называет `db_path`, а без него — само соединение (PRAGMA database_list);
+  · `conn` нет, есть `db_path`: через службу идут и чтение отметки, и запись.
+База в памяти (копия холостого прогона) отметки не получает: показывать было некому. Не получает её и база,
+в которой у вызывающего открыта незавершённая запись: служба ждала бы его, а он — её.
+Служба не нашлась или отказала — текст показан целиком, отметка не записана, инструмент работает дальше:
+то же правило, что для любой другой беды с базой.
 
 Использование в инструменте координации:
-    import sqlite3
-    import mezo_hints
-
-    conn = sqlite3.connect(db_path)
+    conn = mezo_read.connect(db, __file__)
     mezo_hints.подсказка(conn, role, "guard-all-порядок", ТЕКСТ_ПОДСКАЗКИ, full=args.full)
-
-    # инструмент, читающий базу через mode=ro (role-brief.py и подобные):
-    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    mezo_hints.подсказка(conn, role, "ключ", ТЕКСТ, db_path=str(db))
 
 Схема — таблица `hint_seen` (role, hint_key, content_hash, shown_at; PK role+hint_key),
 заводится миграцией `migrations/20260907-hint-seen.py`.
@@ -70,16 +57,13 @@ to write a readonly database`. Для них — необязательный и
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
-import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 
-
-def _час_сейчас_iso() -> str:
-    """Текущий час UTC как naive ISO-строка (без смещения) — формат hint_seen.shown_at."""
-    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0).isoformat()
+import mezo_read         # отметку показа пишет служба; чтение без соединения вызывающего — тоже через неё
 
 
 def _разобрать_час(текст):
@@ -111,105 +95,62 @@ def подсказка(conn, role, key: str, text: str, *, ttl_hours: float = 24
     и БАЗУ НЕ ТРОГАЕМ. Сравнивать «уже видела» не с чем, когда роль не названа, — печатать
     сокращённо для «никого» нельзя.
 
-    db_path — путь к живой базе (необязателен). Нужен, когда `conn` открыт только для
-    чтения (mode=ro) или вовсе не передан: отметка показа тогда пишется через отдельное
-    короткое соединение по этому пути, `conn` вызывающего при этом не трогается. Чтение
-    отметки всегда идёт через `conn`, если он дан (SELECT на ro-соединении работает как
-    обычно); `db_path` открывается на чтение только когда `conn is None`. Не меняет то,
-    что видит роль, — только то, сохраняется ли факт показа.
+    conn, db_path — чем читать отметку и как служба узнаёт путь базы: см. «КТО ПИШЕТ ОТМЕТКУ»
+    в шапке файла. Что видит роль, от этого не зависит — только то, сохранится ли факт показа.
     """
     if full or not role or (conn is None and db_path is None):
         print(text)
         return True
 
-    свой_conn = None
+    text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    own = None                   # соединение, открытое здесь: вызывающий своего не дал
     try:
-        if conn is None:
-            # conn не дан, но есть db_path — своё соединение обслуживает и чтение,
-            # и запись (см. докстринг): инструменту без соединения этого достаточно.
-            свой_conn = sqlite3.connect(db_path)
-            рабочий_conn = свой_conn
-        else:
-            рабочий_conn = conn
-
-        row = рабочий_conn.execute(
-            "SELECT content_hash, shown_at FROM hint_seen WHERE role = ? AND hint_key = ?",
-            (role, key)).fetchone()
-
-        свежая = False
-        if row is not None:
-            прежний_hash, прежний_shown_at = row
-            текущий_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
-            час = _разобрать_час(прежний_shown_at)
-            не_протухла = (час is not None
-                           and datetime.now(timezone.utc).replace(tzinfo=None) - час
-                           <= timedelta(hours=ttl_hours))
-            свежая = (прежний_hash == текущий_hash) and не_протухла
-
-        if свежая:
-            print(f"ℹ️ подсказка «{key}» показана {_когда_человеку(row[1])}; "
-                  f"полный текст — добавь --full")
-            return False
-
-        # Записи нет, ИЛИ текст сменился, ИЛИ отметка старше TTL — показываем целиком.
-        # Показ роли и запись отметки — РАЗНЫЕ действия: текст печатается ЗДЕСЬ, один
-        # раз, и дальше ничто в этой функции его не печатает повторно — неудача записи
-        # ниже меняет только то, помнит ли база «роль это видела», а не то, что роль
-        # уже увидела.
-        print(text)
-
-        отметка = (role, key, hashlib.sha1(text.encode("utf-8")).hexdigest(), _час_сейчас_iso())
-        # ⚡ КАРТОЧКА #659 (находка помощника группы B, замер впрямую): неудачная попытка
-        # записи оставляла ЧУЖОЕ соединение с открытой пустой транзакцией — она копилась от
-        # подсказки к подсказке одного процесса и держала каждую следующую ОТДЕЛЬНУЮ запись
-        # весь busy_timeout (1-й показ процесса 0,01 с и пишется, 2-й/3-й/4-й — по 5,5 с и
-        # молча НЕ пишутся): «показана один раз» сбывалось только у ПЕРВОЙ подсказки
-        # процесса (role-brief.py зовёт четыре подряд). Запоминаем, была ли транзакция
-        # открыта ДО нашей попытки: откатываем только ту, что открыла сама попытка, —
-        # чужую недописанную правку на этом соединении не трогаем.
-        была_транзакция = bool(getattr(рабочий_conn, "in_transaction", False))
         try:
-            рабочий_conn.execute(
-                "INSERT OR REPLACE INTO hint_seen (role, hint_key, content_hash, shown_at) "
-                "VALUES (?, ?, ?, ?)", отметка)
-            рабочий_conn.commit()
-        except Exception:  # noqa: BLE001 — запись через рабочий_conn не удалась (типично:
-            # «attempt to write a readonly database» на mode=ro-соединении, но ловим ЛЮБУЮ
-            # беду — тот же принцип отката, что и у внешнего except ниже). conn вызывающего
-            # дальше НЕ трогаем — кроме транзакции, которую открыла сама неудачная попытка.
-            if not была_транзакция and getattr(рабочий_conn, "in_transaction", False):
-                try:
-                    рабочий_conn.rollback()
-                except Exception:  # noqa: BLE001 — не смогли — не хуже, чем было прежде
-                    pass
-            if db_path is not None and рабочий_conn is not свой_conn:
-                # Отдельное КОРОТКОЕ соединение на запись — только когда рабочий_conn это
-                # ЧУЖОЕ соединение (свой_conn уже пытался писать сам, второй попытки той же
-                # связкой не нужно).
-                try:
-                    отдельный_conn = sqlite3.connect(db_path)
-                    try:
-                        отдельный_conn.execute(
-                            "INSERT OR REPLACE INTO hint_seen (role, hint_key, content_hash, "
-                            "shown_at) VALUES (?, ?, ?, ?)", отметка)
-                        отдельный_conn.commit()
-                    finally:
-                        отдельный_conn.close()
-                except Exception:  # noqa: BLE001 — и запасной путь не удался (негодный
-                    # db_path, база занята и т.п.). Не страшно: текст уже показан ПОЛНОСТЬЮ
-                    # строкой выше — откат в сторону полноты уже случился. Отметка просто не
-                    # сохранится, и в следующий раз подсказка снова покажется целиком —
-                    # это и есть корректный откат, а не молчание.
-                    pass
-        return True
-    except Exception:  # noqa: BLE001 — беда СЛУЧИЛАСЬ ДО печати текста (нет таблицы, база
-        # не открылась, она занята другим процессом, db_path сам не открылся и т.п.) —
-        # печатаем целиком, это единственный показ в этом вызове.
+            if conn is None:
+                conn = own = mezo_read.connect(db_path, __file__, quiet=True)
+            shown = conn.execute("SELECT content_hash, shown_at FROM hint_seen WHERE role = ? AND hint_key = ?",
+                                 (role, key)).fetchone()
+        except (Exception, mezo_read.NoService):  # noqa: BLE001 — таблицы нет, база занята, службы нет: печатаем целиком
+            print(text)
+            return True
+
+        if shown is not None:
+            shown_hash, shown_at = shown
+            at = _разобрать_час(shown_at)
+            if (shown_hash == text_hash and at is not None
+                    and datetime.now(timezone.utc).replace(tzinfo=None) - at <= timedelta(hours=ttl_hours)):
+                print(f"ℹ️ подсказка «{key}» показана {_когда_человеку(shown_at)}; "
+                      f"полный текст — добавь --full")
+                return False
+
+        # Показ роли и запись отметки — РАЗНЫЕ действия: текст печатается здесь, один раз, и неудача записи
+        # меняет только то, помнит ли база «роль это видела».
         print(text)
+        try:
+            _mark_shown(conn, db_path, role, key, text_hash)
+        except (Exception, mezo_read.NoService):  # noqa: BLE001 — в следующий раз подсказка снова покажется целиком
+            pass
         return True
     finally:
-        if свой_conn is not None:
-            свой_conn.close()
+        if own is not None:
+            with contextlib.suppress(mezo_read.NoService):
+                own.close()
+
+
+def _mark_shown(conn, db_path, role: str, key: str, text_hash: str) -> None:
+    """Попросить службу записать показ. Соединение вызывающего при этом не трогается."""
+    if isinstance(conn, mezo_read.Connection):
+        conn.mark("hint", role=role, key=key, hash=text_hash)
+        return
+    # ⚡ Незавершённая запись вызывающего держит базу, пока он не закончит, а он ждёт отметку: её не дождался бы никто,
+    # и каждая подсказка стоила бы всего срока ожидания занятой базы.
+    if conn.in_transaction:
+        return
+    file = next((row[2] for row in conn.execute("PRAGMA database_list").fetchall() if row[1] == "main"), "")
+    if not file:                 # база в памяти: холостой прогон следа не оставляет
+        return
+    with contextlib.closing(mezo_read.connect(db_path or file, __file__, quiet=True)) as service:
+        service.mark("hint", role=role, key=key, hash=text_hash)
 
 
 def кто_читает(actor=None, role=None) -> str:

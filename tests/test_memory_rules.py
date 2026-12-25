@@ -95,7 +95,7 @@ def dump_db(circuit, skip=()):
 
 def sql(circuit, statement, params=()):
     """Подготовка состояния прямым SQL (то, что в живом контуре сделала бы чужая рука)."""
-    conn = circuit.connect()
+    conn = circuit.connect_for_seed()
     try:
         conn.execute(statement, params)
         conn.commit()
@@ -1254,8 +1254,12 @@ def test_direct_update_of_rules_is_refused_in_a_fresh_circuit(circuit):
     Имя функции здесь нарочно не названо: проверка писателей (vnext/tools/guard-wall-writers.py) разрешает его только
     в поимённо названных местах, и тест в их число не входит."""
     key = active_key(circuit)
-    with pytest.raises(sqlite3.OperationalError, match="no such function"):
-        sql(circuit, "UPDATE rules SET body = body || ? WHERE rule_key = ?", ("\nпрямая правка\n", key))
+    conn = circuit.connect()        # обычное соединение: посев (sql) отказа не видит нарочно
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="no such function"):
+            conn.execute("UPDATE rules SET body = body || ? WHERE rule_key = ?", ("\nпрямая правка\n", key))
+    finally:
+        conn.close()
 
 
 def test_export_apply_builds_the_mirror_from_the_database(circuit):

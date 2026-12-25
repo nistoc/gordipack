@@ -154,7 +154,7 @@ internal sealed class SqliteRow
 /// а нативный код держит на них указатели.</summary>
 internal sealed class SqliteDb : IDisposable
 {
-    private const int OpenReadWrite = 0x2, OpenCreate = 0x4, OpenUriFlag = 0x40;
+    private const int OpenReadOnlyFlag = 0x1, OpenReadWrite = 0x2, OpenCreate = 0x4, OpenUriFlag = 0x40;
     private const int FlagUtf8 = 0x1, FlagDeterministic = 0x800;
     /// <summary>SQLITE_INNOCUOUS (SQLite с 3.31): функция без побочных действий; без флага триггер, зовущий её, при
     /// trusted_schema=OFF получает отказ «unsafe use of …».</summary>
@@ -175,14 +175,17 @@ internal sealed class SqliteDb : IDisposable
     internal IntPtr Handle => _handle;
 
     /// <summary>
-    /// Имя функции без аргументов, возвращающей 1. Её регистрируют все соединения пишущих команд службы; по ней
-    /// триггеры таблиц rules и owner_words узнают запись службы (тело триггера зовёт её и отказывает, если ответ не 1).
+    /// Имя функции, возвращающей 1. Её регистрируют все соединения пишущих команд службы; по ней триггеры таблиц под отказом
+    /// узнают запись службы (тело триггера зовёт её с именем своей таблицы и отказывает, если ответ не 1).
     /// Соединение без функции получает «no such function». Это защита от СЛУЧАЙНОЙ записи, не от умысла. Имя — одной константой.
     /// </summary>
     public const string WritesOnlyFunctionName = "gordi_wall_writes_only";
 
     /// <summary>Открыть СУЩЕСТВУЮЩИЙ файл на чтение и запись. Создания нет: нет файла — отказ, а не пустая база.</summary>
     public static SqliteDb OpenExisting(string path) => Open(path, OpenReadWrite);
+
+    /// <summary>Открыть СУЩЕСТВУЮЩИЙ файл только на чтение, со своим сроком ожидания занятой базы: чтение для программ (ReadSession).</summary>
+    public static SqliteDb OpenReadOnly(string path, int busyMs) => Open(path, OpenReadOnlyFlag, busyMs);
 
     /// <summary>
     /// sqlite3.connect(строка, uri=True) у Python: те же флаги (чтение, запись, создание, разбор URI) и та же строка КАК ЕСТЬ —
@@ -193,9 +196,14 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
     public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);
 
-    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: функция без аргументов, всегда 1. Помечена
-    /// SQLITE_INNOCUOUS — флаг правдив, побочных действий у функции нет; только у неё одной.</summary>
-    public void RegisterWritesOnlyFunction() => RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);
+    /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: всегда 1, для любой таблицы. Два вида вызова: с именем
+    /// таблицы — нынешние триггеры, без аргумента — триггеры прежнего набора (rules и owner_words). Помечена SQLITE_INNOCUOUS —
+    /// флаг правдив, побочных действий у функции нет; только у неё одной.</summary>
+    public void RegisterWritesOnlyFunction()
+    {
+        foreach (var argCount in new[] { 0, 1 })
+            RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous, argCount);
+    }
 
     /// <summary>Сколько строк изменил последний завершённый INSERT, UPDATE или DELETE (как cursor.rowcount у Python).</summary>
     public long Changes() => SqliteNative.sqlite3_changes(_handle);
@@ -206,7 +214,7 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>База в памяти — для проверок самой библиотеки (версия, FTS5).</summary>
     public static SqliteDb OpenMemory() => Open(":memory:", OpenReadWrite | OpenCreate);
 
-    private static SqliteDb Open(string path, int flags)
+    private static SqliteDb Open(string path, int flags, int busyMs = BusyTimeoutMs)
     {
         SqliteNative.Init();
         var rc = SqliteNative.sqlite3_open_v2(SqliteNative.ZeroTerminated(path), out var handle, flags, IntPtr.Zero);
@@ -218,7 +226,7 @@ internal sealed class SqliteDb : IDisposable
             throw new SqliteException(rc, message);
         }
         var db = new SqliteDb(handle);
-        var rcBusy = SqliteNative.sqlite3_busy_timeout(handle, BusyTimeoutMs);
+        var rcBusy = SqliteNative.sqlite3_busy_timeout(handle, busyMs);
         if (rcBusy != 0)
         {
             var error = db.Error(rcBusy);
@@ -286,8 +294,8 @@ internal sealed class SqliteDb : IDisposable
         Register(name, 1, FlagUtf8 | FlagDeterministic, callback);
     }
 
-    /// <summary>Функция <c>name()</c> без аргументов, возвращающая целое (результат берётся при каждом вызове).</summary>
-    public void RegisterIntFunction(string name, Func<long> body, int flags = FlagUtf8)
+    /// <summary>Функция, возвращающая целое (результат берётся при каждом вызове); аргументов тело не видит.</summary>
+    public void RegisterIntFunction(string name, Func<long> body, int flags = FlagUtf8, int argCount = 0)
     {
         SqliteFunc callback = (ctx, argc, argv) =>
         {
@@ -300,7 +308,7 @@ internal sealed class SqliteDb : IDisposable
                 ReportError(ctx, e);
             }
         };
-        Register(name, 0, flags, callback);
+        Register(name, argCount, flags, callback);
     }
 
     private void Register(string name, int argCount, int flags, SqliteFunc callback)

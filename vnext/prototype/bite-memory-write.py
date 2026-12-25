@@ -131,17 +131,14 @@ SWITCH_HELPER = (
     f"        Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") == name;\n\n")
 NATIVE_INT = ("    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void "
               "sqlite3_result_int64(IntPtr ctx, long v);\n")
-WRITES_ONLY = ("    public void RegisterWritesOnlyFunction() => "
-               "RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n")
+WRITES_ONLY = "    public void RegisterWritesOnlyFunction()\n    {\n"
 # Не поломка: в копию службы добавлена функция SQL, которая отвечает кодом сбоя диска (10)
 DISK_EDITS = [
     (SQLITE, NATIVE_INT, NATIVE_INT + NATIVE_INT.replace("sqlite3_result_int64(IntPtr ctx, long v)",
                                                          "sqlite3_result_error_code(IntPtr ctx, int code)")),
     (SQLITE, WRITES_ONLY,
-     "    public void RegisterWritesOnlyFunction()\n    {\n"
-     "        RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n"
-     f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
-     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n    }\n"),
+     WRITES_ONLY + f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
+     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n"),
 ]
 SERVICE_BREAKS = {
     "seen-not-checked": (
@@ -340,6 +337,13 @@ class Run(kit.Run):
     """В копии scripts лежат и программы памяти из vnext/prototype: save-phoenix.py ищет их в своей папке."""
 
     copy_exe: Path | None = None      # копия службы с функцией сбоя диска; без переключателя она работает как настоящая
+
+    def base(self, tag: str, **keys) -> tuple[Path, Path]:
+        """Каталог случая; подставная служба подменяет запись, а читает через настоящую: её зовут «<exe> read»."""
+        where, db = super().base(tag, **keys)
+        (where / "read").write_text(f"import subprocess, sys\nsys.exit(subprocess.run([{str(self.exe)!r}, 'read']).returncode)\n",
+                                    encoding="utf-8")
+        return where, db
 
     def scripts(self, kind: str) -> Path:
         fresh = kind not in self._dirs
@@ -860,6 +864,7 @@ def case_outcomes(run) -> tuple:
         ("сбой до фиксации", "save-phoenix.py", (70, "", f"{lost} — сбой на шаге «журнал»: проба\n"), 70, f"⛔ {lost} — сбой"),
         ("отказ", "save-phoenix.py", (1, "", f"{lost}: проба\n"), 1, f"⛔ {lost}: проба"),
         ("служба старше клиента", "save-phoenix.py", (64, "", "такого тела нет\n"), 64, "служба не приняла запрос"),
+        ("службы не стало к записи", "save-phoenix.py", (69, "", "служба не найдена\n"), 69, "скажи владельцу"),
     ]
     checks, seen = [], []
     for name, tool, said, code, words in rows:
@@ -872,7 +877,7 @@ def case_outcomes(run) -> tuple:
         r = kit.run_py(alone / tool, ["--db", db, "--role", OWNER, "--section", SECTION, *clients[tool]],
                        env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
         seen.append(r)
-        checks.append((f"{tool}: службы нет — код {r.code}", r.code == 69 and "скажи владельцу" in r.err))
+        checks.append((f"{tool}: службы нет — код {r.code} уже на чтении", r.code == 69 and "служба не найдена" in r.err))
     checks.append(("база та же, что до вызовов", text_row(db)[0] == TEXT and len(versions(db)) == 1))
     return told(checks, *seen)
 
