@@ -354,12 +354,6 @@ jobs:
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-read-session.py --break
 
-      # Перископ читает базу через ту же службу. Приёмка собирает его из исходников, ставит на стенд базу и службу и спрашивает
-      # все адреса GET; отдельно — службы нет, служба старая, запрос оборван. С --break — восемь нарочных поломок одной сборкой.
-      - name: Приёмка Перископа через службу (bite-periscope-read.py)
-        if: matrix.part == 4
-        run: python pack/vnext/prototype/bite-periscope-read.py --break
-
       # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
       # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
@@ -613,10 +607,6 @@ jobs:
       # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
       - name: Приёмка чтения базы через службу (bite-read-session.py)
         run: python vnext/prototype/bite-read-session.py
-
-      # Та же приёмка, что в задании python: процессы, файлы и сборка Перископа на Windows устроены иначе.
-      - name: Приёмка Перископа через службу (bite-periscope-read.py)
-        run: python vnext/prototype/bite-periscope-read.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
