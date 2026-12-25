@@ -13,16 +13,19 @@ r"""bite-brief-views.py — приёмка карточки #593, задание
   · краткий вид НЕ ВРЁТ ЧИСЛАМИ — сводная строка («прошли N: …», «мост соседей: N …»)
     называет ровно то число, что можно пересчитать по полному виду.
 
-═══ ЧТО ПРОВЕРЯЕТ (12 случаев + 4 нарочные поломки) ═══
+═══ ЧТО ПРОВЕРЯЕТ (12 случаев + 6 нарочных поломок) ═══
   ①…⑤, ⑫  backlog.py list --status all --actor PROTO: шапка, первые строки карточек,
            срез критерия («🎯 …», второй строкой) виден только под --full, причины
            dropped/frozen видны В ОБОИХ видах, блок пула дословно тот же, подсказка
            о --full показывается по правилам mezo_hints (карточка #586).
   ⑥…⑩      guard-all.py: последняя строка итога, множество красных («⛔»), множество
            предупреждений («⚠️»/«ℹ️»), сводка «прошли N: …», сводка моста соседей
-           (⑩: N в кратком = числу строк об отвеченных вопросах в --full, из них два —
-           от подставного соседа, этап Э6). ⑧ судит и построчный перечень наших писем старого
-           вида: такое письмо посажено в общую папку подставного соседа (карточка #834).
+           (⑩: N в кратком = числу строк об отвеченных вопросах в --full; подставные
+           соседи дают их четыре, по одному на каждый путь и второй по полю reply-to:
+           ответ по полю, ответ по имени темы на вопрос в исходящей соседа и на вопрос
+           соседа без своей исходящей папки, лежащий у нас). ⑧ судит и построчный перечень
+           наших писем старого вида: такое письмо посажено в общую папку подставного соседа
+           (карточка #834).
   ⑪        role-brief.py: четыре постоянных хвоста (порядок пробуждения, ритм, свод,
            ответы владельцу) — та же подсказка mezo_hints, три вызова подряд.
   (а)      НАРОЧНАЯ ПОЛОМКА guard-all.py: check() без учёта `ok` в кратком виде глотает
@@ -39,6 +42,18 @@ r"""bite-brief-views.py — приёмка карточки #593, задание
   (г)      НАРОЧНАЯ ПОЛОМКА guard-all.py: строка перечня наших писем старого вида, которая
            печатается только с --full, снова несёт знак «ℹ️» — на такой копии обязан покраснеть
            ровно случай ⑧; ⑥ ⑦ ⑨ ⑩ на ней проходят (карточка #834).
+  (д)      НАРОЧНАЯ ПОЛОМКА guard-all.py: ответ по имени темы не входит в краткий счёт моста —
+           на такой копии обязан провалиться ровно случай ⑩; ⑥ ⑦ ⑧ ⑨ на ней проходят.
+  (е)      НАРОЧНАЯ ПОЛОМКА guard-all.py: то же у соседа без своей исходящей папки (у этой ветки
+           свои строки счёта) — тоже ровно ⑩.
+  Поломка, которую вложить некуда (образца в испытуемом нет) или копия которой не заработала, называется
+  строкой «поломка (…) НЕ ЗАПУСТИЛАСЬ» и считается провалом приёмки; остальные поломки играются.
+
+═══ КОД ВЫХОДА ═══
+  0 — все случаи пройдены · 1 — есть провал · 2 — отказ среды (помощник стендов, выбор испытуемого).
+  «ПРИЁМКА НЕ СОСТОЯЛАСЬ» — код 1, и это намеренно: среда на месте, а испытуемый инструмент ответил не
+  так, как приёмка умеет читать, — провал её самой, а не отказ мерить. Так решено для всех приёмок
+  пакета: vnext/tools/guard-refusal-exit.py, раздел «ЧТО НАХОДКА».
 
 ═══ ГРАНИЦЫ — чего эта приёмка НЕ проверяет (сказано вслух, а не скрыто) ═══
   · дословный текст подсказок mezo_hints — эта приёмка проверена отдельно (bite-tool-
@@ -51,26 +66,34 @@ r"""bite-brief-views.py — приёмка карточки #593, задание
   · письма НАСТОЯЩИХ соседей контура (карточка #834): строки cross_links живой базы в подставную
     не берутся, и папки соседей guard-all.py здесь не читает. Форма письма, которой нет у
     подставного соседа, остаётся непроверенной — её сажают сюда новым случаем. Посажены: вопрос
-    с полями, наш ответ по полю reply-to, наше письмо старого вида в общей папке соседа;
-  · СВОЮ папку моста контура guard-all.py по-прежнему находит на диске от корня контура: её
-    строки входят в обе стороны сравнения, а в числа случаев — нет.
+    с полями, наш ответ по полю reply-to, вопрос без шапки в исходящей папке соседа и наш ответ
+    на него по имени темы, вопрос второго соседа, у которого своей исходящей папки нет (лежит
+    в нашей), и ответ на него, наше письмо старого вида в общей папке соседа;
+  · вопрос соседа БЕЗ нашего ответа, свежий и старше 48 ч, не судится, потому что обе его строки
+    («⚠️ … вопросов без нашего ответа» и «⛔ … лежит дольше 48 ч») guard-all.py печатает без
+    оглядки на --full — краткому виду терять их негде; к тому же за прогон он печатает только
+    одну из двух, и пара стоила бы ещё двух прогонов;
+  · письмо с НЕГОДНОЙ шапкой не судится, потому что и строка «⚠️ шапка негодна …» от --full не
+    зависит, а разбор самих шапок держит bite-bridge-letter-fields.py.
 
 ⛔ Живая база (<КОНТУР>/.mezosync/mezosync.db) НЕ изменяется: все прогоны — на
 ПОДСТАВНОЙ базе (mezo_stand.empty_db: схема живой без строк — этап Э6, карточка #680); роль
 PROTO, два правила свода, от которых зависит форма хвостов role-brief.py, и набор задач для
 блока пула приёмка сажает сама (seed_stand). Соседей для сводки моста (⑩) guard-all.py берёт
-из таблицы cross_links — в подставной базе она пуста, и приёмка сажает в неё ОДНОГО соседа,
-ПОДСТАВНОГО zzbrief (seed_neighbour): два вопроса и два ответа по полю reply-to и наше письмо
-старого вида в общей папке — всё в рабочем каталоге стенда. ⚖️ Граница: до Э6 на контуре без
+из таблицы cross_links — в подставной базе она пуста, и приёмка сажает в неё ДВУХ ПОДСТАВНЫХ
+соседей (seed_neighbours): zzbrief со своими папками моста и zzlegacy без них — всё в рабочем
+каталоге стенда. guard-all.py судит ПОДСТАВНОЙ КОНТУР (каталог contour стенда: своя база и своя
+папка моста), а не тот, из которого зовут приёмку: ответ по имени темы проверка ищет в НАШЕЙ
+папке моста, и положить его в настоящую нельзя. ⚖️ Граница: до Э6 на контуре без
 соседей ⑩ судил ветку «вопросов нет вовсе» и давал другой итог приёмки. С Э6 по 24.11 строки
 настоящих соседей брались из живой базы (keep) «в обе стороны сравнения» — и у контура с нашими
 письмами старого вида случай ⑧ проваливался, а у контура без них проходил: одна версия пакета
 давала в наборе ядра разные числа (нашёл контур AIA, карточка #834). Теперь настоящих соседей
 в базе проверки нет, итог решает испытуемый код. Копия каталога инструментов для нарочных поломок —
-через mezo_stand.copy_tool (со всеми соседями по import), поломки (а), (в) и (г) зовутся ВНЕ
-контейнера и потому с переменной среды MEZO_CONTAINER (тот же приём, что у случая ⑱-бис
-в bite-tool-brevity.py) — без неё модуль mezo_paths при запуске из копии не находит
-mezosync.db и падает на самом импорте, до первой же проверки.
+через mezo_stand.copy_tool (со всеми соседями по import); контур копии guard-all.py называет
+переменная среды MEZO_CONTAINER (mezo_stand.stand_env), копии backlog.py — она же, с каталогом
+контура приёмки: без неё модуль mezo_paths при запуске из копии не находит mezosync.db и падает
+на самом импорте, до первой же проверки.
 
 Флаг --keep — не убирать временные рабочие каталоги (для разбора вручную).
 Без аргументов — полный прогон.
@@ -193,19 +216,52 @@ STAND_RULES = [
 STAND_POOL = ("ZZPOOL-BRIEF", "набор подставной базы приёмки #593.7: блок пула для случая ⑤")
 
 
-# Подставной сосед для случая ⑩ (Э6, карточка #680). До 30.10 соседей guard-all.py брал только из
+# Подставные соседи для случая ⑩ (Э6, карточка #680). До 30.10 соседей guard-all.py брал только из
 # строк cross_links ЖИВОЙ базы (keep), и на контуре без соседей (onto, свежий) ⑩ судил ветку
 # «вопросов нет вовсе» — с другим итогом приёмки. Теперь сосед сажается всегда: строка cross_links
 # в копии базы и его папка моста в стенде, в ней два вопроса к нам с годной шапкой и наши ответы
 # по полю reply-to. Строк настоящих соседей в базе проверки нет (карточка #834, разбор — в шапке).
 STAND_NEIGHBOUR = "zzbrief"
+STAND_GROUP = "zzown"                      # имя подставного контура, который судит guard-all.py
 STAND_ASKS = ("e6-brief-first", "e6-brief-second")
+# Вопрос БЕЗ шапки с полями: «ask.<мы>.<тема>.md» в исходящей соседа «<сосед>-<мы>», наш ответ —
+# «answer.<сосед>.<тема>.md» в НАШЕЙ исходящей подставного контура. Связывает их только имя темы.
+STAND_PLAIN_TOPIC = "plain-name-probe"
+# Второй сосед — без своей исходящей папки: его вопрос старого имени «ask.<сосед>-<тема>.md» и наш
+# ответ лежат в нашей папке. У guard-all.py это отдельная ветка со своими строками счёта.
+STAND_FOLDERLESS = "zzlegacy"
+STAND_FOLDERLESS_TOPIC = "folderless-probe"
 # Наше письмо старого вида для случая ⑧ (карточка #834): общая папка старого обмена у соседа —
 # «<мы>-<сосед>-exchange» (наше имя — отдельное слово, имя папки не начинается с «<сосед>-»), имя
 # письма — «ask.<мы>-<тема>.md»: точек две, второе слово — АВТОР. guard-all.py называет такое
 # письмо построчно только с --full, а счёт писем печатает строкой «ℹ️» в обоих видах.
 STAND_OLD_BOX_TAIL = "exchange"
 STAND_OLD_TOPIC = "old-style-probe"
+
+# Нарочные поломки: (буква, образец, замена). Образец обязан встретиться в испытуемом ровно один раз.
+ANCHOR_REPLY_COUNT = ("                        bridge_answered += 1\n"
+                      "                        bridge_neighbors.add(group)\n"
+                      "                        if FULL:\n")
+ANCHOR_TOPIC_COUNT = ("                    bridge_answered += 1\n"
+                      "                    bridge_neighbors.add(group)\n"
+                      "                    if FULL or any(_note for _, _note in warnings):\n")
+ANCHOR_FOLDERLESS_COUNT = ("                        bridge_answered += 1\n"
+                           "                        bridge_neighbors.add(group)\n"
+                           "                        if FULL or any(_note for _, _note in warnings):\n")
+GUARD_BREAKS = (
+    ("а", "    if ok and not FULL and not force_print:", "    if not FULL and not force_print:"),
+    ("в", ANCHOR_REPLY_COUNT, "                        if FULL:\n"),
+    ("г", 'print(f"🗂 мост соседей [{group}]: «{box.name}/{ask.name}» — НАШЕ письмо старого "',
+     'print(f"ℹ️ мост соседей [{group}]: «{box.name}/{ask.name}» — НАШЕ письмо старого "'),
+    ("д", ANCHOR_TOPIC_COUNT, "                    if FULL or any(_note for _, _note in warnings):\n"),
+    ("е", ANCHOR_FOLDERLESS_COUNT, "                        if FULL or any(_note for _, _note in warnings):\n"),
+)
+ANCHOR_CARD_LINE = ('            io.Print($"  {poolMark}#{bid} {StatusIcon(status)} {PriorityIcon(r[4])}{mark} '
+                    '{PyText.Show(r[2])}{shared}  {tg}"\n')
+SERVICE_BREAKS = (
+    ("BacklogReadBody.cs", ANCHOR_CARD_LINE,
+     '            if (!a.Full && status == "frozen") continue;\n' + ANCHOR_CARD_LINE),
+)
 
 
 def seed_stand(db: Path) -> None:
@@ -222,25 +278,18 @@ def old_letter_place(own: str) -> str:
     return f"{own}-{STAND_NEIGHBOUR}-{STAND_OLD_BOX_TAIL}/ask.{own}-{STAND_OLD_TOPIC}.md"
 
 
-def seed_neighbour(db: Path, stand: Path) -> str:
-    """Посадить подставного соседа для ⑧ и ⑩; вернуть имя своей группы.
+def seed_neighbours(db: Path, contour: Path, stand: Path) -> None:
+    """Посадить подставных соседей для ⑧ и ⑩ и нашу папку моста в подставном контуре.
 
-    Имя своей группы guard-all.py берёт из ДВУХ мест: адресата вопроса сверяет с meta копии (--db),
-    автора нашего ответа — с meta ЖИВОЙ базы (_own_name). Поэтому имя читается из живой (только
-    чтение) и кладётся в копию: иначе вопрос окажется не к нам или ответ не от нас.
+    Имя своей группы guard-all.py берёт из двух мест: адресата вопроса сверяет с meta базы --db,
+    автора нашего ответа — с meta базы контура (_own_name). Здесь это одна база — db лежит в contour.
     Письма собирает bridge_letter.py того же каталога скриптов, что и испытуемый guard-all.py, —
     форма шапки у них одна.
     """
     if str(SCRIPTS) not in sys.path:
         sys.path.append(str(SCRIPTS))                # в конец: mezo_paths берётся из каталога приёмки
     import bridge_letter                             # noqa: PLC0415 — нужен только здесь
-    c = sqlite3.connect(f"file:{Path(LIVE_DB).as_posix()}?mode=ro", uri=True)
-    row = c.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
-    c.close()
-    own = bridge_letter.norm_contour((row[0] if row else "") or "")
-    if not own:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: в живой базе нет meta.group_name — guard-all.py берёт "
-                         "оттуда имя своей группы, и ответ подставному соседу некому подписать")
+    own = STAND_GROUP
     root = stand / STAND_NEIGHBOUR
     folder = f"{own}-{STAND_NEIGHBOUR}"
     box = root / "bridges" / folder
@@ -267,19 +316,32 @@ def seed_neighbour(db: Path, stand: Path) -> str:
         "старого вида.\n\nПриёмка bite-brief-views.py, случай ⑧.\n", encoding="utf-8")
     old_when = datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc).timestamp()
     os.utime(old_letter, (old_when, old_when))
+    # Вопросы без шапки и наши ответы по имени темы (⑩). Время файлов — тоже август: письмо без полей
+    # позже первого письма с полями того же контура guard-all.py называет предупреждением.
+    ours = contour / "bridges"
+    for letter, author in (
+            (root / "bridges" / f"{STAND_NEIGHBOUR}-{own}" / f"ask.{own}.{STAND_PLAIN_TOPIC}.md", STAND_NEIGHBOUR),
+            (ours / folder / f"answer.{STAND_NEIGHBOUR}.{STAND_PLAIN_TOPIC}.md", own),
+            (ours / f"{own}-{STAND_FOLDERLESS}" / f"ask.{STAND_FOLDERLESS}-{STAND_FOLDERLESS_TOPIC}.md",
+             STAND_FOLDERLESS),
+            (ours / f"{own}-{STAND_FOLDERLESS}" / f"answer.{STAND_FOLDERLESS}.{STAND_FOLDERLESS_TOPIC}.md", own)):
+        text = f"2026-08-01 12:00 UTC · пишет **COORD контура {author.capitalize()}**: письмо без полей."
+        letter.parent.mkdir(parents=True, exist_ok=True)
+        letter.write_text(text + "\n\nПриёмка bite-brief-views.py, случай ⑩.\n", encoding="utf-8")
+        os.utime(letter, (old_when, old_when))
     con = sqlite3.connect(str(db))
     with con:
         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('group_name', ?)", (own,))
         columns = {r[1] for r in con.execute("PRAGMA table_info(cross_links)")}
-        target_db = (root / ".mezosync" / "mezosync.db").as_posix()
-        if "source_group" in columns:
-            con.execute("INSERT INTO cross_links (source_group, target_group, target_db_path) VALUES (?, ?, ?)",
-                        (own, STAND_NEIGHBOUR, target_db))
-        else:                                        # таблица прежней схемы — без source_group
-            con.execute("INSERT INTO cross_links (target_group, target_db_path) VALUES (?, ?)",
-                        (STAND_NEIGHBOUR, target_db))
+        for name in (STAND_NEIGHBOUR, STAND_FOLDERLESS):
+            target_db = (stand / name / ".mezosync" / "mezosync.db").as_posix()
+            if "source_group" in columns:
+                con.execute("INSERT INTO cross_links (source_group, target_group, target_db_path) VALUES (?, ?, ?)",
+                            (own, name, target_db))
+            else:                                    # таблица прежней схемы — без source_group
+                con.execute("INSERT INTO cross_links (target_group, target_db_path) VALUES (?, ?)",
+                            (name, target_db))
     con.close()
-    return own
 
 
 def main() -> int:
@@ -485,28 +547,30 @@ def main() -> int:
            f"{rhythm_word}; остальной вывод совпадает: {rest_matches}; "
            f"--list назван оглавлением: {list_named}")
 
-    # ═══ ⑥⑦⑧⑨⑩ — guard-all.py: кратко/полно с ЖИВОГО каталога <s>, на копии базы ═════
+    # ═══ ⑥⑦⑧⑨⑩ — guard-all.py: кратко/полно с ЖИВОГО каталога <s>, на подставном контуре ═════
     # guard-all.py открывает базу mode=ro (см. его же --db в справке) — даже случайное
     # указание на живую базу не привело бы к записи, но копия здесь и не нужна как
     # предохранитель, а нужна как СТАБИЛЬНОЕ состояние: между кратким и полным вызовом
     # база не должна сама измениться (в живой она меняется постоянно).
     # ⚖️ Строки cross_links живой базы НЕ берутся (карточка #834): с ними guard-all.py читал папки
     # настоящих соседей, и числа приёмки зависели от их писем. Сосед в базе один — подставной.
-    db_guard = stand / "guard.db"
+    contour = stand / "contour"
+    db_guard = contour / ".mezosync" / "mezosync.db"
+    db_guard.parent.mkdir(parents=True)
     mezo_stand.empty_db(LIVE_DB, db_guard)
     mezo_stand.seed_roles(db_guard, ["PROTO"])
     seed_stand(db_guard)
-    own_group = seed_neighbour(db_guard, stand)
-    old_place = old_letter_place(own_group)
+    seed_neighbours(db_guard, contour, stand)
+    old_place = old_letter_place(STAND_GROUP)
 
-    def run_guard(tool: str, db_: Path, full: bool, env: dict | None = None) -> tuple[int, str]:
-        args = ["--db", str(db_)] + (["--full"] if full else [])
+    def run_guard(tool: str, full: bool) -> tuple[int, str]:
+        args = ["--db", str(db_guard)] + (["--full"] if full else [])
         p = subprocess.run([sys.executable, tool, *args], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=300, env=env)
+                           encoding="utf-8", errors="replace", timeout=300, env=mezo_stand.stand_env(contour))
         return p.returncode, (p.stdout or "") + (p.stderr or "")
 
-    rc_g1, out_g_brief = run_guard(GUARD_ALL, db_guard, full=False)
-    rc_g2, out_g_full = run_guard(GUARD_ALL, db_guard, full=True)
+    rc_g1, out_g_brief = run_guard(GUARD_ALL, full=False)
+    rc_g2, out_g_full = run_guard(GUARD_ALL, full=True)
     # rc может быть 1 (есть красное) — это НЕ провал приёмки, сказано в задании прямо.
     if rc_g1 not in (0, 1) or rc_g2 not in (0, 1):
         raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: guard-all.py вернул неожиданный код — "
@@ -523,9 +587,13 @@ def main() -> int:
     # без всякой разницы видов (набор ядра Р4, 2026-10-18 18:05 UTC, карточка #680). Число часов
     # в конце строки сравнивается как «N ч»; остальной текст строки — дословно.
     AGE_TAIL = re.compile(r"(— )\d+( ч)$")
+    # Длительность работы проверки («… 1.12 с») — такая же посторонняя разница: сотые секунды двух вызовов
+    # не совпадают никогда. Только дробная — «писем 5 с полями» остаётся как есть.
+    DURATION = re.compile(r"\d+[.,]\d+ с\b")
 
     def set_with(output: str, *marks: str) -> set[str]:
-        return {AGE_TAIL.sub(r"\1N\2", line) for line in output.splitlines() if any(m in line for m in marks)}
+        return {DURATION.sub("N с", AGE_TAIL.sub(r"\1N\2", line))
+                for line in output.splitlines() if any(m in line for m in marks)}
 
     def compare_failed(output_brief: str, output_full: str) -> tuple[bool, set[str], set[str]]:
         a, b = set_with(output_brief, "⛔"), set_with(output_full, "⛔")
@@ -622,24 +690,66 @@ def main() -> int:
     def bridge_answered_lines(output: str) -> int:
         return sum(1 for line in output.splitlines() if any(m in line for m in ANSWERED_MARKS))
 
-    def stand_answered_lines(output: str) -> int:
-        return sum(1 for line in output.splitlines()
-                   if f"[{STAND_NEIGHBOUR}]" in line and "отвечен по полю reply-to" in line)
+    def stand_answered_lines(output: str) -> dict[str, int]:
+        """Строки об отвеченных вопросах подставных соседей — по каждому из трёх путей счёта."""
+        by_topic, by_field = ANSWERED_MARKS
+        return {path: sum(1 for line in output.splitlines() if f"[{who}]" in line and mark in line)
+                for path, who, mark in (("по полю reply-to", STAND_NEIGHBOUR, by_field),
+                                        ("по имени темы", STAND_NEIGHBOUR, by_topic),
+                                        ("по имени темы, у соседа своей папки нет", STAND_FOLDERLESS, by_topic))}
+
+    STAND_ANSWERED = {"по полю reply-to": len(STAND_ASKS), "по имени темы": 1,
+                      "по имени темы, у соседа своей папки нет": 1}
 
     def bridge_verdict(output_brief: str, output_full: str) -> tuple[bool, str]:
         summary = bridge_summary(output_brief)
         answered = bridge_answered_lines(output_full)
         from_stand = stand_answered_lines(output_full)
         n = summary[0] if summary else None
-        return (summary is not None and n == answered and from_stand == len(STAND_ASKS),
+        return (summary is not None and n == answered and from_stand == STAND_ANSWERED,
                 f"N в кратком={n if summary else 'строки нет'}, строк «отвечен» в полном={answered}, "
-                f"из них подставного соседа «{STAND_NEIGHBOUR}» {from_stand} (ждали {len(STAND_ASKS)}); "
-                f"своя группа «{own_group}»")
+                "от подставных соседей: "
+                + " · ".join(f"{path} — {n_path} (ждали {STAND_ANSWERED[path]})" for path, n_path in from_stand.items()))
 
     ok10, word10 = bridge_verdict(out_g_brief, out_g_full)
     case(f"⑩ «✅ мост соседей: N вопросов отвечены» — N равно числу строк об отвеченных вопросах "
-         f"в --full; подставной сосед даёт из них {len(STAND_ASKS)}",
+         f"в --full; подставные соседи дают из них {sum(STAND_ANSWERED.values())}, все три пути счёта",
          ok10, word10)
+
+    def not_played(letter: str, why: str) -> None:
+        """Поломку сыграть не удалось: назвать её и записать провалом — остальные играются."""
+        print(f"🔴 поломка ({letter}) НЕ ЗАПУСТИЛАСЬ: {why}. Это НЕ «защита цела» и НЕ «поймана».")
+        results.append((f"поломка ({letter}): не запустилась", False))
+
+    def play_guard(letter: str, anchor: str, spoiled: str) -> tuple[str, str] | None:
+        """(краткий, полный) вывод копии guard-all.py с поломкой; None — вложить некуда, поломка названа."""
+        folder = mezo_stand.new("bite-brief-views-broken-guard-")
+        broken = mezo_stand.copy_tool(Path(GUARD_ALL), folder)
+        text = broken.read_text(encoding="utf-8")
+        outputs = None
+        if text.count(anchor) == 1:
+            broken.write_text(text.replace(anchor, spoiled), encoding="utf-8")
+            outputs = run_guard(str(broken), full=False)[1], run_guard(str(broken), full=True)[1]
+        else:
+            not_played(letter, f"образец найден в guard-all.py {text.count(anchor)} раз, а нужен ровно один")
+        mezo_stand.release(folder)
+        return outputs
+
+    def others_verdict(output_brief: str, output_full: str, broken_case: str) -> dict[str, bool]:
+        """Исходы ⑥…⑩ на копии с поломкой — всех, кроме того, который она обязана провалить."""
+        last = last_line(output_brief), last_line(output_full)
+        verdicts = {"⑥": bool(last[0]) and last[0] == last[1],
+                    "⑦": compare_failed(output_brief, output_full)[0],
+                    "⑧": warn_verdict(output_brief, output_full)[0],
+                    "⑨": passed_verdict(output_brief, output_full)[0],
+                    "⑩": bridge_verdict(output_brief, output_full)[0]}
+        del verdicts[broken_case]
+        return verdicts
+
+    def outcomes(verdicts: dict[str, bool]) -> str:
+        return " · ".join(f"{k} {'прошёл' if v else 'провален'}" for k, v in verdicts.items())
+
+    guard_outputs = {letter: play_guard(letter, anchor, spoiled) for letter, anchor, spoiled in GUARD_BREAKS}
 
     # ═══ ПОЛОМКА (а) — guard-all.py: check() без учёта `ok` в кратком виде ═════════════
     # Копия ЖИВЁТ ВНЕ КОНТЕЙНЕРА (%TEMP%), а `SCRIPTS = Path(__file__).resolve().parent`
@@ -650,95 +760,73 @@ def main() -> int:
     # (mezo_paths.container_root/default_db резолвятся по нему, а не подъёмом по дереву,
     # которого от копии в %TEMP% и быть не может) — без него сама копия падает на
     # импорте раньше первой проверки.
-    broken_stand_a = mezo_stand.new("bite-brief-views-broken-guard-")
-    broken_a = mezo_stand.copy_tool(Path(GUARD_ALL), broken_stand_a)
-    text_a = broken_a.read_text(encoding="utf-8")
-    ANCHOR_A = "    if ok and not FULL and not force_print:"
-    if ANCHOR_A not in text_a:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь строки check() не найден в "
-                         "guard-all.py — поломку (а) ставить не на чем")
-    spoiled_a = text_a.replace(ANCHOR_A, "    if not FULL and not force_print:", 1)
-    if spoiled_a == text_a:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: замена (а) не сработала — обратный ход "
-                         "не поставлен, успех был бы ложным")
-    broken_a.write_text(spoiled_a, encoding="utf-8")
-
-    env_a = os.environ.copy()
-    env_a["MEZO_CONTAINER"] = str(CONTAINER)
-    rc_a1, out_a_brief = run_guard(str(broken_a), db_guard, full=False, env=env_a)
-    rc_a2, out_a_full = run_guard(str(broken_a), db_guard, full=True, env=env_a)
-    matched_a, set_a1, set_a2 = compare_failed(out_a_brief, out_a_full)
-    flagged_a = not matched_a
-    case("поломка (а): check() без учёта ok в кратком виде → случай ⑦ на этой копии "
-           "ОБЯЗАН провалиться",
-           flagged_a,
-           ("поломка (а) дала провал: да — " if flagged_a else
-            "🔴 поломка (а) дала провал: нет — приёмка не ловит эту беду; ")
-           + f"кратко {len(set_a1)} строк с ошибками, полно {len(set_a2)}")
-    mezo_stand.release(broken_stand_a)
+    outputs_a = guard_outputs["а"]
+    if outputs_a:
+        matched_a, set_a1, set_a2 = compare_failed(*outputs_a)
+        flagged_a = not matched_a
+        case("поломка (а): check() без учёта ok в кратком виде → случай ⑦ на этой копии "
+             "ОБЯЗАН провалиться",
+             flagged_a,
+             ("поломка (а) дала провал: да — " if flagged_a else
+              "🔴 поломка (а) дала провал: нет — приёмка не ловит эту беду; ")
+             + f"кратко {len(set_a1)} строк с ошибками, полно {len(set_a2)}")
 
     # ═══ ПОЛОМКА (в) — guard-all.py: ответ по полю reply-to не входит в краткий счёт моста ════
     # Э6 (карточка #680): то, что судит ⑩ на подставном соседе, — краткий вид НЕ ВРЁТ ЧИСЛОМ. Копия
     # guard-all.py, где у ответа по полю reply-to сняты две строки счёта, печатает его в --full, но в
-    # «✅ мост соседей: N …» не считает ⇒ ⑩ на такой копии обязан провалиться. Среда — как у (а).
-    broken_stand_c = mezo_stand.new("bite-brief-views-broken-bridge-")
-    broken_c = mezo_stand.copy_tool(Path(GUARD_ALL), broken_stand_c)
-    text_c = broken_c.read_text(encoding="utf-8")
-    ANCHOR_C = ("                        bridge_answered += 1\n"
-                "                        bridge_neighbors.add(group)\n"
-                "                        if FULL:\n")
-    if text_c.count(ANCHOR_C) != 1:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь счёта ответа по полю reply-to в guard-all.py "
-                         f"найден {text_c.count(ANCHOR_C)} раз (нужен ровно один) — поломку (в) ставить не на чем")
-    broken_c.write_text(text_c.replace(ANCHOR_C, "                        if FULL:\n", 1), encoding="utf-8")
-    rc_c1, out_c_brief = run_guard(str(broken_c), db_guard, full=False, env=env_a)
-    rc_c2, out_c_full = run_guard(str(broken_c), db_guard, full=True, env=env_a)
-    ok_c, word_c = bridge_verdict(out_c_brief, out_c_full)
-    if stand_answered_lines(out_c_full) != len(STAND_ASKS):
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: копия guard-all.py с поломкой (в) не напечатала в --full "
-                         "ответов подставного соседа — это отказ ЗАПУСКА копии, а не сигнал поломки. "
-                         f"{word_c}")
-    case("поломка (в): ответ по полю reply-to не входит в краткий счёт моста → случай ⑩ "
-         "на этой копии ОБЯЗАН провалиться",
-         not ok_c,
-         ("поломка (в) дала провал: да — " if not ok_c else
-          "🔴 поломка (в) дала провал: нет — приёмка не ловит эту беду; ") + word_c)
-    mezo_stand.release(broken_stand_c)
+    # «✅ мост соседей: N …» не считает ⇒ ⑩ на такой копии обязан провалиться.
+    outputs_c = guard_outputs["в"]
+    if outputs_c:
+        ok_c, word_c = bridge_verdict(*outputs_c)
+        if stand_answered_lines(outputs_c[1]) != STAND_ANSWERED:
+            not_played("в", f"копия guard-all.py не напечатала в --full ответов подставных соседей; {word_c}")
+        else:
+            case("поломка (в): ответ по полю reply-to не входит в краткий счёт моста → случай ⑩ "
+                 "на этой копии ОБЯЗАН провалиться",
+                 not ok_c,
+                 ("поломка (в) дала провал: да — " if not ok_c else
+                  "🔴 поломка (в) дала провал: нет — приёмка не ловит эту беду; ") + word_c)
 
     # ═══ ПОЛОМКА (г) — guard-all.py: строка, печатаемая только с --full, несёт знак «ℹ️» ════════
     # Карточка #834: так стояло до 24.11 у построчного перечня наших писем старого вида. Копия
     # guard-all.py с прежним знаком обязана провалить РОВНО ⑧: разница множеств — одна строка,
-    # она о посаженном письме; ⑥ ⑦ ⑨ ⑩ на той же копии проходят. Среда — как у (а).
-    broken_stand_d = mezo_stand.new("bite-brief-views-broken-sign-")
-    broken_d = mezo_stand.copy_tool(Path(GUARD_ALL), broken_stand_d)
-    text_d = broken_d.read_text(encoding="utf-8")
-    ANCHOR_D = 'print(f"🗂 мост соседей [{group}]: «{box.name}/{ask.name}» — НАШЕ письмо старого "'
-    if text_d.count(ANCHOR_D) != 1:
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: якорь строки перечня наших писем старого вида в guard-all.py "
-                         f"найден {text_d.count(ANCHOR_D)} раз (нужен ровно один) — поломку (г) ставить не на чем")
-    broken_d.write_text(text_d.replace(ANCHOR_D, ANCHOR_D.replace("🗂", "ℹ️", 1), 1), encoding="utf-8")
-    rc_d1, out_d_brief = run_guard(str(broken_d), db_guard, full=False, env=env_a)
-    rc_d2, out_d_full = run_guard(str(broken_d), db_guard, full=True, env=env_a)
-    ok_d8, word_d8, diff_d = warn_verdict(out_d_brief, out_d_full)
-    if not any(old_place in line for line in out_d_full.splitlines()):
-        raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: копия guard-all.py с поломкой (г) не назвала в --full посаженное "
-                         "письмо старого вида — это отказ ЗАПУСКА копии, а не сигнал поломки. " + word_d8)
-    last_d_brief, last_d_full = last_line(out_d_brief), last_line(out_d_full)
-    others_d = {"⑥": bool(last_d_brief) and last_d_brief == last_d_full,
-                "⑦": compare_failed(out_d_brief, out_d_full)[0],
-                "⑨": passed_verdict(out_d_brief, out_d_full)[0],
-                "⑩": bridge_verdict(out_d_brief, out_d_full)[0]}
-    only_old_line = len(diff_d) == 1 and all(old_place in line and "ℹ️" in line for line in diff_d)
-    flagged_d = not ok_d8 and only_old_line and all(others_d.values())
-    case("поломка (г): строка перечня наших писем старого вида со знаком «ℹ️» только в --full → "
-         "на этой копии ОБЯЗАН провалиться ровно случай ⑧",
-         flagged_d,
-         ("поломка (г) дала провал: да — " if flagged_d else
-          "🔴 поломка (г) дала провал НЕ ТАК: ждали провал одного ⑧ на одной строке о посаженном письме; ")
-         + f"⑧ на копии {'прошёл' if ok_d8 else 'провален'}, строк в разнице {len(diff_d)}, "
-         + "остальные: " + " · ".join(f"{k} {'прошёл' if v else 'провален'}" for k, v in others_d.items())
-         + f"; {word_d8}")
-    mezo_stand.release(broken_stand_d)
+    # она о посаженном письме; ⑥ ⑦ ⑨ ⑩ на той же копии проходят.
+    outputs_d = guard_outputs["г"]
+    if outputs_d:
+        ok_d8, word_d8, diff_d = warn_verdict(*outputs_d)
+        others_d = others_verdict(*outputs_d, broken_case="⑧")
+        only_old_line = len(diff_d) == 1 and all(old_place in line and "ℹ️" in line for line in diff_d)
+        flagged_d = not ok_d8 and only_old_line and all(others_d.values())
+        if not any(old_place in line for line in outputs_d[1].splitlines()):
+            not_played("г", f"копия guard-all.py не назвала в --full посаженное письмо старого вида; {word_d8}")
+        else:
+            case("поломка (г): строка перечня наших писем старого вида со знаком «ℹ️» только в --full → "
+                 "на этой копии ОБЯЗАН провалиться ровно случай ⑧",
+                 flagged_d,
+                 ("поломка (г) дала провал: да — " if flagged_d else
+                  "🔴 поломка (г) дала провал НЕ ТАК: ждали провал одного ⑧ на одной строке о посаженном письме; ")
+                 + f"⑧ на копии {'прошёл' if ok_d8 else 'провален'}, строк в разнице {len(diff_d)}, "
+                 + f"остальные: {outcomes(others_d)}; {word_d8}")
+
+    # ═══ ПОЛОМКИ (д) и (е) — guard-all.py: ответ по имени темы не входит в краткий счёт моста ═══
+    # Пара к (в): у этого пути свои строки счёта, и их две — у соседа с исходящей папкой (д) и без неё (е).
+    # Копия без них печатает ответ в --full, но в краткий счёт не берёт.
+    for letter, whose in (("д", "на вопрос в исходящей папке соседа"), ("е", "соседу без своей исходящей папки")):
+        outputs_e = guard_outputs[letter]
+        if not outputs_e:
+            continue
+        ok_e, word_e = bridge_verdict(*outputs_e)
+        others_e = others_verdict(*outputs_e, broken_case="⑩")
+        flagged_e = not ok_e and all(others_e.values())
+        if stand_answered_lines(outputs_e[1]) != STAND_ANSWERED:
+            not_played(letter, f"копия guard-all.py не напечатала в --full ответов подставных соседей; {word_e}")
+        else:
+            case(f"поломка ({letter}): ответ по имени темы {whose} не входит в краткий счёт моста → на этой "
+                 "копии ОБЯЗАН провалиться ровно случай ⑩",
+                 flagged_e,
+                 (f"поломка ({letter}) дала провал: да — " if flagged_e else
+                  f"🔴 поломка ({letter}) дала провал НЕ ТАК: ждали провал одного ⑩; ")
+                 + f"остальные: {outcomes(others_e)}; {word_e}")
 
     # ═══ ПОЛОМКА (б) — backlog.py: cmd_list пропускает frozen-карточку в кратком виде ═══
     # 🪤 ПЕРЕМЕРЕНО ПЕРЕД ПРАВКОЙ, А НЕ ДОГАДКОЙ: --db у нас АБСОЛЮТНЫЙ, и resolve_db
@@ -756,20 +844,13 @@ def main() -> int:
     # со всеми соседями получает собранную поломанную службу.
     broken_stand_b = mezo_stand.new("bite-brief-views-broken-backlog-")
     broken_b = mezo_stand.copy_tool(Path(BACKLOG), broken_stand_b)
-    ANCHOR_B = ('            io.Print($"  {poolMark}#{bid} {StatusIcon(status)} {PriorityIcon(r[4])}{mark} '
-                '{PyText.Show(r[2])}{shared}  {tg}"\n')
     built_b = False
     try:
-        wall_b = mezo_stand.build_broken_service(
-            Path(BACKLOG),
-            [("BacklogReadBody.cs", ANCHOR_B,
-              '            if (!a.Full && status == "frozen") continue;\n' + ANCHOR_B)],
-            broken_stand_b / "wall-b")
+        wall_b = mezo_stand.build_broken_service(Path(BACKLOG), list(SERVICE_BREAKS), broken_stand_b / "wall-b")
         mezo_stand.point_client_to(broken_stand_b, wall_b)
         built_b = True
     except mezo_stand.BrokenServiceRefused as e:
-        print(f"🔴 поломка (б) НЕ ЗАПУСТИЛАСЬ: {e}. Это НЕ «защита цела» и НЕ «поймана».")
-        results.append(("поломка (б): не запустилась — служба с поломкой не построена", False))
+        not_played("б", f"служба с поломкой не построена — {e}")
 
     if built_b:
         env_b = os.environ.copy()
@@ -780,19 +861,17 @@ def main() -> int:
                                                "--status", "all", "--actor", "PROTO", "--full")
         cards_b_brief = find_cards(out_b_brief_broken)
         cards_b_full = find_cards(out_b_full_broken)
-        if not cards_b_brief and not cards_b_full:
-            raise SystemExit(
-                "ПРИЁМКА НЕ СОСТОЯЛАСЬ: копия backlog.py с поломкой (б) не напечатала НИ ОДНОЙ "
-                "карточки ни в кратком, ни в полном виде — это отказ ЗАПУСКА (окружение/путь), "
-                "а не сигнал поломки; исход неотличим от «не поймала». Вывод кратко: "
-                f"{out_b_brief_broken[:300]!r}")
         flagged_b = cards_b_brief != cards_b_full
-        case("поломка (б): cmd_list пропускает frozen-карточку в кратком виде → случай ② "
-               "на этой копии ОБЯЗАН провалиться",
-               flagged_b,
-               ("поломка (б) дала провал: да — " if flagged_b else
-                "🔴 поломка (б) дала провал: нет — приёмка не ловит эту беду; ")
-               + f"кратко {len(cards_b_brief)} карточек, полно {len(cards_b_full)}")
+        if not cards_b_brief and not cards_b_full:
+            not_played("б", "копия backlog.py не напечатала НИ ОДНОЙ карточки ни в кратком, ни в полном виде; "
+                            f"вывод кратко: {out_b_brief_broken[:300]!r}")
+        else:
+            case("поломка (б): cmd_list пропускает frozen-карточку в кратком виде → случай ② "
+                 "на этой копии ОБЯЗАН провалиться",
+                 flagged_b,
+                 ("поломка (б) дала провал: да — " if flagged_b else
+                  "🔴 поломка (б) дала провал: нет — приёмка не ловит эту беду; ")
+                 + f"кратко {len(cards_b_brief)} карточек, полно {len(cards_b_full)}")
     mezo_stand.release(broken_stand_b)
 
     mezo_stand.release(stand)
@@ -800,7 +879,7 @@ def main() -> int:
     print("")
     print("=" * 78)
     failed = [item for item, ok in results if not ok]
-    print(f"РАЗЛИЧАЮЩИХ СЛУЧАЕВ {len(results)} (①…⑫ + поломки (а), (б), (в) и (г))")
+    print(f"РАЗЛИЧАЮЩИХ СЛУЧАЕВ {len(results)} (①…⑫ + поломки (а)…(е))")
     print("⚖️ ГРАНИЦА: дословный текст подсказок mezo_hints, содержание отдельных гардов "
           "guard-all.py и динамические разделы role-brief.py этой приёмкой НЕ проверяются.")
     if failed:

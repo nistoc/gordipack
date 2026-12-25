@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
-      - run: python pack/.github/real_way.py ${{ matrix.what }} 6f2e2d9df039016170c8b750a8887246ed65628f
+      - run: python pack/.github/real_way.py ${{ matrix.what }} 02dd9e228458e01c7768bdd981d52569f22f287a
       - uses: actions/upload-artifact@v6
         if: always()
         with:
