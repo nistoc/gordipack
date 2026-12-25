@@ -55,7 +55,7 @@ NOT_BUILT = "раздел не построен: "
 TURN_LOST = "ход НЕ передан: служба прежнего выпуска"
 NOT_COUNTED = "запись состоялась, а ход и погашенное не посчитаны"
 
-# Тело службы случая ⑳: записку пишет настоящая служба, прочее отвечает отказом
+# Тело службы случаев ⑮ и ⑳: записку пишет настоящая служба, прочее отвечает отказом
 HALF_BODY = '''# -*- coding: utf-8 -*-
 import json, os, subprocess, sys
 if sys.argv[1] == "feed-write":
@@ -63,6 +63,9 @@ if sys.argv[1] == "feed-write":
 sys.stderr.buffer.write("нарочный отказ приёмки\\n".encode("utf-8"))
 sys.exit(70)
 '''
+
+# Читает базу и у подставной службы настоящая
+FAKE_READ = "import subprocess, sys\nsys.exit(subprocess.run([{exe!r}, 'read']).returncode)\n"
 
 # Служба прежнего выпуска: комментарий записала, ключа --turn не знает и о нём молчит
 OLD_BODY = '''# -*- coding: utf-8 -*-
@@ -459,6 +462,12 @@ def role_brief(run, where: Path, db: Path, scripts: Path, role: str = OWNER):
     return kit.run_py(scripts / "role-brief.py", ["--db", db, "--role", role], env=run.env(where), cwd=where)
 
 
+def fake_service(run, where: Path, body: str) -> None:
+    """Подставная служба случая: тело — body, а чтение базы — настоящее."""
+    (where / "body").write_text(body, encoding="utf-8")
+    (where / "read").write_text(FAKE_READ.format(exe=str(run.exe)), encoding="utf-8")
+
+
 def case_nothing_or_refusal(run) -> tuple:
     where, db = run.base("nothing")
     card(db, "тихая карточка")
@@ -470,12 +479,17 @@ def case_nothing_or_refusal(run) -> tuple:
         kit.copy_scripts(alone, run.broken)
     dead = kit.run_py(alone / kit.CLIENT, ["--db", db, "news", "--role", OWNER], env=run.env(where), cwd=where)
     dead_brief = role_brief(run, where, db, alone)
+    fake_service(run, where, HALF_BODY)
+    half_brief = role_brief(run, where, db, run.scripts("fake"))
     return told([("нового нет — своя строка", calm.code == 0 and NOTHING_NEW in calm.out.splitlines()),
                  ("та же строка в сводке", NOTHING_NEW in calm_brief.out.splitlines()),
                  ("незнакомая роль названа", "роли «NOBODY» в базе нет" in stranger.out and "в базе нет" not in calm.out),
                  (f"службы нет — код {dead.code} и причина", dead.code == 69 and "служба не найдена" in dead.err and not dead.out),
-                 ("сводка: раздел не построен", NOT_BUILT + "код 69" in dead_brief.out and NOTHING_NEW not in dead_brief.out)],
-                calm, dead, dead_brief)
+                 (f"службы нет — сводка не собрана, код {dead_brief.code}",
+                  dead_brief.code == 69 and "НАКАЗ НЕ СОБРАН" in dead_brief.err and not dead_brief.out),
+                 ("расчёт отказал — раздел сводки не построен", half_brief.code == 0 and NOTHING_NEW not in half_brief.out
+                  and NOT_BUILT + "код 70: нарочный отказ приёмки" in half_brief.out)],
+                calm, dead, dead_brief, half_brief)
 
 
 def case_brief_order(run) -> tuple:
@@ -551,7 +565,7 @@ def service_command(run) -> list:
 def case_note_refused(run) -> tuple:
     where, db = run.base("note-refused")
     cid = card(db, "вопрос в карточке", ev(60, OTHER, "comment", "вопрос"))
-    (where / "body").write_text(HALF_BODY, encoding="utf-8")
+    fake_service(run, where, HALF_BODY)
     r = send(run, where, db, f"карточка #{cid} готова", kind="fake", TURN_REAL_SERVICE=json.dumps(service_command(run)))
     sent = kit.read_rows(db, "SELECT COUNT(*) FROM messages WHERE writer_role = ?", OWNER)[0][0]
     return told([*note_checks(r, "что погашено — не посчитано: нарочный отказ приёмки"), ("записка в базе", sent == 1)], r)
@@ -592,7 +606,7 @@ def case_failure_after_write(run) -> tuple:
 
 def case_old_service(run) -> tuple:
     where, db = run.base("old-service")
-    (where / "body").write_text(OLD_BODY, encoding="utf-8")
+    fake_service(run, where, OLD_BODY)
     call = ("comment", 1, "--actor", OWNER, "--body", "прими")
     r, plain = run.backlog(where, db, *call, "--turn", OTHER, kind="fake"), run.backlog(where, db, *call, kind="fake")
     return told([("код 0, ответ службы напечатан", r.code == 0 and "✅ комментарий добавлен" in r.out),

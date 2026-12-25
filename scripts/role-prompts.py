@@ -9,7 +9,7 @@
 
     python <КОНТУР>/.mezosync/scripts/role-prompts.py --role STUD
 
-⚖️ ГРАНИЦЫ ВСЛУХ: инструмент ТОЛЬКО ЧИТАЕТ (mode=ro) и печатает текст — ничего не шлёт
+⚖️ ГРАНИЦЫ ВСЛУХ: инструмент ТОЛЬКО ЧИТАЕТ (через службу) и печатает текст — ничего не шлёт
 и не меняет; период ритма НЕ печатается числом из головы — берётся правило свода
 sync-alarm-in-chat (именное слово владельца сильнее, это сказано в самом промпте);
 рукописная копия вывода протухает, как любой наказ, — зови в момент пересоздания.
@@ -22,13 +22,13 @@ sync-alarm-in-chat (именное слово владельца сильнее,
 """
 import argparse
 import os
-import sqlite3
 import sys
 from glob import glob
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mezo_paths import resolve_db, live_scripts, container_root  # noqa: E402
+import mezo_read  # noqa: E402 — чтение базы через службу
 
 
 def group_label(conn) -> str:
@@ -220,7 +220,7 @@ def main():
     db = Path(resolve_db(a.db, __file__))
     if not db.exists():
         sys.exit(f"⛔ ПАРА НЕ СОБРАНА: базы нет ({db}) — это не «пустые промпты»")
-    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    conn = mezo_read.connect(db, __file__)
     backlog_debt, bloated, cards, rhythm_status = counts(conn, role)
     rhythm_active = rhythm_status == "active"
     group_name = group_label(conn)

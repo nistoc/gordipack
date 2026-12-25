@@ -141,6 +141,10 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
 Пустое — строка о пакете ложится вместо него, как прежде. Строки о пакете, которые писал сам
 --adopt, своим основанием контура не считаются: новый --adopt заменяет их строкой о новом commit,
 и в основании они не копятся.
+
+БАЗА КОНТУРА — ТОЛЬКО ЧЕРЕЗ СЛУЖБУ (mezo_read.py): чтение, а память сверки в таблице meta — отметками pack-base (с каким текстом
+пакета ключ сверен) и pack-skip (от чего контур отказался). Правила пишет set-rule.py. Службы нет — код 69 и причина; у
+--summary, как при всяком отказе, код 2. Базу правил пакета программа открывает сама: это файл пакета, а не контура.
 """
 from __future__ import annotations
 
@@ -158,6 +162,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
+import mezo_read  # noqa: E402 — база контура через службу
 import mezo_stand  # noqa: E402 — временный клон источника (карточка #614) убирается штатно:
                     # решает finish() внизу файла, как у update-tools.py
 
@@ -247,9 +252,8 @@ def _conn_mezo_dir(conn):
 
 
 INSTALLED_COMMIT_KEY = "template_commit"   # commit пакета, с которого поставлены инструменты контура
-# Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
-# ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
-MANIFEST_KEYS = ("pack_rules_base", "pack_rules_skipped")
+# Память сверки: ключ meta → отметка службы, которая его пишет. Другого ключа программа записать не может: их в службе нет
+META_MARKS = {"pack_rules_base": "pack-base", "pack_rules_skipped": "pack-skip"}
 COMMIT_RE = re.compile(r"[0-9a-f]{7,64}")
 VERSION_NOT_CHECKED = "не сверена с установленной версией инструментов"
 
@@ -779,13 +783,7 @@ def load_meta_map(conn, key: str) -> dict:
 
 
 def save_meta_map(conn, key: str, mapping: dict) -> None:
-    if key not in MANIFEST_KEYS:
-        raise KeyError(f"ключ {key} не объявлен в MANIFEST_KEYS этой программы")
-    payload = json.dumps(mapping, ensure_ascii=False, sort_keys=True)
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (key, payload))
+    conn.mark(META_MARKS[key], value=json.dumps(mapping, ensure_ascii=False, sort_keys=True))
 
 
 # ── СРАВНЕНИЕ ────────────────────────────────────────────────────────────────────────
@@ -1346,7 +1344,6 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
     adopted_pairs = [(row["rule_set"], key, row["text_sha"]) for key, row in plan]
     record_base_for(base_map, adopted_pairs)
     save_meta_map(conn, "pack_rules_base", base_map)
-    conn.commit()
     print(f"\n✅ взято: {', '.join(k for k, _ in plan)} — опора обновлена только у взятых ключей")
     return 0
 
@@ -1406,7 +1403,6 @@ def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path,
 
     record_base_for(base_map, [(row["rule_set"], key, row["text_sha"])])
     save_meta_map(conn, "pack_rules_base", base_map)
-    conn.commit()
     print("\n✅ сведено — опора теперь равна текущей версии пакета")
     return 0
 
@@ -1439,7 +1435,6 @@ def skip_key(conn, pack_conn, skip_map, key, rule_set_hint, word, apply) -> int:
     require_word(word, "любая запись требует --word")
     skip_map[f"{row['rule_set']}/{key}"] = row["text_sha"]
     save_meta_map(conn, "pack_rules_skipped", skip_map)
-    conn.commit()
     print("\n✅ отказ записан — вернётся к обычному сравнению, как только пакет сменит текст")
     return 0
 
@@ -1517,7 +1512,6 @@ def record_base(conn, pack_rows: list, base_map: dict, apply: bool, actor,
 
     record_base_for(base_map, matched)
     save_meta_map(conn, "pack_rules_base", base_map)
-    conn.commit()
     print(f"\n✅ опора сверена (актёр: {actor}) — совпадающих ключей {len(matched)}, "
           f"изменено записей {to_write}")
     return 0
@@ -1531,7 +1525,7 @@ def record_base(conn, pack_rows: list, base_map: dict, apply: bool, actor,
 def cmd_summary(args) -> int:
     try:
         db_path = mezo_paths.resolve_db(args.db, __file__, must_exist=True, readonly=True)
-        conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)
+        conn = mezo_read.connect(db_path, __file__)
         source = find_pack_source(args.source, conn)
         pack_conn = open_pack_db(source)
     except SystemExit as e:
@@ -1786,8 +1780,7 @@ def main() -> int:
 
     is_write = bool(args.adopt or args.merge or args.skip or args.record_base or args.annexes)
     db_path = mezo_paths.resolve_db(args.db, __file__, must_exist=True, readonly=not is_write)
-    conn = sqlite3.connect(
-        f"file:{Path(db_path).as_posix()}?mode={'rw' if is_write else 'ro'}", uri=True)
+    conn = mezo_read.connect(db_path, __file__)
 
     source = find_pack_source(args.source, conn)
     pack_conn = open_pack_db(source)

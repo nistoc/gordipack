@@ -188,9 +188,8 @@ def main() -> int:
 def run_cases(live_tool: Path, porcha) -> None:
     stand = Path(tempfile.mkdtemp(prefix="bite-rules-mirror-search-"))
     try:
-        tool = stand / "check-rules-mirror.py"
-        shutil.copy2(live_tool, tool)
-        shutil.copy2(Path(__file__).resolve().parent / "mezo_paths.py", stand / "mezo_paths.py")
+        # вместе с соседями и адресом службы: базу проверка читает через службу
+        tool = mezo_stand.copy_tool(live_tool, stand)
 
         if porcha == "one-place":
             text = tool.read_text(encoding="utf-8")

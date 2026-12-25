@@ -8,6 +8,8 @@ namespace GordiWall;
 /// запроса и печати — как у скрипта; тексты — дословно. Подкоманда note — запись записки, перенесённая из
 /// scripts/write-message.py (FeedWriteBody.Note.cs: свой состав запроса, ответ одной строкой JSON). Подкоманда broadcast-ack —
 /// подтверждение объявлений, перенесённое из scripts/read-broadcasts.py (FeedWriteBody.Ack.cs; показ — в теле feed-read).
+/// Подкоманда resolve — пометка исправленных ошибок двойной записи, перенесённая из scripts/check-errors.py
+/// (FeedWriteBody.Resolve.cs).
 /// Подкоманда read-ack — подтверждение прочтения ленты по ключу выдачи, перенесённое из scripts/read-messages.py (вызов
 /// с --ack; FeedWriteBody.ReadAck.cs): одна транзакция BEGIN IMMEDIATE — сдвиг отметки прочитанного и отрезок прочитанного.
 /// Подкоманды чтения ленты перенесены из того же скрипта (FeedWriteBody.ReadMode.cs и соседние файлы FeedWriteBody.Read*.cs,
@@ -25,7 +27,7 @@ namespace GordiWall;
 internal static partial class FeedWriteBody
 {
     private static readonly string[] Commands =
-        ["broadcast", "note", "broadcast-ack", "read-ack", "read-feed", "read-to-me", "read-index"];
+        ["broadcast", "note", "broadcast-ack", "resolve", "read-ack", "read-feed", "read-to-me", "read-index"];
 
     /// <summary>Запрос INSERT — как у скрипта.</summary>
     private const string InsertBroadcast = "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)";
@@ -66,6 +68,8 @@ internal static partial class FeedWriteBody
         if (IsNote(request)) return RunNote(request, io);
         // broadcast-ack — тоже свой запрос (FeedWriteBody.Ack.cs)
         if (IsAck(request)) return RunAck(request, io);
+        // resolve — тоже свой запрос (FeedWriteBody.Resolve.cs)
+        if (IsResolve(request)) return RunResolve(request, io);
         // read-ack — тоже свой запрос (FeedWriteBody.ReadAck.cs)
         if (IsReadAck(request)) return RunReadAck(request, io);
         // read-feed, read-to-me и read-index — свой запрос на троих (FeedWriteBody.ReadMode.cs)

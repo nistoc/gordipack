@@ -58,6 +58,8 @@ from pathlib import Path
 # работает независимо от того, откуда скрипт позвали (в этом и смысл R15a).
 from mezo_paths import resolve_db
 import mezo_paths      # файл путей контура: каталог каналов (карточка #677, Э3-Р4)
+import mezo_read       # чтение базы — через службу
+import mezo_wall
 import dryrun          # холостой прогон: посмотреть, не сделав (13.08)
 import bridge_letter   # признак «письмо написали мы» — общее место с guard-all.py (карточка #590)
 import mezo_refs       # ОДНО место разрешения номера «#N»: живая лента · архив по возрасту · ретро-импорт (карточка #538 шаг ③)
@@ -540,7 +542,7 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
     if getattr(args, "save_state", None) or getattr(args, "save_plan", None):
         return not_saved, unknown
     try:
-        con = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True)
+        con = mezo_read.connect(db_path, __file__, quiet=True)
         cols = {r[1] for r in con.execute("PRAGMA table_info(phoenix)")}
         look = "confirmed_at" if "confirmed_at" in cols else "saved_at"
         # ⚖️ ВОЗРАСТ ПАМЯТИ — ПО РАЗДЕЛУ state, а не по самому свежему разделу (записка #5197,
@@ -588,6 +590,8 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
             print(f"     {confirm} --section {section} --confirm")
             print("   Порог объёма раздела запись НЕ останавливает — только сообщает о превышении")
             print("   (карточка #478): резать текст или уносить в архив ПЕРЕД записью не нужно.")
+    except mezo_read.NoService as exc:     # записка уже в базе: молчащая служба подсказку отменяет, а записку — нет
+        print(f"  (подсказку о памяти собрать не удалось: служба не ответила — {exc})")
     except Exception as exc:  # noqa: BLE001 — подсказка не имеет права ронять запись ноты
         print(f"  (подсказку о памяти собрать не удалось: {exc.__class__.__name__})")
     return not_saved, unknown
@@ -837,7 +841,7 @@ def reviewed_authorship(names, db_path):
     Письмо соседа и письмо без названного автора ни в один список не попадают."""
     own_name = None
     try:
-        con = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True)
+        con = _open_before_write(db_path, "записка НЕ записана")
         try:
             row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
@@ -945,20 +949,32 @@ def _note_answer(out: str, request: dict):
     return answer
 
 
+def _stop_without_service(lost: str):
+    """Службы нет, и от этого вызова в базе нет ничего. Канал не изобретать, как у отклонённого --md ниже: сказать
+    владельцу и остановиться. Причину отказа к этому мигу уже напечатал тот, кто службу звал."""
+    print(f"⛔ {lost}; скажи владельцу живым словом и остановись: запись в ленту делает служба контура, "
+          f"а она не нашлась или не запустилась.", file=sys.stderr)
+    print("   👉 Канал НЕ изобретай. Служба ставится ДО инструментов: сначала её собирают и проверяют, потом "
+          "обновляют скрипты (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
+    sys.exit(NO_SERVICE_CODE)
+
+
+def _open_before_write(db_path, lost: str):
+    """Соединение чтения для проверок ДО записи. Служба нужна уже им, поэтому её отсутствие видно здесь, а не при записи:
+    слова и код — те же."""
+    try:
+        return mezo_read.connect(db_path, __file__, timeout=5)
+    except mezo_read.NoService:
+        _stop_without_service(lost)
+
+
 def _write_by_service(request: dict) -> dict:
     """Позвать службу и вернуть разобранный ответ. Не записано или исход неизвестен — слова и выход с кодом."""
     lost = "записка НЕ записана" if request["note"] is not None else "статус роли НЕ записан"
     dry = bool(request["dry_run"])
-    try:
-        import mezo_wall
-    except ImportError as e:
-        code, out, err = (NO_SERVICE_CODE, "",
-                          f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
-                          f"его кладёт обновление контура: update-tools.py --apply\n")
-    else:
-        code, out, err = mezo_wall.call_body(__file__, "feed-write", request)
-    # Строки холостого прогона служба печатает так же, как скрипт: скрипт свои уже напечатал (dryrun.connect выше
-    # и на выходе), и вторую пару человек увидел бы лишней. Прочее из потока ошибок службы показывается как есть.
+    code, out, err = mezo_wall.call_body(__file__, "feed-write", request)
+    # Строки холостого прогона служба печатает так же, как скрипт: скрипт свои уже напечатал (dryrun.announce),
+    # и вторую пару человек увидел бы лишней. Прочее из потока ошибок службы показывается как есть.
     err_lines = [line for line in err.splitlines()
                  if not (dry and (line == dryrun.BANNER or line.startswith(DRY_FINISH_HEAD)))]
 
@@ -969,14 +985,9 @@ def _write_by_service(request: dict) -> dict:
                 print(line, file=sys.stderr)
             return answer
     elif code == NO_SERVICE_CODE:
-        # Как у отклонённого --md ниже: канал не изобретать — сказать владельцу и остановиться
         for line in err_lines:
             print(line, file=sys.stderr)
-        print(f"⛔ {lost}; скажи владельцу живым словом и остановись: запись в ленту делает служба контура, "
-              f"а она не нашлась или не запустилась.", file=sys.stderr)
-        print("   👉 Канал НЕ изобретай. Служба ставится ДО инструментов: сначала её собирают и проверяют, потом "
-              "обновляют скрипты (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
-        sys.exit(NO_SERVICE_CODE)
+        _stop_without_service(lost)
     elif code in (1, 64) or (code == 70 and err_lines and err_lines[0].startswith(lost)):
         # Служба отказала до записи (1 — базы нет, 64 — запрос не принят) или откатила всё (70, её строка
         # начинается словами о том, что не записано): в базе нет ничего от этого вызова
@@ -1017,7 +1028,6 @@ def _print_quenched(db_path, msg_id: int, body: str) -> None:
         return
     import subprocess
     try:
-        import mezo_wall
         code, out, err = mezo_wall.call_body(__file__, "backlog-read",
                                              {"cmd": "quenched", "db": str(db_path), "env_role": None, "note": msg_id},
                                              timeout=_QUENCH_LIMIT_S)
@@ -1032,9 +1042,18 @@ def _print_quenched(db_path, msg_id: int, body: str) -> None:
         print(out.rstrip("\n"))
 
 
-def _reader(db_path):
-    """Соединение только на чтение для проверок адресатов: записку пишет служба, самому скрипту писать нечего."""
-    return sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True, timeout=5)
+def _look_at_addressees(db_path, named, everyone, writer_role):
+    """После записи: кто из адресатов давно молчит и до кого не дойдёт сигнал. Возврат — (спящие, недостижимые, почему
+    недостижимые не сверены). Записка уже в базе, поэтому отказ службы здесь — строка, а не код выхода."""
+    try:
+        conn = mezo_read.connect(db_path, __file__, timeout=5, quiet=True)
+        sleeping = sleeping_addressees(conn, named)
+        unreachable, store_note = unreachable_addressees(conn, everyone, writer_role)
+        conn.close()
+        return sleeping, unreachable, store_note
+    except mezo_read.NoService as e:
+        print("⚠️ давно ли молчат адресаты, не проверено: служба не ответила", file=sys.stderr)
+        return [], None, f"служба не ответила — {e}"
 
 
 def main():
@@ -1334,7 +1353,10 @@ def main():
     tags_json = json.dumps(tags_list, ensure_ascii=False)
 
     # ── ПОЛОВИНА 1: SQLite (PRIMARY). Всё, что ниже, её уже не касается.
-    conn = dryrun.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", args.dry_run, uri=True, timeout=5)
+    # Скрипт базу только читает, а холостую запись откатывает служба: копия базы в памяти скрипту не нужна
+    if args.dry_run:
+        dryrun.announce()
+    conn = _open_before_write(db_path, "записка НЕ записана" if has_note else "статус роли НЕ записан")
     # 🪤 ХОЛОСТОЙ ПРОГОН НЕ ВПРАВЕ ГОВОРИТЬ «ЗАПИСАНА» (карточка #726, проба PROTO 2026-10-18
     # 21:29 UTC): dryrun печатает «НИЧЕГО НЕ ЗАПИСАНО» на выходе, а строки ниже без этой
     # пометки следом печатали «Записка ЗАПИСАНА» и «OK #1» — номер из копии в памяти выглядел
@@ -1505,13 +1527,10 @@ def main():
     # Таблицу role_status служба на ходу не заводит: её нет — сбой записи, а не повод создать.
     _request = {"cmd": "note", "db": str(db_path), "dry_run": bool(args.dry_run), "role": args.role,
                 "note": _note, "poll": args.poll or None}
-    # 🔒 Своё соединение скрипт закрывает ДО вызова и открывает заново ПОСЛЕ: незаконченное чтение держало бы базу,
-    #    и фиксация службы ждала бы его; новое соединение видит то, что служба записала. В холостом прогоне
-    #    закрывается копия в памяти: свою копию снимает и служба, а две копии базы разом удваивали пик памяти.
-    #    После вызова холостому прогону нужны только чтения — их он берёт из живого файла.
+    # 🔒 Соединение чтения закрывается ДО вызова записи, проверки адресатов после неё открывают своё: незаконченное
+    #    чтение держало бы базу, и запись ждала бы его; новое соединение видит то, что записано.
     conn.close()
     _answer = _write_by_service(_request)
-    conn = _reader(db_path)
     msg_id = _answer.get("id")
 
     if _answer.get("resolves") == "missing":
@@ -1541,23 +1560,21 @@ def main():
             print(f"[ack] #{args.ack}: уже был проставлен ранее — без изменений")
             args.ack = None
 
-    # Спящих считаем ДО закрытия соединения, печатаем ПЕРЕД «OK #NNNN»: правило чтения
+    # Спящие печатаются ПЕРЕД «OK #NNNN»: правило чтения
     # вывода опирается на то, что подтверждение записи стои́т третьей строкой С КОНЦА,
     # и блок, вставленный ниже, сдвинул бы его молча — учащая поверхность отстала бы
     # от механизма в тот же час, когда механизм появился.
     # Пишущий из имён убран ДО вызова: записка самому себе не делает его «молчащим» ни в каком режиме —
-    # в холостом прогоне копия скрипта его свежей записки не видит (её пишет служба в своей копии).
+    # в холостом прогоне его свежей записки в живой базе нет (служба пишет её в свою копию).
     _named = [r for r in (_to_names or []) + (_cc_names or []) if r != args.role]
-    _sleeping = sleeping_addressees(conn, _named) if msg_id else []
-    _unreachable, _store_note = (unreachable_addressees(
-        conn, (_to_names or []) + (_cc_names or []), args.role) if msg_id else ([], None))
+    _sleeping, _unreachable, _store_note = (_look_at_addressees(
+        db_path, _named, (_to_names or []) + (_cc_names or []), args.role) if msg_id else ([], [], None))
     if msg_id is not None and _answer.get("status") != "set":
         # Причина словами из ответа службы; заготовки нет только у записки без единой строки
         _why = _answer.get("status_reason") if _answer.get("status") == "failed" else "у записки нет первой строки"
         print(f"⚠️ статус роли НЕ обновлён ({_why}) — "
               + ("записка в холостом прогоне НЕ записана" if dry else "записка записана"),
               file=sys.stderr)
-    conn.close()
 
     if _sleeping:
         print("⚠️  АДРЕСАТ НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ — ответа можно не дождаться:")

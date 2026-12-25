@@ -79,7 +79,8 @@ wall-origin.txt рядом с копией scripts называет интерп
   70-bare-refused ...... код 70 без строки отказа службы принят за отказ                            → ⑩ ⑪
   unknown-as-written ... неразобранный ответ принят за известный исход                              → ⑩ ⑪ ⑫
   gap-skipped-on-ack ... проверка колонок read_batches пропущена на пути --ack                      → ⑯
-  no-service-unknown ... «службы нет» прочитан как «исход неизвестен»                               → ⑩ ⑰
+  no-service-unknown ... ответ «службы нет» на подтверждение прочитан как «исход неизвестен»        → ⑩
+  no-service-other-code  без службы — код обычного отказа вместо 69                                 → ⑰
   role-not-uppercased .. клиент не поднимает имя роли в верхний регистр                             → ⑲
   empty-key-reads ...... пустой ключ уводит в чтение ленты                                          → ⑳
   warning-as-unknown ... «записано» с предупреждением об отрезке принято за неразобранный ответ    → ⑦ ㉒
@@ -277,7 +278,12 @@ CLIENT_BREAKS = {
         "    gap = batches_table_gap(conn) if args.ack is None else None  # нарочная поломка\n", {"⑯"}),
     "no-service-unknown": (
         "    refused = (code in (1, 64, NO_SERVICE_CODE)\n",
-        "    refused = (code in (1, 64)\n", {"⑩", "⑰"}),
+        "    refused = (code in (1, 64)\n", {"⑩"}),
+    "no-service-other-code": (
+        "    conn = mezo_read.connect(db_path, __file__, timeout=5)\n",
+        "    try:\n        conn = mezo_read.connect(db_path, __file__, timeout=5)\n"
+        "    except SystemExit:  # нарочная поломка: причина напечатана, а код — как у обычного отказа\n        sys.exit(1)\n",
+        {"⑰"}),
     "role-not-uppercased": (
         "    role = args.role.upper()\n",
         "    role = args.role  # нарочная поломка: регистр роли не поднят\n", {"⑲"}),
@@ -501,6 +507,10 @@ def said(flag: bool) -> str:
     return "да" if flag else "НЕТ"
 
 
+# Чтение базы у подставной службы: вопросы и ответы идут настоящей службе и обратно без изменений
+FAKE_READ = "import subprocess, sys\nsys.exit(subprocess.run([{exe!r}, 'read']).returncode)\n"
+
+
 # ═══ СТЕНД И ПРОГОН ═════════════════════════════════════════════════════════════════════════════════════════
 class Stand:
     """Общее для всех прогонов: база и подставная служба."""
@@ -510,6 +520,8 @@ class Stand:
         self.real_exe = real_exe
         self.body = root / "body"
         self.body.write_text(FAKE_BODY, encoding="utf-8")
+        self.read = root / "read"
+        self.read.write_text(FAKE_READ.format(exe=str(real_exe)), encoding="utf-8")
         self.db = root / "base" / "full.db"
 
     def build_base(self) -> None:
@@ -621,11 +633,12 @@ class Run:
                 + ("" if db is None else f" --db {db.resolve().as_posix()}"))
 
     def place(self, tag: str) -> Path:
-        """Каталог случая: подставная служба (файл body) и журнал её вызовов лежат в нём."""
+        """Каталог случая: подставная служба (файлы body и read) и журнал её вызовов лежат в нём."""
         self._n += 1
         where = self.root / f"{self._n:02d}-{tag}"
         (where / "copy").mkdir(parents=True)
         shutil.copyfile(self.stand.body, where / "body")
+        shutil.copyfile(self.stand.read, where / "read")
         return where
 
     def base(self, tag: str) -> tuple[Path, Path]:

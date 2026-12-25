@@ -252,6 +252,25 @@
 #                выпуск 25.12, общие модули читают базу через службу: добавлена bite-shared-read.py (своя: база из
 #                empty_db, роли, записку, карточку, правило и объявление сеет сама). «Было» 0 15 0 — 14 случаев и строка
 #                итога; 17 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2.
+#                выпуск 25.12, выгрузки и замеры читают базу через службу: добавлена bite-exports-read.py (своя: базу
+#                строит из схемы источника и сеет сама). «Было» 0 74 0 — 6 случаев, у ①, ③ и ④ по строке на вызов (17),
+#                у ⑥ — 15, у ⑤ — на выгрузку (5), у ② две, и строка итога; поломки — с ключом --break, он стоит в шаге CI.
+#                выпуск 25.12, проверки контура читают базу через службу: добавлена bite-checks-read.py (своя: базу строит из
+#                схемы источника и сеет сама). «Было» 0 76 0 — по строке на проверку со службой (37) и без неё (34), четыре
+#                случая общего прогона и разбора ссылок и строка итога; 13 нарочных поломок — только с ключом --break, он
+#                стоит в шаге CI. Тем же выпуском bite-verify-install.py 0 23 0 → 0 25 0 — случай В15 (служба не отвечает) и
+#                поломка Л6.
+#                выпуск 25.12, лента, сводка роли и напоминания читают базу через службу: добавлена
+#                bite-feed-commands-read.py (своя: базу строит из схемы источника и сеет сама). «Было» 0 21 0 — 20 случаев и
+#                строка итога; 28 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2. Тем же
+#                выпуском переписаны случаи о работе без службы, число знаков прежнее: bite-improve-guard.py ⑪ и
+#                bite-card-turn.py ⑮ — сводка отвечает кодом 69 и «НАКАЗ НЕ СОБРАН», bite-feed-note.py ⑯ — адресаты
+#                проверяются после записи (копии базы у холостого прогона больше нет, поломки названы заново).
+#                bite-feed-read-ack.py 0 44 0 → 0 45 0 — службы нет: отказ приходит уже при чтении, и у случая ⑰ своя
+#                поломка no-service-other-code.
+#                выпуск 25.12, служебные отметки пишет служба: добавлена bite-house-marks.py (своя: база из empty_db, роли,
+#                записку, правила и соседний контур сеет сама). «Было» 0 63 0 — 15 случаев, почти у каждого несколько строк, и
+#                строка итога; 20 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -266,6 +285,7 @@ bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
 bite-card-turn.py                        Г1     own  0 51 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
+bite-checks-read.py                      Г1     own  0 76 0
 bite-claim-second-hand.py                Г1     own  0 13 0
 bite-clean-words.py                      Г1     own  0 190 0
 bite-common-helpers.py                   Г1     own  0 10 0
@@ -281,10 +301,12 @@ bite-dryrun-commit-paths.py              Г1     own  0 11 0
 bite-dryrun-tool-boundary.py             Г1     done  0 9 0
 bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
+bite-exports-read.py                     Г1     own  0 74 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
+bite-feed-commands-read.py               Г1     own  0 21 0
 bite-feed-note.py                        Г1     own  0 36 0
 bite-feed-narrow-view.py                 Г1     own  0 60 0
-bite-feed-read-ack.py                    Г1     own  0 44 0
+bite-feed-read-ack.py                    Г1     own  0 45 0
 bite-feed-read-broadcasts.py             Г1     own  0 56 0
 bite-feed-read-nokey.py                  Г1     own  0 91 0
 bite-find-owner-word.py                  Г1     own  0 49 0
@@ -293,6 +315,7 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
+bite-house-marks.py                      Г1     own  0 63 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0
@@ -354,6 +377,6 @@ bite-unreachable-addressee.py            Г1     done  0 9 0
 bite-update-tools-back.py                Г1     own  0 37 0
 bite-update-tools-merge.py               Г1     own  0 47 0
 bite-update-tools-rev.py                 Г1     own  0 40 0
-bite-verify-install.py                   Г1     own  0 23 0
+bite-verify-install.py                   Г1     own  0 25 0
 bite-wake-brief.py                       Г3     done  0 7 0
 bite-wall-readers.py                     Г1     own  0 60 0

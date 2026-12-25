@@ -35,12 +35,12 @@ guard-write-without-read.py — ловит роль, которая ПИШЕТ, 
 
 import argparse
 import json
-import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import mezo_paths  # noqa: E402  — путь к базе ВЫВОДИТСЯ, а не впечатывается
+import mezo_read   # noqa: E402  — чтение базы через службу
 
 # ⚰️ Здесь стоял впечатанный абсолютный путь машины автора:
 #     DB = Path(r"<КОНТУР>\.mezosync\mezosync.db")
@@ -77,7 +77,7 @@ def main():
     args = ap.parse_args()
 
     db = mezo_paths.resolve_db(args.db, __file__)
-    conn = sqlite3.connect(db)
+    conn = mezo_read.connect(db, __file__, check=True)
     now = datetime.now(timezone.utc)
     max_id = conn.execute("SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0]
 

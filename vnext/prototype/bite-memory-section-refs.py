@@ -74,8 +74,7 @@ def run(db_path: Path, guard=GUARD, role=None, soft=False):
 def broken_copy(root: Path, name: str, anchor: str, replacement: str) -> Path:
     """Копия guard-а с НАРОЧНОЙ ПОЛОМКОЙ: anchor обязан встретиться РОВНО ОДИН раз.
 
-    Копия едет В СВОЙ каталог ВМЕСТЕ С СОСЕДЯМИ (mezo_stand.neighbours_of, тот же приём,
-    что у copy_tool) — без mezo_paths.py рядом импорт падает `ModuleNotFoundError`,
+    Копия едет В СВОЙ каталог ВМЕСТЕ С СОСЕДЯМИ и адресом службы (mezo_stand.copy_tool) — без mezo_paths.py рядом импорт падает `ModuleNotFoundError`,
     и это была бы поломка ЗАПУСКА, а не поломка ПРОВЕРЯЕМОГО ПРИЗНАКА (нашлось прогоном
     первой же версии этого файла — «поймано на себе», не сочинено заранее).
     """
@@ -84,13 +83,7 @@ def broken_copy(root: Path, name: str, anchor: str, replacement: str) -> Path:
     if n != 1:
         sys.exit(f"⛔ ЯКОРЬ ПОЛОМКИ «{name}» встречен {n} раз(а), а не 1 — поломка мимо цели")
     d = root / f"broken-{name}"
-    d.mkdir(exist_ok=True)
-    for neighbour in mezo_stand.neighbours_of(GUARD):
-        target = d / neighbour.name
-        if not target.exists():
-            import shutil
-            shutil.copy2(neighbour, target)
-    dst = d / GUARD.name
+    dst = mezo_stand.copy_tool(GUARD, d)
     dst.write_text(src.replace(anchor, replacement), encoding="utf-8")
     return dst
 

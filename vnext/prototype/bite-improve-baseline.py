@@ -36,8 +36,9 @@ rules — определения из schema/mezosync_v6.sql пакета, ст�
   ⑧ без --db — код 2 и слово «--db»; с несуществующим файлом копии — код 2
   ⑨ повторный прогон на той же копии — тот же файл --out байт в байт
   ⑩ копия базы после всех прогонов не изменилась: отпечаток SHA-256 до и после, состав каталога тот же;
-     то же для копии в режиме WAL с пустым -wal и файлом -shm рядом — все три файла байт в байт
-     (при одном mode=ro SQLite переписывает -shm: проба 2026-12-12), и числа групп 1–3 у неё те же
+     у копии в режиме WAL с пустым -wal и файлом -shm рядом — файл копии и -wal байт в байт, состав каталога
+     тот же, и числа групп 1–3 у неё те же. Содержимое -shm не сверяется: копию читает служба, и рабочий
+     индекс SQLite строит заново — данных копии в нём нет
   ⑪ без --transcripts группа 4 не считается и это сказано словами; группы 1–3 те же
   ⑫ с ключом --as-of момент замера берётся из ключа: возраст старейшего не закрытого замечания, начало
      окна 30 суток и окно записей разговоров сдвигаются вместе с ним (вызов ровно на границе окна — в
@@ -84,7 +85,7 @@ rules — определения из schema/mezosync_v6.sql пакета, ст�
   success-is-failure .... ответ со строкой «Exit code 0» — отказ            → ⑤
   any-directory ......... программа из любого каталога — программа контура → ⑥
   checks-in-failures .... проверки не выделяются в свою таблицу            → ⑦
-  mutable-open .......... копия открывается одним mode=ro, без immutable=1 → ⑩
+  own-open .............. замер открывает копию сам и на запись, мимо службы → ⑩
   as-of-ignored ......... ключ --as-of читается, а момент остаётся прежним → ⑫
   printed-zero-is-failure напечатанный нуль считается отказом             → ⑬
   print-anywhere ........ печать ищется в ответе без оглядки на команду:
@@ -153,8 +154,8 @@ BREAKS = {
         [(r"(?:\.mezosync/+scripts|vnext-tools)", r"[^/\s]+")], {"⑥"}),
     "checks-in-failures": (
         [('CHECK_PREFIXES = ("bite-", "guard-", "check-", "measure-")', "CHECK_PREFIXES = ()")], {"⑦"}),
-    "mutable-open": (
-        [('("" if busy else "&immutable=1")', '""')], {"⑩"}),
+    "own-open": (
+        [("mezo_read.connect(path, __file__)", "sqlite3.connect(path)")], {"⑩"}),
     "as-of-ignored": (
         [('            return dt.datetime.strptime(given, "%Y-%m-%d %H:%M:%S"), "argument", unparsed\n',
           '            dt.datetime.strptime(given, "%Y-%m-%d %H:%M:%S")\n'
@@ -582,7 +583,8 @@ def build_wal_twin(db: Path, folder: Path) -> Path:
 
 
 def files_state(folder: Path) -> dict:
-    return {p.name: sha256(p) for p in sorted(folder.iterdir())}
+    """Имя → отпечаток; у рабочего индекса -shm — только «есть»: его SQLite строит заново при каждом чтении."""
+    return {p.name: "есть" if p.name.endswith("-shm") else sha256(p) for p in sorted(folder.iterdir())}
 
 
 def listing(folder: Path) -> list[str]:
@@ -632,10 +634,11 @@ def combined_from(visible_top: list, printed_top: list, limit: int) -> list:
     return ranked[:limit]
 
 
-def judge(tool: Path, work: Path, db: Path, transcripts: Path, db_sha: str, db_size: int, twin: Path) -> dict:
+def judge(tool: Path, work: Path, db: Path, transcripts: Path, db_sha: str, db_size: int) -> dict:
     """Все случаи против одного экземпляра замера: {знак: (прошёл, подробность)}."""
     work.mkdir(parents=True, exist_ok=True)
     before = listing(db.parent)
+    twin = build_wal_twin(db, work / "wal-twin")   # свой у каждого экземпляра: поломка own-open меняет файлы рядом с ним
     twin_before = files_state(twin.parent)
     out1, out2, out3, out_twin = (work / "out1.json", work / "out2.json", work / "out3.json",
                                   work / "out-twin.json")
@@ -776,14 +779,14 @@ def judge(tool: Path, work: Path, db: Path, transcripts: Path, db_sha: str, db_s
     # ⑨ повторный прогон
     same = rc1 == 0 and rc2 == 0 and out1.is_file() and out2.is_file() and out1.read_bytes() == out2.read_bytes()
     res["⑨"] = (same, f"коды {rc1} и {rc2} · файлы --out {'совпали байт в байт' if same else 'РАЗНЫЕ или их нет'}")
-    # ⑩ копия не тронута; двойник в режиме WAL — все три файла те же, числа групп 1–3 те же
+    # ⑩ копия не тронута; двойник в режиме WAL — файл и -wal те же, состав тот же, числа групп 1–3 те же
     data_twin = load(out_twin) if rc_twin == 0 else None
     twin_same = (data is not None and data_twin is not None
                  and all(data_twin.get(k) == data.get(k) for k in ("findings", "lessons", "closed_cards")))
     res["⑩"] = (sha_after == db_sha and before == after and twin_before == twin_after and twin_same,
                 f"отпечаток {'тот же' if sha_after == db_sha else 'ДРУГОЙ'} · состав каталога копии "
                 f"{'тот же' if before == after else f'был {before}, стал {after}'} · копия в режиме WAL "
-                f"({', '.join(twin_before)}): файлы {'те же байт в байт' if twin_before == twin_after else 'ИЗМЕНИЛИСЬ'}, "
+                f"({', '.join(twin_before)}): файл и -wal {'те же байт в байт, состав каталога тот же' if twin_before == twin_after else 'ИЗМЕНИЛИСЬ'}, "
                 f"код {rc_twin}, группы 1–3 {'те же' if twin_same else 'ДРУГИЕ или не посчитаны'}")
     # ⑪ без --transcripts
     data3 = load(out3) if rc3 == 0 else None
@@ -827,7 +830,7 @@ CASE_NAMES = {
     "⑦": "группа 4: проверки (guard-… и др.) — в своей таблице, а не в отказах",
     "⑧": "без --db — код 2 (и с несуществующей копией — код 2)",
     "⑨": "повторный прогон — тот же JSON байт в байт",
-    "⑩": "копия базы после прогона не изменилась (отпечаток до и после; и копия в режиме WAL с -wal и -shm)",
+    "⑩": "копия базы после прогона не изменилась (отпечаток до и после; у копии в режиме WAL — файл и -wal)",
     "⑪": "без --transcripts группа 4 не считается, и это сказано словами",
     "⑫": "с --as-of момент замера взят из ключа: возраст, окно 30 суток и окно записей сдвинулись; не та форма — код 2",
     "⑬": "код, напечатанный командой: формы exit=, «код », rc= без кавычек, Write-Output, лишнее слово; нуль — не отказ",
@@ -845,8 +848,7 @@ def broken_copy(name: str, folder: Path) -> Path:
             raise Refused(f"поломку «{name}» вложить некуда: образец встретился в замере {n} раз, а нужно ровно 1 — "
                           f"{anchor[:80]!r}")
         text = text.replace(anchor, replacement)
-    folder.mkdir(parents=True, exist_ok=True)
-    copy = folder / TOOL.name
+    copy = mezo_stand.copy_tool(TOOL, folder)      # вместе с соседями и адресом службы: базу читает она
     copy.write_text(text, encoding="utf-8", newline="\n")
     return copy
 
@@ -869,7 +871,6 @@ def main() -> int:
     try:
         build_db(db)
         build_transcripts(transcripts)
-        twin = build_wal_twin(db, stand / "wal-twin")
         breaks = [a.break_name] if a.break_name else sorted(BREAKS)
         copies = {name: broken_copy(name, stand / "breaks" / name) for name in breaks}
     except Refused as e:
@@ -879,7 +880,7 @@ def main() -> int:
 
     failed = 0
     if not a.break_name:
-        res = judge(TOOL, stand / "clean", db, transcripts, db_sha, db_size, twin)
+        res = judge(TOOL, stand / "clean", db, transcripts, db_sha, db_size)
         for mark in CASE_NAMES:
             ok, detail = res[mark]
             print(f"{'✅' if ok else '🔴'} {mark} {CASE_NAMES[mark]}")
@@ -890,7 +891,7 @@ def main() -> int:
     caught = 0
     for name in breaks:
         expected = BREAKS[name][1]
-        res = judge(copies[name], stand / "runs" / name, db, transcripts, db_sha, db_size, twin)
+        res = judge(copies[name], stand / "runs" / name, db, transcripts, db_sha, db_size)
         red = {mark for mark, (ok, _d) in res.items() if not ok}
         exact = red == expected
         caught += exact

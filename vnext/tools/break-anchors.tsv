@@ -58,6 +58,8 @@ check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfconta
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
 check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py
+# мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-checks-read.py	файл=scripts/guard-all.py,scripts/guard-cursor-segments.py,scripts/guard-stub-expectations.py,scripts/verify-install.py,scripts/mezo_read.py,vnext/prototype/guard-rule-expiry.py,vnext/prototype/guard-memory-section-refs.py,vnext/prototype/guard-role-sessions-live.py,vnext/prototype/check-dangling-refs.py	мимо=breaks	поля=BREAKS:3,4,2
 # раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
 check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main:3
 check	bite-copy-tool-origin.py	файл=vnext/prototype/mezo_stand.py,vnext/prototype/bite-update-tools-rev.py	поля=BREAKS:4,5,3
@@ -72,6 +74,10 @@ check	bite-dryrun-commit-paths.py	файл=scripts/dryrun.py
 check	bite-dryrun-confirmation.py	файл=scripts/write-message.py
 check	bite-empty-data-reasons.py	файл=lag-always-empty@vnext/prototype/guard-section-lag.py,rights-always-empty@vnext/prototype/guard-rights-registry.py	поля=BREAKS:2,3
 check	bite-export-source.py
+# мимо: __init__ — подменяет читателя строк в копиях программ (одна строка import), не нарочная поломка
+# мимо: normal — убирает из ответов пути стенда и часы прогона перед сличением
+check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
+check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
 check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py
@@ -86,6 +92,9 @@ check	bite-gordi-issue.py	файл=main@scripts/gordi-issue.py,scripts/mezo_path
 check	bite-guard-skip.py	файл=scripts/guard-all.py	не-прочитано=1
 # мимо: apply — состояние стенда Г2 портит установленный файл-подделку (FIXTURE_A), не копию испытуемого
 check	bite-guard-verify-line.py	файл=scripts/guard-all.py	мимо=apply
+# мимо: breaks — ставит поломки из таблицы BREAKS, их читает «поля=»; clockless — заменяет часы в значениях таблиц перед сличением;
+# judge — в случае ⑫ зовёт отметку, которой служба не знает: замена не нашлась — случай не проходит сам
+check	bite-house-marks.py	файл=BREAKS@scripts/stats.py,SERVICE_BREAKS@vnext/service/GordiWall/ReadSession.cs	мимо=breaks,clockless,judge	поля=BREAKS:3,4,2;SERVICE_BREAKS:2,3
 check	bite-improve-baseline.py	файл=vnext/prototype/measure-improve-baseline.py
 # мимо: plain — значки исхода в чужом выводе заменяются словами перед печатью
 # мимо: normalized — метки путей и часа в выводе заменяются перед сличением
@@ -250,7 +259,7 @@ check	bite-task.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-temp-paths.py	файл=vnext/prototype/check-dangling-refs.py
 check	bite-thread.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-to-template.py	файл=scripts/guard-scripts-drift.py	поля=BREAKS:4,5
-check	bite-tool-lease.py	файл=scripts/lease.py	поля=BREAKS:3,4
+check	bite-tool-lease.py	файл=BREAKS@scripts/lease.py,SERVICE_BREAKS@vnext/service/GordiWall/ReadSession.cs	поля=BREAKS:3,4;SERVICE_BREAKS:3,4
 check	bite-transfer-roots.py	файл=vnext/tools/sync-to-template.py	поля=BREAKS:4,5
 check	bite-two-locks.py	файл=scripts/mezo_paths.py
 check	bite-unreachable-addressee.py	файл=scripts/write-message.py
@@ -341,4 +350,6 @@ ci	bite-wall-guard.py	поломки записаны функциями p1–p2
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────
 service	bite-read-session.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
+service	bite-house-marks.py	не-прочитано=1	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)
+service	bite-tool-lease.py	не-прочитано=1	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)
 service	bite-bridge-layouts.py	не-прочитано=1	служебные правки собирает включение из реестра GROUPS_BREAKS; его образцы сверяет строка check этой приёмки (поля=)

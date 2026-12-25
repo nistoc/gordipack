@@ -29,9 +29,10 @@ Read-only: не пишет ни в БД, ни в файлы. Безопасен 
 import argparse
 import json
 import re
-import sqlite3
 import sys
 from pathlib import Path
+
+import mezo_read   # чтение базы — через службу
 
 # `.mezosync/scripts/x.py` или `.mezosync\scripts\x.py`, НЕ предварённый абсолютным префиксом.
 REL = re.compile(r'(?<![\w:\\/.])\.mezosync[\\/]scripts[\\/][\w-]+\.py')
@@ -50,7 +51,7 @@ def main():
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
-    con = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
+    con = mezo_read.connect(args.db, __file__, check=True)
     findings, rel_total, abs_total = [], 0, 0
 
     for role, section, body in con.execute(
