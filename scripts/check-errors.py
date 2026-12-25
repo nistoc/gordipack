@@ -15,10 +15,6 @@ import sys
 from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
-try:
-    import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
-except ImportError:                   # рядом нет mezo_wall.py — отказа записи там нет вовсе
-    mezo_wall = None
 
 
 # карточка #384 (слово владельца 29.08.2026): показ «UTC (местное)» вернулся — но ОДНИМ
@@ -47,8 +43,6 @@ def main():
         sys.exit(1)
 
     conn = sqlite3.connect(str(db_path), timeout=5)
-    if mezo_wall is not None:
-        mezo_wall.register_writer(conn)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
 

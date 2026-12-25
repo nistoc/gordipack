@@ -129,14 +129,17 @@ SWITCH_HELPER = (
     f"        Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") == name;\n\n")
 NATIVE_INT = ("    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void "
               "sqlite3_result_int64(IntPtr ctx, long v);\n")
-WRITES_ONLY = "    public void RegisterWritesOnlyFunction()\n    {\n"
+WRITES_ONLY = ("    public void RegisterWritesOnlyFunction() => "
+               "RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n")
 # Не поломка: в копию службы добавлена функция SQL, которая отвечает кодом сбоя диска (10)
 DISK_EDITS = [
     (SQLITE, NATIVE_INT, NATIVE_INT + NATIVE_INT.replace("sqlite3_result_int64(IntPtr ctx, long v)",
                                                          "sqlite3_result_error_code(IntPtr ctx, int code)")),
     (SQLITE, WRITES_ONLY,
-     WRITES_ONLY + f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
-     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n"),
+     "    public void RegisterWritesOnlyFunction()\n    {\n"
+     "        RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous);\n"
+     f"        Register(\"{DISK}\", 0, FlagUtf8 | FlagInnocuous,\n"
+     "                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));\n    }\n"),
 ]
 SERVICE_BREAKS = {
     "seen-not-checked": (

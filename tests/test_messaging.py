@@ -87,7 +87,7 @@ def post(circuit, role, body, *extra):
 
 def seed(circuit, writer, body, tags=None, to=(), cc=(), priority="normal"):
     """Положить ноту в messages прямо SQL-ом (быстро) — для тестов ЧТЕНИЯ."""
-    conn = circuit.connect_for_seed()
+    conn = circuit.connect()
     try:
         cur = conn.execute(
             "INSERT INTO messages (writer_role, body_md, tags, priority, addressed_by) "
@@ -108,7 +108,7 @@ def seed(circuit, writer, body, tags=None, to=(), cc=(), priority="normal"):
 
 def sql(circuit, statement, params=()):
     """Выполнить правку состояния базы (подготовка теста)."""
-    conn = circuit.connect_for_seed()
+    conn = circuit.connect()
     try:
         conn.execute(statement, params)
         conn.commit()

@@ -47,6 +47,12 @@ r"""ПРИЁМКА проверки «в образце нет путей одн
      читается (встречная половина внутри случая)
   ㉔-бис --root лежит ВНУТРИ каталога с именем obj → чтению не мешает     РАЗЛИЧАЮЩИЙ
      (имена пропуска судятся от --root, а не по всему пути)
+  ㉕ место из перечня исключений не считается и названо; та же строка      РАЗЛИЧАЮЩИЙ
+     перечня убрана — код 1 ровно на нём (встречная половина внутри случая)
+  ㉖ тот же путь в соседней строке того же файла → ошибка                ВСТРЕЧНЫЙ к ㉕
+  ㉗ исключение без причины (поля нет или оно пустое) → код 2            РАЗЛИЧАЮЩИЙ
+  ㉘ образец подошёл к двум строкам → не снята ни одна, сказано словами   РАЗЛИЧАЮЩИЙ
+  ㉙ образец не встретился, файла нет → предупреждение, код прежний       РАЗЛИЧАЮЩИЙ
 
 Нарочные поломки (--break), каждая на своей копии guard-machine-paths.py в стенде:
   no-head ........... верхний каталог пути не проверяется на существование → ⑩
@@ -62,6 +68,9 @@ r"""ПРИЁМКА проверки «в образце нет путей одн
   csproj-not-config . `.csproj` не считается конфигом                       → ㉒
   no-untracked-fallback пустой перечень git возвращается как есть           → ㉓
   no-obj-skip ....... каталог obj снова читается                            → ㉔
+  allowed-ignored ... исключение снято: перечень прочитан, но не применён    → ㉕ ㉖
+  allowed-whole-file  строка перечня снимает весь файл, а не одну строку     → ㉖ ㉘
+  allowed-no-reason . исключение без причины пропускается молча              → ㉗
 
 ⛔ Живого контура не касается: всё во временном каталоге.
 """
@@ -135,7 +144,19 @@ BREAKS = {
     "no-obj-skip": (
         [('"venv", "obj"}\n', '"venv"}\n')],
         {"㉔"}),
+    "allowed-ignored": (
+        [("    kept = [x for x in reds if (x[0], x[1]) not in excused]\n", "    kept = list(reds)\n")],
+        {"㉕", "㉖"}),
+    "allowed-whole-file": (
+        [("        if len(hits) == 1:\n            excused[path, hits[0]] = reason\n",
+          "        if hits:\n            excused.update({(path, n): reason for n in range(1, len(lines) + 1)})\n")],
+        {"㉖", "㉘"}),
+    "allowed-no-reason": (
+        [("        if absent:\n", "        if absent:\n            continue\n        if absent:\n")],
+        {"㉗"}),
 }
+
+ALLOWED_FILE = "vnext/prototype/machine-paths-allowed.tsv"   # место перечня внутри осматриваемого дерева
 
 
 def case(title, ok, detail, differ=False):
@@ -445,6 +466,46 @@ def main() -> int:
     ok &= case("㉔-бис --root внутри каталога obj — читается",
                code24c == 1 and "живых 1" in out24c,
                f"код {code24c}; имя каталога выше --root чтению не мешает", differ=True)
+
+    # ㉕–㉙ ПЕРЕЧЕНЬ ИСКЛЮЧЕНИЙ осматриваемого дерева. DATA — строка, которую перечень снимает,
+    #    WORK — тот же путь строкой ниже.
+    data, work = f'DATA = r"{MINE}\\x.db"\n', f'WORK = r"{MINE}\\x.db"\n'
+    entry = 'data.py\tDATA = r"\tданные приёмки\n'
+    out25, code25 = run(tree("allowed", {"data.py": data, ALLOWED_FILE: "# шапка\n" + entry}))
+    out25b, code25b = run(tree("allowed-off", {"data.py": data, ALLOWED_FILE: "# шапка\n"}))
+    ok &= case("㉕ место из перечня исключений не считается, без строки перечня — ошибка ровно на нём",
+               code25 == 0 and "живых 0" in out25 and "снято поимённо 1" in out25
+               and "➖ data.py:1" in out25 and code25b == 1 and "живых 1" in out25b
+               and "🔴 data.py:1" in out25b,
+               f"код {code25} со строкой перечня, {code25b} без неё; снятое названо вместе с причиной",
+               differ=True)
+
+    out26, code26 = run(tree("allowed-neighbour", {"data.py": data + work, ALLOWED_FILE: entry}))
+    ok &= case("㉖ ВСТРЕЧНЫЙ к ㉕: тот же путь в соседней строке того же файла — ошибка",
+               code26 == 1 and "живых 1" in out26 and "🔴 data.py:2" in out26
+               and "🔴 data.py:1" not in out26,
+               f"код {code26}; исключение даётся строке, а не файлу и не пути", differ=True)
+
+    refused = [run(tree("allowed-no-reason", {"data.py": data, ALLOWED_FILE: line}))
+               for line in ('data.py\tDATA = r"\n', 'data.py\tDATA = r"\t \n')]
+    ok &= case("㉗ исключение без причины — отказ мерить, а не молчаливый пропуск",
+               all(code == 2 and "НЕ ЗАПУСТИЛАСЬ" in out and "строка 1: не названо — причина" in out
+                   for out, code in refused),
+               f"коды {' и '.join(str(code) for _out, code in refused)} (поля нет · поле пустое); "
+               "исключение без довода неотличимо от забытого", differ=True)
+
+    out28, code28 = run(tree("allowed-ambiguous", {
+        "data.py": data + work, ALLOWED_FILE: 'data.py\t= r"\tданные приёмки\n'}))
+    ok &= case("㉘ образец подошёл к двум строкам — не снята ни одна",
+               code28 == 1 and "живых 2" in out28 and "подошёл к строкам 1, 2" in out28,
+               f"код {code28}; иначе новый путь, похожий на разрешённый, прошёл бы молча", differ=True)
+
+    out29, code29 = run(tree("allowed-stale", {
+        "data.py": "X = 1\n", ALLOWED_FILE: entry + "gone.py\tY = \tданные приёмки\n"}))
+    ok &= case("㉙ исключение, которому нечего снимать, названо словами",
+               code29 == 0 and "не встретился — строка перечня устарела" in out29
+               and "gone.py: файла в дереве нет" in out29,
+               f"код {code29}; лишняя строка перечня — повод её убрать, а не ошибка пути", differ=True)
 
     print()
     print(f"{'✅ ПРОВЕРКА ПУТЕЙ ПРИНЯТА' if ok else '🔴 НЕ ПРИНЯТА'} — "
