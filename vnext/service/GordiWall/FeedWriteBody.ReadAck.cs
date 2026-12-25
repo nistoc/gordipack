@@ -166,7 +166,7 @@ internal static partial class FeedWriteBody
                     else conn.Execute(InsertSegment, a.Role, low, high);
                 }
             }
-            catch (SqliteException e)
+            catch (SqliteException e) when (!e.TransactionLost)
             {
                 io.PrintErr($"⚠️  отрезок [{PyText.Show(before + 1)}..{PyText.Show(next)}] НЕ записан в cursor_segments: "
                             + e.Message);
@@ -195,7 +195,7 @@ internal static partial class FeedWriteBody
             if (conn.One(VoidsTableSeen) is null) return null;
             row = conn.One(VoidRow, a.Token, a.Role);
         }
-        catch (SqliteException)
+        catch (SqliteException e) when (!e.TransactionLost)
         {
             return null;
         }

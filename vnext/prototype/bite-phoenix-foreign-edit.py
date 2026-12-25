@@ -78,7 +78,6 @@
   python <пакет>/vnext/prototype/bite-phoenix-foreign-edit.py --break read     — ждём провалов ⑫, ⑬, ⑮
 """
 import argparse
-import os
 import re
 import shutil
 import sqlite3
@@ -678,7 +677,8 @@ def main():
 
     runner = tool
     if a.breakage:
-        # Поломка — в копии во временном каталоге; модули инструмента берутся из его каталога.
+        # Поломка — в копии во временном каталоге, вместе с соседями инструмента: по одному каталогу модулей на пути поиска
+        # копия не нашла бы службу, и каждый случай отказывал бы кодом 69, а не проверял поломку.
         anchor, broken, _ = BREAKS[a.breakage]
         src = tool.read_text(encoding="utf-8")
         if src.count(anchor) != 1:
@@ -686,9 +686,8 @@ def main():
                   f"{src.count(anchor)} раз, ждали ровно 1.\n"
                   "   Это отказ ОПЫТА: без поставленной поломки прошедшие случаи ничего не доказывают.")
             return 2
-        runner = Path(workdir) / "save-phoenix.py"
+        runner = mezo_stand.copy_tool(tool, Path(workdir) / "broken")
         runner.write_text(src.replace(anchor, broken), encoding="utf-8")
-        env = dict(env, PYTHONPATH=str(tool.parent) + os.pathsep + env.get("PYTHONPATH", ""))
 
     print("═" * 92)
     print(f"ПРИЁМКА карточек #701 · #705 · #707 · инструмент: {tool} · база: {db.name} ({db_kind})"
