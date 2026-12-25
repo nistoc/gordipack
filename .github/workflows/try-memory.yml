@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-wall-install.py"}]
     defaults:
       run:
         shell: bash
