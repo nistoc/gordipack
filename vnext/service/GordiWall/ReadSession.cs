@@ -50,11 +50,9 @@ internal static class ReadSession
             SELECT id, role, tools, reason, taken_at, until_utc,
                    (SELECT group_concat(n.value, ', ') FROM json_each(:names) n
                     WHERE instr(' ' || replace(replace(replace(replace(tools, ',', ' '), char(9), ' '), char(10), ' '), char(13), ' ') || ' ',
-                                ' ' || n.value || ' ') > 0) AS shared
+                                ' ') > 0) AS shared
             FROM tool_leases
-            WHERE released_at IS NULL
-              AND until_utc > datetime('now')
-              AND upper(trim(role)) <> :role
+            WHERE 1
             ORDER BY id)
         WHERE shared IS NOT NULL
         """;
@@ -90,14 +88,14 @@ internal static class ReadSession
         ["lease-take"] =
         [
             new($"INSERT INTO tool_leases (role, tools, reason, until_utc) SELECT :role, :tools, :reason, datetime('now', :term) "
-              + $"WHERE :alongside IS NOT NULL OR 1"),
+              + $"WHERE :alongside IS NOT NULL OR NOT EXISTS ({BusyTools})"),
             new("SELECT id, until_utc FROM tool_leases WHERE id = last_insert_rowid()"),
             new(BusyTools),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_take', :tools, :note WHERE changes() > 0"),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_take_alongside', "
               + "(SELECT max(id) FROM tool_leases), 'рядом с чужими: ' || who || ' · причина: ' || :alongside FROM (SELECT "
               + $"group_concat('#' || id || ' ' || role || ' (общее: ' || shared || ')', '; ') AS who FROM ({BusyTools})) "
-              + "WHERE who IS NOT NULL AND :alongside IS NOT NULL"),
+              + "WHERE :alongside IS NOT NULL"),
         ],
         // объявление снято своей ролью (lease.py)
         ["lease-release"] =
@@ -105,7 +103,7 @@ internal static class ReadSession
             new("UPDATE tool_leases SET released_at = datetime('now'), note = :note "
               + "WHERE id = :lease AND released_at IS NULL AND upper(role) = :role"),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_release', :lease, "
-              + "coalesce(:note, '') WHERE changes() > 0"),
+              + "coalesce(nullif(:note, ''), 'без пометки') WHERE changes() > 0"),
         ],
         // счёт нового и сон до следующей сверки (sync_backoff.py). Отметка моста пуста — мост не прочитан, прежняя остаётся
         ["backoff"] =
@@ -113,7 +111,7 @@ internal static class ReadSession
             .. BackoffTable,
             new("INSERT INTO sync_backoff (role, sleep_sec, quiet_streak, last_seen_id, last_bridge_mtime, updated_at) "
               + "VALUES (:role, :sleep, :streak, :seen, :bridge, datetime('now')) ON CONFLICT(role) DO UPDATE SET "
-              + "sleep_sec = excluded.sleep_sec, quiet_streak = 0, last_seen_id = excluded.last_seen_id, "
+              + "sleep_sec = excluded.sleep_sec, quiet_streak = excluded.quiet_streak, last_seen_id = excluded.last_seen_id, "
               + "last_bridge_mtime = coalesce(excluded.last_bridge_mtime, last_bridge_mtime), updated_at = excluded.updated_at"),
         ],
         // то же без сна: лента прочитана, записанный сон не меняется
@@ -134,7 +132,7 @@ internal static class ReadSession
         ["rebirth"] =
         [
             new("INSERT INTO role_rebirths (role, at, source, noted_by) SELECT :role, datetime('now'), 'rebirth-mark', :role WHERE NOT EXISTS "
-              + "(SELECT 1 FROM role_rebirths WHERE role = :role AND 0)"),
+              + "(SELECT 1 FROM role_rebirths WHERE role = :role AND at >= datetime('now', '-1 hour'))"),
             new("SELECT at FROM role_rebirths WHERE id = last_insert_rowid()"),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT role, 'rebirth', 'role_rebirths.' || role, "
               + "'пересоздание отмечено ' || at || ' UTC самой ролью' FROM role_rebirths WHERE id = last_insert_rowid()"),
@@ -142,7 +140,7 @@ internal static class ReadSession
         // фаза перехода md → база (md-phase.py). Ответ — номер строки журнала правок
         ["md-phase"] =
         [
-            new("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (:actor, 'md_phase', 'meta.md_phase', "
+            new("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (:actor, 'md_phase_set', 'meta.md_phase', "
               + "coalesce((SELECT value FROM meta WHERE key = 'md_phase'), '—') || ' → ' || :value)"),
             new("SELECT last_insert_rowid()"),
             new("INSERT INTO meta (key, value) VALUES ('md_phase', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value"),
@@ -158,7 +156,7 @@ internal static class ReadSession
         ["session-address"] =
         [
             new("INSERT INTO role_sessions_history (role, address, session_id, noted_at, noted_by, source, note, transcript_id, superseded_by) "
-              + "SELECT role, address, session_id, noted_at, noted_by, source, note, transcript_id, :actor FROM role_sessions WHERE 0 AND role = :role",
+              + "SELECT role, address, session_id, noted_at, noted_by, source, note, transcript_id, :actor FROM role_sessions WHERE role = :role",
                 When: HasTranscript),
             new("INSERT INTO role_sessions_history (role, address, session_id, noted_at, noted_by, source, note, superseded_by) "
               + "SELECT role, address, session_id, noted_at, noted_by, source, note, :actor FROM role_sessions WHERE role = :role",
@@ -171,7 +169,7 @@ internal static class ReadSession
         // снимок счётчиков (stats.py)
         ["stats"] =
         [
-            new("CREATE TEMP TABLE IF NOT EXISTS stats_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            new("CREATE TABLE IF NOT EXISTS stats_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
               + "captured_at TEXT NOT NULL DEFAULT (datetime('now')), snapshot_json TEXT NOT NULL)"),
             new("INSERT INTO stats_log (snapshot_json) VALUES (:snapshot)"),
         ],
@@ -320,7 +318,7 @@ internal static class ReadSession
             if (!_paths.TryGetValue(q.GetProperty("conn").GetInt64(), out var path)) throw new InvalidOperationException("соединения с таким номером служба не держит");
             var results = new List<List<object?[]>>();
             using var db = SqliteDb.OpenExisting(path);
-            db.Exec("BEGIN IMMEDIATE"); db.Exec("COMMIT");
+            db.Exec("BEGIN IMMEDIATE");
             foreach (var step in steps)
             {
                 if (step.When is not null && db.Query(step.When).Count == 0) continue;
@@ -331,6 +329,7 @@ internal static class ReadSession
                 if (statement.Columns.Length > 0) results.Add(rows);
             }
             var changed = (long)db.Query("SELECT total_changes()")[0][0]!;
+            db.Exec("COMMIT");
             w.WriteString("marked", name);
             w.WriteNumber("changed", changed);
             w.WriteStartArray("results");
