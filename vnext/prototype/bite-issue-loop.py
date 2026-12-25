@@ -26,7 +26,6 @@ bite-issue-loop.py — приёмка П⑤ пула: канал проблем 
      ⑪-г все пробные имена на стенде находятся (иначе вопрос к живой базе слеп)
 """
 import json
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -180,8 +179,8 @@ case("⑧ done карточки с тегом → напоминание «за�
 # ⑨ обратный ход: ворота разделов сняты
 weak = stand / "weak"
 weak.mkdir()
-shutil.copy(GI, weak / "gordi-issue.py")
-shutil.copy(SCRIPTS / "mezo_paths.py", weak / "mezo_paths.py")
+# с соседями и адресом службы: кто координатор, mezo_paths.py копии спрашивает у неё
+mezo_stand.copy_tool(GI, weak)
 # ГРУППА F, карточка #659: копия лежит ОТДЕЛЬНО (stand — системный temp, не внутри контура),
 # и mezo_paths копии без каталога группы упал бы отказом «контейнер группы не найден» ДО того,
 # как дошёл бы до _writer_gate/секций. Прежде каталог давал файл путей рядом с копией (ключ

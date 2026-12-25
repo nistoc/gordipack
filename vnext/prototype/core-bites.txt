@@ -238,6 +238,9 @@
 #                выпуск 25.12, чтение базы через службу: добавлена bite-read-session.py (своя: базу строит из схемы
 #                источника и сеет сама). «Было» 0 17 0 — 13 случаев, у ③, ⑥ и ⑩ по две строки; поломки — только с
 #                ключом --break, он стоит в шаге CI.
+#                выпуск 25.12, общие модули читают базу через службу: добавлена bite-shared-read.py (своя: база из
+#                empty_db, роли, записку, карточку, правило и объявление сеет сама). «Было» 0 15 0 — 14 случаев и строка
+#                итога; 17 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -327,6 +330,7 @@ bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
 bite-session-store-choice.py             Г1     done  0 30 0
 bite-set-rule-revoke.py                  Г1     done  0 28 0
+bite-shared-read.py                      Г1     own  0 15 0
 bite-shown-count.py                      Г1     done  0 9 1
 bite-sleeping-addressee.py               Г1     done  0 11 0
 bite-stand-cleanup.py                    Г1     own  0 0 0

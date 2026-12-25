@@ -314,6 +314,12 @@ jobs:
       - name: Приёмка чтения базы через службу (bite-read-session.py)
         run: python pack/vnext/prototype/bite-read-session.py --break
 
+      # Общие модули (объявление о правке инструмента, пути, напоминание о карточках, машинный слой памяти) читают базу
+      # через службу, сама программа файл базы не открывает; без службы они не роняют того, кто их позвал. Базу строит
+      # сама; с --break — нарочные поломки в копиях модулей, службу не собирает. Без службы — отказ, код 2.
+      - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
+        run: python pack/vnext/prototype/bite-shared-read.py --break
+
       # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
       # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
@@ -551,6 +557,10 @@ jobs:
       # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
       - name: Приёмка чтения базы через службу (bite-read-session.py)
         run: python vnext/prototype/bite-read-session.py
+
+      # Та же приёмка, что в задании python: пути, запуск и остановка процесса службы в Windows другие.
+      - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
+        run: python vnext/prototype/bite-shared-read.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
