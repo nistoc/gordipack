@@ -1,5 +1,5 @@
-# Проба приёмок, ломающих копии. Живёт только в ветке try-memory, в main не вливается.
-name: Проба приёмок, ломающих копии
+# Проба чтения через службу. Живёт только в ветке try-memory, в main не вливается.
+name: Проба чтения через службу
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write-late-old.py --break version-not-checked;vnext/prototype/bite-memory-write-late-new.py --break version-not-checked"}, {"n": 2, "calls": "vnext/prototype/bite-breaks-in-copies.py;vnext/prototype/bite-memory-write.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-session.py --break;vnext/prototype/bite-find-phoenix-layouts.py"}, {"n": 2, "calls": "vnext/prototype/bite-db-q.py;vnext/prototype/bite-memory-search.py"}]
     defaults:
       run:
         shell: bash

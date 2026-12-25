@@ -86,6 +86,9 @@ public static class Program
         // справка и отказ «режима нет» остаются прежними, а договору и манифесту контуров телу обращаться незачем.
         if (mode == BodyMode)
             return RunBodyMode(args);
+        // Режим «read» — служба читает базу для программы-клиента (см. ReadSession.cs). Не в перечне Modes по той же причине
+        if (mode == ReadMode)
+            return RunReadMode(args);
 
         // Справку по вызову берут режимы help и run (run <вызов> --help); у остальных режимов справка общая
         var modeTakesTool = mode is RunMode or HelpMode;
@@ -169,7 +172,18 @@ public static class Program
         };
     }
 
-    private const string BodyMode = "body";
+    private const string BodyMode = "body", ReadMode = "read";
+
+    /// <summary>read: вопросы — строками JSON на стандартный ввод, ответы — строками на стандартный вывод; аргументов нет.</summary>
+    private static int RunReadMode(List<string> args)
+    {
+        if (args.Count > 0)
+        {
+            Console.Error.Write($"режим read аргументов не берёт, а дан «{args[0]}»: базу и запросы называют вопросы на стандартном вводе\n");
+            return Bodies.BadRequestCode;
+        }
+        return ReadSession.Run(Console.OpenStandardInput(), Console.OpenStandardOutput());
+    }
 
     /// <summary>body &lt;имя&gt; --request &lt;файл.json&gt;: вывод тела — прямо в потоки процесса, код выхода — код тела.</summary>
     private static int RunBodyMode(List<string> args)

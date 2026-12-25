@@ -15,6 +15,8 @@ mezo_stand.copy_tool).
    и код: их не запускает больше никто.
 ③ Сама сверка различает: на каталоге стенда она молчит о нетронутом и называет перезапись прежним текстом, файл,
    который положили и убрали, и новый файл.
+④ mezo_stand.broken_copy: копия отвечает новым текстом, подключает соседа по имени и находит тот же контур, что сам
+   инструмент на своём месте; после блока каталога копии нет, переменная MEZO_CONTAINER прежняя, инструмент не тронут.
 
     python bite-breaks-in-copies.py                 # все
     python bite-breaks-in-copies.py bite-task.py    # только названные
@@ -128,6 +130,33 @@ def judge_comparison(stand: Path) -> None:
     case("③ новый файл — сверка называет его", "left.py: появился" in said, "; ".join(said))
 
 
+def judge_helper(stand: Path) -> None:
+    """④ Помощник broken_copy — на своём инструменте в своём подставном контуре."""
+    home = stand.resolve() / "home"      # Temp бывает задан коротким именем Windows, а инструмент печатает полный путь
+    tools = home / ".mezosync" / "scripts"
+    tools.mkdir(parents=True)
+    (home / ".mezosync" / "mezosync.db").write_bytes(b"base")
+    (tools / "near.py").write_text('WORD = "сосед"\n', encoding="utf-8")
+    tool = tools / "tool.py"
+    text = 'import os\nimport near\nprint("прежний", near.WORD, os.environ.get("MEZO_CONTAINER"))\n'
+    tool.write_text(text, encoding="utf-8")
+    start = state([tools])
+    named = os.environ.pop("MEZO_CONTAINER", None)      # контур инструмент находит сам, вверх от своего места
+    try:
+        with mezo_stand.broken_copy(tool, text.replace("прежний", "новый")) as copied:
+            r = subprocess.run([sys.executable, "-B", "-X", "utf8", str(copied)], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", env=dict(os.environ))
+        after = os.environ.get("MEZO_CONTAINER")
+    finally:
+        if named is not None:
+            os.environ["MEZO_CONTAINER"] = named
+    said = (r.stdout or r.stderr).strip()
+    case("④ копия отвечает новым текстом, видит соседа и тот же контур", said == f"новый сосед {home}", said[-300:])
+    changed = touched(start, state([tools]))
+    case("④ после блока: копии нет, переменная контура прежняя, инструмент не тронут",
+         not copied.exists() and after is None and changed == [], "; ".join(changed))
+
+
 def memory_db(stand: Path) -> Path:
     """База стенда по схеме контура с одним разделом памяти — для приёмки, которой нужен сохранённый раздел."""
     db = mezo_stand.empty_db(mezo_paths.live_db_for_check(__file__, "приёмка поломок в копии"), stand / "memory.db")
@@ -179,6 +208,7 @@ def main() -> int:
                           + "\n   есть: " + ", ".join(sorted(known)))
     stand = mezo_stand.new("bite-breaks-in-copies-")
     judge_comparison(stand)
+    judge_helper(stand)
     scripts = Path(mezo_target.scripts_root()).resolve()
     folders = list(dict.fromkeys([HERE, scripts]))
     print("   сверяются каталоги: " + " · ".join(f.name for f in folders), flush=True)
