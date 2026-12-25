@@ -13,12 +13,17 @@
 
 # команды работы роли: память, лента, карточки, сводка
 scripts/gordi-issue.py · перенести · мест 1
+scripts/md-phase.py · перенести · мест 1
 scripts/new-bridge-letter.py · перенести · мест 3
 scripts/read-messages.py · перенести · мест 1
+scripts/rebirth-mark.py · перенести · мест 1
 scripts/role-brief.py · перенести · мест 1
 scripts/role-prompts.py · перенести · мест 1
+scripts/sync_backoff.py · перенести · мест 4
 scripts/write-message.py · перенести · мест 4
 vnext/prototype/role-card.py · перенести · мест 2
+vnext/prototype/scratch-folders.py · перенести · мест 2 · одно место открывает файлы баз в черновых папках, а не базу контура
+vnext/prototype/signal-templates.py · перенести · мест 1
 
 # напоминания и наблюдение в фоне
 vnext/prototype/hook-unread-digest.py · перенести · мест 1
@@ -30,9 +35,12 @@ scripts/dashboard.py · перенести · мест 1
 scripts/export-channels.py · перенести · мест 1
 scripts/export-markdown.py · перенести · мест 1
 scripts/export-rules.py · перенести · мест 1
+scripts/share-rules.py · перенести · мест 2 · одно место открывает базу соседнего контура
+scripts/stats.py · перенести · мест 1
 vnext/prototype/rules-to-skills.py · перенести · мест 2
 
 # проверки контура
+scripts/check-errors.py · перенести · мест 1
 scripts/check-retired-mechanism.py · перенести · мест 1
 scripts/check-rules-mirror.py · перенести · мест 1
 scripts/guard-all.py · перенести · мест 5 · одно место открывает другие файлы баз, найденные рядом: ищет пустые
@@ -82,6 +90,9 @@ vnext/prototype/measure-rhythm.py · перенести · мест 1
 vnext/prototype/measure-rights-wider-than-given.py · перенести · мест 1
 vnext/prototype/measure-urgency-threshold.py · перенести · мест 1
 
+# обслуживание, которое может читать через службу
+scripts/rules-from-pack.py · перенести · мест 3 · одно место открывает базу правил пакета, а не контура
+
 # открывают по праву
 scripts/init-group.py · остаётся · мест 7 · собирает новый контур: службы в нём ещё нет
 vnext/prototype/init-group-vnext.py · остаётся · мест 2 · собирает новую базу: службы у неё ещё нет
@@ -93,14 +104,11 @@ scripts/backup-db.py · остаётся · мест 2 · копия базы н
 scripts/dryrun.py · остаётся · мест 2 · холостой прогон: снимает базу целиком в память и на ней показывает, что записалось бы
 scripts/messages-fold.py · остаётся · мест 1 · названный писатель: переносит старые записки в архив
 scripts/remove-rows.py · остаётся · мест 2 · названный писатель: снимает строки по слову владельца и оставляет след в журнале
-scripts/check-errors.py · остаётся · мест 1 · названный писатель: пометка --resolve; команды службы, которая её ставит, пока нет
-scripts/share-rules.py · остаётся · мест 1 · правила ложатся в базу соседа по его просьбе одной транзакцией: команды службы на это пока нет
+scripts/lease.py · остаётся · мест 1 · названный писатель: ставит и снимает объявление о правке; читает объявления служба
 scripts/clean-words.py · остаётся · мест 4 · названный писатель: меняет слова в текстах базы; ещё снимает копию и держит файл-замок
 vnext/prototype/memory-history-fold.py · остаётся · мест 1 · названный писатель: переносит старые версии памяти в архив
 vnext/prototype/fix-relative-invocations.py · остаётся · мест 1 · названный писатель: правит команды в правилах и памяти; рабочую базу — только с особым ключом
 scripts/guard-wall.py · остаётся · мест 3 · судит саму службу: через неё же этого не сделать
-scripts/rules-from-pack.py · остаётся · мест 1 · открывает базу правил пакета, а не контура
-vnext/prototype/scratch-folders.py · остаётся · мест 1 · открывает файлы баз в черновых папках, а не базу контура: ищет копии
 vnext/tools/build-pack-rules-db.py · остаётся · мест 3 · сборка пакета: строит базу правил пакета, базы контура не касается
 vnext/tools/diff-schema-sample.py · остаётся · мест 2 · сборка пакета: сличает образец схемы с базой контура, в работе контура не участвует
 vnext/tools/gen-schema.py · остаётся · мест 1 · сборка пакета: снимает с базы контура только схему, в работе контура не участвует

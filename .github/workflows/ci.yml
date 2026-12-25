@@ -354,13 +354,6 @@ jobs:
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-read-session.py --break
 
-      # Служебные строки (объявление о правке, счёт нового, фаза, пересоздание, адрес чата, замер, память сверки с пакетом)
-      # пишет служба: таблицы после программы сличены с тем, что писала прежняя программа, отметка ложится целиком или никак.
-      # С --break — двадцать нарочных поломок: одиннадцать в копиях программ, девять в копии службы (одна сборка).
-      - name: Приёмка служебных отметок через службу (bite-house-marks.py)
-        if: matrix.part == 1
-        run: python pack/vnext/prototype/bite-house-marks.py --break
-
       # Перископ читает базу через ту же службу. Приёмка собирает его из исходников, ставит на стенд базу и службу и спрашивает
       # все адреса GET; отдельно — службы нет, служба старая, запрос оборван. С --break — восемь нарочных поломок одной сборкой.
       - name: Приёмка Перископа через службу (bite-periscope-read.py)
@@ -639,7 +632,7 @@ jobs:
       - name: Приёмка Перископа через службу (bite-periscope-read.py)
         run: python vnext/prototype/bite-periscope-read.py
 
-      # Трём приёмкам ниже нужен контур: из него они берут испытуемые программы и схему базы. Стоит он вне клона, чтобы
+      # Двум приёмкам ниже нужен контур: из него они берут испытуемые программы и схему базы. Стоит он вне клона, чтобы
       # приёмки выше остались без контура — на голом клоне они и проверяются.
       - name: Свежий контур из пакета (init-group.py)
         run: >-
@@ -657,12 +650,6 @@ jobs:
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-shared-read.py
-
-      # Та же приёмка, что в задании python: шесть одновременных взятий и запись здесь идут через winsqlite3.
-      - name: Приёмка служебных отметок через службу (bite-house-marks.py)
-        env:
-          MEZO_CONTAINER: ${{ runner.temp }}/contour
-        run: python vnext/prototype/bite-house-marks.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

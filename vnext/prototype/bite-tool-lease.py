@@ -30,9 +30,8 @@
   ㉕ лишний --alongside без чужих объявлений: сказано, что не понадобился, записи нет        РАЗЛИЧАЮЩИЙ
   ㉖ ожидание записать нельзя: отказ при взятии говорит «НЕ записано», а не «записано»       РАЗЛИЧАЮЩИЙ
   ㉗ то же у отказа пишущему инструменту                                                     РАЗЛИЧАЮЩИЙ
-  Нарочные поломки (П1–П14): случаи ⑫–㉗ гонятся заново, множество не прошедших обязано совпасть с записанным ожидаемым.
-  Поломка ставится в копии lease.py стенда или в копии исходников службы (SERVICE_BREAKS): занятость при взятии судит
-  служба. Собрать её здесь нечем — эти поломки не проверены, код 2: это не «поймана» и не «прошла».
+  Нарочные поломки (П1–П14): на копии lease.py стенда ставится одна поломка, случаи ⑫–㉗ гонятся
+  заново, множество не прошедших обязано совпасть с записанным ожидаемым.
 
 ⛔ Живого контура НЕ касается: копия базы и копия каталога инструментов во временном месте.
 Среда каждого запуска испытуемого закреплена за стендом (mezo_stand.stand_env, карточка 837):
@@ -328,25 +327,41 @@ def new_cases(scripts, root, template_db, body, report):
 # ⑫–㉗ входит хотя бы в одно множество — иначе слово «различающий» у него ничем не подтверждено.
 BREAKS = [
     ("П1", "столкновения не проверяются: отказа нет вовсе",
-     "alongside=a.alongside.strip() if a.alongside is not None else None)", 'alongside=(a.alongside or "без вопроса").strip())',
+     "if clashes and a.alongside is None:", "if False:",
      {"T1", "T2", "T6", "T7", "T8a", "T9", "T11"}),
+    ("П2", "своя роль тоже считается чужой",
+     'if (r[1] or "").strip().upper() == mine_role:', "if False:",
+     {"T5a"}),
+    ("П3", "просроченные объявления считаются живыми (в выборке take)",
+     "\"WHERE released_at IS NULL AND until_utc > datetime('now') \"", '"WHERE released_at IS NULL "',
+     {"T5b"}),
     ("П4", "пустая причина --alongside принимается",
      "if a.alongside is not None and not a.alongside.strip():", "if False:",
      {"T4"}),
+    ("П5", "запись lease_take_alongside не пишется",
+     "if clashes and a.alongside is not None:", "if False:",
+     {"T3"}),
     ("П6", "слова-пометки сравниваются как имена",
      'return re.search(r"[A-Za-z0-9]", word) is not None', "return True",
      {"T7"}),
-    ("П7", "запятая не разделяет имена, когда объявление читает программа",
+    ("П7", "запятая не разделяет имена",
      r're.split(r"[\s,]+", tools or "")', r're.split(r"[\s]+", tools or "")',
-     {"T8b"}),
-    ("П8", "занятость судит программа отдельным чтением, а не отметка: проверка и вставка не одной транзакцией",
-     "alongside=a.alongside.strip() if a.alongside is not None else None)",
-     "alongside=a.alongside.strip() if a.alongside is not None else None if con.execute("
-     "\"SELECT 1 FROM tool_leases WHERE released_at IS NULL AND until_utc > datetime('now')\").fetchone() else '')",
+     {"T8a", "T8b"}),
+    ("П8", "взятие без BEGIN IMMEDIATE: проверка и вставка не одной транзакцией",
+     'con.execute("BEGIN IMMEDIATE")', 'con.execute("BEGIN")',
      {"T9"}),
     ("П9", "ожидание при отказе не записывается, а отказ считает его записанным",
      "wait_failed = _remember_wait(db, r[0], name, mine_role)", 'wait_failed = ""',
      {"T2", "T11"}),
+    ("П10", "запись lease_take_alongside пишется и без чужого объявления",
+     "if clashes and a.alongside is not None:", "if a.alongside is not None:",
+     {"T10"}),
+    ("П11", "снятые объявления считаются живыми (в выборке take)",
+     "\"WHERE released_at IS NULL AND until_utc > datetime('now') \"", "\"WHERE until_utc > datetime('now') \"",
+     {"T5c"}),
+    ("П12", "общим считается любое названное имя, а не пересечение с чужим объявлением",
+     "shared = sorted(my_names & {w for w in _names(r[2]) if _is_name(w)})", "shared = sorted(my_names)",
+     {"T5d", "T6", "T7"}),
     ("П13", "отказ при взятии говорит «ожидание записано», не глядя, удалась ли запись",
      "if wait_failed:", "if False:",
      {"T11"}),
@@ -354,33 +369,6 @@ BREAKS = [
      "if wait_failed_why:", "if False:",
      {"T12"}),
 ]
-
-# Поломки отметки lease-take в копии исходников службы (ReadSession.cs): поля те же и последним — номер сборки. Поломки одной
-# сборки роняют разные случаи, поэтому ставятся вместе: прогон обязан не пройти ровно сумму их множеств.
-SERVICE_BREAKS = [
-    ("П2", "своя роль тоже считается чужой",
-     "              AND upper(trim(role)) <> :role\n", "",
-     {"T5a"}, 1),
-    ("П3", "просроченные объявления считаются живыми (при взятии)",
-     "              AND until_utc > datetime('now')\n", "",
-     {"T5b"}, 1),
-    ("П5", "запись lease_take_alongside не пишется",
-     "'lease_take_alongside', \"", "'lease_take_other', \"",
-     {"T3"}, 2),
-    ("П10", "запись lease_take_alongside пишется и без чужого объявления",
-     "WHERE who IS NOT NULL AND :alongside IS NOT NULL", "WHERE :alongside IS NOT NULL",
-     {"T10"}, 1),
-    ("П11", "снятые объявления считаются живыми (при взятии)",
-     "            WHERE released_at IS NULL\n", "            WHERE 1\n",
-     {"T5c"}, 1),
-    ("П12", "общим считается любое названное имя, а не пересечение с чужим объявлением",
-     "' ' || n.value || ' ') > 0) AS shared", "' ') > 0) AS shared",
-     {"T5d", "T6", "T7"}, 1),
-    ("П15", "запятая в чужом объявлении не разделяет имена при взятии",
-     "replace(tools, ',', ' ')", "replace(tools, ',', ',')",
-     {"T8a"}, 2),
-]
-BREAKS_TOTAL = len(BREAKS) + len(SERVICE_BREAKS)
 
 # Подсказка к поломке, когда её множество не совпало: что проверить первым.
 HINTS = {
@@ -415,36 +403,6 @@ def run_breaks(scripts, root, template_db, body, report):
     finally:
         path.write_bytes(original.encode("utf-8"))
     return matched
-
-
-def run_service_breaks(scripts, root, template_db, body, report):
-    """Поломки SERVICE_BREAKS: служба собирается из поломанной копии исходников и подставляется клиентам стенда.
-    Возвращает (число совпавших, номера непроверенных)."""
-    origin = scripts / "wall-origin.txt"
-    address = origin.read_bytes()
-    matched, unchecked = 0, []
-    for n in sorted({b[-1] for b in SERVICE_BREAKS}):
-        together = [b[:-1] for b in SERVICE_BREAKS if b[-1] == n]
-        place = root / f"svc{n}"
-        place.mkdir(parents=True)
-        try:
-            exe = mezo_stand.build_broken_service(
-                LIVE_SCRIPTS / "lease.py", [("ReadSession.cs", anchor, repl) for _, _, anchor, repl, _ in together], place)
-            mezo_stand.point_client_to(scripts, exe)
-            got = new_cases(scripts, place / "cases", template_db, body, lambda *a: None)
-        except mezo_stand.BrokenServiceRefused as e:
-            unchecked += [num for num, *_ in together]
-            print(f"⚠️ НЕ ПРОВЕРЕНЫ поломки службы {', '.join(num for num, *_ in together)}: {e}")
-            continue
-        finally:
-            origin.write_bytes(address)
-        extra = got - set().union(*(expected for *_, expected in together))
-        for num, what, _, _, expected in together:
-            same = expected <= got and not extra
-            matched += same
-            report(num, what, same, f"провалены {sorted(got & expected)}; ожидалось {sorted(expected)}"
-                   + (f" — НЕ СОВПАЛО, лишние {sorted(extra)}" if extra else "" if same else " — НЕ СОВПАЛО"))
-    return matched, unchecked
 
 
 def main() -> int:
@@ -663,21 +621,15 @@ def main() -> int:
                     ok_, detail, differ=True)
 
     matched = run_breaks(scripts, контур / "nb", template, body, report_break)
-    in_service, unchecked = run_service_breaks(scripts, контур / "ns", template, body, report_break)
-    matched += in_service
-    ok &= matched + len(unchecked) == BREAKS_TOTAL
+    ok &= matched == len(BREAKS)
 
     mezo_stand.release(d)  # уборка отложена до исхода прогона
     print()
-    if ok and unchecked:
-        print(f"⚠️ СЛУЧАИ ПРОШЛИ, НО ПРОВЕРЕНО НЕ ВСЁ: поломки службы {', '.join(unchecked)} собрать не удалось — "
-              f"случаев {CASES}, поломки {matched} из {BREAKS_TOTAL}")
-        return 2
     if ok:
         print(f"✅ ОБЪЯВЛЕНИЕ О ПРАВКЕ — ПРИНЯТО — случаев {CASES}, различающих {DIFFER}"
-              f" · поломки {matched} из {BREAKS_TOTAL}")
+              f" · поломки {matched} из {len(BREAKS)}")
         return 0
-    print(f"🔴 НЕ ПРИНЯТА — случаев {CASES}, различающих {DIFFER} · поломки {matched} из {BREAKS_TOTAL}")
+    print(f"🔴 НЕ ПРИНЯТА — случаев {CASES}, различающих {DIFFER} · поломки {matched} из {len(BREAKS)}")
     return 1
 
 

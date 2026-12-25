@@ -36,9 +36,6 @@
 
 ⛔ ПАРАМЕТРЫ ЖИВУТ ТОЛЬКО ЗДЕСЬ. Менять шаг, начало и потолок — правкой этих трёх строк,
    и они меняются СРАЗУ У ВСЕХ. Ради этого всё и затевалось.
-
-БАЗУ ЧИТАЕТ И ПИШЕТ СЛУЖБА (mezo_read.py), файл базы модуль не открывает. Строка для чтения ленты без службы не роняет
-чтение, а говорит «не посчитано» и почему; запуск из консоли без службы — код 69.
 """
 import re
 import sqlite3
@@ -46,7 +43,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import bridge_letter        # шапка письма между контурами (Э7, карточка #681) — разбор в одном месте
-import mezo_read            # чтение базы и служебные отметки — через службу
 
 START_SEC = 5 * 60         # с чего начинаем и куда возвращаемся при сбросе
 STEP_SEC = 5 * 60           # на сколько прибавляем за каждую тишину подряд
@@ -58,26 +54,42 @@ MAX_SEC = 50 * 60           # потолок: дальше не растём
 POOL_MAX_SEC = 15 * 60
 
 
-def _saved(conn, role: str):
-    """Прошлый опрос роли: (сон, тишин подряд, последняя виденная записка, отметка моста); None — опроса ещё не было.
-
-    У старой базы может не быть таблицы или столбца отметки моста; заводит их служба при записи (отметки backoff*). Столбец
-    она добавляет только там, где журнала схемы нет: в контуре это дело шага, и правка мимо журнала сделала бы его ответ
-    о версии схемы неверным."""
-    try:
-        return conn.execute("SELECT sleep_sec, quiet_streak, last_seen_id, last_bridge_mtime "
-                            "FROM sync_backoff WHERE role=?", (role,)).fetchone()
-    except sqlite3.OperationalError as e:
-        if "no such table" in str(e):
-            return None
-        if "no such column" not in str(e):
-            raise
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='schema_migrations'").fetchone():
-            raise RuntimeError("в таблице sync_backoff нет столбца last_bridge_mtime — прогоните шаг схемы "
-                               "migrations/20260822-sync-backoff-bridge-mtime.py") from e
-        # пустая отметка значит «моста ещё не читали»: ноль значил бы «прочитали, там пусто»
-        return conn.execute("SELECT sleep_sec, quiet_streak, last_seen_id, NULL FROM sync_backoff WHERE role=?",
-                            (role,)).fetchone()
+def _table(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS sync_backoff (
+                        role TEXT PRIMARY KEY,
+                        sleep_sec INTEGER NOT NULL,
+                        quiet_streak INTEGER NOT NULL DEFAULT 0,
+                        last_seen_id INTEGER NOT NULL DEFAULT 0,
+                        updated_at TEXT)""")
+    # 🪤 `CREATE TABLE IF NOT EXISTS` НИЧЕГО НЕ ДЕЛАЕТ С СУЩЕСТВУЮЩЕЙ ТАБЛИЦЕЙ. Дописать
+    # столбец в текст выше — значит завести его только у тех, кто начинает с чистой базы;
+    # у живого контура таблица уже есть, и столбца там не появится никогда. Молча.
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(sync_backoff)")}
+    if "last_bridge_mtime" not in columns:
+        # Без NOT NULL намеренно: пустое значение означает «моста ещё не читали», и оно
+        # должно ОТЛИЧАТЬСЯ от нуля, который значил бы «прочитали, там пусто».
+        # 🪤 ПЕРВАЯ РЕДАКЦИЯ МЕНЯЛА СХЕМУ МОЛЧА — и сторож журнала схемы закричал «схему
+        # меняли мимо журнала» на первой же честной сборке контура. Правка на ходу обязана
+        # записывать себя тем же общим модулем, что и шаги схемы: изменение без следа
+        # делает ответ о версии схемы уверенным и неверным (правило migrations-under-watch).
+        # Канонический шаг — migrations/20260822-sync-backoff-bridge-mtime.py; эта ветка —
+        # страховка контура, обновившего инструменты раньше, чем прогнали шаги.
+        journal = None
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='schema_migrations'").fetchone():
+            try:
+                import schema_journal as journal
+            except ImportError:
+                journal = None                      # стенд без журнала — записывать некуда
+        if journal is not None and not conn.in_transaction:
+            conn.execute("BEGIN")
+        conn.execute("ALTER TABLE sync_backoff ADD COLUMN last_bridge_mtime REAL")
+        if journal is not None:
+            journal.record_step(
+                conn, "20260822-sync-backoff-bridge-mtime",
+                "отметка последнего виденного чужого файла обмена (карточка #242); "
+                "применено правкой на ходу при обращении к ритму")
+            conn.commit()
 
 
 def _foreign_bridge_head(conn, db_path) -> tuple:
@@ -302,18 +314,19 @@ def _bridge_letters(conn, db_path, role: str, since: float) -> list:
     return letters
 
 
-def next_sleep(db_path, role: str, prev_sec: int = None, silent: bool = False) -> dict:
+def next_sleep(db_path, role: str, prev_sec: int = None) -> dict:
     """→ сколько спать до следующего синка. Никогда не бросает на пустой базе.
 
     Возвращает словарь: sleep_sec · minutes · quiet · streak · new_count · reason
     плюс сами параметры, чтобы вызывающий мог их НАПЕЧАТАТЬ, а не пересказать по памяти.
-    silent — причину отказа службы не печатать: вызывающий скажет её сам.
     """
     role = (role or "").upper()
     if not role:
         raise ValueError("роль не названа: разгон сна ведётся ПО РОЛИ, общего быть не может")
-    conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=silent)
-    row = _saved(conn, role)
+    conn = sqlite3.connect(str(db_path), timeout=10)
+    _table(conn)
+    row = conn.execute("SELECT sleep_sec, quiet_streak, last_seen_id, last_bridge_mtime "
+                       "FROM sync_backoff WHERE role=?", (role,)).fetchone()
     # Новизну считаем по ЧУЖИМ запискам: своя свежая записка — не повод будить себя чаще.
     head = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE writer_role <> ?",
                         (role,)).fetchone()[0]
@@ -386,8 +399,16 @@ def next_sleep(db_path, role: str, prev_sec: int = None, silent: bool = False) -
     except Exception as exc:                                       # noqa: BLE001
         reason += f" · ⚠️ пул-потолок НЕ посчитан ({exc.__class__.__name__}) — сон прежний"
 
-    conn.mark("backoff", role=role, sleep=sleep, streak=streak, seen=head,
-              bridge=bridge_head if bridge_outcome == "прочитано" else None)
+    bridge_to_save = bridge_head if bridge_outcome == "прочитано" else None
+    conn.execute("INSERT INTO sync_backoff (role, sleep_sec, quiet_streak, last_seen_id, "
+                 "last_bridge_mtime, updated_at) VALUES (?,?,?,?,?, datetime('now')) "
+                 "ON CONFLICT(role) DO UPDATE SET sleep_sec=excluded.sleep_sec, "
+                 "quiet_streak=excluded.quiet_streak, last_seen_id=excluded.last_seen_id, "
+                 "last_bridge_mtime=COALESCE(excluded.last_bridge_mtime, "
+                 "sync_backoff.last_bridge_mtime), "
+                 "updated_at=excluded.updated_at",
+                 (role, sleep, streak, head, bridge_to_save))
+    conn.commit()
     conn.close()
     return {"sleep_sec": sleep, "minutes": sleep // 60, "quiet": quiet, "streak": streak,
             "new_count": new_count, "reason": reason, "bridge": bridge_outcome,
@@ -399,8 +420,8 @@ def line(db_path, role: str) -> str:
     """Одна строка для печати в конце синка. Параметры печатаются ВСЕГДА: правило,
     которое роль пересказывает по памяти, через неделю расходится с кодом."""
     try:
-        r = next_sleep(db_path, role, silent=True)
-    except (Exception, mezo_read.NoService) as exc:                # noqa: BLE001 — чтение ленты падать не вправе
+        r = next_sleep(db_path, role)
+    except Exception as exc:                                       # noqa: BLE001
         return (f"⚠️ следующий сон НЕ ПОСЧИТАН ({exc.__class__.__name__}: {exc}). "
                 "Это НЕ «спи сколько хочешь» — позови sync-backoff.py руками")
     return (f"⏱ СЛЕДУЮЩАЯ СВЕРКА ЧЕРЕЗ {r['minutes']} МИН — {r['reason']}. "
@@ -417,32 +438,34 @@ RHYTHM_RULE = "sync-sleep-backoff"
 
 def rhythm_rule_active(db_path) -> bool:
     """Действует ли правило разгона сна в своде этой базы. Нет правила или нет таблицы
-    правил — «не действует»: ритма без правила не бывает. Нет службы — тоже: news_line назовёт отказ."""
+    правил — «не действует»: ритма без правила не бывает."""
     try:
-        conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=True)
+        conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True, timeout=10)
         try:
             row = conn.execute("SELECT status FROM rules WHERE rule_key=?",
                                (RHYTHM_RULE,)).fetchone()
         finally:
             conn.close()
-    except (sqlite3.Error, mezo_read.NoService):
+    except sqlite3.Error:
         return False
     return bool(row) and row[0] == "active"
 
 
-def news(db_path, role: str, silent: bool = False) -> dict:
+def news(db_path, role: str) -> dict:
     """Сколько нового с прошлого чтения: чужие записки и чужие письма в мосте. Сон не
     считается и не меняется; отметки прошлого чтения двигаются так же, как в next_sleep."""
     role = (role or "").upper()
     if not role:
         raise ValueError("роль не названа: счёт нового ведётся ПО РОЛИ")
-    conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=silent)
-    row = _saved(conn, role)
+    conn = sqlite3.connect(str(db_path), timeout=10)
+    _table(conn)
+    row = conn.execute("SELECT last_seen_id, last_bridge_mtime FROM sync_backoff WHERE role=?",
+                       (role,)).fetchone()
     head = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE writer_role <> ?",
                         (role,)).fetchone()[0]
     bridge_head, bridge_outcome = _foreign_bridge_head(conn, db_path)
     first = row is None
-    seen, seen_bridge = (0, None) if first else row[2:]
+    seen, seen_bridge = (0, None) if first else row
     new_count = 0 if first else conn.execute(
         "SELECT COUNT(*) FROM messages WHERE id > ? AND writer_role <> ?",
         (seen, role)).fetchone()[0]
@@ -451,8 +474,14 @@ def news(db_path, role: str, silent: bool = False) -> dict:
     # Письма по именам собираются ДО сдвига отметки: после него они уже «виденные».
     letters = _bridge_letters(conn, db_path, role, seen_bridge or 0) if bridge_new else []
     looked = neighbours_looked(conn)
-    conn.mark("backoff-news", role=role, sleep=START_SEC, seen=head,
-              bridge=bridge_head if bridge_outcome == "прочитано" else None)
+    bridge_to_save = bridge_head if bridge_outcome == "прочитано" else None
+    conn.execute("INSERT INTO sync_backoff (role, sleep_sec, quiet_streak, last_seen_id, "
+                 "last_bridge_mtime, updated_at) VALUES (?,?,0,?,?, datetime('now')) "
+                 "ON CONFLICT(role) DO UPDATE SET last_seen_id=excluded.last_seen_id, "
+                 "last_bridge_mtime=COALESCE(excluded.last_bridge_mtime, "
+                 "sync_backoff.last_bridge_mtime), updated_at=excluded.updated_at",
+                 (role, START_SEC, head, bridge_to_save))
+    conn.commit()
     conn.close()
     return {"first": first, "new_count": new_count, "bridge": bridge_outcome,
             "bridge_new": bool(bridge_new), "letters": letters, "looked": looked}
@@ -461,8 +490,8 @@ def news(db_path, role: str, silent: bool = False) -> dict:
 def news_line(db_path, role: str) -> str:
     """Одна строка о новом с прошлого чтения — без сна и без «следующей сверки»."""
     try:
-        r = news(db_path, role, silent=True)
-    except (Exception, mezo_read.NoService) as exc:                # noqa: BLE001 — см. line()
+        r = news(db_path, role)
+    except Exception as exc:                                       # noqa: BLE001
         return f"⚠️ новое с прошлого чтения НЕ ПОСЧИТАНО ({exc.__class__.__name__}: {exc})"
     if r["first"]:
         return "📬 с прошлого чтения: первое чтение — счёт нового начнётся со следующего"
@@ -505,8 +534,11 @@ def reader_line(db_path, role: str) -> str:
 
 
 def reset(db_path, role: str) -> None:
-    conn = mezo_read.connect(db_path, __file__, timeout=10)
-    conn.mark("backoff-reset", role=(role or "").upper(), sleep=START_SEC)
+    conn = sqlite3.connect(str(db_path), timeout=10)
+    _table(conn)
+    conn.execute("UPDATE sync_backoff SET sleep_sec=?, quiet_streak=0, updated_at=datetime('now') "
+                 "WHERE role=?", (START_SEC, (role or "").upper()))
+    conn.commit()
     conn.close()
 
 
