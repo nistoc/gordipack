@@ -562,7 +562,7 @@ BREAK_FAILS = {
     "capacity-unchecked": "⑭",
     "env-stop-continues": "⑮",
     "busy-not-probed": "⑮",
-    "hardlinks-twice": "⑯",
+    "hardlinks-twice": "⑯㊾",
     "small-size-in-gb": "⑯㉕㊻㊾",
     "root-copies-dropped": "⑰",
     "folder-unchecked": "⑱",
