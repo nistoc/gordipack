@@ -118,6 +118,7 @@ def versions(tool: str) -> list[dict]:
         "scripts/alpha.py": "A = 3\n",
         "scripts/own.py": "OWN = 3\n",
         "scripts/newcomer.py": "N = 3\n",
+        "scripts/clean-words.py": "print('учебный счёт слов')\n",
         "scripts/set-rule.py": "VERSION = 3\n" + SET_RULE,
         "scripts/save-phoenix.py": "# раздел пишет служба\n",
         "scripts/mezo_wall.py": FAKE_WALL % (("rules", "phoenix"),),
@@ -273,12 +274,15 @@ def there_and_back(w: World) -> None:
 
     code, out = c.run("--back", "--apply", sdk=False)
     now = c.files()
-    leftovers = {"second/gamma.py", ".mezosync/scripts/newcomer.py", ".mezosync/scripts/migrations/20260303-third.py"}
+    leftovers = {"second/gamma.py", ".mezosync/scripts/newcomer.py", ".mezosync/scripts/clean-words.py",
+                 ".mezosync/scripts/migrations/20260303-third.py"}
     current = (c.wall / "current.txt").read_text()
     w.case("назад", код=code == 0, файлы_прежние={k: v for k, v in now.items() if k not in leftovers} == w.before,
            лишние_целы=leftovers <= set(now), своя_правка=now[".mezosync/scripts/own.py"] == b"OWN = 'contour'\n",
            версия=c.meta("template_commit") == w.second, служба=current == (record.get("wall_digest") or "")[:16],
            зеркало=bool(lines_with(out, "Зеркало", "--sync")))
+    w.case("программа новой версии не зовётся", после_обновления="учебный счёт слов" in w.said[2][1],
+           после_возврата="учебный счёт слов" not in out, сказано=bool(lines_with(out, "🔤", "clean-words.py нет")))
 
     code, out = c.run("--back", "--apply", sdk=False)
     again, plan = c.run("--rev", w.third)
@@ -364,7 +368,7 @@ def with_rev(w: World) -> None:
 SECTIONS = {
     never_updated_by_this_installer: {"нет записи"},
     there_and_back: {"запись", "час двигает --apply", "план ничего не пишет", "что остаётся", "шаг схемы назван", "назад",
-                     "снова вперёд"},
+                     "программа новой версии не зовётся", "снова вперёд"},
     same_version_again: {"повтор той же версии", "--record-only пишет час"},
     guarded_table: {"отказ записи на новой таблице"},
     service_build: {"сборки службы нет", "сборка службы не та"},
@@ -390,7 +394,7 @@ def run_cases(home: pathlib.Path, tool: str, needed: set | None = None) -> dict:
 BREAKS = {
     "прежний commit не записан": ([('{"commit": known,', '{"commit": None,')],
                                   {"запись", "план ничего не пишет", "что остаётся", "шаг схемы назван", "назад",
-                                   "снова вперёд", "отказ записи на новой таблице", "сборки службы нет",
+                                   "программа новой версии не зовётся", "снова вперёд", "отказ записи на новой таблице", "сборки службы нет",
                                    "сборка службы не та", "прежние инструменты базу не читают"}),
     "сменившая версия не сверяется": ([(' and same_version(found.get("replaced_by"), installed)', "")],
                                       {"запись не об этой версии"}),
@@ -402,13 +406,15 @@ BREAKS = {
     "программы версии не читаны": ([('any(re.search(rf"\\b(?:INTO|UPDATE|DELETE\\s+FROM)\\s+{re.escape(table)}\\b", text) '
                                      'for text in texts)', "texts")], {"отказ записи на новой таблице"}),
     "лежащая сборка не узнана": ([('            return {**out, "kind": "kept",', '            {**out, "kind": "kept",')],
-                                 {"план ничего не пишет", "назад", "снова вперёд", "отказ записи на новой таблице",
-                                  "прежние инструменты базу не читают"}),
+                                 {"план ничего не пишет", "назад", "программа новой версии не зовётся", "снова вперёд",
+                                  "отказ записи на новой таблице", "прежние инструменты базу не читают"}),
     "сборка службы не сверена": ([('            if wall["kind"] != "skip" and not same_build:', "            if False:")],
                                  {"сборки службы нет", "сборка службы не та"}),
     "отпечаток службы не сверен": ([(' and wall["digest"] == previous.get("wall_digest")', "")], {"сборка службы не та"}),
     "чтение базы не проверено": ([("trouble = reads_the_base(tools, db) if a.back else None", "trouble = None")],
                                  {"прежние инструменты базу не читают"}),
+    "программа новой версии зовётся": ([('    if not (src_dir / "scripts" / counter.name).exists():\n        # В этой',
+                                         "    if False:\n        # В этой")], {"программа новой версии не зовётся"}),
     "подсказка всегда --back": ([("""again = "--back" if '"--back"' in (tools / HERE_NAME).read_text(encoding="utf-8") """
                                   """else f"--rev {replaced}\"""", 'again = "--back"')],
                                 {"прежний установщик не знает --back"}),

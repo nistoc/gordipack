@@ -696,9 +696,14 @@ def print_words_summary(db_path: pathlib.Path, tools_dir: pathlib.Path, src_dir:
     record — запомнить счёт и роль, которая спросит (только после --apply: план в базу не пишет).
     Как и у сверки правил выше, код выхода обновления от этой печати не зависит."""
     counter = tools_dir / "clean-words.py"
+    if not (src_dir / "scripts" / counter.name).exists():
+        # В этой версии пакета программы нет, а у контура она осталась от более новой (возврат --back, --rev): звать её
+        # нельзя — модули, на которых она стоит, уже прежние.
+        if counter.exists():
+            print(f"🔤 внутренние слова в базе не посчитаны: в этой версии пакета программы {counter.name} нет")
+        return
     if not counter.exists():
-        if (src_dir / "scripts" / counter.name).exists():
-            print("🔤 внутренние слова в базе: их считает clean-words.py — он приедет этим обновлением")
+        print("🔤 внутренние слова в базе: их считает clean-words.py — он приедет этим обновлением")
         return
     env = dict(os.environ)
     env.pop("MEZO_CONTAINER", None)   # своя среда — живой контур вызывающего сюда не путаем
