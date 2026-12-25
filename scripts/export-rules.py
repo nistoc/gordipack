@@ -23,12 +23,12 @@ export-rules.py — генерирует sync.rules.md из таблиц `rules`
 
 import argparse
 import datetime
-import sqlite3
 import sys
 from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import mezo_paths                   # файл путей контура: каталог координации (карточка #677)
+import mezo_read                    # чтение базы — через службу
 import rule_status as RS            # отзыв правила — ОДИН признак на контур (карточка #89)
 
 # 🪤 ПРИЁМНИК ВЫВОДИТСЯ ОТ БАЗЫ, А НЕ ВПЕЧАТАН (#145, донесено #157 10.08).
@@ -134,7 +134,7 @@ def main():
             print(f"ℹ️ {_place.words} — каталог будет создан")
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(args.db)
+    conn = mezo_read.connect(args.db, __file__)
     # Поле статуса подставляется, только если оно есть в базе (см. rule_status.py):
     # спрашивать несуществующее поле и получать пустоту = объявить всё действующим.
     has_status = RS.has_status_field(conn)

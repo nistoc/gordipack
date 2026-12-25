@@ -79,12 +79,12 @@ import io
 import json
 import pathlib
 import re
-import sqlite3
 import statistics
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — путь к базе контура выводится от расположения, не впечатан
+import mezo_read   # noqa: E402 — чтение базы — через службу
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 
@@ -242,7 +242,7 @@ def read_role_names(db_arg: str | None) -> tuple[frozenset[str] | None, str]:
     if not db_path.is_file():
         return None, f"базы нет по пути {db_path}"
     try:
-        con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db_path, __file__)
         try:
             names = frozenset(str(r).strip().upper() for (r,) in con.execute("SELECT role FROM roles"))
         finally:

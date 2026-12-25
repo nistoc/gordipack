@@ -61,6 +61,7 @@ vnext/prototype/bite-check-rules-mirror.py · стенд
 vnext/prototype/bite-clean-words.py · стенд
 vnext/prototype/bite-empty-data-reasons.py · стенд
 vnext/prototype/bite-ev.py · стенд
+vnext/prototype/bite-exports-read.py · стенд
 vnext/prototype/bite-finder-hang.py · стенд
 vnext/prototype/bite-fresh-circuit.py · стенд
 vnext/prototype/bite-guard-all-retired-wiring.py · стенд

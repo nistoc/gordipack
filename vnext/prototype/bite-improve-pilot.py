@@ -65,7 +65,8 @@ AS_OF = 2026-11-20 00:00:00, если случай не называет дру�
   ㉒ код 0 при исходе «НЕ выполнен»: у каждого прогона со счётом код 0, и отдельным процессом — тоже
   ㉓ повторный прогон с теми же ключами — тот же файл --out байт в байт
   ㉔ базы после всех прогонов не изменились (отпечаток SHA-256 до и после, состав каталога тот же); копия в режиме
-     WAL с пустым -wal и файлом -shm — все три файла байт в байт, числа те же
+     WAL с пустым -wal и файлом -shm — файл копии и -wal байт в байт, состав каталога тот же, числа те же (содержимое
+     -shm не сверяется: базу читает служба, и рабочий индекс SQLite строит заново — данных копии в нём нет)
   ㉕ классы без живого решения: failed без следующей меры — в счёте, класс со следующей мерой — нет; «меру не
      вводим» и сбой после — в счёте, сбой до или near-miss после — нет; последняя мера с карточкой dropped — в
      счёте, dropped не у последней — нет
@@ -130,7 +131,7 @@ AS_OF = 2026-11-20 00:00:00, если случай не называет дру�
   days-unchecked .............. --days 0 принимается                                       → ㉑
   not-met-exits-1 ............. исход «НЕ выполнен» — код 1                                → ㉒
   out-carries-clock ........... в файл --out пишется системное время                       → ㉓
-  mutable-open ................ база открывается одним mode=ro, без immutable=1            → ㉔
+  own-open .................... программа открывает базу сама и на запись, мимо службы     → ㉔
   failed-by-past-journal ...... «failed без решения» — любой класс, когда-либо failed      → ㉕
   skip-any-event-kind ......... после «меру не вводим» в счёт идёт любое событие           → ㉕
   skip-failures-any-time ...... сбой ДО оценки «меру не вводим» — тоже в счёт              → ㉕
@@ -321,8 +322,8 @@ BREAKS = {
     "out-carries-clock": (
         [('            "tool": "measure-improve-pilot.py",\n',
           '            "tool": "measure-improve-pilot.py", "written_at": dt.datetime.now().isoformat(),\n')], {"㉓"}),
-    "mutable-open": (
-        [('("" if busy else "&immutable=1")', '""')], {"㉔"}),
+    "own-open": (
+        [("mezo_read.connect(path, __file__)", "sqlite3.connect(path)")], {"㉔"}),
     "failed-by-past-journal": (
         [('        if c["state"] == "failed":\n', "        if key in failed_at:\n"),
          ("            if not later:\n", "            if True:\n")], {"㉕"}),
@@ -917,7 +918,8 @@ def build_wal_twin(db: Path, folder: Path) -> Path:
 
 
 def files_state(folder: Path) -> dict:
-    return {p.name: sha256(p) for p in sorted(folder.iterdir()) if p.is_file()}
+    """Имя → отпечаток; у рабочего индекса -shm — только «есть»: его SQLite строит заново при каждом чтении."""
+    return {p.name: "есть" if p.name.endswith("-shm") else sha256(p) for p in sorted(folder.iterdir()) if p.is_file()}
 
 
 # ═══ ПРОГОН ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1320,7 +1322,7 @@ def case_untouched(before: dict, after: dict, listing: tuple, twin: tuple, rs: d
     ok = not changed and listing[0] == listing[1] and twin_before == twin_after and same_numbers
     return ok, (f"баз изменилось: {', '.join(changed) or 'ни одной'} · состав каталога "
                 f"{'тот же' if listing[0] == listing[1] else 'ДРУГОЙ'} · копия WAL (база, -wal, -shm): "
-                f"{'байт в байт' if twin_before == twin_after else 'ИЗМЕНИЛАСЬ'}, числа "
+                f"{'файл и -wal байт в байт, состав каталога тот же' if twin_before == twin_after else 'ИЗМЕНИЛАСЬ'}, числа "
                 f"{'те же' if same_numbers else 'ДРУГИЕ'}")
 
 
@@ -1356,7 +1358,7 @@ CASE_NAMES = {
     "㉑": "отказ считать — код 2: без --since, без --db, нет файла, --days 0, нет столбца цены",
     "㉒": "код 0 при исходе «НЕ выполнен» — и в процессе, и отдельным процессом",
     "㉓": "повторный прогон — тот же файл --out байт в байт",
-    "㉔": "базы не изменились (отпечаток до и после); копия WAL с -wal и -shm — байт в байт, числа те же",
+    "㉔": "базы не изменились (отпечаток до и после); копия WAL — файл и -wal байт в байт, числа те же",
     "㉕": "классы без живого решения: failed без следующей меры, сбой после «меру не вводим», dropped у последней меры",
     "㉖": "М6: разбор своей рукой — слово о цене есть (H), не число; K = 0 — выполнен",
     "㉗": "М6: строки раньше часа шага вида цены — «до меры», ровно в час — в счёте; без шага — все «до меры»",
@@ -1402,8 +1404,7 @@ def broken_copy(name: str, folder: Path) -> Path:
             raise Refused(f"поломку «{name}» вложить некуда: образец встретился в программе {n} раз, а нужно ровно 1 — "
                           f"{anchor[:80]!r}")
         text = text.replace(anchor, replacement)
-    folder.mkdir(parents=True, exist_ok=True)
-    copy = folder / TOOL.name
+    copy = mezo_stand.copy_tool(TOOL, folder)      # вместе с соседями и адресом службы: базу читает она
     copy.write_text(text, encoding="utf-8", newline="\n")
     return copy
 
