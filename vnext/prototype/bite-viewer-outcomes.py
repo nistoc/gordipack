@@ -175,10 +175,9 @@ def main() -> int:
                        "⛔ НЕ ЗАПУСТИЛСЯ: места сверки в проверке нет — она менялась,"
                        " правь приёмку")
         else:
-            weak_tool = work_dir / "weak.py"
+            # соседи и адрес службы едут с копией: целость файла базы проверка спрашивает у службы
+            weak_tool = mezo_stand.copy_tool(TOOL, work_dir)
             weak_tool.write_text(broken_text, encoding="utf-8")
-            for neighbour in mezo_stand.neighbours_of(TOOL):
-                shutil.copy2(neighbour, work_dir / neighbour.name)
             srv, api = start_stub(str(own_db), True)
             no_such_source = work_dir / NO_SUCH_SOURCE_NAME
             r = subprocess.run([sys.executable, str(weak_tool), "--api", api,

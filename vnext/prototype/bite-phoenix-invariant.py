@@ -188,9 +188,9 @@ def main() -> int:
                        " правь приёмку. Молча пропустить нельзя: успех без опыта")
         else:
             d6 = pathlib.Path(tempfile.mkdtemp(prefix="bite-invariant-6-"))
-            weak_copy = d6 / "weak-check.py"
+            # соседи и адрес службы едут с копией: базу проверка читает через службу
+            weak_copy = mezo_stand.copy_tool(CHECK_TOOL, d6)
             weak_copy.write_text(patched_text, encoding="utf-8")
-            shutil.copy(CHECK_TOOL.with_name("mezo_paths.py"), d6 / "mezo_paths.py")
             code6, _ = run_check(db, checker=weak_copy)   # db — та же копия с правкой мимо (②)
             ok &= case("⑥ ОБРАТНЫЙ ХОД: сравнение ослаблено — случай ② ПРОХОДИТ у сломанной",
                        code6 == 0 and code2 == 1,

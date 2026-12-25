@@ -34,6 +34,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
 
@@ -69,7 +70,7 @@ RULES_TABLE_FALLBACK = """CREATE TABLE rules (
 def rules_table_ddl(compare_db: pathlib.Path) -> str:
     """CREATE TABLE rules сверяемой базы — только чтением; нет базы или таблицы — своя форма."""
     try:
-        con = sqlite3.connect(f"file:{compare_db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(compare_db, __file__, check=True)
         row = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rules'").fetchone()
         con.close()
     except sqlite3.Error:
@@ -138,7 +139,7 @@ def main() -> int:
         print("   Это само по себе находка: сборка нового контура на нём ляжет.")
         return 2
 
-    con = sqlite3.connect(str(compare_db))
+    con = mezo_read.connect(compare_db, __file__, check=True)
     live_rules = {r[0]: (r[1], r[2], (r[3] or "")[:16]) for r in
              con.execute("SELECT rule_key, body, status, updated_at FROM rules")}
     con.close()

@@ -4,7 +4,7 @@
 
 ПРЕДМЕТ. role_sessions.session_id пишется один раз и переживает возобновление чата —
 но сама СЕССИЯ может уйти в архив или пропасть из хранилища (переустановка, чистка), и
-запись в реестре продолжает выглядеть годной. Этот гард читает БАЗУ (mode=ro; без --db —
+запись в реестре продолжает выглядеть годной. Этот гард читает БАЗУ (через службу; без --db —
 живая база контура от расположения инструмента, норма R15a) и ХРАНИЛИЩЕ
 (mezo_sessions.py) и называет ролей, у которых session_id либо
 не найден в хранилище, либо найден, но сессия АРХИВНАЯ — поимённо, с готовой командой,
@@ -34,7 +34,7 @@
 И «сверить нечем» оба проваливают прогон (код 1): второе — тоже не «чисто», в общем прогоне
 молчаливое «нечем проверить» неотличимо от настоящей чистоты.
 
-⛔ Живой базы НЕ КАСАЕТСЯ никаким письмом: соединение открывается mode=ro, вставки
+⛔ Живой базы НЕ КАСАЕТСЯ никаким письмом: базу читает служба (mezo_read; не ответила — «не проверено», код 69, и с --soft), вставки
 адресов эта проверка не делает — их делает сама роль (signal-templates.py).
 """
 from __future__ import annotations
@@ -47,6 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read   # noqa: E402 — чтение базы через службу
 import mezo_sessions  # noqa: E402
 
 # Команду записи печатаем полным путём — от расположения ЭТОГО файла, не путём машины.
@@ -55,7 +56,7 @@ SIGNAL_TOOL = (Path(__file__).resolve().parent / "signal-templates.py").as_posix
 
 def rows_with_session_id(db_path: str):
     """(role, session_id) — только роли, у кого session_id ЗАПИСАН (не пуст)."""
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn = mezo_read.connect(db_path, __file__, check=True)
     try:
         return conn.execute(
             "SELECT role, session_id FROM role_sessions "
@@ -69,7 +70,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--db", default=None,
-                    help="путь к базе координации, открывается mode=ro; по умолчанию — живая "
+                    help="путь к базе координации, открывается только на чтение; по умолчанию — живая "
                          "база контура от расположения инструмента (норма R15a)")
     ap.add_argument("--session-store", default=None,
                     help="путь к хранилищу сессий приложения (по умолчанию — переменная "

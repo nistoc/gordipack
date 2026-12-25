@@ -38,10 +38,10 @@ guard-printed-names.py — признак: НАДПИСЬ, КОТОРУЮ ПЕЧ
 import argparse
 import ast
 import re
-import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 SCRIPTS = mezo_paths.live_scripts()
 LIVE_DB = mezo_paths.live_db()
@@ -57,12 +57,11 @@ MUST_RE = re.compile(r"обязател|обязан|нельзя без|require
 
 # ─────────────────────────────────────────────────────────────────────────────
 def db_identifiers() -> set:
-    """Имена таблиц и колонок живой базы. ТОЛЬКО ЧТЕНИЕ — три замка, как у перископа."""
+    """Имена таблиц и колонок живой базы. ТОЛЬКО ЧТЕНИЕ: базу открывает служба."""
     names = set()
     if not LIVE_DB.exists():
         return names
-    con = sqlite3.connect(f"file:{LIVE_DB.as_posix()}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(LIVE_DB, __file__, check=True)
     for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')"):
         names.add(t)
         for r in con.execute(f"PRAGMA table_info([{t}])"):

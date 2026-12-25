@@ -386,7 +386,7 @@ CLIENT_BREAKS = (
     ("молчание службы стало пустым ответом", "        said = self.stop()\n        raise _refuse(silence", "        said = self.stop()\n        if question.get(\"op\") == \"query\":\n            return {}\n        raise _refuse(silence", "⑪"),
     ("классы ошибок базы забыты", "_ERROR_CLASSES.get(code & 0xFF, sqlite3.DatabaseError)", "sqlite3.DatabaseError", "②"),
     ("брошенный ответ службе не назван", "self.connection._service.dropped.append(self._more)", "pass", "④"),
-    ("quiet не слушают", "    if not quiet:\n        sys.stderr.write", "    if True:\n        sys.stderr.write", "⑧"),
+    ("quiet не слушают", "    if lead:\n        sys.stderr.write", "    if True:\n        sys.stderr.write", "⑧"),
 )
 SERVICE_BREAKS = (
     ("ответ кончается на первой порции", "ReadSession.cs", "                    more = true;\n", "                    more = rows < 0;\n", "①"),
