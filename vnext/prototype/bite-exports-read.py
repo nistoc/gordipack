@@ -16,7 +16,8 @@
   ② счётчик не слеп: программа, открывшая базу сама, в нём видна; модуль из перечня NEIGHBOURS открывает базу на деле
   ③ службы нет: код 69 и причина у каждой программы, ответа нет, прежние файлы выгрузки целы
   ④ ответ и каждый файл выгрузки — байт в байт те же, что при чтении через sqlite3 (часы прогона не в счёт)
-  ⑤ служба умерла посреди работы — на каждом вопросе по очереди: код 69, каждый файл — либо прежний, либо новый целиком
+  ⑤ служба умерла посреди работы — на каждом вопросе по очереди: код 69, каждый файл — либо прежний, либо новый целиком.
+     Первые вопросы может задавать общий модуль (пути контура), а он без ответа обходится: тогда выгрузка вся и новая
   ⑥ файла базы нет: отказ (замер ритма говорит, что имена ролей взял образцом), пустая база на месте опечатки не
      появляется, прежние файлы целы
 
@@ -80,7 +81,7 @@ TOOLS = tuple(dict.fromkeys(tool for tool, _args, _words in CALLS))
 EXPORTS = ("dashboard.py", "export-channels.py", "export-markdown.py", "export-rules.py", "rules-to-skills.py")
 # Рядом с программами по именам файлов, а не импортом: их зовут отдельными процессами или грузят по пути
 BESIDE = ("find-phoenix.py", "read-phoenix.py", "find-owner-word.py", "check-dangling-refs.py")
-NEIGHBOURS = {"backlog_view.py", "lease.py", "machine_layer.py", "mezo_paths.py", "rule_status.py"}
+NEIGHBOURS: set[str] = set()          # пуст с выпуска, где общие модули читают через службу
 # Шаги схемы сверх файла схемы: столбец номера чата и таблицы улучшений нужны двум замерам. Повторный прогон шага ничего не меняет
 STEPS = ("20260913-role-sessions-session-id", "20260924-role-sessions-transcript-id", "20261212-improve-events",
          "20261213-improve-measures", "20261213-improve-outcome", "20261213-improve-cost", "20261219-improve-cost-kind")
@@ -126,6 +127,7 @@ def dying(service, question, *args, **kwargs):
     if left[0] == 0:
         service.process.kill()
         service.process.wait()
+        open(os.environ["PROBE_DIED"], "w").close()
     left[0] -= 1
     return ask(service, question, *args, **kwargs)
 
@@ -358,17 +360,23 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: t
             if tool not in EXPORTS or not files:
                 continue
             whole = {name: bench.normal(text) for name, text in files.items()}
-            wrong, questions = [], 0
+            wrong, questions, refused = [], 0, 0
             while questions < 60:
-                done, left = dying.call(tool, args, before=files, PROBE_DIES_AT=str(questions))
-                if done.returncode == 0:       # вопросов кончилось раньше, чем служба умерла
+                died = dying.root / f"died-{dying.calls}"
+                done, left = dying.call(tool, args, before=files, PROBE_DIES_AT=str(questions), PROBE_DIED=str(died))
+                if not died.exists():          # вопросов кончилось раньше, чем служба умерла
                     break
                 torn = [name for name in left if left[name] != PREVIOUS and dying.normal(left[name]) != whole.get(name)]
-                if done.returncode != NO_SERVICE or "служба не найдена" not in done.stderr or torn or set(left) != set(files):
-                    wrong.append(f"вопрос {questions}: оборваны {', '.join(torn) or 'никакие'} · {told(done)}")
+                if done.returncode == NO_SERVICE and "служба не найдена" in done.stderr:
+                    refused += 1
+                elif done.returncode or PREVIOUS in left.values():      # обошлась без ответа — тогда выгрузка вся и новая
+                    wrong.append(f"вопрос {questions}: не код 69 и не вся выгрузка · {told(done)}")
+                if torn or set(left) != set(files):
+                    wrong.append(f"вопрос {questions}: оборваны {', '.join(torn) or 'никакие'}, файлов {len(left)} · {told(done)}")
                 questions += 1
-            case("⑤", f"{title(tool, args)}: служба умирала на каждом из {questions} вопросов — код 69, оборванных файлов нет",
-                 not wrong and 2 < questions < 60, " | ".join(wrong[:3]) or f"вопросов {questions}")
+            case("⑤", f"{title(tool, args)}: служба умирала на каждом вопросе — код 69 или вся выгрузка, оборванных файлов нет",
+                 not wrong and 2 < refused and questions < 60 and not done.returncode,
+                 " | ".join(wrong[:3]) or f"вопросов {questions}, из них с кодом 69 — {refused}")
     if wanted("⑥"):
         for (tool, args, _words), files in zip(calls, good):
             if "{db}" not in args:

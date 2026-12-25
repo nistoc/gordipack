@@ -355,9 +355,10 @@ class Connection:
 
     total_changes = 0
 
-    def __init__(self, service: _Service, number: int, path: str):
+    def __init__(self, service: _Service, number: int, path: str, quiet: bool):
         self._service = service
         self._number = number
+        self._quiet = quiet                  # своё у каждого соединения: тихое чтение помощника не глушит отказ программы
         self._closed = False
         self.path = path
         self.row_factory = None
@@ -371,6 +372,7 @@ class Connection:
         self._check()
         if question["op"] in ("query", "mark"):
             question["conn"] = self._number
+        self._service.quiet = self._quiet
         answer = self._service.ask(question)
         self.in_transaction = answer.get("tx", self.in_transaction)
         error = answer.get("error")
@@ -414,6 +416,7 @@ class Connection:
             return
         self._closed = True
         if self._service.alive():
+            self._service.quiet = self._quiet
             self._service.ask({"op": "close", "conn": self._number})
 
     def __del__(self):
@@ -448,4 +451,4 @@ def connect(db, script_file, *, timeout: float = 5.0, quiet: bool = False) -> Co
         if "internal" in answer["error"]:
             raise _refuse(f"служба не открыла базу {path}: {answer['error']['internal']}", quiet)
         raise _database_error(answer["error"])
-    return Connection(service, answer["conn"], path)
+    return Connection(service, answer["conn"], path, quiet)
