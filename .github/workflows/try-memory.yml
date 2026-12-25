@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-session.py --break;vnext/prototype/bite-update-tools-merge.py;vnext/prototype/bite-own-notes-since-save.py;vnext/prototype/bite-update-tools-neighbours.py"}, {"n": 2, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-update-tools-rev.py;vnext/prototype/bite-archive-move-records.py;vnext/prototype/bite-find-phoenix-layouts.py"}, {"n": 3, "calls": "vnext/prototype/bite-feed-read-nokey.py;vnext/prototype/bite-feed-narrow-view.py;vnext/prototype/bite-fresh-circuit.py"}, {"n": 4, "calls": "vnext/prototype/bite-wall-guard.py;vnext/prototype/bite-wall-install.py;vnext/prototype/bite-memory-layers.py"}, {"n": 5, "calls": "vnext/prototype/bite-improve-events.py;vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-memory-records-case.py"}, {"n": 6, "calls": "vnext/prototype/bite-db-q.py --selftest;vnext/prototype/bite-breaks-in-copies.py;vnext/prototype/bite-memory-search.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-session.py --break;vnext/prototype/bite-db-q.py"}, {"n": 2, "calls": "vnext/prototype/bite-read-session.py"}, {"n": 3, "calls": "vnext/prototype/bite-improve-events.py"}, {"n": 4, "calls": "vnext/prototype/bench-read.py"}, {"n": 5, "calls": "vnext/prototype/try-check-wall.py"}]
     defaults:
       run:
         shell: bash

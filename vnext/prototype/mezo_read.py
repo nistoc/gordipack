@@ -88,7 +88,7 @@ class _Service:
         self.left: list[int] = []           # нужны: номера уходят службе со следующим вопросом
         try:
             self.process = subprocess.Popen([str(exe), "read"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, cwd=str(exe.parent))
+                                            stderr=subprocess.PIPE)
         except OSError as e:
             raise _refuse(f"{exe.as_posix()} не запустился: {e}", quiet) from e
         hello = self.ask({"protocol": PROTOCOL, "program": Path(sys.argv[0]).name, "role": os.environ.get("MEZO_ROLE", "")},

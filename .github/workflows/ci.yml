@@ -309,6 +309,11 @@ jobs:
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
         run: python pack/vnext/prototype/bite-memory-write.py
 
+      # Чтение базы через службу: на одной базе ответы и отказы mezo_read.py сличаются с sqlite3, запись не проходит, отказ
+      # службы не похож на «строк нет». С --break — восемь нарочных поломок: пять в копии клиента, три в копии службы (сборки).
+      - name: Приёмка чтения базы через службу (bite-read-session.py)
+        run: python pack/vnext/prototype/bite-read-session.py --break
+
       # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
       # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
@@ -542,6 +547,10 @@ jobs:
       # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
         run: python vnext/prototype/bite-memory-write.py
+
+      # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
+      - name: Приёмка чтения базы через службу (bite-read-session.py)
+        run: python vnext/prototype/bite-read-session.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
