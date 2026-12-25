@@ -1130,7 +1130,7 @@ def part_guard_planted(run: Run) -> tuple:
     for rel, (verb, table, tail) in [*PLANTS.items(), PLANT_FOREIGN]:
         (tree / rel).write_text(PLANT_TEMPLATE.format(verb=verb, table=table, tail=tail), encoding="utf-8")
     r = run_py(GUARD_WRITERS, ["--root", tree], env=case_env(where, container=None), cwd=where)
-    found = [ln for ln in r.out.splitlines() if "в перечне его нет" in ln]
+    found = [ln for ln in r.out.splitlines() if "вне перечня" in ln]
     named = {rel for rel in PLANTS if any(rel in ln for ln in found)}
     foreign = any(PLANT_FOREIGN[0] in ln for ln in r.out.splitlines())
     ok = r.code == 1 and named == set(PLANTS) and not foreign

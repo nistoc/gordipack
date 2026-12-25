@@ -2933,8 +2933,8 @@ def e3p2_m1(ctx):
     if s.get("outcome") != "passed":
         notes.append("исход %s, ждали passed" % s.get("outcome"))
     fi = e3p2_field(s, "manifest.installed.at")
-    if fi is not None and "последней записи установщика" not in fi["source"]:
-        notes.append("manifest.installed.at: в источнике не названа граница (это час последней записи установщика): «%s»" % fi["source"][:140])
+    if fi is not None and "не двигает" not in fi["source"]:
+        notes.append("manifest.installed.at: в источнике не названа граница (обновление установленного час записи не двигает): «%s»" % fi["source"][:140])
     detail = ("исход %s · значений проверено %d — шесть полей, источник двумя частями (id · версия · источник: пакет и commit · отпечаток · хранилище · час установки)\n"
               % (s.get("outcome"), len(want)))
     detail += "ожидали из базы копии и файла манифеста: версия %s · пакет %s · отпечаток %s · час %s\n" % (exp["commit"], exp["package"], exp["hash"], exp["recorded_at"])
@@ -3615,7 +3615,7 @@ def cases_e3p2(args, work, manifest, contract_doc, carg, v6):
 E3P4_DIR = "e3-p4"
 E3P4_BASE_COMMIT = "cb8a730"           # main пакета до этого предмета: от него берётся «прежний договор» (случай Ч7)
 E3P4_STAGE = "E3"                      # значение поля stage после этого предмета — РУКОЙ, из договора его не берём
-E3P4_VERSION = "2.3.3"                 # версия договора: после 2.3.2 (примечание поля manifest.installed.at) — слова поля judge.write_guard — РУКОЙ
+E3P4_VERSION = "2.3.1"                 # версия договора: после 2.3.0 (поля judge.write_guard и judge.rules_status) — новые слова вызова feed_read — РУКОЙ
 E3P4_OLD_VERSION = "2.1.0"             # версия договора в commit cb8a730
 E3P4_NAMES = ["--contract", "--contours", "--read-only", "GORDI_CONTRACT", "GORDI_CONTOURS"]   # что обязана назвать справка (Ч2)
 E3P4_BLOCK_HEADER = "общие ключи службы:"
@@ -3944,12 +3944,11 @@ def e3p4_c6(ctx):
 E3P4_GROWN = (("answer_shape", "tooling_version", "note"),       # раздел договора · имя словаря в нём · поле-текст, которому разрешён рост слов
               ("tools", "contour_info", "description"))
 
-# Описания, переписанные по смыслу: норма чтения ленты сменилась (договор 2.3.1), час установки двигает каждое обновление (2.3.2) — прежние слова
-# стали бы неправдой. вызов · аргумент или поле ответа (None — описание самого вызова) · слова, которые обязаны стоять в новом описании — РУКОЙ
+# Описания, переписанные по смыслу (договор 2.3.1): норма чтения ленты сменилась, и прежние слова стали бы неправдой.
+# вызов · аргумент (None — описание самого вызова) · слова, которые обязаны стоять в новом описании — РУКОЙ
 E3P4_REWRITTEN = (("feed_read", None, "телами — адресованные роли, копии ей, объявления всем"),
                   ("feed_read", "limit", "считая и показанные заголовком"),
-                  ("feed_read", "to_me", "не показывает копий, объявлений и заголовков"),
-                  ("contour_info", "manifest.installed.at", "час последней записи установщика"))
+                  ("feed_read", "to_me", "не показывает копий, объявлений и заголовков"))
 
 
 def e3p4_accept_rewritten(old_tools, new_tools):
@@ -3961,14 +3960,13 @@ def e3p4_accept_rewritten(old_tools, new_tools):
         for tools in (old_tools, new_tools):
             node = next((t for t in tools or [] if t.get("name") == tool), {})
             if arg is not None:
-                node = next((x for x in (node.get("args") or []) + (node.get("answer_fields") or []) if x.get("name") == arg), {})
+                node = next((x for x in node.get("args") or [] if x.get("name") == arg), {})
             nodes.append(node)
-        leaf = "description" if "description" in nodes[1] else "note"      # у поля ответа текст лежит в note
-        text = nodes[1].get(leaf) or ""
-        if leaf not in nodes[0] or words not in text:
+        text = nodes[1].get("description") or ""
+        if "description" not in nodes[0] or words not in text:
             notes.append("переписанное описание %s%s: нет прежнего текста или новых слов «%s»" % (tool, "/" + arg if arg else "", words))
         else:
-            nodes[0][leaf] = text
+            nodes[0]["description"] = text
     return notes
 
 
@@ -4096,7 +4094,7 @@ E3P4_CASES = [
     ("Ч4", "④: под заголовком «договор:» первая строка не начинается словом «договор»; строки режима tools прежние", e3p4_c4),
     ("Ч5", "⑤: ответ читающего инструмента без числа строк — у contour_info «нечем проверить» по всем зависимым полям, версия пустая", e3p4_c5),
     ("Ч6", "⑥: служба жива, запись установки сменилась — оба поля версии одного ответа равны между собой и новому значению", e3p4_c6),
-    ("Ч7", "⑧: договор 2.3.3 (сличается с 2.1.0 из commit cb8a730) — отпечаток перечня вызовов прежний, прежние вызовы, аргументы и поля формы ответа на месте", e3p4_c7),
+    ("Ч7", "⑧: договор 2.3.1 (сличается с 2.1.0 из commit cb8a730) — отпечаток перечня вызовов прежний, прежние вызовы, аргументы и поля формы ответа на месте", e3p4_c7),
 ]
 
 

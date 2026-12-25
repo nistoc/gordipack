@@ -129,6 +129,16 @@ own-scratch-folders) приёмка сама снимает с копии до �
   ㊻ папка по номеру чата и --folder → мерены обе, итог — «СУММА по 2 папкам чата» (замер и --brief)
   ㊼ --contour называет число коротких папок и не меряет их; встречный: нет их — строки нет
 
+  ССЫЛКИ, ОБЩИЕ ФАЙЛЫ И ТОМА ДВУХ РАСКЛАДОК — замечания приёмщика к выпуску 22.11, третьему (случаи и ожидания
+  поломок записаны до первого прогона). Номера в кружке кончаются на ㊿, дальше — буква.
+  ㊽ каталог чата в каталоге из 16 знаков — ссылка на папку чужого чата в том же каталоге → код 2, папка не
+     мерена и при --apply не тронута
+  ㊾ один файл под именами в обеих раскладках (жёсткая ссылка) → место на диске посчитано один раз (итог замера
+     и строка --brief)
+  ㊿ папка чата не на том томе, что назван буквой диска в её пути → уборка не начата, код 2; встречный: все на
+     своём томе — уборка идёт. Судит функции: второго тома у стенда нет, том подменён
+  Ⓐ --contour называет каталог из 16 знаков, который сам ссылка, и не меряет его; цель цела
+
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — словарь BREAKS, ожидаемые провалы каждой записаны ДО
 прогона в BREAK_FAILS; прогон с --break печатает ожидание до случаев и сверяет с фактом
 после. Строка ИТОГ считает покрытие случаев поломками из того же словаря.
@@ -155,7 +165,9 @@ own-scratch-folders) приёмка сама снимает с копии до �
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import sqlite3
@@ -379,12 +391,28 @@ BREAKS = {
         "        known = is_old or bool(HEX16_RE.fullmatch(name))",
         "        known = is_old",
         "«искать только по прежнему имени каталога»: папка в каталоге из 16 знаков не находится"),
+    "new-chat-link-followed": (
+        "            if is_link_path(p):",
+        "            if is_old and is_link_path(p):",
+        "«проверка ссылки только для прежней раскладки»: каталог чата в каталоге из 16 знаков может быть ссылкой"),
+    "merged-names-twice": (
+        "        total.multi.update(s.multi)",
+        "        total.multi.update({(id(s), key): size for key, size in s.multi.items()})",
+        "файл с именами в двух папках чата считается по разу в каждой"),
+    "volume-unchecked": (
+        "    if away:",
+        "    if False:",
+        "«отказ снят»: папка чата не на своём томе уборку не останавливает"),
+    "contour-link-top-silent": (
+        "            linked_tops.append(top_name)",
+        "            pass",
+        "каталог из 16 знаков, который сам ссылка, сводка контура пропускает молча"),
     "measure-first-only": (
         "    measured = [(f, *measure_folder(f.folder, index, now, sources)) for f in found]",
         "    measured = [(f, *measure_folder(f.folder, index, now, sources)) for f in found[:1]]",
         "меряется только первая из найденных папок чата: итог — не сумма"),
     "contour-new-layout-blind": (
-        "        if link or not HEX16_RE.fullmatch(top_name):",
+        "        if not HEX16_RE.fullmatch(top_name):",
         "        if True:",
         "сводка контура не смотрит каталоги из 16 знаков"),
     "unknown-layout-silent": (
@@ -535,7 +563,7 @@ BREAK_FAILS = {
     "env-stop-continues": "⑮",
     "busy-not-probed": "⑮",
     "hardlinks-twice": "⑯",
-    "small-size-in-gb": "⑯㉕㊻",
+    "small-size-in-gb": "⑯㉕㊻㊾",
     "root-copies-dropped": "⑰",
     "folder-unchecked": "⑱",
     "links-followed": "⑲",
@@ -549,9 +577,9 @@ BREAK_FAILS = {
     # из 16 знаков), «small-size-in-gb» + ㉕ (сумма сверяется по размеру в МБ).
     # «old-layout-only» — поломка из критерия карточки: роняет «только новую» (㉔) и «обе»
     # (㉕); ㉖ — то же дерево «обе», только с переносом, поэтому падает вместе с ними.
-    "old-layout-only": "㉔㉕㉖",
-    "measure-first-only": "㉕㉖㊻",
-    "contour-new-layout-blind": "㉗",
+    "old-layout-only": "㉔㉕㉖㊽㊾",
+    "measure-first-only": "㉕㉖㊻㊾",
+    "contour-new-layout-blind": "㉗Ⓐ",
     "unknown-layout-silent": "㉘㉙",
     "link-top-followed": "㉙",
     # записана 22.11.2026 ~19:51 UTC, после первого чистого прогона (он показал, что ㉓ не
@@ -590,6 +618,14 @@ BREAK_FAILS = {
     "named-only": "㊻",
     "hint-drops-folder": "㊷",
     "contour-short-silent": "㊼",
+    # 📋 Ссылки, общие файлы и тома двух раскладок — записано 25.12.2026 ~01:15 UTC, ДО первого прогона случаев ㊽–Ⓐ.
+    # Прежние записи дополнены тем же ходом: «contour-new-layout-blind» + Ⓐ (сводка не смотрит каталоги из 16 знаков
+    # вовсе), «old-layout-only» + ㊽ ㊾ и «measure-first-only» + ㊾ (новой папки в замере нет), «small-size-in-gb» + ㊾
+    # (размер сверяется в МБ).
+    "new-chat-link-followed": "㊽",
+    "merged-names-twice": "㊾",
+    "volume-unchecked": "㊿",
+    "contour-link-top-silent": "Ⓐ",
 }
 
 
@@ -614,6 +650,18 @@ def age(path: Path, seconds_ago: float) -> None:
         for n in filenames:
             os.utime(os.path.join(dirpath, n), (t, t))
         os.utime(dirpath, (t, t))
+
+
+def settle(path: Path, seconds_ago: float) -> None:
+    """age() и ожидание, пока дерево после неё перестанет меняться (не больше трёх раз по секунде): у базы в режиме WAL
+    записи каталога о её соседях -wal и -shm пропадают уже после закрытия соединения, и час правки каталога сдвинулся бы
+    между двумя отпечатками — замер выглядел бы виновным."""
+    for _ in range(3):
+        age(path, seconds_ago)
+        was = fingerprint(path)
+        time.sleep(1)
+        if fingerprint(path) == was:
+            return
 
 
 def touch(path: Path, seconds_ago: float) -> None:
@@ -979,7 +1027,7 @@ def main() -> int:
         d = scratch(1) / n("wal")
         make_db(d / "snap.sqlite", wal=True)
         (d / "note.txt").write_text("x", encoding="utf-8")
-        age(d, 2 * DAY)
+        settle(d, 2 * DAY)
         folder(scratch(1), n("plain1"))
         before = fingerprint(root(1))
         code, out, _t = run_tool(tool, stand, root(1), trash(1), "--role", role)
@@ -1874,6 +1922,100 @@ def main() -> int:
              code == 0 and named and apart and c_n == 0 and "короткой раскладки" not in o_n,
              f"код {code} · число названо: {named} · в итог не вошли: {apart} · встречный: код {c_n}, строки нет: "
              f"{'короткой раскладки' not in o_n}")
+
+        # ── ㊽ каталог чата новой раскладки — ссылка на папку чужого чата ──
+        junction_ok = True
+        try:
+            victim48 = folder(root(48) / hex_a / tid_other / "scratchpad", n("v48"), size=2 * MIB)
+            make_junction(root(48) / hex_a / tid_other, root(48) / hex_a / tid)
+        except (OSError, ImportError, AttributeError) as e:
+            junction_ok = False
+            unmeasured("㊽ каталог чата в каталоге из 16 знаков — ссылка на папку чужого чата → код 2",
+                       f"ссылку-junction создать не вышло ({e}) — случай не подделывается")
+        if junction_ok:
+            before = fingerprint(victim48.parent)
+            code, out, _t = run_tool(tool, stand, root(48), trash(48), "--role", role)
+            c_a, o_a, _t = run_tool(tool, stand, root(48), trash(48), "--role", role, "--apply",
+                                    "--owner-word", word, role=role)
+            after = fingerprint(victim48.parent)
+            told = all("ссылка на другое место" in o and hex_a in o for o in (out, o_a))
+            silent = not sub_line(out, n("v48")) and not sub_line(o_a, n("v48"))
+            case("㊽ каталог чата в каталоге из 16 знаков — ссылка на папку чужого чата в том же каталоге → код 2, "
+                 "папка не мерена, при --apply цела",
+                 (code, c_a) == (2, 2) and told and silent and before == after,
+                 f"коды замера и уборки: {code} и {c_a} (ждём 2 и 2) · ссылка названа: {told} · подпапки в замере "
+                 f"нет: {silent} · отпечаток чужой папки: "
+                 f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊾ один файл под именами в обеих раскладках ──
+        o49, n49 = old_scratch(49) / n("o49"), new_scratch(49) / n("n49")
+        for d in (o49, n49):
+            d.mkdir(parents=True)
+        (o49 / "big.bin").write_bytes(b"\0" * (20 * MIB))
+        os.link(o49 / "big.bin", n49 / "same.bin")
+        for d in (o49, n49):
+            age(d, 2 * DAY)
+        code, out, _t = run_tool(tool, stand, temp(49) / "claude", trash(49), "--role", role, own_temp=temp(49))
+        c_b, o_b, _t = run_tool(tool, stand, temp(49) / "claude", trash(49), "--role", role, "--brief",
+                                own_temp=temp(49))
+        sizes = "20.0 МБ на диске (по именам файлов 40.0 МБ"
+        in_itog = any(x.startswith("ИТОГ: всего " + sizes) for x in out.splitlines())
+        case("㊾ файл 20 МиБ под именами в обеих раскладках (жёсткая ссылка) → на диске 20.0 МБ, по именам 40.0 МБ: "
+             "итог замера и строка --brief",
+             code == 0 and c_b == 0 and in_itog and "≈" + sizes in o_b,
+             f"код {code}/{c_b} · итог замера: {in_itog} · --brief: {'≈' + sizes in o_b}")
+
+        # ── ㊿ папка не на своём томе: функции копии инструмента, том подменён ──
+        near50, far50 = folder(scratch(50), n("near")).parent, folder(new_scratch(50), n("far")).parent
+        here = mod.folders_off_volume([near50, far50])
+        cleanup = argparse.Namespace(owner_word=word)
+        kept_env = {k: os.environ.get(k) for k in ("MEZO_TRASH_DIR", "MEZO_SCRATCH_ROOT")}
+        os.environ.update(MEZO_TRASH_DIR=str(trash(50)), MEZO_SCRATCH_ROOT=str(root(50)))
+        real_device = mod.device_of
+        try:
+            said_own, said_away = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(said_own):
+                code_own = mod.apply_cleanup(cleanup, [], [near50, far50], time.time())
+            mod.device_of = lambda path: 2 if Path(path) == far50 else 1
+            away = mod.folders_off_volume([near50, far50])
+            with contextlib.redirect_stdout(said_away):
+                code_away = mod.apply_cleanup(cleanup, [], [near50, far50], time.time())
+        finally:
+            mod.device_of = real_device
+            for k, v in kept_env.items():
+                os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+        refused50 = "УБОРКА НЕ НАЧАТА" in said_away.getvalue() and str(far50) in said_away.getvalue()
+        case("㊿ папка чата не на том томе, что назван буквой диска в её пути → уборка не начата, код 2, папка "
+             "названа; встречный: обе на своём томе — уборка идёт",
+             here == [] and away == [far50] and code_away == 2 and refused50
+             and code_own == 0 and "ИТОГ УБОРКИ" in said_own.getvalue(),
+             f"том подменён: код {code_away} (ждём 2), папка названа: {refused50} · тома настоящие: код {code_own} "
+             f"(ждём 0), лишних папок: {len(here)}")
+
+        # ── Ⓐ --contour: каталог из 16 знаков сам ссылка ──
+        junction_ok = True
+        target_a = SANDBOX / f"ja-{token}"
+        try:
+            folder(root("A") / hex_a / tid / "scratchpad", n("l"))
+            folder(target_a / tid_closed / "scratchpad", n("j"), size=2 * MIB)
+            make_junction(target_a, root("A") / hex_b)
+        except (OSError, ImportError, AttributeError) as e:
+            junction_ok = False
+            unmeasured("Ⓐ --contour называет каталог из 16 знаков, который сам ссылка",
+                       f"ссылку-junction создать не вышло ({e}) — случай не подделывается")
+        if junction_ok:
+            before = fingerprint(target_a)
+            code, out, _t = run_tool(tool, stand, root("A"), trash("A"), "--contour")
+            after = fingerprint(target_a)
+            named = f"каталог новой раскладки сам ссылка на другое место: {hex_b}" in out
+            c_n, o_n, _t = run_tool(tool, stand, root(27), trash(27), "--contour")
+            case("Ⓐ --contour называет каталог из 16 знаков, который сам ссылка, и не меряет его; цель цела; "
+                 "встречный: ссылки нет — строки нет",
+                 code == 0 and named and "ИТОГ: папок 1 " in out and tid_closed not in out and before == after
+                 and c_n == 0 and "сам ссылка на другое место" not in o_n,
+                 f"код {code} · каталог назван: {named} · в итоге одна папка: {'ИТОГ: папок 1 ' in out} · отпечаток "
+                 f"цели: {'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)} · встречный: код "
+                 f"{c_n}, строки нет: {'сам ссылка на другое место' not in o_n}")
 
         # ═══ ИТОГ: счёт случаев и покрытие поломками — из словаря, а не числом в тексте ═══
         covered = set().union(*(set(v) for v in BREAK_FAILS.values()))

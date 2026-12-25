@@ -80,7 +80,7 @@ gordipack/
 │   ├── mezo_wall.py                               ← служба GordiWall: сборка, установка в контур, поиск, вызов тела (build · locate · check)
 │   ├── guard-wall.py                              ← проверка «служба» общего прогона: сборка цела, состояние отказа записи мимо службы
 │   ├── guard-stray-db.py                          ← проверка «посторонний файл базы» общего прогона: непустой mezosync.db в корне временной папки системы
-│   ├── migrations/20261203-wall-write-guard.py    ← шаг: включить отказ записи мимо службы: правила, слова владельца, память, лента, карточки, права (--dry-run, --remove)
+│   ├── migrations/20261203-wall-write-guard.py    ← шаг: включить отказ записи в rules и owner_words мимо службы (--dry-run, --remove)
 │   ├── rules-from-pack.py                         ← сверить свод правил контура с пакетом, взять новое
 │   ├── schema_step_order.py · migrations/         ← порядок шагов схемы и сами шаги
 │   ├── read-messages.py · write-message.py        ← лента (read: разрезанный ACK-токен; чтение, подтверждение --ack и запись — тело feed-write службы)

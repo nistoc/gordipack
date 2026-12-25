@@ -10,7 +10,6 @@
     python <контур>/.mezosync/scripts/update-tools.py --merge <файл>                  # свести опору/вашу правку/пакет
     python <контур>/.mezosync/scripts/update-tools.py --accept-merge <файл> --apply   # принять черновик сведения
     python <контур>/.mezosync/scripts/update-tools.py --release <файл> --apply        # отдать правленый файл пакету
-    python <контур>/.mezosync/scripts/update-tools.py --back                          # вернуть версию, стоявшую раньше
 
 ЗАЧЕМ. Вопрос владельца 2026-08-19 09:22 UTC: «откуда tapas берёт инструментарий? он ведь
 не скачал себе независимый репозиторий, чтобы не зависеть от твоих апгрейдов и чтобы мог
@@ -66,11 +65,6 @@
     сведение (тексты не смешиваются) и не --overwrite-unknown (касается только названных файлов,
     и прежний текст сохранён). Перенесла ли роль правку — инструмент проверить не может и
     говорит это вслух.
-  · --back СТАВИТ ВЕРСИЮ, КОТОРАЯ СТОЯЛА ДО ПОСЛЕДНЕГО ОБНОВЛЕНИЯ. Её commit берётся из meta.template_previous — туда
-    его пишет --apply, когда меняет версию; дальше всё как у --rev. Служба берётся только та самая, что стояла: её сборка
-    лежит в <каталог базы>/wall; сборки нет или она не та — отказ, а не новая сборка. Назад НЕ идут: шаги схемы, правила
-    свода и навыки, а также файлы, которых в прежней версии не было. В конце прежний set-rule.py читает свод правил:
-    не прочитал — код 1 и команда, возвращающая новую версию.
   · ⛔ без --apply не пишется ничего.
 """
 from __future__ import annotations
@@ -94,20 +88,12 @@ import mezo_paths  # noqa: E402
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
 
 HERE = pathlib.Path(__file__).resolve().parent
-HERE_NAME = pathlib.Path(__file__).name
 # ВОЗВРАТ PROTO (тот же приём, что у rules-from-pack.py, SET_RULE_PY/GORDI_ISSUE_PY): путь —
 # от СВОЕГО расположения, а не впечатан, — иначе подсказка годилась бы только автору файла.
 GORDI_ISSUE_PY = HERE / "gordi-issue.py"
 
 NEWLINE = chr(10)
 UNKNOWN_VERSION = "версия неизвестна"   # заглушка fetch(), когда у источника нет HEAD вовсе
-# meta: {"commit": …, "wall_digest": …, "replaced_by": …, "replaced_at": …} — версия, стоявшая до последнего обновления, и
-# отпечаток её службы; её ставит --back
-PREVIOUS_KEY = "template_previous"
-# Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
-# ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
-MANIFEST_KEYS = ("template_commit", "template_source", "template_recorded_at", "template_files_sha", "template_closure",
-                 PREVIOUS_KEY, "wall_digest")
 
 # Файлы scripts/ пакета, которые сборка НЕ кладёт в контур: сборщик живёт в шаблоне, а не в контуре.
 # ⚖️ БЛИЗНЕЦ init-group.py, шаг 7 (BUILDER_ONLY там же) — меняешь список в одном месте, правь
@@ -869,7 +855,9 @@ def cmd_accept_merge(db_path: pathlib.Path, tools: pathlib.Path, rel_arg: str,
     got = {k: v for k, v in conn.execute("SELECT key, value FROM meta")}
     fingerprints = json.loads(got.get("template_files_sha") or "{}")
     fingerprints[meta["rel"]] = meta["pack_fingerprint"]
-    put_manifest(conn, [("template_files_sha", json.dumps(fingerprints, ensure_ascii=False))])
+    conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                 ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)))
     conn.commit()
     conn.close()
 
@@ -923,100 +911,9 @@ def load_wall_module(src_dir: pathlib.Path):
     return mod
 
 
-def same_version(a: str | None, b: str | None) -> bool:
-    """Один ли это commit: сокращения бывают разной длины."""
-    return bool(a and b) and (a.startswith(b) or b.startswith(a))
-
-
-def previous_version(recorded: str | None, installed: str | None) -> dict:
-    """Запись о версии, стоявшей до установленной. Записи нет, она испорчена, commit в ней не назван или говорит она не
-    об установленной версии — {}. Последнее бывает, когда версию после записи сменил установщик, который её не ведёт."""
-    try:
-        found = json.loads(recorded or "{}")
-    except ValueError:
-        return {}
-    known = isinstance(found, dict) and found.get("commit") and same_version(found.get("replaced_by"), installed)
-    return found if known else {}
-
-
-def refusal_against_version(db: pathlib.Path, src_dir: pathlib.Path) -> tuple[list[str], str]:
-    """Таблицы, где база отказывает записи мимо службы так, что ставимая версия осталась бы без записи, и почему. Причин две:
-    триггер передаёт функции отказа имя таблицы, а служба этой версии знает её только без имени, — откажет и служба; либо
-    версия об отказе на таблице не знает (нет в GUARD_TABLES её mezo_wall.py), а её программы пишут туда сами. Запись
-    ищется поиском по тексту: таблицу, чьё имя подставлено из переменной, он не видит."""
-    wall_mod = load_wall_module(src_dir)
-    prefix = getattr(wall_mod, "GUARD_PREFIX", "gordi_wall_guard_")
-    conn = sqlite3.connect(str(db))
-    try:
-        triggers = conn.execute(
-            "SELECT tbl_name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB ?", (prefix + "*",)).fetchall()
-    finally:
-        conn.close()
-    refusing = {table for table, _ in triggers}
-    by_name = {table for table, sql in triggers if f"('{table}')" in sql}
-    expected = getattr(wall_mod, "guard_expected", dict)().values()
-    if by_name and not any(re.search(r"\('\w+'\)", sql) for sql in expected):
-        return sorted(by_name), "служба этой версии имени таблицы не понимает: база отказала бы и ей"
-    unknown = refusing - set(getattr(wall_mod, "GUARD_TABLES", ()))
-    if not unknown:
-        return [], ""
-    texts = [p.read_text(encoding="utf-8", errors="replace") for p in sorted((src_dir / "scripts").rglob("*.py"))]
-    return sorted(table for table in unknown
-                  if any(re.search(rf"\b(?:INTO|UPDATE|DELETE\s+FROM)\s+{re.escape(table)}\b", text) for text in texts)), \
-        "инструменты этой версии пишут в них сами и остановились бы на первой записи"
-
-
-def put_manifest(conn, pairs) -> None:
-    """Записать пары «ключ, значение» в meta. Ключ не из MANIFEST_KEYS — ошибка программы, такая пара не пишется."""
-    for key, value in pairs:
-        if key not in MANIFEST_KEYS:
-            raise KeyError(f"ключ {key} не объявлен в MANIFEST_KEYS этой программы")
-        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
-
-
-def damaged_refusal(db: pathlib.Path, tools: pathlib.Path) -> str | None:
-    """Слова о повреждённом отказе записи мимо службы: у части таблиц триггеров нет или их текст чужой. Обычно их унёс шаг схемы,
-    пересобравший таблицу. None — отказ цел или не включён."""
-    wall_mod = load_wall_module(tools.parent) if (tools / "mezo_wall.py").is_file() and tools.name == "scripts" else None
-    if not hasattr(wall_mod, "guard_state"):
-        return None
-    conn = sqlite3.connect(str(db))
-    try:
-        state, _found, words = wall_mod.guard_state(conn)
-    finally:
-        conn.close()
-    step = (tools / "migrations" / "20261203-wall-write-guard.py").as_posix()
-    return f"{words}. Починить: python {step}" if state == "broken" else None
-
-
-def reads_the_base(tools: pathlib.Path, db: pathlib.Path) -> str | None:
-    """Работают ли поставленные инструменты с этой базой: set-rule.py --list — чтение, и у версий со службой идёт через
-    неё. None — работают; иначе причина. Шаги схемы назад не идут, поэтому прежние инструменты встречают новую базу."""
-    client = tools / "set-rule.py"
-    env = dict(os.environ)
-    env.pop("MEZO_CONTAINER", None)   # своя среда — живой контур вызывающего сюда не путаем
-    r = subprocess.run([sys.executable, str(client), "--list", "--db", str(db)], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", env=env)
-    said = [ln.strip() for ln in (r.stderr + NEWLINE + r.stdout).splitlines() if ln.strip()]
-    return None if r.returncode == 0 else f"{client.name} --list: код {r.returncode} — {said[0] if said else 'вывода нет'}"
-
-
-def applied_steps(db: pathlib.Path) -> set[str]:
-    """Имена шагов схемы, записанных в журнале базы. Журнала нет — пусто."""
-    conn = sqlite3.connect(str(db))
-    try:
-        return {str(row[0]) for row in conn.execute("SELECT version FROM schema_migrations")}
-    except sqlite3.OperationalError:
-        return set()
-    finally:
-        conn.close()
-
-
 def wall_plan(src_dir: pathlib.Path, wall_dir: pathlib.Path, commit: str | None = None) -> dict:
     """Что будет со службой при обновлении. Ничего не собирает и не пишет.
-    kind: skip (в источнике службы нет) · stands (уже стоит) · kept (не действует, но её сборка лежит у контура) ·
-    will (будет поставлена) · refuse (поставить нечем).
+    kind: skip (в источнике службы нет) · stands (уже стоит) · will (будет поставлена) · refuse (поставить нечем).
     Ключи: line (строка плана), mod, service, digest.
     commit — тот же полный commit, который будет назван установке: готовую сборку из источника план судит
     ТЕМ ЖЕ условием, что install (commit не назван или равен вшитому в сборку), иначе план обещал бы сборку,
@@ -1038,13 +935,6 @@ def wall_plan(src_dir: pathlib.Path, wall_dir: pathlib.Path, commit: str | None 
             return {**out, "kind": "stands", "line": f"служба: отпечаток {name} — стоит"}
         except mod.WallError:
             pass                        # current.txt называет каталог, но он не цел — ставить заново
-    else:
-        try:                            # прежние сборки остаются рядом с действующей, и install берёт такую первой
-            mod.verify_folder(wall_dir / name, digest)
-            return {**out, "kind": "kept",
-                    "line": f"служба: отпечаток {name} — будет поставлена при --apply (сборка уже лежит у контура)"}
-        except mod.WallError:
-            pass
     how, ready_note = None, "готовой сборки в источнике нет"
     try:
         ready = mod.verify_folder(service / "wall-build" / name, digest)
@@ -1082,11 +972,6 @@ def main() -> int:
     ap.add_argument("--rev", default=None,
                     help="взять из источника РОВНО этот коммит, а не HEAD/latest "
                          "(карточка #604 ②а)")
-    ap.add_argument("--back", action="store_true",
-                    help="вернуть инструменты и службу версии, которая стояла до последнего обновления: "
-                         "commit берётся из записи контура. Без --apply — план. Повторный --back "
-                         "возвращает на новую. Шаги схемы, правила свода и файлы, которых в той "
-                         "версии не было, остаются")
     ap.add_argument("--record-source", action="store_true",
                     help="ЗАПИСАТЬ meta.template_source этим --source, даже если источник "
                          "уже записан. Без флага источник в meta трогается только при первой "
@@ -1117,9 +1002,6 @@ def main() -> int:
     if a.release and modes:
         sys.exit("⛔ --release работает в обычном обновлении (план или --apply), а не вместе с "
                  "--record-only / --merge / --accept-merge")
-    if a.back and (a.rev or modes):
-        sys.exit("⛔ --back сам берёт версию из записи контура: вместе с --rev / --record-only / --merge / "
-                 "--accept-merge его не зовут. Другую версию ставит --rev <commit>")
 
     db = a.db or mezo_paths.live_db()
     conn = sqlite3.connect(str(db))
@@ -1128,16 +1010,6 @@ def main() -> int:
 
     # Второй каталог установки (карточка #678 «г»): None — ключа нет, и всё идёт как раньше.
     second_dir, second_note = second_install_dir(db)
-
-    previous = previous_version(got.get(PREVIOUS_KEY), got.get("template_commit"))
-    if a.back:
-        if not previous:
-            print("⛔ НЕ ВОЗВРАЩАЮ: контур не записал, какая версия стояла до последнего обновления.")
-            print("   Запись делает --apply, когда меняет версию; более старые установщики её не ведут. Если commit прежней "
-                  "версии известен: update-tools.py --rev <commit>, затем с --apply.")
-            print("   Контур не тронут.")
-            return 2
-        a.rev = previous["commit"]
 
     if a.accept_merge:
         # ⚖️ БЕЗ источника и БЕЗ сети: всё нужное (черновик, отпечаток версии пакета,
@@ -1203,11 +1075,13 @@ def main() -> int:
                         fingerprints[fingerprint_key(second_rel(f.name))] = digest(f.read_bytes())
                         second_taken += 1
             conn = sqlite3.connect(str(db))
-            put_manifest(conn, [("template_source", source), ("template_commit", rev),
-                                ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)),
-                                ("template_recorded_at",
-                                 conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')")
-                                 .fetchone()[0] + " UTC")])
+            for k, v in (("template_source", source), ("template_commit", rev),
+                         ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)),
+                         ("template_recorded_at",
+                          conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')")
+                          .fetchone()[0] + " UTC")):
+                conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                             "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
             conn.commit()
             conn.close()
             print(f"✅ Записано происхождение: {source} · версия {rev} · "
@@ -1331,8 +1205,7 @@ def main() -> int:
                              history_repo, history_unavailable, a.merge, rev)
 
         previous_commit = got.get("template_commit", "неизвестна")
-        print(f"источник ... {source}" + (f"  (--back: версия, стоявшая до {previous['replaced_at']})" if a.back
-                                          else f"  (--rev {a.rev})" if a.rev else ""))
+        print(f"источник ... {source}" + (f"  (--rev {a.rev})" if a.rev else ""))
         print(f"версия ..... было {previous_commit} · стало {rev}")
         if second_dir is not None:
             print(f"каталоги ... скрипты — {tools}")
@@ -1525,17 +1398,6 @@ def main() -> int:
                 else:
                     tail = " — в истории пакета такого содержимого нет"
             print(f"   ❓ {show_name(rel):40} отличается, но отпечатка установки нет{tail}{where(rel)}")
-        # Файлы, которые клало обновление, а в ставимой версии их нет: при возврате это файлы более новой версии.
-        # Удаляет их только человек — программа называет, чтобы они не выглядели частью поставленной версии.
-        shipped = {fingerprint_key(rel) for rel in src_index}
-        left_behind = [rel for rel in map(pathlib.Path, sorted(set(fingerprints) - shipped))
-                       if (second_dir is not None or not is_second_rel(rel)) and dest_of(rel).exists()]
-        for rel in left_behind:
-            print(f"   · {show_name(rel):40} в этой версии пакета его нет — остаётся как есть{where(rel)}")
-        steps_ahead = sorted({rel.stem for rel in left_behind if rel.parts[0] == "migrations"} & applied_steps(db))
-        if steps_ahead:
-            print(f"⚠️ Шаги схемы, которых в этой версии нет, а в базе они применены: {', '.join(steps_ahead)}. Назад они не "
-                  f"идут: инструменты этой версии будут работать с более новой базой.")
         if not (fresh or new_files or own_edits or unknown or old_pack or released):
             print("   инструменты совпадают с источником — забирать нечего")
         if stale_fp:
@@ -1590,24 +1452,6 @@ def main() -> int:
         wall_dir = pathlib.Path(db).resolve().parent / "wall"
         wall = wall_plan(src_dir, wall_dir, exact)
         print(f"{NEWLINE}{wall['line']}")
-
-        if a.back:
-            print("Назад не идут: шаги схемы, правила свода и собранные из них навыки — остаются нынешние.")
-            same_build = wall["kind"] in ("stands", "kept") and wall["digest"] == previous.get("wall_digest")
-            if wall["kind"] != "skip" and not same_build:
-                print(f"⛔ НЕ ВОЗВРАЩАЮ: сборки службы, стоявшей с версией {rev}, в {wall_dir.as_posix()} нет, или она не та "
-                      f"(по записи — {str(previous.get('wall_digest') or 'службы не было')[:16]}).")
-                print(f"   Поставить ту же версию с новой сборкой службы: update-tools.py --rev {previous['commit']}, затем с "
-                      f"--apply. Контур не тронут.")
-                return 1
-
-        refusing, why = refusal_against_version(db, src_dir)
-        if refusing:
-            step = "migrations/20261203-wall-write-guard.py"
-            print(f"⛔ НЕ СТАВЛЮ {rev}: база отказывает записи мимо службы в таблицах {', '.join(refusing)}, а {why}.")
-            print(f"   Сначала снять отказ: python {(tools / step).as_posix()} --remove")
-            print("   Он снимается со всех таблиц разом. Контур не тронут.")
-            return 1
 
         if not a.apply:
             # находка AIA 05.10: «Ничего не записано» и через три строки «🧹 убрано временных
@@ -1703,15 +1547,9 @@ def main() -> int:
         if closure is not None:
             meta_updates.append(("template_closure", json.dumps(sorted(closure), ensure_ascii=False)))
         conn = sqlite3.connect(str(db))
-        now = conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')").fetchone()[0] + " UTC"
-        meta_updates.append(("template_recorded_at", now))
-        replaced = got.get("template_commit")
-        version_changed = not same_version(replaced, rev)
-        if version_changed:
-            known = replaced if replaced != UNKNOWN_VERSION else None
-            meta_updates.append((PREVIOUS_KEY, json.dumps({"commit": known, "wall_digest": got.get("wall_digest"),
-                                                           "replaced_by": rev, "replaced_at": now}, ensure_ascii=False)))
-        put_manifest(conn, meta_updates)
+        for k, v in meta_updates:
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
         conn.commit()
         conn.close()
         print(f"{NEWLINE}✅ Забрано файлов: {len(taking)} · записана версия {rev} · "
@@ -1741,23 +1579,6 @@ def main() -> int:
                   f"следующих прогонах: без отпечатка инструмент не отличит твою правку от "
                   f"старой версии пакета. Взять версию пакета — тот же вызов с "
                   f"--overwrite-unknown; оставить свои — ничего не делать.")
-        if version_changed and replaced and replaced != UNKNOWN_VERSION:
-            # установщик теперь той версии, что поставлена, и --back может не знать — тогда команда называет версию сама
-            again = "--back" if '"--back"' in (tools / HERE_NAME).read_text(encoding="utf-8") else f"--rev {replaced}"
-            from_where = "" if write_source or source == recorded_source else f' --source "{source}"'
-            print(f"↩️ Вернуть версию {replaced}, стоявшую до этой: update-tools.py {again}{from_where} --apply")
-        mirror = mezo_paths.local_path("mirror_repo", mezo_dir=pathlib.Path(db).resolve().parent)
-        if taking and mirror.path is not None:
-            print(f"🪞 Зеркало скриптов ({mirror.path.as_posix()}) теперь отстаёт: guard-scripts-drift.py --sync")
-        damaged = damaged_refusal(db, tools)
-        if damaged:
-            print(f"⛔ ФАЙЛЫ ПОСТАВЛЕНЫ, НО {damaged}")
-            return 1
-        trouble = reads_the_base(tools, db) if a.back else None
-        if trouble:
-            print(f"⛔ ВЕРСИЯ {rev} ПОСТАВЛЕНА, НО С ЭТОЙ БАЗОЙ НЕ РАБОТАЕТ. {trouble}")
-            print("   Верни новую версию командой из строки «↩️» выше.")
-            return 1
         print("👉 ОБЯЗАТЕЛЬНО СЛЕДОМ: прогони свои проверки (guard-all.py). Инструмент, "
               "приехавший и не прогнанный, — это не обновление, а надежда.")
         print_pack_rules_summary(db, tools, src_dir)

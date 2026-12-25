@@ -1,59 +1,30 @@
-# Перечень файлов, которые пишут мимо службы в таблицы, которые пишет только она (проверка vnext/tools/guard-wall-writers.py).
-# Таблицы под отказом записи — mezo_wall.GUARD_TABLES; таблицы, которые пишет только служба, а отказа на них нет
-# (mezo_wall.SERVICE_ONLY_TABLES), судятся вместе с ними.
+# Перечень писателей в таблицы rules и owner_words, а мимо службы — и в таблицы записок и карточек
+# (проверка vnext/tools/guard-wall-writers.py, шаг 8б).
 # Формат строки: «путь от корня пакета · вид». Виды:
-#   стенд                      — приёмка или её помощник пишет в ПОДСТАВНУЮ базу (на ней отказ записи снят или ещё не включён)
-#   писатель перечня           — зовёт mezo_wall.register_writer; имена и таблицы обязаны совпадать с mezo_wall.SANCTIONED_WRITERS
-#   до включения отказа        — сборка новой базы или шаг схемы, который по порядку идёт раньше шага включения
-#   прототип                   — образец устройства со своей базой; на рабочей базе с включённым отказом его запись откажет
-#   память                     — пишет в базу в памяти (rules-from-pack.py): рабочей базы не касается
+#   стенд                      — приёмка или её помощник сеет в ПОДСТАВНУЮ базу (на ней отказ записи снят или ещё не включён)
+#   писатель перечня           — зовёт mezo_wall.register_writer; имена обязаны совпадать с mezo_wall.SANCTIONED_WRITERS
+#   память                     — пишет в базу в памяти (rules-from-pack.py): боевой базы не касается
 #   перенос                    — share-rules.py --invited пишет в ЧУЖУЮ базу по просьбе её владельца; в перечень писателей не входит
-#   имя таблицы из переменной  — имя таблицы приходит из переменной, поиск по тексту такую запись не видит; место названо поимённо
-#   посев из .sql до включения отказа — сборка исполняет файл .sql с INSERT в rules ДО шага включения; в тексте .py этой записи нет
+#   мимо службы                — рабочая программа scripts/*.py пишет записки или карточки сама, а не через службу; почему —
+#                                строкой выше неё. Приёмки и помощник стендов по этому виду не судятся
+#   имя таблицы из переменной  — имя таблицы приходит из переменной, текстовый поиск такую запись не видит; место названо поимённо
+#   посев из .sql до включения отказа — сборка исполняет файл .sql с INSERT в rules ДО шага включения отказа; в тексте .py этой
+#                                записи нет (проверка читает только .py), место названо поимённо
 # Файл вне перечня — находка; строка без такого файла или без записи в нём — тоже (перечень не должен отставать).
 
-# писатели перечня: разовые правки и переносы, которые служба не делает
-scripts/check-errors.py · писатель перечня
-scripts/clean-words.py · писатель перечня
+# ставит объявлениям об ошибке отметку «решено»: одно поле, тексты не трогает
+scripts/check-errors.py · мимо службы
+# заменяет внутренние слова в старых текстах по ответу владельца: разовая правка тысяч строк с журналом возврата
+scripts/clean-words.py · мимо службы
 scripts/clean-words.py · имя таблицы из переменной
-scripts/messages-fold.py · писатель перечня
+# переносит старые записки в архив и обратно: номера и тексты сверяет сама до и после
+scripts/messages-fold.py · мимо службы
+# ставит записке отметку «решено» в той таблице, где она лежит: одно поле, тексты не трогает
+scripts/mezo_refs.py · мимо службы
+scripts/mezo_refs.py · имя таблицы из переменной
 scripts/migrations/20260904-rule-skill-delivery.py · писатель перечня
-scripts/remove-rows.py · писатель перечня
-scripts/remove-rows.py · имя таблицы из переменной
-vnext/prototype/fix-relative-invocations.py · писатель перечня
-vnext/prototype/fix-relative-invocations.py · имя таблицы из переменной
-vnext/prototype/memory-history-fold.py · писатель перечня
-
-# сборка новой базы и шаги схемы до шага включения
-scripts/init-group.py · до включения отказа
-scripts/init-group.py · посев из .sql до включения отказа
-scripts/migrations/20260808-backfill-addressee.py · до включения отказа
-scripts/migrations/20260808-phoenix-confirmed-at.py · до включения отказа
-scripts/migrations/20260823-phoenix-history.py · до включения отказа
-# второй сборщик отказ не включает вовсе: он не ставит службу и её клиентов
-vnext/prototype/init-group-vnext.py · посев из .sql до включения отказа
-
-# образцы устройства: у каждого своя база
-vnext/prototype/init-group-vnext.py · прототип
-vnext/prototype/migrate-addressee.py · прототип
-vnext/prototype/migrate-addressee-vnext.py · прототип
-vnext/prototype/phoenix-vnext.py · прототип
-vnext/prototype/write-message-vnext.py · прототип
-
-# читают рабочую базу, а пишут только в базу своей самопроверки (--selftest)
-vnext/prototype/feed-index.py · стенд
-vnext/prototype/fix-phoenix-slashes.py · стенд
-vnext/prototype/guard-mechanism-unused.py · стенд
-vnext/prototype/guard-phoenix-time.py · стенд
-vnext/prototype/guard-section-lag.py · стенд
-vnext/prototype/guard-stale-commands.py · стенд
-
 scripts/rules-from-pack.py · память
 scripts/share-rules.py · перенос
-scripts/mezo_stand.py · имя таблицы из переменной
-vnext/prototype/mezo_stand.py · имя таблицы из переменной
-
-tests/test_memory_rules.py · стенд
 vnext/prototype/bite-backup-shrink.py · стенд
 vnext/prototype/bite-brief-views.py · стенд
 vnext/prototype/bite-card-close-answer.py · стенд
@@ -104,7 +75,17 @@ vnext/prototype/bite-skills-fresh.py · стенд
 vnext/prototype/bite-stand-needed-signs.py · стенд
 vnext/prototype/bite-sync-backoff.py · стенд
 vnext/prototype/bite-wall-guard.py · стенд
-vnext/prototype/bite-wall-writers.py · стенд
 vnext/prototype/guard-role-standard.py · стенд
 vnext/service/acceptance/check-wall.py · стенд
 vnext/tools/bite-pack-rules-db.py · стенд
+scripts/remove-rows.py · писатель перечня
+scripts/remove-rows.py · имя таблицы из переменной
+vnext/prototype/fix-relative-invocations.py · писатель перечня
+vnext/prototype/fix-relative-invocations.py · имя таблицы из переменной
+scripts/mezo_stand.py · имя таблицы из переменной
+vnext/prototype/mezo_stand.py · имя таблицы из переменной
+vnext/prototype/bite-wall-writers.py · стенд
+tests/test_memory_rules.py · стенд
+scripts/init-group.py · посев из .sql до включения отказа
+# второй сборщик сеет правила так же, а отказ не включает вовсе: он не ставит службу и тонких клиентов
+vnext/prototype/init-group-vnext.py · посев из .sql до включения отказа
