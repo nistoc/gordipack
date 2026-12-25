@@ -29,7 +29,8 @@ r"""Хук UserPromptSubmit: одна строка о непрочитанном
 
 ⛔ ХУК НЕ ИМЕЕТ ПРАВА ЛОМАТЬ ХОД. Любой сбой внутри — краткая строка о сбое и код 0:
 молчание про сбой было бы классом «молчащий отказ читается как успех», а ненулевой
-код заблокировал бы ходы ВСЕХ ролей контура разом.
+код заблокировал бы ходы ВСЕХ ролей контура разом. Базу читает служба контура; её нет —
+«счёт непрочитанного не снят: <причина>». Зависшую службу hook ждёт не дольше LIMIT_S.
 
 💾 26.09 (карточка #664, слово владельца 10:45 UTC, чат PROTO): под сводкой — строка
 «память отстала», когда роль работала больше 3 ч после последнего сохранения своего
@@ -39,23 +40,50 @@ r"""Хук UserPromptSubmit: одна строка о непрочитанном
 на английский тем же ходом (слово владельца 07.09: при касании файла).
 """
 import json
+import os
 import pathlib
-import sqlite3
 import sys
+import threading
 import time
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+LIMIT_S = 5          # ответ приходит за доли секунды; дольше молчит только зависшая служба
+
+
+def give_up() -> None:
+    """Срок вышел, а чтение не кончилось: сказать об этом и отпустить ход человека. Служба выйдет сама — её ввод закрыт."""
+    print(f"📬 MEZO: счёт непрочитанного не снят: служба не ответила за {LIMIT_S} с", flush=True)
+    os._exit(0)
+
 
 def main() -> int:
+    try:
+        import mezo_read
+    except ImportError as exc:
+        print(f"📬 MEZO: счёт непрочитанного не снят: клиент чтения не подключился ({exc}); "
+              f"его кладёт обновление контура: update-tools.py --apply")
+        return 0
+    watchdog = threading.Timer(LIMIT_S, give_up)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        return digest(mezo_read)
+    except mezo_read.NoService as exc:
+        print(f"📬 MEZO: счёт непрочитанного не снят: {exc}")
+        return 0
+    finally:
+        watchdog.cancel()
+
+
+def digest(mezo_read) -> int:
     here = pathlib.Path(__file__).resolve().parent
     db = here.parent / ".mezosync" / "mezosync.db"
     try:
         if not db.exists():
             print(f"📬 MEZO: базы ленты нет ({db.name}) — сводка непрочитанного не собрана")
             return 0
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1.0)
-        con.execute("PRAGMA query_only=ON")
+        con = mezo_read.connect(db, __file__, timeout=1.0, quiet=True)
         # Поле адресата есть не в каждой базе (свежий контур из образца). Нет таблицы —
         # честно считаем регуляркой одной, как до Э-Б; молча ронять сводку нельзя.
         has_field = bool(con.execute(

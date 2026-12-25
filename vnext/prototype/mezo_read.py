@@ -16,7 +16,8 @@ fetchone, fetchmany, fetchall, обход циклом, description, row_factory
 
 ЧЕГО НЕТ, И ЭТО НАМЕРЕННО:
   · записи — служба открывает базу только на чтение: «attempt to write a readonly database», как у mode=ro. Одно исключение —
-    mark(): две названные отметки, которые чтение оставляет за собой;
+    mark(): названные служебные отметки (подсказка показана, объявление о правке взято, замер снят). Их запросы лежат в
+    службе, программа передаёт только значения;
   · своих функций в запросах (create_function): запрос исполняет служба. У неё есть fold(текст) — свёртка регистра;
   · backup, iterdump и прочего, что берёт файл целиком: копию базы снимает backup-db.py.
 
@@ -367,6 +368,11 @@ class Connection:
         self.row_factory = None
         self.in_transaction = False
 
+    @property
+    def service_pid(self) -> int:
+        """Номер процесса службы. Долгой программе: сменился — прежняя служба умерла, и заведена новая."""
+        return self._service.process.pid
+
     def _check(self) -> None:
         if self._closed:
             raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
@@ -381,7 +387,8 @@ class Connection:
         error = answer.get("error")
         if error is not None:
             if "internal" in error:
-                raise _refuse(f"служба не ответила на запрос: {error['internal']}", self._service.lead)
+                advice = ". Обновите контур: update-tools.py --apply" if question["op"] == "mark" else ""   # служба старше отметки
+                raise _refuse(f"служба не ответила на запрос: {error['internal']}{advice}", self._service.lead)
             if "rows" not in answer:         # отказ до первой строки
                 raise _database_error(error)
         return answer
@@ -396,10 +403,11 @@ class Connection:
     def executemany(self, sql: str, many, /) -> Cursor:
         return self.cursor().executemany(sql, many)
 
-    def mark(self, name: str, **values) -> None:
-        """Оставить служебную отметку о чтении: hint (role, key, hash) — подсказка показана роли; lease-wait (lease, role,
-        tool) — роль ждёт инструмент, закрытый чужим объявлением. Пишет служба, час ставит она же; других отметок нет."""
-        self._ask({"op": "mark", "mark": name, "values": {k: _outgoing(v, f":{k}") for k, v in values.items()}})
+    def mark(self, name: str, **values) -> dict:
+        """Оставить служебную отметку: имя и значения — из перечня ReadSession.Marks службы, час ставит она же. Отметка пишется
+        целиком или никак. Возврат: changed — сколько строк она изменила (0 — записывать было нечего или нельзя), results —
+        ответы запросов SELECT внутри отметки. Базу держит другой писатель — sqlite3.OperationalError «database is locked»."""
+        return self._ask({"op": "mark", "mark": name, "values": {k: _outgoing(v, f":{k}") for k, v in values.items()}})
 
     def commit(self) -> None:
         self._check()

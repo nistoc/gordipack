@@ -49,8 +49,8 @@ guard-wall-writers.py. Живой базы приёмка не касается.
      класс, вышедший из new (строки журнала), и новый, оба старше трёх суток; мера со способом из одних пробелов. Нет
      файла программы — «не проверено», код 2, с её путём
   ⑪  службы нет (копия scripts без wall-origin.txt, ни дерева пакета, ни контура выше; контур случая без службы) —
-     improve.py guard: код 69, «не проверялись: служба недоступна (код 69)», строк находки нет; role-brief.py — код 0,
-     строка «УЛУЧШЕНИЯ: служба недоступна (код 69)»                                                    [без службы]
+     improve.py guard: код 69, «не проверялись: служба недоступна (код 69)», строк находки нет; role-brief.py — тоже
+     код 69 и «НАКАЗ НЕ СОБРАН», в потоке вывода пусто: базу ей читает та же служба                     [без службы]
   ⑫  путь базы доходит до службы: на месте базы контура случая лежит другая база (таблицы улучшений пусты), сводке
      названа подложенная (--db), MEZO_FORBID_LIVE=1 — строка «классов без оценки 2 (старшему 5 сут) · мер без исхода
      с вышедшим сроком 1»: числа названной базы
@@ -81,8 +81,8 @@ guard-wall-writers.py. Живой базы приёмка не касается.
   копия scripts:
   guard-all-no-line ......... guard-all.py: строки проверки «улучшения» нет                         → ⑦
   client-no-69-line ......... improve.py: при коде 69 у guard строки «не проверялись» нет            → ⑪
-  brief-69-unread ........... role-brief.py: код 69 судится как сбой источника                      → ⑪
-  brief-drops-db ............ role-brief.py: --db не передаётся improve.py brief                    → ⑫
+  brief-no-service-zero ..... role-brief.py: службы нет — код 0 вместо 69                           → ⑪
+  brief-drops-db ............ role-brief.py: улучшения считаются по базе контура, а не по названной → ⑫
 ⚖️ ОТСТУПЛЕНИЯ:
   · blank-method-counts проваливает два случая (④ ⑩): база ⑩ по требованию этапа держит меру со способом из одних
     пробелов. Своя поломка, проваливающая ровно ④, — methodless-inner-join.
@@ -177,7 +177,7 @@ ACTOR = "ALPHA"                              # роль сводки и свер
 CARD_ROLE = "OMEGA"                          # чьи карточки-меры: не роль сводки — её разделы карточек не меняются
 METHOD = "прогон пробы проходит"
 NO_SERVICE_LINE = "не проверялись: служба недоступна (код 69)"
-BRIEF_NO_SERVICE = "УЛУЧШЕНИЯ: служба недоступна (код 69)"
+BRIEF_NO_SERVICE = "НАКАЗ НЕ СОБРАН"
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ ══════════════════════════════════════════════════════════════════════════════════════
 WATCH = "ImproveBody.Watch.cs"
@@ -285,13 +285,13 @@ SCRIPT_BREAKS = {
     "client-no-69-line": (
         CLIENT, "        print(GUARD_NO_SERVICE)\n",
         "        pass  # нарочная поломка bite-improve-guard.py: строки «не проверялись» нет\n", {"⑪"}),
-    "brief-69-unread": (
-        BRIEF, "        if r.returncode == 69:\n",
-        "        if r.returncode == 69 and False:  # нарочная поломка bite-improve-guard.py\n", {"⑪"}),
+    "brief-no-service-zero": (
+        BRIEF, "              file=sys.stderr)\n        raise\n",
+        "              file=sys.stderr)\n        sys.exit(0)  # нарочная поломка bite-improve-guard.py\n", {"⑪"}),
     "brief-drops-db": (
-        BRIEF, "        r = subprocess.run([sys.executable, str(client), \"--db\", str(db_path), \"brief\"],\n",
-        "        r = subprocess.run([sys.executable, str(client), \"brief\"],  # нарочная поломка bite-improve-guard.py\n",
-        {"⑫"}),
+        BRIEF, "        out.extend(counted_by_service(\"improve\", {\"cmd\": \"brief\", \"db\": str(db_path)}))\n",
+        "        out.extend(counted_by_service(\"improve\", {\"cmd\": \"brief\", \"db\": os.path.join(  # нарочная поломка\n"
+        "            os.environ[\"MEZO_CONTAINER\"], \".mezosync\", \"mezosync.db\")}))\n", {"⑫"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(SCRIPT_BREAKS)
 
@@ -306,7 +306,7 @@ CASE_NAMES = {
     "⑧": "время общего прогона на наполненной базе: разница медиан не больше 5 с",
     "⑨": "сводка: при нулях строк столько же и «УЛУЧШЕНИЯ» нет; при просрочке — на одну больше, числа верны",
     "⑩": "одно M в сводке, сверке и программе порогов; K и N проверки — как у программы",
-    "⑪": "службы нет: guard код 69 и «не проверялись», без находок; сводка — строка «служба недоступна», код 0",
+    "⑪": "службы нет: guard код 69 и «не проверялись», без находок; сводка — код 69 и «не собран», вывода нет",
     "⑫": "путь базы доходит до службы: сводка с --db показывает числа названной базы",
     "⑬": "M показа сверки и сводки равно W из итога сверки с --apply",
 }
@@ -968,12 +968,12 @@ def case_11(run: Run) -> tuple:
     rb = run.role_brief(where, db, kind="none")
     found = findings(rg.out)
     g_ok = rg.code == 69 and NO_SERVICE_LINE in rg.out and not found
-    b_ok = rb.code == 0 and BRIEF_NO_SERVICE in rb.out and "НАКАЗ НЕ СОБРАН" not in rb.out + rb.err
+    b_ok = rb.code == 69 and BRIEF_NO_SERVICE in rb.err and not rb.out
     ok = g_ok and b_ok
     return ok, (f"guard: код {rg.code} (ждали 69), «{NO_SERVICE_LINE}» {said(NO_SERVICE_LINE in rg.out)}, строк "
                 f"находки {len(found)}" + ("" if g_ok else tail(rg))
-                + f" · сводка: код {rb.code} (ждали 0), «{BRIEF_NO_SERVICE}» {said(BRIEF_NO_SERVICE in rb.out)}"
-                + ("" if b_ok else f" · строка раздела: {plain(improvements_line(rb.out)) or '—'}" + tail(rb)))
+                + f" · сводка: код {rb.code} (ждали 69), «{BRIEF_NO_SERVICE}» {said(BRIEF_NO_SERVICE in rb.err)}, "
+                f"знаков вывода {len(rb.out)}" + ("" if b_ok else tail(rb)))
 
 
 def case_12(run: Run) -> tuple:
