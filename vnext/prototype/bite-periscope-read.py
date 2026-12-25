@@ -384,11 +384,10 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
             bad = refused(periscope, "служба пропала на ходу", "служба чтения не найдена", "update-tools.py --apply")
             without = alive(periscope)
             hidden.rename(stand.current)
-            for _ in range(60):   # ошибку фонового опроса снимает следующий удачный
-                if periscope.ask("/health")[1]["status"] == "ok":
-                    break
-                time.sleep(0.5)
-            bad += mismatches(periscope, "/health", {"status": "ok", "lastError": None})
+            until = time.monotonic() + 30
+            while (still := mismatches(periscope, "/health", {"status": "ok", "lastError": None})) and time.monotonic() < until:
+                time.sleep(0.5)   # ошибку фонового опроса снимает следующий удачный
+            bad += still
             if without[0] != 2 or "служба чтения не найдена" not in without[1] or alive(periscope)[0] != 0:
                 bad.append(f"periscope-alive.py: службы нет — {without}, служба есть — {alive(periscope)}")
         for name, args, service, *words in (("службы нет", (), "", "служба чтения не найдена", "--wall"),
