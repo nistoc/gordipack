@@ -31,6 +31,7 @@ from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import mezo_paths                   # #157: и путь сборщика диска тоже выводится
+import mezo_read                    # чтение базы — через службу
 import mezo_hints                   # #586: общая подсказка печатается роли один раз, дальше — строка-ссылка
 
 # ⚠️ Обёрнут по норме @TAXO (07.08 13:18 UTC): правка общего инструмента не атомарна.
@@ -460,8 +461,8 @@ def main():
     args = ap.parse_args()
     args.db = str(resolve_db(args.db, __file__))
 
-    try:  # mode=rw: connect НЕ создаёт пустую БД-фантом при опечатке пути (П1 16.07)
-        conn = sqlite3.connect(f"file:{args.db}?mode=rw", uri=True)
+    try:  # опечатка пути — отказ, а не пустая новая база (П1 16.07)
+        conn = mezo_read.connect(args.db, __file__)
     except sqlite3.OperationalError:
         sys.exit(f"ERR: БД не найдена: {args.db}")
 

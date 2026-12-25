@@ -12,24 +12,35 @@ public static class ApiEndpoints
     {
         var api = app.MapGroup("/api");
 
+        // Службы нет или она отказала посреди запроса — ответ 503 с причиной словами, как у снимка, которого ещё нет.
+        api.AddEndpointFilter(async (call, next) =>
+        {
+            try { return await next(call); }
+            catch (WallException e) { return NoData(e.Message); }
+        });
+
         // ── состояние сервиса ────────────────────────────────────────────────
-        api.MapGet("/health", (SourceRegistry sources, SnapshotStore store, IOptions<PeriscopeOptions> opt) =>
+        api.MapGet("/health", (SourceRegistry sources, SnapshotStore store, IOptions<PeriscopeOptions> opt, CancellationToken cancel) =>
         {
             var path = sources.ActivePath;
-            var status = path is null ? "no-source" : store.LastError is not null ? "error" : "ok";
+            var lastError = store.LastError;
 
-            // ReadOnly — ЗАМЕРОМ по живому соединению, не константой: подмена любого из
-            // трёх замков (Mode / query_only / канарейка записи) делает поле false.
+            // ReadOnly — ЗАМЕРОМ по живому соединению, не константой (ReadOnlyDb.ProveReadOnly).
             var readOnly = true;
             if (path is not null)
             {
                 try
                 {
-                    using var probe = ReadOnlyDb.Open(path);
+                    using var probe = sources.OpenActive(cancel);
                     readOnly = ReadOnlyDb.ProveReadOnly(probe);
                 }
-                catch { /* база недоступна — статус скажет своё, замок не о чем мерить */ }
+                catch (WallException e)
+                {
+                    // Спросить базу сейчас нельзя, хотя снимок может быть цел. Замок мерить не на чем, а статус это называет.
+                    lastError = e.Message;
+                }
             }
+            var status = path is null ? "no-source" : lastError is not null ? "error" : "ok";
 
             return Results.Ok(new HealthDto(
                 Status: status,
@@ -39,7 +50,7 @@ public static class ApiEndpoints
                 RefreshSeconds: opt.Value.RefreshSeconds,
                 LastRefreshUtc: store.LastRefreshUtc,
                 LastChangeDetectedUtc: store.LastChangeDetectedUtc,
-                LastError: store.LastError,
+                LastError: lastError,
                 NowUtc: DateTimeOffset.UtcNow));
         });
 
@@ -153,10 +164,10 @@ public static class ApiEndpoints
             return Results.Ok(BuildGroups(s, items.ToArray()));
         });
 
-        api.MapGet("/tasks/{id:long}", (long id, SourceRegistry sources, SnapshotStore store) =>
+        api.MapGet("/tasks/{id:long}", (long id, SourceRegistry sources, SnapshotStore store, CancellationToken cancel) =>
         {
             if (sources.ActivePath is null) return NoSnapshot(store);
-            using var c = sources.OpenActive();
+            using var c = sources.OpenActive(cancel);
             var caps = SchemaCapabilities.Probe(c);
             var detail = MezosyncReader.ReadTask(c, caps, id);
             return detail is null ? Results.NotFound() : Results.Ok(detail);
@@ -168,10 +179,10 @@ public static class ApiEndpoints
         // из фонового снимка — набор ВСЕХ карточек и событий тяжелее сотен строк
         // снимка, и держать его в памяти службы ради страницы, которую открывают
         // не каждую минуту, незачем.
-        api.MapGet("/tasks/history", (SourceRegistry sources, SnapshotStore store) =>
+        api.MapGet("/tasks/history", (SourceRegistry sources, SnapshotStore store, CancellationToken cancel) =>
         {
             if (sources.ActivePath is null) return NoSnapshot(store);
-            using var c = sources.OpenActive();
+            using var c = sources.OpenActive(cancel);
             var caps = SchemaCapabilities.Probe(c);
             return Results.Ok(MezosyncReader.ReadTaskHistory(c, caps));
         });
@@ -179,7 +190,7 @@ public static class ApiEndpoints
         // ── лента ────────────────────────────────────────────────────────────
         api.MapGet("/messages",
             (SourceRegistry sources, SnapshotStore store, IOptions<PeriscopeOptions> opt,
-                int? limit, int? offset, string? role, string? priority, string? search, string? source) =>
+                int? limit, int? offset, string? role, string? priority, string? search, string? source, CancellationToken cancel) =>
             {
                 if (sources.ActivePath is null) return NoSnapshot(store);
 
@@ -187,26 +198,26 @@ public static class ApiEndpoints
                 var take = Math.Clamp(limit ?? o.FeedPageSize, 1, o.FeedMaxPageSize);
                 var skip = Math.Max(0, offset ?? 0);
 
-                using var c = sources.OpenActive();
+                using var c = sources.OpenActive(cancel);
                 var caps = SchemaCapabilities.Probe(c);
                 var page = MezosyncReader.ReadMessages(c, caps,
                     new MessageQuery(take, skip, role, priority, search, source));
                 return Results.Ok(page);
             });
 
-        api.MapGet("/messages/{id:long}", (long id, SourceRegistry sources, SnapshotStore store) =>
+        api.MapGet("/messages/{id:long}", (long id, SourceRegistry sources, SnapshotStore store, CancellationToken cancel) =>
         {
             if (sources.ActivePath is null) return NoSnapshot(store);
-            using var c = sources.OpenActive();
+            using var c = sources.OpenActive(cancel);
             var caps = SchemaCapabilities.Probe(c);
             var message = MezosyncReader.ReadMessage(c, caps, id);
             return message is null ? Results.NotFound() : Results.Ok(message);
         });
 
-        api.MapGet("/writers", (SourceRegistry sources, SnapshotStore store) =>
+        api.MapGet("/writers", (SourceRegistry sources, SnapshotStore store, CancellationToken cancel) =>
         {
             if (sources.ActivePath is null) return NoSnapshot(store);
-            using var c = sources.OpenActive();
+            using var c = sources.OpenActive(cancel);
             var caps = SchemaCapabilities.Probe(c);
             return Results.Ok(MezosyncReader.DistinctWriters(c, caps));
         });
@@ -322,8 +333,11 @@ public static class ApiEndpoints
     /// пустой список читался бы как «в базе ничего нет».
     /// </summary>
     private static IResult NoSnapshot(SnapshotStore store) =>
+        NoData(store.LastError ?? "источник не задан или снимок ещё не собран");
+
+    private static IResult NoData(string reason) =>
         Results.Problem(
-            detail: store.LastError ?? "источник не задан или снимок ещё не собран",
+            detail: reason,
             statusCode: StatusCodes.Status503ServiceUnavailable,
             title: "Данных пока нет");
 }
