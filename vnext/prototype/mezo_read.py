@@ -15,7 +15,8 @@ fetchone, fetchmany, fetchall, обход циклом, description, row_factory
 а не её запросов.
 
 ЧЕГО НЕТ, И ЭТО НАМЕРЕННО:
-  · записи — служба открывает базу только на чтение: «attempt to write a readonly database», как у mode=ro;
+  · записи — служба открывает базу только на чтение: «attempt to write a readonly database», как у mode=ro. Одно исключение —
+    mark(): две названные отметки, которые чтение оставляет за собой;
   · своих функций в запросах (create_function): запрос исполняет служба. У неё есть fold(текст) — свёртка регистра;
   · backup, iterdump и прочего, что берёт файл целиком: копию базы снимает backup-db.py.
 
@@ -368,7 +369,7 @@ class Connection:
 
     def _ask(self, question: dict) -> dict:
         self._check()
-        if question["op"] == "query":
+        if question["op"] in ("query", "mark"):
             question["conn"] = self._number
         answer = self._service.ask(question)
         self.in_transaction = answer.get("tx", self.in_transaction)
@@ -389,6 +390,11 @@ class Connection:
 
     def executemany(self, sql: str, many, /) -> Cursor:
         return self.cursor().executemany(sql, many)
+
+    def mark(self, name: str, **values) -> None:
+        """Оставить служебную отметку о чтении: hint (role, key, hash) — подсказка показана роли; lease-wait (lease, role,
+        tool) — роль ждёт инструмент, закрытый чужим объявлением. Пишет служба, час ставит она же; других отметок нет."""
+        self._ask({"op": "mark", "mark": name, "values": {k: _outgoing(v, f":{k}") for k, v in values.items()}})
 
     def commit(self) -> None:
         self._check()
