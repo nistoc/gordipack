@@ -75,14 +75,14 @@ internal sealed class SqliteStatement : IDisposable
         return new SqliteStatement(db.Handle, stmt);
     }
 
-    /// <summary>Осталось ли после первого запроса что-то, кроме пробелов и пояснений.</summary>
+    /// <summary>Осталось ли после первого запроса что-то, кроме пробелов и пояснений; вторая «;» — уже ещё один запрос, как у Python.</summary>
     private static bool HasMoreSql(ReadOnlySpan<byte> rest)
     {
         for (var i = 0; i < rest.Length; i++)
         {
             switch (rest[i])
             {
-                case (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r' or (byte)'\f' or (byte)';':
+                case (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r' or (byte)'\f':
                     continue;
                 case (byte)'-' when i + 1 < rest.Length && rest[i + 1] == (byte)'-':
                     while (i < rest.Length && rest[i] != (byte)'\n') i++;

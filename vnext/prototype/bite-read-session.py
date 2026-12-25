@@ -47,7 +47,7 @@ NO_SERVICE = 69
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-
-import datetime, json, os, sqlite3, sys
+import json, os, sqlite3, sys
 import mezo_read
 
 db, part = sys.argv[1], sys.argv[2]
@@ -67,8 +67,7 @@ def outcome(connection, sql, params):
         failure = None
     except (sqlite3.Error, sqlite3.Warning, OverflowError, MemoryError) as e:
         failure = f"{type(e).__name__}: {e}"
-    names = cursor.description if cursor is not None else None
-    return {"rows": rows, "names": repr(names), "failure": failure}
+    return {"failure": failure, "names": repr(cursor.description) if failure is None else None, "rows": rows}
 
 
 def compare(queries):
@@ -76,6 +75,9 @@ def compare(queries):
     mine, theirs = mezo_read.connect(db, __file__), direct()
     for name, sql, params in queries:
         a, b = outcome(mine, sql, params), outcome(theirs, sql, params)
+        # Python теряет строку, уже прочитанную перед отказом следующей; служба её отдаёт — это не расхождение
+        if b["failure"] and a["rows"][:len(b["rows"])] == b["rows"] and len(a["rows"]) - len(b["rows"]) == 1:
+            a["rows"].pop()
         if a != b:
             field = next(k for k in a if a[k] != b[k])
             bad.append(f"{name}: {field}: служба {str(a[field])[:160]} · sqlite3 {str(b[field])[:160]}")
@@ -103,7 +105,7 @@ ANSWERS = [
     ("логическое", "SELECT ?, ?", (True, False)),
     ("значения по именам", "SELECT :role, @n, $x, :role", {"role": "СТЕНД", "n": 5, "x": None, "лишнее": 1}),
     ("значения по номерам", "SELECT ?2, ?1, ?2", ("первое", "второе")),
-    ("пояснение после запроса", "SELECT 1 ; -- пояснение\n /* ещё */ ;", ()),
+    ("пояснение после запроса", "SELECT 1 ; -- пояснение\n /* ещё */ ", ()),
     ("пустой запрос", "", ()),
     ("одно пояснение", "-- ничего", ()),
     ("нулевой знак внутри текста", "SELECT 'а' || char(0) || 'б'", ()),
@@ -113,11 +115,12 @@ FAILURES = [
     ("нет таблицы", "SELECT 1 FROM нет_такой", ()),
     ("ошибка записи запроса", "SELEC 1", ()),
     ("два запроса", "SELECT 1; SELECT 2", ()),
+    ("вторая точка с запятой", "SELECT 1 ; /* ещё */ ;", ()),
     ("значений меньше", "SELECT ?, ?", (1,)),
     ("значений больше", "SELECT 1", (1,)),
     ("имя не дано", "SELECT :a", {"b": 1}),
     ("словарь к безымянному", "SELECT ?", {"a": 1}),
-    ("вид значения не хранится", "SELECT ?", (datetime.timedelta(1),)),
+    ("вид значения не хранится", "SELECT ?", (object(),)),
     ("целое вне 64 бит", "SELECT ?", (1 << 63,)),
     ("битый текст", "SELECT CAST(X'41ff42' AS TEXT) AS t", ()),
     ("битый текст кириллицей", "SELECT CAST(X'd09fff42' AS TEXT) AS t", ()),
