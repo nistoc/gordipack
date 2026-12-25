@@ -59,10 +59,9 @@ MANIFEST_PROGRAMS = {
                                 "template_closure", "template_previous", "wall_digest"),
     "scripts/init-group.py": ("group_name", "template_source", "template_commit", "template_copied_at", "template_files_sha",
                               "pack_rule_sets", "wall_digest"),
-    "scripts/rules-from-pack.py": ("pack_rules_base", "pack_rules_skipped"),
 }
 # пишут в meta не о версиях: программа → её ключ
-META_OTHER = {"scripts/clean-words.py": "words_clean — ответ владельца о чистке слов", "scripts/md-phase.py": "md_phase — фаза перехода",
+META_OTHER = {"scripts/clean-words.py": "words_clean — ответ владельца о чистке слов",
               "vnext/prototype/migrate-live.py": "schema_version — разовый перенос старой базы, у которой журнала схемы нет"}
 JOURNAL_PROGRAMS = ("scripts/schema_journal.py", "scripts/init-group.py", "vnext/prototype/migrate-live.py")
 KEYS_NAME = "MANIFEST_KEYS"

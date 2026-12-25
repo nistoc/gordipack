@@ -250,7 +250,7 @@ check	bite-task.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-temp-paths.py	файл=vnext/prototype/check-dangling-refs.py
 check	bite-thread.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-to-template.py	файл=scripts/guard-scripts-drift.py	поля=BREAKS:4,5
-check	bite-tool-lease.py	файл=scripts/lease.py	поля=BREAKS:3,4
+check	bite-tool-lease.py	файл=BREAKS@scripts/lease.py,SERVICE_BREAKS@vnext/service/GordiWall/ReadSession.cs	поля=BREAKS:3,4;SERVICE_BREAKS:3,4
 check	bite-transfer-roots.py	файл=vnext/tools/sync-to-template.py	поля=BREAKS:4,5
 check	bite-two-locks.py	файл=scripts/mezo_paths.py
 check	bite-unreachable-addressee.py	файл=scripts/write-message.py
@@ -341,4 +341,5 @@ ci	bite-wall-guard.py	поломки записаны функциями p1–p2
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────
 service	bite-read-session.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
+service	bite-tool-lease.py	не-прочитано=1	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)
 service	bite-bridge-layouts.py	не-прочитано=1	служебные правки собирает включение из реестра GROUPS_BREAKS; его образцы сверяет строка check этой приёмки (поля=)

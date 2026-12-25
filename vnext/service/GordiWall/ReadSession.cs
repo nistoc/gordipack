@@ -52,7 +52,10 @@ internal static class ReadSession
                     WHERE instr(' ' || replace(replace(replace(replace(tools, ',', ' '), char(9), ' '), char(10), ' '), char(13), ' ') || ' ',
                                 ' ' || n.value || ' ') > 0) AS shared
             FROM tool_leases
-            WHERE released_at IS NULL AND until_utc > datetime('now') AND upper(trim(role)) <> :role ORDER BY id)
+            WHERE released_at IS NULL
+              AND until_utc > datetime('now')
+              AND upper(trim(role)) <> :role
+            ORDER BY id)
         WHERE shared IS NOT NULL
         """;
 
