@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-periscope-read.py --break"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-periscope-read.py --break;vnext/prototype/compare-periscope.py"}]
     defaults:
       run:
         shell: bash

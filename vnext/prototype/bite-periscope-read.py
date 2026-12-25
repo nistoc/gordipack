@@ -74,12 +74,12 @@ def seed(db: Path) -> None:
                     [(i, f"Карточка {i}", "тело\nс «ё» 🙂" if i == 1 else "", "dropped" if i == CARDS else "done" if i % 10 == 0 else "open",
                       '["тег","ещё"]' if i == 1 else "[]", "набор" if i <= 3 else None, "проверить «ё»" if i == 1 else "\t")
                      for i in range(1, CARDS + 1)])
-    event = "INSERT INTO backlog_events (backlog_id, at, actor_role, event_type, from_status, to_status, body_md) VALUES (?, ?, 'STAND', ?, ?, ?, ?)"
-    con.executemany(event, [(i, "2026-12-01 00:00:00", "created", None, "open", "") for i in range(1, CARDS + 1)]
-                    + [(i, "2026-12-02 00:00:00", "status_change", "open", "in_progress", "") for i in range(1, MOVED + 1)]
-                    + [(CARDS, "2026-12-03 00:00:00", "status_change", "open", "dropped", "не «нужна»"),
-                       (1, "2026-12-03 00:00:00", "claim", None, None, "до 2099-01-01 00:00:00 UTC · беру"),
-                       (2, "2019-12-31 00:00:00", "claim", None, None, "до 2020-01-01 00:00:00 UTC · молчит")])
+    event = "INSERT INTO backlog_events (backlog_id, at, actor_role, event_type, from_status, to_status, body_md) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    con.executemany(event, [(i, "2026-12-01 00:00:00", "STAND", "created", None, "open", "") for i in range(1, CARDS + 1)]
+                    + [(i, "2026-12-02 00:00:00", "STAND", "status_change", "open", "in_progress", "") for i in range(1, MOVED + 1)]
+                    + [(CARDS, "2026-12-03 00:00:00", "STAND", "status_change", "open", "dropped", "не «нужна»"),
+                       (1, "2026-12-03 00:00:00", "STAND", "claim", None, None, "до 2099-01-01 00:00:00 UTC · беру"),
+                       (2, "2019-12-31 00:00:00", "COORD", "claim", None, None, "до 2020-01-01 00:00:00 UTC · молчит")])
     con.execute("INSERT INTO backlog_tests (backlog_id, title, method, status) VALUES (1, 'проверка «ё»', 'руками', 'pending')")
     con.execute("INSERT INTO message_task (message_id, task_id) VALUES (1, 1)")
     con.execute("INSERT INTO tracks (track_id, title, status, plan_md) VALUES ('набор', 'Набор «ё»', 'active', ?)",
@@ -265,9 +265,10 @@ def mismatches(periscope: Periscope, question: str, expected: dict) -> list[str]
     for where, value in expected.items():
         try:
             got = place(answer, where)
+            right = value(got) if callable(value) else got == value
         except (LookupError, TypeError):
-            got = "такого места в ответе нет"
-        if not (value(got) if callable(value) else got == value):
+            got, right = "такого места в ответе нет", False
+        if not right:
             bad.append(f"{question} · {where or 'весь ответ'}: {str(got)[:160]}" + ("" if callable(value) else f" вместо {str(value)[:160]}"))
     return bad
 
@@ -443,7 +444,8 @@ def main() -> int:
     failed = judge(dll, stand, fake, log)
     print("-" * 76)
     if failed:
-        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(failed)}; вывод Перископа — {log}")
+        print(log.read_text(encoding="utf-8", errors="replace")[-3000:])
+        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(failed)}; выше — конец вывода Перископа, целиком — {log}")
         return 1
     print("✅ ПРИНЯТО: Перископ читает базу через службу, отказ службы виден словами")
     return breaks(root, stand, fake, log) if args.broken else 0
