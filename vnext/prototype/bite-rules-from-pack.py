@@ -168,6 +168,7 @@ HERE = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(HERE))
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402 — база стенда так же, как её открывает испытуемый: пишет он отметками службы
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 import mezo_target  # noqa: E402 — какую копию испытываем (образец: bite-update-tools-rev.py)
 
@@ -273,6 +274,11 @@ def case(title, verdict, detail, differ=True):
 
 
 # ── ЗАГРУЗКА ИСПЫТУЕМОГО (нарочные поломки — в памяти) ──────────────────────────────
+
+def contour_conn(db):
+    """Соединение с базой стенда, какое открывает сам испытуемый: через службу, найденную от его места."""
+    return mezo_read.connect(db, RFP_PATH)
+
 
 def load_rfp(patch=None, name="rfp_bite"):
     """Гружает rules-from-pack.py как модуль. patch(src) -> (новый_текст, число_замен),
@@ -915,7 +921,7 @@ def skip_new_key_states(mod, root: Path) -> tuple:
     circuit_db, pack_dir, _, _ = build_state_fixture(root, mod.text_sha)
     key = PREFIX + "new"
     _, counts_before = rows_for_fixture(mod, circuit_db, pack_dir)
-    conn = sqlite3.connect(f"file:{circuit_db.as_posix()}?mode=rw", uri=True)
+    conn = contour_conn(circuit_db)
     pconn = mod.open_pack_db(pack_dir)
     rc = mod.skip_key(conn, pconn, mod.load_meta_map(conn, "pack_rules_skipped"), key, None,
                       "владелец, приёмка, тест ⑯б", True)
@@ -1094,24 +1100,10 @@ def build_version_fixture(root: Path, text_sha):
 
 
 def build_sandboxed_tool(dest_dir: Path) -> Path:
-    """Копия испытуемого инструмента (и mezo_paths.py/mezo_stand.py — прямых соседей по
-    импорту, без них не запустится) в каталог ЗАВЕДОМО вне <КОНТУР> — карточка #608,
-    возврат PROTO В2: путь к gordi-issue.py обязан резолвиться от РАСПОЛОЖЕНИЯ ЭТОЙ КОПИИ,
-    а не быть впечатанным путём автора.
-    ⚡ КАРТОЧКА #614: rules-from-pack.py теперь безусловно зовёт `import mezo_stand`
-    (временный клон источника убирается тем же приёмом, что у update-tools.py) — сосед
-    добавлен сюда следом, иначе копия падает `ModuleNotFoundError` ДО того, как дело
-    доходит до --propose, который вообще этот путь не трогает (--source задан явно)."""
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    tool_copy = dest_dir / "rules-from-pack.py"
-    tool_copy.write_text(RFP_PATH.read_text(encoding="utf-8"), encoding="utf-8")
-    (dest_dir / "mezo_paths.py").write_text(
-        (RFP_PATH.parent / "mezo_paths.py").read_text(encoding="utf-8"), encoding="utf-8")
-    mezo_stand_src = RFP_PATH.parent / "mezo_stand.py"
-    if mezo_stand_src.exists():
-        (dest_dir / "mezo_stand.py").write_text(
-            mezo_stand_src.read_text(encoding="utf-8"), encoding="utf-8")
-    return tool_copy
+    """Копия испытуемого инструмента с соседями и адресом службы — в каталог ЗАВЕДОМО вне <КОНТУР> (карточка #608,
+    возврат PROTO В2): путь к gordi-issue.py обязан резолвиться от РАСПОЛОЖЕНИЯ ЭТОЙ КОПИИ, а не быть впечатанным
+    путём автора."""
+    return mezo_stand.copy_tool(RFP_PATH, dest_dir)
 
 
 # ── ФИКСТУРА: ОСНОВАНИЕ КОНТУРА ПРИ --adopt (план 16, этап 4, случаи №53) ──────────────
@@ -1184,7 +1176,7 @@ def adopt_basis_observe(tested, sub_root: Path) -> dict:
     вывод приёмки не идёт. → {"own": (верно, подробность), "empty": (верно, подробность)}."""
     def run(sub: str, apply: bool):
         db, pack, keys, lines = build_basis_fixture(sub_root / sub, tested.text_sha)
-        conn = sqlite3.connect(f"file:{db.as_posix()}?mode={'rw' if apply else 'ro'}", uri=True)
+        conn = contour_conn(db)
         pconn = tested.open_pack_db(pack)
         buf, refusal = io.StringIO(), None
         try:
@@ -1300,7 +1292,7 @@ def merge_basis_observe(tested, sub_root: Path) -> dict:
         merged.write_text("сведённый текст приёмки, случай №54\n", encoding="utf-8")
         outs, refusals = {}, {}
         for short, key in keys.items():
-            conn = sqlite3.connect(f"file:{db.as_posix()}?mode={'rw' if apply else 'ro'}", uri=True)
+            conn = contour_conn(db)
             pconn = tested.open_pack_db(pack)
             buf = io.StringIO()
             try:
@@ -1658,7 +1650,7 @@ def main() -> int:
 
     # ── ⑬ --adopt С --apply: пишет через set-rule.py, опора — ТОЛЬКО у взятого ──────
     circuit_db3, pack_dir3, expected3, _ = build_state_fixture(root / "adopt-apply", mod.text_sha)
-    conn3 = sqlite3.connect(f"file:{circuit_db3.as_posix()}?mode=rw", uri=True)
+    conn3 = contour_conn(circuit_db3)
     pack_conn3 = mod.open_pack_db(pack_dir3)
     base3 = mod.load_meta_map(conn3, "pack_rules_base")
     target_key = PREFIX + "pack-changed"
@@ -1727,7 +1719,7 @@ def main() -> int:
     pconn.execute("UPDATE pack_rules SET locked_by='owner' WHERE rule_key=?", (lock_key,))
     pconn.commit(); pconn.close()
     before4 = snapshot(circuit_db4)
-    conn4 = sqlite3.connect(f"file:{circuit_db4.as_posix()}?mode=rw", uri=True)
+    conn4 = contour_conn(circuit_db4)
     pack_conn4 = mod.open_pack_db(pack_dir4)
     base4 = mod.load_meta_map(conn4, "pack_rules_base")
     refused = False
@@ -1743,7 +1735,7 @@ def main() -> int:
 
     # ── ⑮ --merge --apply: тело = файл, опора = текущая версия пакета ───────────────
     circuit_db5, pack_dir5, _, _ = build_state_fixture(root / "merge-apply", mod.text_sha)
-    conn5 = sqlite3.connect(f"file:{circuit_db5.as_posix()}?mode=rw", uri=True)
+    conn5 = contour_conn(circuit_db5)
     pack_conn5 = mod.open_pack_db(pack_dir5)
     base5 = mod.load_meta_map(conn5, "pack_rules_base")
     merge_key_name = PREFIX + "both-changed"
@@ -1766,7 +1758,7 @@ def main() -> int:
     # ── ⑯ --skip --apply: отказ записан, и снимается сам при смене текста пакета ────
     circuit_db6, pack_dir6, _, _ = build_state_fixture(root / "skip-apply", mod.text_sha)
     skip_key_name = PREFIX + "no-base"
-    conn6 = sqlite3.connect(f"file:{circuit_db6.as_posix()}?mode=rw", uri=True)
+    conn6 = contour_conn(circuit_db6)
     pack_conn6 = mod.open_pack_db(pack_dir6)
     skip6 = mod.load_meta_map(conn6, "pack_rules_skipped")
     rc16 = mod.skip_key(conn6, pack_conn6, skip6, skip_key_name, None,
@@ -2206,14 +2198,13 @@ def main() -> int:
 
     # ── ㉗–㉙ --record-base: пишет только совпавшим, соседей не трогает, повтор — «ничего» ──
     circuit_dbR, pack_dirR, _, _ = build_state_fixture(root / "record-base", mod.text_sha)
-    connR = sqlite3.connect(f"file:{circuit_dbR.as_posix()}?mode=rw", uri=True)
+    connR = contour_conn(circuit_dbR)
     pack_connR = mod.open_pack_db(pack_dirR)
     baseR_before = mod.load_meta_map(connR, "pack_rules_base")
     # существующая (возможно устаревшая) опора у НЕсовпавшего ключа — должна остаться как есть
     stale_key = f"{RULE_SET}/{PREFIX}no-base"
     baseR_before[stale_key] = "0000000000000000"
     mod.save_meta_map(connR, "pack_rules_base", baseR_before)
-    connR.commit()
     pack_rowsR = mod.load_pack_rows(pack_connR)
     baseR = mod.load_meta_map(connR, "pack_rules_base")
     csR, _ = mod.resolve_contour_rule_sets(connR, mod.load_circuit_rules(connR), pack_rowsR)
@@ -2305,7 +2296,7 @@ def main() -> int:
     # ── ㉝ ПОЛОМКА (Б) красит «опора только у взятого» ───────────────────────────────
     mod_b = load_rfp(patch=patch_b, name="rfp_bite_b")
     circuit_dbB, pack_dirB, _, _ = build_state_fixture(root / "break-b", mod_b.text_sha)
-    connB = sqlite3.connect(f"file:{circuit_dbB.as_posix()}?mode=rw", uri=True)
+    connB = contour_conn(circuit_dbB)
     pack_connB = mod_b.open_pack_db(pack_dirB)
     baseB = mod_b.load_meta_map(connB, "pack_rules_base")
     # both-changed: у него О≠П в фикстуре, так что ошибочная запись П туда ОБЯЗАНА
@@ -2325,7 +2316,7 @@ def main() -> int:
     mod_v = load_rfp(patch=patch_v, name="rfp_bite_v")
     circuit_dbV, pack_dirV, _, _ = build_state_fixture(root / "break-v", mod_v.text_sha)
     before_v = snapshot(circuit_dbV)
-    connV = sqlite3.connect(f"file:{circuit_dbV.as_posix()}?mode=rw", uri=True)
+    connV = contour_conn(circuit_dbV)
     pack_connV = mod_v.open_pack_db(pack_dirV)
     skipV = mod_v.load_meta_map(connV, "pack_rules_skipped")
     # ⚠️ --word ЗДЕСЬ ДАН НАРОЧНО, хотя apply=False: под ВЕРНЫМ кодом --word в холостом
@@ -2934,7 +2925,7 @@ def main() -> int:
     # ── ㊿б --skip у removed-ключа: холостой прогон ничего не пишет, --apply пишет ──────
     circuit_dbR3, pack_dirR3, removed_key3 = build_removed_fixture(root / "removed-614-skip",
                                                                     mod.text_sha)
-    conn3 = sqlite3.connect(f"file:{circuit_dbR3.as_posix()}?mode=rw", uri=True)
+    conn3 = contour_conn(circuit_dbR3)
     pconn3 = mod.open_pack_db(pack_dirR3)
     skip3 = mod.load_meta_map(conn3, "pack_rules_skipped")
     before3 = snapshot(circuit_dbR3)
@@ -3051,7 +3042,7 @@ def main() -> int:
     mod_o = load_rfp(patch=patch_removed_skip_broken, name="rfp_bite_removed_skip_broken")
     circuit_dbO, pack_dirO, removed_keyO = build_removed_fixture(root / "removed-614-break-o",
                                                                   mod_o.text_sha)
-    connO = sqlite3.connect(f"file:{circuit_dbO.as_posix()}?mode=rw", uri=True)
+    connO = contour_conn(circuit_dbO)
     pconnO = mod_o.open_pack_db(pack_dirO)
     skipO = mod_o.load_meta_map(connO, "pack_rules_skipped")
     refused_o = False
@@ -3068,7 +3059,7 @@ def main() -> int:
     mod_p = load_rfp(patch=patch_removed_state_ignores_skip, name="rfp_bite_removed_ignores_skip")
     circuit_dbP, pack_dirP, removed_keyP = build_removed_fixture(root / "removed-614-break-p",
                                                                   mod_p.text_sha)
-    connP2 = sqlite3.connect(f"file:{circuit_dbP.as_posix()}?mode=rw", uri=True)
+    connP2 = contour_conn(circuit_dbP)
     pconnP2 = mod_p.open_pack_db(pack_dirP)
     skipP = mod_p.load_meta_map(connP2, "pack_rules_skipped")
     mod_p.skip_key(connP2, pconnP2, skipP, removed_keyP, None,

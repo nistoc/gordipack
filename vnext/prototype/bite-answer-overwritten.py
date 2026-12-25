@@ -61,6 +61,10 @@ def make_stand(tmp: pathlib.Path, with_repo=True) -> tuple:
     live = mezo_paths.container_root(__file__) / ".mezosync"
     our_root = tmp / "atlas"
     shutil.copytree(live / "scripts", our_root / ".mezosync" / "scripts")
+    # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
+    lost = mezo_stand.give_service(live / "scripts", our_root / ".mezosync" / "scripts")
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     mezo_stand.snapshot_db(live / "mezosync.db", our_root / ".mezosync" / "mezosync.db")
     archs = our_root / "atlas.archs"
     our_box = archs / ".mezosync" / "bridges" / "atlas-neigh"

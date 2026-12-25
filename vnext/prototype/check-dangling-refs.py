@@ -50,6 +50,7 @@ import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 import mezo_hints   # карточка #586: лекция ниже показывается роли один раз, дальше — строкой-ссылкой
 
 LIVE = mezo_paths.live_db()
@@ -427,8 +428,7 @@ def report(text: str, where: str, quiet: bool = False, *, role: str | None = Non
 
 
 def scan(kind: str, last: int) -> int:
-    con = sqlite3.connect(f"file:{LIVE.as_posix()}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(LIVE, __file__, check=True)
     con.row_factory = sqlite3.Row
     if kind == "cards":
         rows = con.execute("SELECT id, role, title || char(10) || COALESCE(body_md,'') t "
@@ -500,15 +500,15 @@ def main() -> int:
         n = scan("cards" if args.scan_cards else "messages", args.last)
         return 1 if (args.strict and n) else 0
     if args.file or args.text is not None:
-        # Соединение для mezo_hints — ОБЫЧНОЕ (не read-only, как у scan()): таблица
-        # hint_seen требует записи. Открываем ТОЛЬКО когда роль названа — без роли
-        # подсказка() печатает целиком и в базу не заглядывает вовсе (см. её же условие).
+        # Соединение нужно mezo_hints: по нему подсказка узнаёт, показывали ли её роли, и просит службу отметить показ.
+        # Открываем ТОЛЬКО когда роль названа — без роли подсказка() печатает целиком и в базу не заглядывает вовсе
+        # (см. её же условие). Сами ссылки судятся по тексту, базы для них не нужно: службы нет — разбор тот же.
         conn = None
         if args.role:
             try:
                 db_path = Path(args.db) if args.db else LIVE
-                conn = sqlite3.connect(str(db_path))
-            except Exception:          # noqa: BLE001 — беда открытия НЕ дороже полного текста
+                conn = mezo_read.connect(db_path, __file__, quiet=True)
+            except (Exception, mezo_read.NoService):   # noqa: BLE001 — беда открытия НЕ дороже полного текста
                 conn = None            # mezo_hints.подсказка(conn=None, ...) печатает целиком
         try:
             if args.file:

@@ -5,9 +5,8 @@
     python measure-improve-pilot.py --db <копия базы> --since "ГГГГ-ММ-ДД ЧЧ:ММ:СС"
                                     [--as-of "ГГГГ-ММ-ДД ЧЧ:ММ:СС"] [--days 14] [--out <файл.json>]
 
-ТОЛЬКО ЧТЕНИЕ. База открывается строкой file:...?mode=ro (uri=True) с PRAGMA query_only, а когда журналов с данными
-рядом нет — ещё и с immutable=1 (как у программы этапа 0 measure-improve-baseline.py: при одном mode=ro SQLite
-переписывает индекс -shm у копии в режиме WAL). Пишет программа один файл — названный ключом --out. Живую базу она
+ТОЛЬКО ЧТЕНИЕ. Строки базы отдаёт служба контура (mezo_read.py), открывая её на чтение: файл базы и её журнал остаются
+байт в байт (об индексе -shm — open_read_only). Пишет программа один файл — названный ключом --out. Живую базу она
 не ищет: без --db — отказ.
 
 ЧАСЫ. Все часы — UTC. --since — начало пилота (обязателен). --as-of — час замера; без ключа — наибольший час в базе:
@@ -87,7 +86,7 @@ datetime() SQLite — тем же разбором, что у службы; зн
 
 КОДЫ ВЫХОДА. 0 — посчитано, при любом исходе мерок (и при «НЕ выполнен») · 2 — отказ считать: нет ключа --db или
 --since, нет файла, не та форма часа, --days меньше 1, час замера раньше начала пилота, нет нужной таблицы или
-столбца — строкой «⛔ ОТКАЗ СЧИТАТЬ: …». Отказ — не ноль.
+столбца — строкой «⛔ ОТКАЗ СЧИТАТЬ: …» · 69 — службы контура нет, прочесть базу некому. Отказ — не ноль.
 """
 from __future__ import annotations
 
@@ -98,6 +97,8 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+
+import mezo_read         # чтение базы — через службу
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -197,24 +198,21 @@ def journal_with_data(path: Path) -> list[str]:
     return found
 
 
-def open_read_only(path: Path) -> tuple[sqlite3.Connection, str]:
-    """База — только на чтение: file:...?mode=ro, uri=True; без журналов с данными рядом — ещё immutable=1
-    (то же решение и та же проба, что у программы этапа 0, open_read_only)."""
+def open_read_only(path: Path) -> tuple[mezo_read.Connection, str]:
+    """Базу читает служба, только на чтение. Файл базы и журнал -wal остаются байт в байт; рабочий индекс -shm рядом
+    SQLite заводит или переписывает (то же решение, что у программы этапа 0, open_read_only)."""
     busy = journal_with_data(path)
-    uri = path.resolve().as_uri() + "?mode=ro" + ("" if busy else "&immutable=1")
-    words = (f"только на чтение (mode=ro); рядом журнал с данными ({', '.join(busy)}) — его строки входят "
-             "в данные, но не в отпечаток, а индекс -shm SQLite может переписать" if busy
-             else "только на чтение (mode=ro, immutable=1: журналов с данными рядом нет)")
+    words = "службой, только на чтение; " + (f"рядом журнал с данными ({', '.join(busy)}) — его строки входят в данные, "
+                                             "но не в отпечаток" if busy else "журналов с данными рядом нет")
     try:
-        conn = sqlite3.connect(uri, uri=True)
-        conn.execute("PRAGMA query_only = 1")
+        conn = mezo_read.connect(path, __file__)
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as exc:
         raise Refusal(f"базу не открыть только на чтение: {type(exc).__name__}: {exc}") from exc
     return conn, words
 
 
-def check_columns(conn: sqlite3.Connection) -> None:
+def check_columns(conn: mezo_read.Connection) -> None:
     missing = []
     for table, columns in REQUIRED_COLUMNS.items():
         have = {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')}
@@ -226,7 +224,7 @@ def check_columns(conn: sqlite3.Connection) -> None:
         raise Refusal("в базе нет того, по чему считать: " + "; ".join(missing))
 
 
-def kind_step_at(conn: sqlite3.Connection) -> dt.datetime | None:
+def kind_step_at(conn: mezo_read.Connection) -> dt.datetime | None:
     """Час применения шага вида цены разбора по журналу схемы; шага нет (или час не разобрать) — None: тогда все
     строки журнала класса — «до меры»."""
     journal = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
@@ -236,7 +234,7 @@ def kind_step_at(conn: sqlite3.Connection) -> dt.datetime | None:
     return moment_of(row[0]) if row else None
 
 
-def pick_as_of(conn: sqlite3.Connection, given: str | None) -> tuple[dt.datetime, str]:
+def pick_as_of(conn: mezo_read.Connection, given: str | None) -> tuple[dt.datetime, str]:
     if given is not None:
         return key_time("--as-of", given), "argument"
     union = " UNION ALL ".join(f'SELECT datetime("{col}") AS t FROM "{table}"' for table, col in AS_OF_COLUMNS)
@@ -246,7 +244,7 @@ def pick_as_of(conn: sqlite3.Connection, given: str | None) -> tuple[dt.datetime
     return moment_of(latest), "data"
 
 
-def unparsed_times(conn: sqlite3.Connection) -> int:
+def unparsed_times(conn: mezo_read.Connection) -> int:
     """Сколько часов базы datetime() не разобрал: в сроки они не входят."""
     total = 0
     for table, col in AS_OF_COLUMNS + OTHER_TIME_COLUMNS:
@@ -267,7 +265,7 @@ class Span:
 
 
 # ═══ ЧТЕНИЕ БАЗЫ ═══════════════════════════════════════════════════════════════════════════════════════════
-def read_data(conn: sqlite3.Connection) -> dict:
+def read_data(conn: mezo_read.Connection) -> dict:
     classes = [{"key": key, "first_at": moment_of(first), "state": state}
                for key, first, state in conn.execute(
                    "SELECT class_key, datetime(first_at), state FROM improve_classes ORDER BY class_key")]
@@ -465,7 +463,7 @@ def measure_m3(data: dict, span: Span) -> dict:
 
 
 # ═══ М4, М5 ════════════════════════════════════════════════════════════════════════════════════════════════
-def measures_without_method(conn: sqlite3.Connection) -> list[int]:
+def measures_without_method(conn: mezo_read.Connection) -> list[int]:
     """Карточки мер без способа проверки, по порядку записи мер (ImproveBody.Watch.cs, MeasuresWithoutMethod)."""
     order, cards, with_method = [], {}, set()
     for mid, card, title in conn.execute(
@@ -541,7 +539,7 @@ def stop_rule(data: dict, span: Span) -> dict:
 
 
 # ═══ СПРАВОЧНЫЕ СТРОКИ ═════════════════════════════════════════════════════════════════════════════════════
-def past_due_undecided(conn: sqlite3.Connection, at: dt.datetime) -> int:
+def past_due_undecided(conn: mezo_read.Connection, at: dt.datetime) -> int:
     """Мер без исхода с вышедшим сроком на час at — запрос PastDueUndecided службы, «сейчас» = at."""
     sql = ("SELECT COUNT(*) FROM improve_measures m JOIN improve_classes c ON c.class_key = m.class_key "
            "LEFT JOIN backlog b ON b.id = m.backlog_id WHERE " + LAST_MEASURE_FILTER + " AND " + UNDECIDED_FILTER

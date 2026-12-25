@@ -1020,8 +1020,8 @@ def main() -> int:
     real_copy_dir.mkdir()
     real_copy = real_copy_dir / "check-acceptance-env.py"
     real_copy.write_text(real_source, encoding="utf-8")
-    (real_copy_dir / "mezo_paths.py").write_text(
-        Path(mezo_paths.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    # ленту на «нулевой день» mezo_paths.py спрашивает у службы: рядом с копией нужны её клиент и адрес
+    mezo_stand.copy_tool(mezo_paths.__file__, real_copy_dir)
     real_fresh_ok, real_fresh_note, real_used_ok, real_used_note = zero_day_verdicts(
         real_copy, fresh_root, fresh_db, used_db)
     ok &= case("(н) свежий контур из пакета, реестра нет, в ленте нет записок — «ℹ️ … свойство нового "
@@ -1035,8 +1035,7 @@ def main() -> int:
     near_dir.mkdir()
     near_check = near_dir / "check-acceptance-env.py"
     near_check.write_text(real_source, encoding="utf-8")
-    (near_dir / "mezo_paths.py").write_text(
-        Path(mezo_paths.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    mezo_stand.copy_tool(mezo_paths.__file__, near_dir)
     (near_dir / "acceptance-env-debt.txt").write_text("", encoding="utf-8")
     near_fresh_ok, near_fresh_note, _, _ = zero_day_verdicts(near_check, fresh_root, fresh_db, used_db)
     ok &= case("(р) встречный к месту: реестр рядом с копией (как у живого контура) — строки "
@@ -1054,8 +1053,7 @@ def main() -> int:
     broken_check.write_text(real_source.replace(
         anchor_zero_day, "        zero_day = False  # ПОЛОМКА (п): нулевой день не различается"),
         encoding="utf-8")
-    (broken_dir / "mezo_paths.py").write_text(
-        Path(mezo_paths.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    mezo_stand.copy_tool(mezo_paths.__file__, broken_dir)
     brk_fresh_ok, brk_fresh_note, brk_used_ok, brk_used_note = zero_day_verdicts(
         broken_check, fresh_root, fresh_db, used_db)
     ok &= case("(п) поломка «нулевой день не различается»: проваливает РОВНО (н), а (о) по-прежнему проходит",

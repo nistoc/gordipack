@@ -19,9 +19,9 @@ READ-ONLY по живой БД + чтение канона/CLAUDE.md. Ничег
 """
 import argparse
 import re
-import sqlite3
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 LIVE = mezo_paths.live_db()
 CLAUDE_MD = Path(str(mezo_paths.container_root() / "CLAUDE.md"))
@@ -77,7 +77,7 @@ def main():
     ap.add_argument("--db", default=str(LIVE))
     ap.add_argument("--role", default=None)
     a = ap.parse_args()
-    con = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
+    con = mezo_read.connect(a.db, __file__)
 
     print("=" * 96)
     print("ЦЕНА КООРДИНАЦИИ — замер живого контура. Символы точны, токены — ОЦЕНКА "

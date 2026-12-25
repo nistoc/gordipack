@@ -60,6 +60,7 @@ import subprocess
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 SELF = Path(__file__).resolve()
 LIVE_SCRIPTS = mezo_paths.live_scripts()
@@ -518,7 +519,7 @@ def scan_rules(db, known, scripts, defs):
     Возвращает (находки, отозванных, ошибка): база недоступна → (None, 0, текст) —
     «НЕ ПРОВЕРЕН» не равно «чисто»."""
     try:
-        conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+        conn = mezo_read.connect(db, __file__, check=True)
         rows = conn.execute("SELECT rule_key, body, status FROM rules ORDER BY rule_key").fetchall()
         conn.close()
     except sqlite3.Error as e:
@@ -617,7 +618,7 @@ def owner_reply_skill_name(db):
     Имя контура — meta.group_name из той же базы `--db`. Возвращает (имя или None, причина
     словами): имя не прочиталось → None, и вызывающий судит наказы только по ключу правила."""
     try:
-        conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+        conn = mezo_read.connect(db, __file__, check=True)
         try:
             row = conn.execute("SELECT value FROM meta WHERE key='group_name'").fetchone()
         finally:

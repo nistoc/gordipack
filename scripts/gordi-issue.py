@@ -91,8 +91,8 @@ def _find_coordinator(db_path=None):
     # уже вписанное. Здесь остаются ТОЛЬКО слова отказа.
     lookup = mezo_paths.find_coordinator(db)
     if lookup.error:
-        return None, (f"база координатора недоступна ({lookup.error}) — "
-                       f"найдено 0 ролей. {how_to_name}")
+        # роли не прочитаны, а не «не названы»: совет вписать слово увёл бы править то, что цело
+        return None, f"таблица ролей не прочитана ({lookup.error}) — кто координатор, неизвестно"
     if lookup.name:
         return lookup.name, "roles.lifecycle_reason (таблица ролей контура)"
     found = ("найдено 0 живых ролей-координаторов" if not lookup.found
@@ -175,14 +175,13 @@ def _card_owner(a, conn):
 
 
 def cmd_poll(a):
-    import sqlite3
+    import mezo_read
     from mezo_paths import resolve_db
     issues = _issues(a)
     if not issues:
         print("✅ открытых process-issues нет — канал пуст (это опрошено, а не предположено)")
         return
-    conn = sqlite3.connect(f"file:{Path(resolve_db(a.db, __file__)).as_posix()}?mode=ro",
-                           uri=True)
+    conn = mezo_read.connect(resolve_db(a.db, __file__), __file__)
     yellow = 0
     for it in issues:
         num, title = it["number"], it["title"]

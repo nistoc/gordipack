@@ -37,6 +37,7 @@ from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import mezo_paths                   # файл путей контура: каталог готовых файлов (карточка #677)
+import mezo_read                    # чтение базы — через службу
 
 
 # 🪤 Тот же класс: путь в каталог НАШЕГО репозитория документации. Новый контур писал бы
@@ -168,7 +169,7 @@ def main():
     args = ap.parse_args()
     args.db = str(resolve_db(args.db, __file__))   # R15a: от расположения скрипта, не от CWD
 
-    conn = sqlite3.connect(args.db)
+    conn = mezo_read.connect(args.db, __file__)
     if args.out_dir:
         out_dir = Path(args.out_dir)
     else:

@@ -161,14 +161,9 @@ def start_stub(db_path: str, task_id: int, message_id: int, extra_ok_paths: set)
 
 
 def materialize(root: pathlib.Path, name: str, text: str) -> pathlib.Path:
-    """Копия TOOL с ПОДМЕНЁННЫМ текстом — вместе с соседями (mezo_paths.py и т.п.),
-    без которых копия не запустится (см. mezo_stand.neighbours_of)."""
-    dest = root / name
-    dest.mkdir(parents=True, exist_ok=True)
-    target = dest / TOOL.name
+    """Копия TOOL с ПОДМЕНЁННЫМ текстом — вместе с соседями и адресом службы, без которых копия не запустится."""
+    target = mezo_stand.copy_tool(TOOL, root / name)
     target.write_text(text, encoding="utf-8")
-    for neighbour in mezo_stand.neighbours_of(TOOL):
-        shutil.copy2(neighbour, dest / neighbour.name)
     return target
 
 
