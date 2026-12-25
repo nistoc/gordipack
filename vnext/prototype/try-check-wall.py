@@ -43,8 +43,8 @@ def fill(made):
              "--body-file", body, "--done-when-file", done_when)
     con = sqlite3.connect(db)
     con.create_function("gordi_wall_writes_only", 0, lambda: 1)      # слово владельца команда берёт из журнала чата, здесь его нет
-    con.execute("INSERT INTO owner_words (said_at, chat, text_verbatim, source_file, source_line, verified_by, heard_by) VALUES "
-                "('2026-12-25 07:00:00', 'проба', 'слово владельца для пробы', 'проба.jsonl', 1, 'проба', 'PROTO')")
+    con.execute("INSERT INTO owner_words (said_at, chat, text_verbatim, source_file, source_line, verified_by, heard_by, noted_at) VALUES "
+                "('2026-12-25 07:00:00', 'проба', 'слово владельца для пробы', 'проба.jsonl', 1, 'проба', 'PROTO', '2026-12-25 07:00:00')")
     con.execute("UPDATE meta SET value = 'abcdef012345' WHERE key = 'template_commit'")      # пакет контура — не commit сборки службы
     con.commit()
     print("наполнено:", made.parent.name, {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
