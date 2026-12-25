@@ -336,9 +336,9 @@ BREAKS = [
     ("П6", "слова-пометки сравниваются как имена",
      'return re.search(r"[A-Za-z0-9]", word) is not None', "return True",
      {"T7"}),
-    ("П7", "запятая не разделяет имена",
+    ("П7", "запятая не разделяет имена, когда объявление читает программа",
      r're.split(r"[\s,]+", tools or "")', r're.split(r"[\s]+", tools or "")',
-     {"T8a", "T8b"}),
+     {"T8b"}),
     ("П8", "занятость судит программа отдельным чтением, а не отметка: проверка и вставка не одной транзакцией",
      "alongside=a.alongside.strip() if a.alongside is not None else None)",
      "alongside=a.alongside.strip() if a.alongside is not None else None if con.execute("
@@ -376,6 +376,9 @@ SERVICE_BREAKS = [
     ("П12", "общим считается любое названное имя, а не пересечение с чужим объявлением",
      "' ' || n.value || ' ') > 0) AS shared", "' ') > 0) AS shared",
      {"T5d", "T6", "T7"}, 1),
+    ("П15", "запятая в чужом объявлении не разделяет имена при взятии",
+     "replace(tools, ',', ' ')", "replace(tools, ',', ',')",
+     {"T8a"}, 2),
 ]
 BREAKS_TOTAL = len(BREAKS) + len(SERVICE_BREAKS)
 

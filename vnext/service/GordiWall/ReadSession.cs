@@ -49,7 +49,7 @@ internal static class ReadSession
         SELECT * FROM (
             SELECT id, role, tools, reason, taken_at, until_utc,
                    (SELECT group_concat(n.value, ', ') FROM json_each(:names) n
-                    WHERE instr(' ' || replace(replace(replace(replace(tools, ',', ' '), char(9), ' '), char(10), ' '), char(13), ' ') || ' ',
+                    WHERE instr(' ' || replace(replace(replace(replace(tools, ',', ','), char(9), ' '), char(10), ' '), char(13), ' ') || ' ',
                                 ' ' || n.value || ' ') > 0) AS shared
             FROM tool_leases
             WHERE released_at IS NULL
