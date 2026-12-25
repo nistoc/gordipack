@@ -406,27 +406,35 @@ MUTANTS = {
 }
 
 
+def main_on_copy(text: str) -> int:
+    """Случаи ①–③ против копии guard-all.py с текстом text."""
+    global GUARD
+    original = GUARD
+    with mezo_stand.broken_copy(original, text) as copied:
+        GUARD = copied
+        try:
+            return main(zero_day=False)
+        finally:
+            GUARD = original
+
+
 def selftest() -> int:
-    # Случаи нулевого дня (④–⑨) собирают свежий контур и свои поломки на КОПИЯХ; самопроверка правит
-    # испытуемый файл на месте и судит только ①–③ — поэтому зовёт main без них.
-    print("═══ чистый прогон ═══")
-    if main(zero_day=False) != 0:
-        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
+    # Случаи нулевого дня (④–⑨) собирают свежий контур и свои поломки; самопроверка судит только ①–③ — поэтому
+    # зовёт main без них. Поломка вносится в копию guard-all.py, сам файл только читается.
+    orig = GUARD.read_text(encoding="utf-8")
+    print("═══ прогон на копии без поломки ═══")
+    if main_on_copy(orig) != 0:
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА КОПИИ БЕЗ ПОЛОМКИ — самопроверка невозможна")
         return 1
     survived = 0
-    orig = GUARD.read_text(encoding="utf-8")
     for name, mut in MUTANTS.items():
         bad = mut(orig)
         if bad == orig:
             print(f"⚠️ {name}: паттерн не найден — нарочная поломка НЕ ВСТАЛА, считаю ВЫЖИВШИМ")
             survived += 1
             continue
-        GUARD.write_text(bad, encoding="utf-8")
-        try:
-            print(f"═══ нарочная поломка {name} ═══")
-            caught = main(zero_day=False) != 0
-        finally:
-            GUARD.write_text(orig, encoding="utf-8")
+        print(f"═══ нарочная поломка {name} ═══")
+        caught = main_on_copy(bad) != 0
         print(f"{'✅ поймал' if caught else '🔴 НЕ ПОЙМАЛ'}: {name}")
         survived += 0 if caught else 1
     print(f"\nИТОГ: {len(MUTANTS)-survived}/{len(MUTANTS)} нарочных поломок поймано")

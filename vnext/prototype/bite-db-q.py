@@ -105,7 +105,7 @@ def main() -> int:
     return 0
 
 
-# ══ МУТАНТЫ (правят живой db-q.py с откатом). Не вставший = ВЫЖИВШИЙ. ══
+# ══ НАРОЧНЫЕ ПОЛОМКИ — в копии db-q.py; сам файл только читается. Не вставшая считается непойманной. ══
 MUTANTS = {
     "M1-подсказка-колонок-отключена": lambda s: s.replace(
         'if "no such column" in err:', 'if False:'),
@@ -116,25 +116,33 @@ MUTANTS = {
 }
 
 
+def main_on_copy(text: str) -> int:
+    """Все случаи против копии db-q.py с текстом text."""
+    global DBQ
+    original = DBQ
+    with mezo_stand.broken_copy(original, text) as copied:
+        DBQ = copied
+        try:
+            return main()
+        finally:
+            DBQ = original
+
+
 def selftest() -> int:
-    print("═══ чистый прогон ═══")
-    if main() != 0:
-        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
+    orig = DBQ.read_text(encoding="utf-8")
+    print("═══ прогон на копии без поломки ═══")
+    if main_on_copy(orig) != 0:
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА КОПИИ БЕЗ ПОЛОМКИ — самопроверка невозможна")
         return 1
     survived = 0
-    orig = DBQ.read_text(encoding="utf-8")
     for name, mut in MUTANTS.items():
         bad = mut(orig)
         if bad == orig:
             print(f"⚠️ {name}: паттерн не найден — нарочная поломка НЕ ВСТАЛА, считаю ВЫЖИВШИМ")
             survived += 1
             continue
-        DBQ.write_text(bad, encoding="utf-8")
-        try:
-            print(f"═══ нарочная поломка {name} ═══")
-            caught = main() != 0
-        finally:
-            DBQ.write_text(orig, encoding="utf-8")
+        print(f"═══ нарочная поломка {name} ═══")
+        caught = main_on_copy(bad) != 0
         print(f"{'✅ поймал' if caught else '🔴 НЕ ПОЙМАЛ'}: {name}")
         survived += 0 if caught else 1
     print(f"\nИТОГ: {len(MUTANTS)-survived}/{len(MUTANTS)} нарочных поломок поймано")
