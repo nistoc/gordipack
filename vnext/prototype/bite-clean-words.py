@@ -2012,6 +2012,10 @@ def case_guard_all(p: Pass) -> tuple:
     db = where / ".mezosync" / "mezosync.db"         # общий прогон берёт базу рядом с собой: каталог — как у контура
     db.parent.mkdir()
     shutil.copytree(p.scripts, db.parent / "scripts")
+    # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
+    lost = mezo_stand.give_service(stand_kit.SCRIPTS, db.parent / "scripts")
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     shutil.copyfile(p.run.stand.db, db)
     put(db, note(1, "Поставил новый прибор у входа."))
     guard = db.parent / "scripts" / "guard-all.py"

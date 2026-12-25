@@ -58,6 +58,8 @@ check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfconta
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
 check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py
+# мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-checks-read.py	файл=scripts/guard-all.py,scripts/guard-cursor-segments.py,scripts/guard-stub-expectations.py,scripts/verify-install.py,scripts/mezo_read.py,vnext/prototype/guard-rule-expiry.py,vnext/prototype/guard-memory-section-refs.py,vnext/prototype/guard-role-sessions-live.py,vnext/prototype/check-dangling-refs.py	мимо=breaks	поля=BREAKS:3,4,2
 # раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
 check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main:3
 check	bite-copy-tool-origin.py	файл=vnext/prototype/mezo_stand.py,vnext/prototype/bite-update-tools-rev.py	поля=BREAKS:4,5,3

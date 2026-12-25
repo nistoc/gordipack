@@ -116,6 +116,10 @@ def build_guard_stand(root: Path) -> dict:
     ours = root / "atlas"
     shutil.copytree(mezo_target.scripts_root(), ours / ".mezosync" / "scripts",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
+    lost = mezo_stand.give_service(mezo_target.scripts_root(), ours / ".mezosync" / "scripts")
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     mezo_stand.snapshot_db(mezo_paths.live_db(__file__), ours / ".mezosync" / "mezosync.db")
     theirs = root / "neigh"
     (theirs / ".mezosync").mkdir(parents=True)

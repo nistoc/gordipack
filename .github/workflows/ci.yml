@@ -354,6 +354,13 @@ jobs:
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-read-session.py --break
 
+      # Проверки контура и общий прогон читают базу через службу: каждая отвечает по данным стенда и файл его базы не
+      # открывает; службы нет — «не проверено» и код 69, а не «всё в порядке», общий прогон называет причину один раз.
+      # Базу строит сама; с --break — тринадцать нарочных поломок в копиях проверок, службу не собирает.
+      - name: Приёмка чтения базы проверками контура (bite-checks-read.py)
+        if: matrix.part == 1
+        run: python pack/vnext/prototype/bite-checks-read.py --break
+
       # Перископ читает базу через ту же службу. Приёмка собирает его из исходников, ставит на стенд базу и службу и спрашивает
       # все адреса GET; отдельно — службы нет, служба старая, запрос оборван. С --break — восемь нарочных поломок одной сборкой.
       - name: Приёмка Перископа через службу (bite-periscope-read.py)
@@ -639,6 +646,10 @@ jobs:
       # Та же приёмка, что в задании python: пути, запуск и остановка процесса службы в Windows другие.
       - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
         run: python vnext/prototype/bite-shared-read.py
+
+      # Та же приёмка, что в задании python: запуск проверок и их дочерних программ в Windows другой.
+      - name: Приёмка чтения базы проверками контура (bite-checks-read.py)
+        run: python vnext/prototype/bite-checks-read.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
