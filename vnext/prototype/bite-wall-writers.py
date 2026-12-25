@@ -22,6 +22,8 @@ r"""ПРИЁМКА ПРОВЕРКИ ПИСАТЕЛЕЙ МИМО СЛУЖБЫ: vn
   ⑪ писатель перечня пишет в таблицу под отказом, которой ему SANCTIONED_WRITERS не даёт, — находка, таблица названа
   ⑫ новая программа пишет в память ролей, в реестр ролей и в таблицу, на которой отказа нет, а пишет её только служба
      (SERVICE_ONLY_TABLES), — находка, все три таблицы названы
+  ⑬ манифест контура (таблица meta): пишет неназванная программа — находка; у названной в списке ключей появился лишний —
+     находка с этим ключом; названная пишет мимо сверки со списком — находка со строкой; без отступлений — чисто
 
 НАРОЧНАЯ ПОЛОМКА (в КОПИИ проверки; якорь замены обязан найтись ровно один раз)
   П1 поиск не видит REPLACE INTO → обязан провалиться ⑥
@@ -30,6 +32,9 @@ r"""ПРИЁМКА ПРОВЕРКИ ПИСАТЕЛЕЙ МИМО СЛУЖБЫ: vn
   П4 рабочие программы не судятся → ⑩
   П5 сверка «писатель пишет только в разрешённые ему таблицы» выключена → ⑪
   П6 таблицы SERVICE_ONLY_TABLES не судятся → ⑫
+  П7 неназванная программа, пишущая в meta, пропущена → ⑬
+  П8 список ключей программы с разрешённым не сличён → ⑬
+  П9 запись в meta мимо сверки со списком не ищется → ⑬
 
 КОДЫ ВЫХОДА: 1 — есть провал; 2 — провалов нет, но что-то не измерено; 0 — всё измерено и прошло.
 
@@ -205,6 +210,25 @@ def main() -> int:
         case("⑫", "новая программа пишет в память, права ролей и навыки ролей — находка, все три таблицы названы",
              rc == 1 and said12 in out, f"код {rc} (ждём 1); слова «{said12}» {'есть' if said12 in out else 'НЕТ'}")
 
+        # ⑬ манифест контура: программа, её ключи и место записи
+        installer = "scripts/update-tools.py"
+        real = (PACK / installer).read_text(encoding="utf-8")
+        meta_sql = 'def go(con):\n    con.execute("INSERT INTO meta (key, value) VALUES (1, 2)")\n'
+        trees = {"clean": (installer, real), "stranger": ("scripts/stranger.py", meta_sql),
+                 "extra-key": (installer, real.replace("MANIFEST_KEYS = (", 'MANIFEST_KEYS = ("extra_key", ', 1)),
+                 "loose": (installer, real + "\n\n" + meta_sql)}
+        said13 = {"stranger": "scripts/stranger.py пишет в meta", "extra-key": "extra_key",
+                  "loose": f"запись в meta без сверки с MANIFEST_KEYS, строки {len(real.splitlines()) + 4}"}
+        got13 = {}
+        for name, (rel, text) in trees.items():
+            r = sample_copy(stand, f"c13-{name}")
+            (r / rel).write_text(text, encoding="utf-8", newline="\n")
+            got13[name] = run_tool(TOOL, r)
+        case("⑬", "манифест: чужая программа, лишний ключ, запись мимо сверки — находки; без отступлений — чисто",
+             got13["clean"][0] == 0 and all(got13[n][0] == 1 and word in got13[n][1] for n, word in said13.items()),
+             "; ".join(f"{n}: код {rc}" + ("" if n == "clean" else f", слова {'есть' if said13[n] in out else 'НЕТ'}")
+                       for n, (rc, out) in got13.items()))
+
         # нарочные поломки — в КОПИИ проверки; у каждой свой случай, обязанный провалиться
         src = TOOL.read_text(encoding="utf-8")
         # (имя, якорь в проверке, замена, образец дерева, слово, которое поломанная проверка обязана НЕ назвать, случай)
@@ -220,6 +244,12 @@ def main() -> int:
              "сверка с таблицами SANCTIONED_WRITERS выключена"),
             ("П6", "write_re(refused + service_only)", "write_re(refused)", stand / "c12", "role_skill", "⑫",
              "таблицы, которые пишет только служба без отказа, не судятся"),
+            ("П7", "        if relpath not in MANIFEST_PROGRAMS:\n", "        if relpath not in MANIFEST_PROGRAMS:\n            continue\n",
+             stand / "c13-stranger", said13["stranger"], "⑬", "неназванная программа, пишущая в meta, пропущена"),
+            ("П8", "        if set(keys or ()) != set(MANIFEST_PROGRAMS[relpath]):", "        if False:", stand / "c13-extra-key",
+             said13["extra-key"], "⑬", "список ключей программы с разрешённым не сличён"),
+            ("П9", "        if loose:\n", "        if False:\n", stand / "c13-loose", said13["loose"], "⑬",
+             "запись в meta мимо сверки со списком не ищется"),
         ]
         for name, anchor, repl, sample, word, num, what in breaks:
             if src.count(anchor) != 1:

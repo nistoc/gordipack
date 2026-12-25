@@ -292,7 +292,8 @@ def case_question(run) -> tuple:
     where = place(run, "question")
     folder = chats(where, alpha=[typed("08:00:00", "начинай", **HUMAN), *window("09:28:42", "09:34:46")])
     r = judge(run, where, f"Выбор владельца {DAY} 09:28 UTC: «Сузить до одной».\n")
-    address = f"{(folder / 'alpha-0000-1111.jsonl').as_posix()}:3"
+    # искатель раскрывает каталог записей: у Temp с коротким именем Windows (N1F27~1.TEM) в печати стоит полное
+    address = f"{(folder.resolve() / 'alpha-0000-1111.jsonl').as_posix()}:3"
     kept = where / "tmp" / "find-owner-word"
     return told([(f"код {r.code}", r.code == 1), ("написанный час", "написано 09:28 UTC" in r.out),
                  ("свой временный каталог убран", kept.is_dir() and not any(kept.iterdir())),

@@ -69,7 +69,8 @@ internal static partial class MemoryWriteBody
     // ───────────── сведение ─────────────
 
     /// <summary>
-    /// Свести записи с текстом раздела в точке возврата: сбой назван в ответе (state = "failed"), сохранения не отменяет.
+    /// Свести записи с текстом раздела в точке возврата: сбой назван в ответе (state = "failed"), сохранения не отменяет —
+    /// кроме сбоя, вместе с которым пропала вся транзакция: тогда не записано ничего, и служба отказывает.
     /// state: "skipped" — клиент кусков не прислал; "no-table" — таблицы записей в базе нет; "done" — сведено.
     /// </summary>
     private static JsonObject SyncRecords(
@@ -78,17 +79,16 @@ internal static partial class MemoryWriteBody
         if (part is null) return new JsonObject { ["state"] = "skipped" };
         p.Step = "записи раздела";
         if (!HasTable(conn, "phoenix_records")) return new JsonObject { ["state"] = "no-table" };
-        conn.Db.Exec("SAVEPOINT memory_records");
+        conn.Savepoint("memory_records");
         try
         {
             var done = MatchRecords(conn, who, section, body, part);
-            conn.Db.Exec("RELEASE memory_records");
+            conn.Release("memory_records");
             return done;
         }
-        catch (Exception e) when (e is not CardsExit)
+        catch (Exception e) when (OnlyThisPart(conn, e))
         {
-            conn.Db.Exec("ROLLBACK TO memory_records");
-            conn.Db.Exec("RELEASE memory_records");
+            conn.RollbackTo("memory_records");
             return new JsonObject { ["state"] = "failed", ["reason"] = OneLine(e.Message) };
         }
     }
@@ -212,7 +212,7 @@ internal static partial class MemoryWriteBody
         OnlyOwn(io, who, lost);
         return Write(io, who, lost, (conn, p) =>
         {
-            Begin(conn);
+            Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
             var (body, _) = CheckSeen(io, conn, who, section, seen, lost);
             if (body is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{section} нет");
@@ -260,7 +260,7 @@ internal static partial class MemoryWriteBody
     private static int OneRecord(BodyOutput io, Caller who, string lost, long id, Action<CardsConn> change) =>
         Write(io, who, lost, (conn, p) =>
         {
-            Begin(conn);
+            Begin(conn, p);
             p.Step = "правка записи";
             change(conn);
             var changed = conn.RowCount;
@@ -292,7 +292,7 @@ internal static partial class MemoryWriteBody
         OnlyOwn(io, who, lost);
         return Write(io, who, lost, (conn, p) =>
         {
-            Begin(conn);
+            Begin(conn, p);
             var at = Now(conn);
             foreach (var id in ids)
             {

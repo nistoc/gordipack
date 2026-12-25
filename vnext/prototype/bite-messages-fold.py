@@ -231,17 +231,14 @@ def main() -> int:
     stand = pathlib.Path(tempfile.mkdtemp(prefix="bite-fold-"))
     try:
         db = stand / "copy.db"
-        src = sqlite3.connect(str(mezo_paths.live_db(__file__)))
-        dst = sqlite3.connect(str(db))
-        src.backup(dst)
-        dst.close()
-        src.close()
+        # отказ записи мимо службы снимок не несёт: записки стенда кладутся прямо в базу, перенос при отказе судит bite-wall-guard.py
+        mezo_stand.snapshot_db(mezo_paths.live_db(__file__), db)
 
         # копия инструмента и его соседей рядом (он читает mezo_refs из своего каталога)
         tool = stand / "messages-fold.py"
         shutil.copy2(live_tool, tool)
         shutil.copy2(mezo_target.script("mezo_refs.py"), stand / "mezo_refs.py")
-        for name in ("read-broadcasts.py", "write-message.py"):
+        for name in ("read-broadcasts.py", "write-message.py", "mezo_wall.py"):
             src_file = mezo_paths.live_scripts(__file__) / name
             if src_file.is_file():
                 shutil.copy2(src_file, stand / name)

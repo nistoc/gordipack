@@ -58,7 +58,7 @@ internal sealed class CardsConn : IDisposable
     public static implicit operator SqliteDb(CardsConn conn) => conn.Db;
 
     /// <summary>conn.in_transaction: открыта ли транзакция (спрашивается у самой библиотеки).</summary>
-    public bool InTransaction => CardsNative.sqlite3_get_autocommit(Db.Handle) == 0;
+    public bool InTransaction => Db.InTransaction;
 
     /// <summary>conn.execute(sql, параметры): все строки ответа; перед изменяющим запросом вне транзакции — «BEGIN».</summary>
     public List<SqliteRow> Execute(string sql, params object?[] parameters)
@@ -85,6 +85,28 @@ internal sealed class CardsConn : IDisposable
     public void Rollback()
     {
         if (InTransaction) Db.Exec("ROLLBACK");
+    }
+
+    /// <summary>
+    /// Точка возврата внутри открытой транзакции. Вне её SAVEPOINT начал бы свою транзакцию, а RELEASE сохранил бы её:
+    /// часть записи пережила бы отказ от целого. Поэтому без транзакции — сбой.
+    /// </summary>
+    public void Savepoint(string name)
+    {
+        if (!InTransaction)
+            throw new InvalidOperationException("транзакция записи оборвалась, точку возврата ставить не в чем");
+        Db.Exec($"SAVEPOINT {name}");
+    }
+
+    /// <summary>Оставить сделанное после точки возврата; сохранит его фиксация всей транзакции.</summary>
+    public void Release(string name) => Db.Exec($"RELEASE {name}");
+
+    /// <summary>Отменить сделанное после точки возврата. Транзакции уже нет — отменять нечего: её откатила сама SQLite.</summary>
+    public void RollbackTo(string name)
+    {
+        if (!InTransaction) return;
+        Db.Exec($"ROLLBACK TO {name}");
+        Db.Exec($"RELEASE {name}");
     }
 
     /// <summary>cursor.lastrowid: номер строки последнего INSERT этого соединения.</summary>
@@ -197,8 +219,10 @@ internal static class CardsCommon
     /// <summary>
     /// Попадает ли отказ библиотеки под «except sqlite3.OperationalError» у Python: коды ERROR, PERM, ABORT, BUSY, LOCKED,
     /// READONLY, INTERRUPT, IOERR, FULL, CANTOPEN, PROTOCOL, EMPTY, SCHEMA (нет таблицы, база занята, только чтение и т.п.).
+    /// Отказ, унёсший открытую транзакцию, сюда не входит: по этому признаку отказ глушат и пишут дальше.
     /// </summary>
-    public static bool IsOperationalError(SqliteException e) => (e.Code & 0xff) is 1 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 13 or 14 or 15 or 16 or 17;
+    public static bool IsOperationalError(SqliteException e) =>
+        !e.TransactionLost && (e.Code & 0xff) is 1 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 13 or 14 or 15 or 16 or 17;
 
     // ───────────── набор задач (пул) и направление ─────────────
 

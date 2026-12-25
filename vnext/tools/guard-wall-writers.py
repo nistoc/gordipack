@@ -21,7 +21,11 @@
   (3) имя функции gordi_wall_writes_only и вызов register_writer( встречаются (в файлах .py и .cs) только у писателей перечня и в
       местах из FN_ALLOWED; вне их — находка;
   (4) у «писателя перечня» есть вызов register_writer(, имена таких писателей совпадают с mezo_wall.SANCTIONED_WRITERS, а таблицы под
-      отказом, в которые он пишет по тексту, ему там разрешены.
+      отказом, в которые он пишет по тексту, ему там разрешены;
+  (5) манифест контура (таблица meta) и журнал схемы (schema_migrations) пишут не через службу, поэтому здесь названа каждая
+      программа, а у пишущей сведения о версиях — и каждый ключ (MANIFEST_PROGRAMS). Ключ в ней может прийти из переменной, поэтому
+      запись стоит только в функции, которая сверяет ключ со списком MANIFEST_KEYS своей программы, а список — тот же, что здесь.
+      Судятся программы, которые получает контур (scripts, vnext/prototype); шаги схемы (scripts/migrations) и прототипы — нет.
 
 ГРАНИЦА: судятся только .py (и .cs для имени функции). Файлы .sql (rules/universal.sql и доменные) в rules пишут не они, а сборщики
 через executescript, до включения отказа; оба сборщика названы видом «посев из .sql до включения отказа».
@@ -49,6 +53,19 @@ NO_TEXT_KINDS = {VAR_KIND, SEED_KIND}         # у этих видов SQL-за�
 JUDGED_EVERYWHERE = ("rules", "owner_words", "improve_classes", "improve_events", "improve_class_log", "improve_measures")
 FN_NAME = "gordi_wall_writes_only"
 REGISTER_CALL = "register_writer("
+# манифест: программа → ключи meta, которые ей можно писать
+MANIFEST_PROGRAMS = {
+    "scripts/update-tools.py": ("template_commit", "template_source", "template_recorded_at", "template_files_sha",
+                                "template_closure", "template_previous", "wall_digest"),
+    "scripts/init-group.py": ("group_name", "template_source", "template_commit", "template_copied_at", "template_files_sha",
+                              "pack_rule_sets", "wall_digest"),
+    "scripts/rules-from-pack.py": ("pack_rules_base", "pack_rules_skipped"),
+}
+# пишут в meta не о версиях: программа → её ключ
+META_OTHER = {"scripts/clean-words.py": "words_clean — ответ владельца о чистке слов", "scripts/md-phase.py": "md_phase — фаза перехода",
+              "vnext/prototype/migrate-live.py": "schema_version — разовый перенос старой базы, у которой журнала схемы нет"}
+JOURNAL_PROGRAMS = ("scripts/schema_journal.py", "scripts/init-group.py", "vnext/prototype/migrate-live.py")
+KEYS_NAME = "MANIFEST_KEYS"
 # места, где имя функции отказа и вызов register_writer( допустимы, кроме самих писателей (шаблоны путей от корня пакета)
 FN_ALLOWED = (
     "scripts/mezo_wall.py", "vnext/prototype/mezo_wall.py",
@@ -100,6 +117,46 @@ def written_tables(path, pattern):
     except (SyntaxError, UnicodeDecodeError) as e:
         raise ValueError(f"{path.as_posix()}: файл не разобран ({e.__class__.__name__})") from e
     return {m.group(1).lower() for text in texts for m in pattern.finditer(text)}
+
+
+def declared_keys(tree):
+    """MANIFEST_KEYS программы кортежем строк; имя внутри списка раскрывается по константам модуля. None — списка нет или в нём
+    есть то, что по тексту не раскрыть."""
+    constants = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
+    value = constants.get(KEYS_NAME)
+    keys = [constants.get(e.id) if isinstance(e, ast.Name) else e for e in getattr(value, "elts", [None])]
+    return tuple(k.value for k in keys) if all(isinstance(k, ast.Constant) for k in keys) else None
+
+
+def judge_manifest(root, prototypes):
+    """(5): находки о программах, которые пишут в meta и schema_migrations."""
+    findings = []
+    meta, journal = write_re(("meta",)), write_re(("schema_migrations",))
+    for p in tree_files(root, {".py"}):
+        relpath = rel(root, p)
+        if not is_program(relpath) or not relpath.startswith(("scripts/", "vnext/prototype/")) \
+                or relpath.startswith("scripts/migrations/") or relpath in prototypes:
+            continue
+        if written_tables(p, journal) and relpath not in JOURNAL_PROGRAMS:
+            findings.append(f"{relpath} пишет в журнал схемы schema_migrations: строку шага пишет schema_journal.py")
+        if not written_tables(p, meta) or relpath in META_OTHER:
+            continue
+        if relpath not in MANIFEST_PROGRAMS:
+            findings.append(f"{relpath} пишет в meta, а среди писателей манифеста его нет: назови программу и её ключи в {Path(__file__).name}")
+            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        keys = declared_keys(tree)
+        if set(keys or ()) != set(MANIFEST_PROGRAMS[relpath]):
+            findings.append(f"{relpath}: ключи {KEYS_NAME} — {', '.join(sorted(keys)) if keys else 'списка нет'}, а разрешены "
+                            f"{', '.join(sorted(MANIFEST_PROGRAMS[relpath]))}")
+        checked = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+                   and any(isinstance(n, ast.Name) and n.id == KEYS_NAME for n in ast.walk(f))]
+        inside = {id(n) for f in checked for n in ast.walk(f)}
+        loose = [n.lineno for n in ast.walk(tree)
+                 if isinstance(n, ast.Constant) and isinstance(n.value, str) and meta.search(n.value) and id(n) not in inside]
+        if loose:
+            findings.append(f"{relpath}: запись в meta без сверки с {KEYS_NAME}, строки {', '.join(map(str, loose))}")
+    return findings
 
 
 def read_list(path):
@@ -180,6 +237,7 @@ def judge(root, list_path):
     if by_name != set(sanctioned):
         findings.append(f"писатели перечня и mezo_wall.SANCTIONED_WRITERS расходятся: только в {LIST_NAME} — "
                         f"{sorted(by_name - set(sanctioned)) or 'нет'}; только в SANCTIONED_WRITERS — {sorted(set(sanctioned) - by_name) or 'нет'}")
+    findings += judge_manifest(root, {relpath for relpath, kinds in kinds_of.items() if "прототип" in kinds})
     return findings, len(writing), len(items)
 
 

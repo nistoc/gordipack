@@ -1,115 +1,66 @@
-name: Проба полного набора
-'on':
+# Проба возврата к прежней версии. Живёт только в ветке try-memory, в main не вливается.
+name: Проба возврата к прежней версии
+
+on:
   push:
-    branches:
-    - try-memory
+    branches: [try-memory]
+
 permissions:
   contents: read
+
 concurrency:
   group: try-memory
   cancel-in-progress: true
+
 jobs:
-  steps:
-    name: Шаги CI ${{ matrix.shard.n }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
+  try:
+    name: Проба ${{ matrix.os }} ${{ matrix.shard.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard:
-        - n: early
-          ids: 2,3,4,5,6,7,8,9,10,13
-          fresh: 'no'
-        - n: '1'
-          ids: '42'
-          fresh: 'yes'
-        - n: '2'
-          ids: 27,53
-          fresh: 'yes'
-        - n: '3'
-          ids: 19,22,39,40,46
-          fresh: 'yes'
-        - n: '4'
-          ids: 23,28,30,33,43
-          fresh: 'yes'
-        - n: '5'
-          ids: 26,29,34,47,52,54
-          fresh: 'yes'
-        - n: '6'
-          ids: 37,38,45,55
-          fresh: 'yes'
-        - n: '7'
-          ids: 15,17,21,24,25,41,50,51
-          fresh: 'yes'
-        - n: '8'
-          ids: 16,18,20,31,32,35,36,44,48,49
-          fresh: 'yes'
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-rules-from-pack.py;vnext/prototype/bite-feed-note.py;vnext/prototype/bite-wall-writers.py"}, {"n": 2, "calls": "vnext/prototype/bite-wall-guard.py;vnext/prototype/bite-update-tools-rev.py;vnext/prototype/bite-self-update.py"}, {"n": 3, "calls": "vnext/prototype/bite-improve-events.py;vnext/prototype/bite-fresh-circuit.py;vnext/prototype/bite-messages-fold.py"}, {"n": 4, "calls": "vnext/prototype/bite-improve-guard.py;vnext/prototype/bite-update-tools-back.py;vnext/prototype/bite-loud-cleanup.py"}]
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
     steps:
-    - uses: actions/checkout@v6
-      with:
-        path: pack
-        fetch-depth: 0
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '3.12'
-    - uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: 10.0.x
-    - name: Сборка службы
-      working-directory: pack
-      run: 'python scripts/mezo_wall.py build
-
-        python scripts/mezo_wall.py check
-
-        python -m pip install -q pyyaml -r tests/requirements.txt
-
-        '
-    - name: Свежий контур
-      if: ${{ matrix.shard.fresh == 'yes' }}
-      run: python pack/scripts/init-group.py --name ci --path "$GITHUB_WORKSPACE/.mezosync" --domain data-platform --roles coord core stud taxo
-    - name: Шаги
-      run: python pack/.github/try_steps.py ${{ matrix.shard.ids }}
-    - uses: actions/upload-artifact@v6
-      if: always()
-      with:
-        name: logs-steps-${{ matrix.shard.n }}
-        path: logs
-  outside:
-    name: Набор вне CI
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        path: pack
-        fetch-depth: 0
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '3.14'
-    - uses: actions/setup-dotnet@v5
-      with:
-        dotnet-version: 10.0.x
-    - name: Сборка службы
-      working-directory: pack
-      run: 'python scripts/mezo_wall.py build
-
-        python scripts/mezo_wall.py check
-
-        python -m pip install -q pyyaml -r tests/requirements.txt
-
-        '
-    - name: Свежий контур
-      run: python pack/scripts/init-group.py --name ci --path "$GITHUB_WORKSPACE/.mezosync" --domain data-platform --roles coord core stud taxo
-    - name: Набор
-      run: python pack/vnext/prototype/bite-all.py --outside-ci --budget-minutes 170 --summary-file "$RUNNER_TEMP/bites-outside-ci/summary.txt"
-    - uses: actions/upload-artifact@v6
-      if: always()
-      with:
-        name: outside-summary
-        path: ${{ runner.temp }}/bites-outside-ci/summary.txt
-    - uses: actions/upload-artifact@v6
-      if: always()
-      with:
-        name: outside-failures
-        path: /tmp/bite-all-failures/
-        if-no-files-found: ignore
+      - uses: actions/checkout@v6
+        with:
+          path: pack
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Сборка службы
+        working-directory: pack
+        run: |
+          python scripts/mezo_wall.py build
+          python scripts/mezo_wall.py check
+          python -m pip install -q -r tests/requirements.txt
+      - name: Приёмки
+        env:
+          CALLS: ${{ matrix.shard.calls }}
+        run: |
+          python pack/scripts/init-group.py --name ci --path "$GITHUB_WORKSPACE/.mezosync" --domain data-platform --roles coord core stud taxo > init.txt 2>&1 || { cat init.txt; exit 1; }
+          set +e; mkdir -p logs; bad=0
+          IFS=';' read -ra list <<< "$CALLS"
+          for c in "${list[@]}"; do
+            [ -z "$c" ] && continue
+            set -- $c; n=$(basename "$1" .py)$(printf %s "${*:2}" | tr -c "a-zA-Z0-9" "_")
+            s=$(date +%s); timeout 1500 python pack/$c > logs/$n.txt 2>&1; code=$?
+            echo "── $c: код $code, секунд $(( $(date +%s) - s )), ✅ $(grep -c '✅' logs/$n.txt), 🔴 $(grep -c '🔴' logs/$n.txt)"
+            if [ $code -ne 0 ]; then bad=1; grep -n '🔴' logs/$n.txt | head -40; tail -25 logs/$n.txt; fi
+          done
+          echo "── конец приёмок"; exit $bad
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: logs-${{ matrix.os }}-${{ matrix.shard.n }}
+          path: logs
