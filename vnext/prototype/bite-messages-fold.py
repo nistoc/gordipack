@@ -434,7 +434,12 @@ def main() -> int:
              f"{'да' if UNREAD_WORD in output9 and TEST_READER in output9 else 'НЕТ'}", differ=True)
 
         # ── ⑩ самопроверка: копия инструмента со сломанным отбором обязана отказать сама
-        nofilter = stand / "messages-fold-nofilter.py"
+        # писатель мимо службы узнаётся по имени файла (mezo_wall.register_writer) ⇒ копия зовётся как инструмент и лежит
+        # в своём каталоге, соседи — рядом с ней
+        nofilter = stand / "nofilter" / tool.name
+        nofilter.parent.mkdir()
+        for beside in stand.glob("*.py"):
+            shutil.copy2(beside, nofilter.parent / beside.name)
         tool_text = tool.read_text(encoding="utf-8")
         filter_present = FILTER_LINE in tool_text
         nofilter.write_text(tool_text.replace(FILTER_LINE, "        if False:"), encoding="utf-8")
