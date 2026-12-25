@@ -41,14 +41,17 @@ questions = list(dict.fromkeys(questions))
 total = different = 0
 for name, db in (("стенд, 5025 записок и 700 карточек", stand.db), ("база другого устройства", stand.loose), ("свежий контур CI", ci), ("файл не база", stand.alien)):
     with bite.Periscope(old, root / "old.log", db) as a, bite.Periscope(new, root / "new.log", db) as z:
-        bad = []
+        bad, words = [], 0
         for q in questions:
             x, y = raw(a, q), raw(z, q)
-            if x[:2] != y[:2]:
+            if x[0] >= 500 and y[0] == 503:
+                words += 1          # отказ базы: прежний молчал кодом 500 или говорил словами своей библиотеки
+                if name != "файл не база": print("  отказ", q, x[0], x[1].decode()[-200:], "→", y[0], y[1].decode()[-200:])
+            elif x[:2] != y[:2]:
                 i = next((i for i, (m, n) in enumerate(zip(x[1], y[1])) if m != n), min(len(x[1]), len(y[1])))
                 bad.append(f"  {q}: {x[0]}/{y[0]} · прежний …{x[1][max(0, i-60):i+160].decode('utf-8', 'replace')} · новый …{y[1][max(0, i-60):i+160].decode('utf-8', 'replace')}")
         total += len(questions); different += len(bad)
-        print(f"— {name}: вопросов {len(questions)}, разных тел {len(bad)}"); print("\n".join(bad))
+        print(f"— {name}: вопросов {len(questions)}, разных тел {len(bad)}, отказов у обоих {words}" + "".join("\n" + b for b in bad))
         if db != stand.db: continue
         print("медиана 15, мс: адрес · прежний · новый")
         for q in ["/health", "/sources", "/overview", "/schema", "/roles", "/rules", "/pool", "/tracks", "/tasks", "/tasks/grouped", "/tasks/history", "/tasks/1", "/messages", "/messages?limit=200", "/messages?search=100%25", "/messages/1", "/writers"]:
@@ -59,8 +62,9 @@ for name, db in (("стенд, 5025 записок и 700 карточек", sta
         t = {0: [], 1: []}
         for _ in range(15):
             for i, p in enumerate((a, z)):
-                s = time.perf_counter(); con = sqlite3.connect(stand.db); con.execute("UPDATE meta SET value = value WHERE key='group_name'"); con.commit(); con.close()
-                assert p.ask("/refresh", {})[0] == 200; t[i].append((time.perf_counter() - s) * 1000)
+                s = time.perf_counter(); con = sqlite3.connect(stand.db); con.execute("UPDATE meta SET value = ? WHERE key='group_name'", (str(s),)); con.commit(); con.close()
+                said = p.ask("/refresh", {}); t[i].append((time.perf_counter() - s) * 1000)
+                assert said[0] == 200 and p.ask("/overview")[1]["groupName"] == str(s), said
         print(f"  пересборка снимка (POST /refresh) · {statistics.median(t[0]):.0f} · {statistics.median(t[1]):.0f}")
 print(f"ИТОГ сличения: вопросов {total}, разных тел {different}")
 # настоящая старая служба

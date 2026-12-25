@@ -31,6 +31,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -155,7 +156,7 @@ def build(folder: Path, edits=()) -> Path:
         print(f"   {mezo_wall.check_build_memory()}")
     except mezo_wall.WallError as e:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: Перископ не собрать — {e}")
-    done = subprocess.run([dotnet, "build", "Gordi.Periscope.Api.csproj", "-c", "Release", "-m:1", "--nologo", "-v:q", "-nodeReuse:false",
+    done = subprocess.run([dotnet, "build", "-c", "Release", "-m:1", "--nologo", "-v:q", "-nodeReuse:false",
                            "-p:UseSharedCompilation=false"], cwd=folder, capture_output=True, text=True, encoding="utf-8", errors="replace",
                           timeout=600, env=mezo_wall._dotnet_env(folder.parent.as_posix()), stdin=subprocess.DEVNULL)
     if done.returncode != 0:
@@ -240,12 +241,12 @@ ROUTES = {
     "/writers": [("/writers", {"": ["COORD", "STAND"]})],
 }
 VALUES = [
-    ("/messages", {"items.#": 7, "sourceObject": "messages", "items.0.bodyPreview": "путь C:temp и 🙂", "items.0.priority": "", "items.1.priority": None,
+    ("/messages", {"items.#": 7, "sourceObject": "messages", "items.0.bodyPreview": "путь C:temp\nи 🙂", "items.0.priority": "", "items.1.priority": None,
                    "items.2.priority": "-7", "items.3.priority": "3", "items.4.priority": "1E+300", "items.5.priority": "0.1", "items.6.priority": "2.5",
                    "items.6.timestamp": None, "items.6.bodyLength": 0, "items.4.tags": lambda v: isinstance(v, list)}),
     ("/messages/1", {"bodyMd": "", "writerRole": "СТЕНД"}), ("/messages/7", {"bodyMd": "путь C:temp\nи 🙂"}),
     ("/messages?search=100%25", {"items": ids(2)}), ("/messages?search=a_b", {"items": ids(4)}), ("/messages?search=C:\\temp", {"items": ids(6)}),
-    ("/messages?search=ГОТОВО", {"total": 0}), ("/messages?role=Ёж", {"total": 4}), ("/writers", {"": ["СТЕНД", "Ёж"]}),
+    ("/messages?search=ГОТОВО", {"total": 0}), ("/messages?role=Ёж", {"total": 4}), ("/writers", {"": ["Ёж", "СТЕНД"]}),
     ("/tasks", {"#": 1, "0.priority": "0.5", "0.parentId": 12, "0.criterionSupported": False}),
     ("/overview", {"groupName": None, "rules.value": None, "rules.supported": False, "tasksOpenWithoutCriterion.supported": False}),
 ]
@@ -381,9 +382,13 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
             for questions in ROUTES.values():
                 periscope.ask(questions[0][0])
             bad = [] if gone(fake) else ["после обхода остались процессы службы"]
-            code, answer = periscope.ask(f"/messages?search={HANG}", timeout=3)
-            if code != 0 or not running(fake):
-                bad.append(f"запрос не завис, обрывать нечего: код {code}, {str(answer)[:200]}")
+            request = threading.Thread(target=periscope.ask, args=(f"/messages?search={HANG}",), kwargs={"timeout": 5})
+            request.start()
+            time.sleep(3)
+            hung = request.is_alive() and running(fake)
+            request.join()            # спросивший дальше не ждёт: соединение оборвано
+            if not hung:
+                bad.append("запрос не завис: обрывать было нечего")
             elif not gone(fake):
                 bad.append("запрос оборван, а процесс службы остался")
         if stand.files() != before:
