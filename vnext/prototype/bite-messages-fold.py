@@ -231,17 +231,14 @@ def main() -> int:
     stand = pathlib.Path(tempfile.mkdtemp(prefix="bite-fold-"))
     try:
         db = stand / "copy.db"
-        src = sqlite3.connect(f"file:{mezo_paths.live_db(__file__).as_posix()}?mode=ro", uri=True)   # только чтение
-        dst = sqlite3.connect(str(db))
-        src.backup(dst)
-        dst.close()
-        src.close()
+        # отказ записи мимо службы снимок не несёт: записки стенда кладутся прямо в базу, перенос при отказе судит bite-wall-guard.py
+        mezo_stand.snapshot_db(mezo_paths.live_db(__file__), db)
 
         # копия инструмента и его соседей рядом (он читает mezo_refs из своего каталога)
         tool = stand / "messages-fold.py"
         shutil.copy2(live_tool, tool)
         shutil.copy2(mezo_target.script("mezo_refs.py"), stand / "mezo_refs.py")
-        for name in ("read-broadcasts.py", "write-message.py"):
+        for name in ("read-broadcasts.py", "write-message.py", "mezo_wall.py"):
             src_file = mezo_paths.live_scripts(__file__) / name
             if src_file.is_file():
                 shutil.copy2(src_file, stand / name)
@@ -437,7 +434,12 @@ def main() -> int:
              f"{'да' if UNREAD_WORD in output9 and TEST_READER in output9 else 'НЕТ'}", differ=True)
 
         # ── ⑩ самопроверка: копия инструмента со сломанным отбором обязана отказать сама
-        nofilter = stand / "messages-fold-nofilter.py"
+        # писатель мимо службы узнаётся по имени файла (mezo_wall.register_writer) ⇒ копия зовётся как инструмент и лежит
+        # в своём каталоге, соседи — рядом с ней
+        nofilter = stand / "nofilter" / tool.name
+        nofilter.parent.mkdir()
+        for beside in stand.glob("*.py"):
+            shutil.copy2(beside, nofilter.parent / beside.name)
         tool_text = tool.read_text(encoding="utf-8")
         filter_present = FILTER_LINE in tool_text
         nofilter.write_text(tool_text.replace(FILTER_LINE, "        if False:"), encoding="utf-8")

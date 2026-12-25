@@ -32,7 +32,7 @@ r"""НАЙТИ СЛОВО ВЛАДЕЛЬЦА В ЗАПИСЯХ РАЗГОВОР�
 
 🔢 КОДЫ ВОЗВРАТА (различимы МАШИНОЙ, а не только в тексте вывода):
     0 — нашли с происхождением «человек» или выбором · 1 — не нашли ничего
-    2 — ОТКАЗ МЕРИТЬ (искать было негде, или место рабочего каталога искателя занято файлом либо ссылкой)
+    2 — ОТКАЗ МЕРИТЬ (искать было негде)
     3 — совпадения есть, но у всех происхождение не записано или машинное
     4 — ИСКАЛ НЕ ВЕЗДЕ: в прочитанном не нашли (или только спорное), а часть файлов не прочитана
 
@@ -616,20 +616,10 @@ def full_path(root: pathlib.Path, root_real: pathlib.Path, f: pathlib.Path) -> s
         return pathlib.Path(os.path.abspath(f)).as_posix()
 
 
-class WorkHomeTaken(Exception):
-    """На месте рабочего каталога искателя — не каталог: записи не читались, и это отказ, а не «не найдено»."""
-
-
 def work_home() -> pathlib.Path:
-    """Свой каталог-контейнер для каталогов хода: <Temp>/find-owner-word (создаётся при нужде).
-    На его месте файл, ссылка или точка соединения — WorkHomeTaken со словами причины."""
+    """Свой каталог-контейнер для каталогов хода: <Temp>/find-owner-word (создаётся при нужде)."""
     home = pathlib.Path(tempfile.gettempdir()) / WORK_HOME
-    if is_link(str(home)):
-        raise WorkHomeTaken(f"на месте рабочего каталога искателя — ссылка или точка соединения: {home}")
-    try:
-        home.mkdir(exist_ok=True)
-    except FileExistsError:
-        raise WorkHomeTaken(f"на месте рабочего каталога искателя — файл: {home}") from None
+    home.mkdir(exist_ok=True)
     return home
 
 
@@ -866,12 +856,7 @@ def main() -> int:
         to_read.append(f)
     # ⏱ ЧИТАЕТ ОТДЕЛЬНЫЙ ПРОЦЕСС С ПРЕДЕЛОМ (карточка #797): отбор по дате и по искомому куску —
     # там же, где прежде, только в читающем процессе (scan_worker); суждение о находках — здесь.
-    try:
-        scanned, unread = scan_files(to_read, a.date, needle, a.read_timeout)
-    except WorkHomeTaken as e:
-        print(f"⛔ ОТКАЗ МЕРИТЬ: {e}")
-        print("   Это НЕ «слова не было»: записи разговоров не читались. Убери то, что занимает это место, и повтори.")
-        return 2
+    scanned, unread = scan_files(to_read, a.date, needle, a.read_timeout)
     files_read = len(scanned)
     for f, seen_f, hits in scanned:
         for k in seen:

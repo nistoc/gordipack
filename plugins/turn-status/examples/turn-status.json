@@ -8,11 +8,11 @@
     {
       "name": "непрочитанные записки",
       "command": "python",
-      "args": ["<КОНТУР>/tools/unread-notes.py", "--session-id", "{sessionId}"],
+      "args": ["C:/github/.onto/onto-archs/tools/unread-notes.py", "--session-id", "{sessionId}"],
       "timeoutMs": 4000,
       "maxChars": 400,
       "onFailure": "loud",
-      "failMessage": "Счёт непрочитанных записок не пришёл ({output}). Пока он молчит, смотреть вручную: python <КОНТУР>/.mezosync/scripts/read-messages.py --role <ТВОЯ РОЛЬ>"
+      "failMessage": "Счёт непрочитанных записок не пришёл ({output}). Пока он молчит, смотреть вручную: python C:/github/.onto/.mezosync/scripts/read-messages.py --role <ТВОЯ РОЛЬ>"
     }
   ]
 }

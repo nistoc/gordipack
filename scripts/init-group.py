@@ -47,6 +47,19 @@ def _latest_schema() -> Path:
 SCHEMA_FILE = _latest_schema()
 UNIVERSAL_RULES = REPO_ROOT / "rules" / "universal.sql"
 DOMAIN_RULES_DIR = REPO_ROOT / "rules" / "domain-specific"
+# Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
+# ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
+MANIFEST_KEYS = ("group_name", "template_source", "template_commit", "template_copied_at", "template_files_sha", "pack_rule_sets",
+                 "wall_digest")
+
+
+def put_manifest(conn, pairs) -> None:
+    """Записать пары «ключ, значение» в meta. Ключ не из MANIFEST_KEYS — ошибка программы, такая пара не пишется."""
+    for key, value in pairs:
+        if key not in MANIFEST_KEYS:
+            raise KeyError(f"ключ {key} не объявлен в MANIFEST_KEYS этой программы")
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
 # Роль-координатор нового контура (имя берётся из ВЫЗОВА: первая из --roles либо флаг
 # --coordinator; в коде имени нет): ей кладётся заготовка coordinator.md, и она же
 # называется координатором СТРУКТУРНО — словом «координатор» в roles.lifecycle_reason.
@@ -176,8 +189,7 @@ def main():
     # БЕЗЫМЯННЫМ. Вскрылось 18.08 при связывании со вторым проектом: связь записалась как
     # «atlas ↔ unknown», хотя сборка отчиталась об успехе — имени просто негде было взяться.
     # ⚖️ Поэтому не только вставка, но и ЧТЕНИЕ ОБРАТНО: успех сборки судится по базе.
-    conn.execute("INSERT INTO meta (key, value) VALUES ('group_name', ?) "
-                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (args.name,))
+    put_manifest(conn, [("group_name", args.name)])
     got = conn.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
     if not got or got[0] != args.name:
         sys.exit(f"⛔ СБОРКА ОСТАНОВЛЕНА: имя группы не записалось (в базе {got}). "
@@ -203,10 +215,8 @@ def main():
     # что они сходятся, держит приёмка bite-export-source.py.
     origin = (src.stdout or "").strip() or f"локальный каталог {REPO_ROOT} (не репозиторий)"
     commit = (rev.stdout or "").strip()[:12] or "версия неизвестна"
-    for k, v in (("template_source", origin), ("template_commit", commit),
-                 ("template_copied_at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))):
-        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+    put_manifest(conn, [("template_source", origin), ("template_commit", commit),
+                        ("template_copied_at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))])
     conn.commit()
     print(f"  ✅ Происхождение записано: {origin} · версия {commit}")
     if not (src.stdout or "").strip():
@@ -239,9 +249,7 @@ def main():
     # rules-from-pack.py считается победившим при повторении ключа, ровно как оно и
     # побеждает здесь, в живой таблице rules (INSERT OR REPLACE, домен грузится СЛЕДОМ).
     pack_rule_sets = ["universal"] + ([args.domain] if domain_loaded else [])
-    conn.execute("INSERT INTO meta (key, value) VALUES ('pack_rule_sets', ?) "
-                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                 (json.dumps(pack_rule_sets, ensure_ascii=False),))
+    put_manifest(conn, [("pack_rule_sets", json.dumps(pack_rule_sets, ensure_ascii=False))])
     print(f"  ✅ Наборы правил пакета записаны: {', '.join(pack_rule_sets)}")
 
     # 5. Отметки прочитанного для ролей — ИМЯ РОЛИ В ВЕРХНЕМ РЕГИСТРЕ.
@@ -425,8 +433,7 @@ def main():
                      f"Контур собран НЕ ДО КОНЦА: скрипты лежат, службы нет — пользоваться им нельзя.")
         wall_digest = mezo_wall.source_digest(service_dir)
         _wc = sqlite3.connect(str(mezosync_dir / "mezosync.db"))
-        _wc.execute("INSERT INTO meta (key, value) VALUES ('wall_digest', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (wall_digest,))
+        put_manifest(_wc, [("wall_digest", wall_digest)])
         _wc.commit()
         _wc.close()
         print(f"  ✅ Служба: отпечаток {wall_digest[:mezo_wall.DIGEST_SHORT]} → {wall_dir}")
@@ -598,9 +605,7 @@ def main():
     # объявляла контур собранным, потому что смотрела на существование файла базы, а не
     # на исход запуска. Файл к тому моменту уже есть: он рождается на первом шаге.
     _c = sqlite3.connect(str(db_path))
-    _c.execute("INSERT INTO meta (key, value) VALUES ('template_files_sha', ?) "
-               "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-               (json.dumps(fingerprints, ensure_ascii=False),))
+    put_manifest(_c, [("template_files_sha", json.dumps(fingerprints, ensure_ascii=False))])
     _c.commit()
     _c.close()
     print(f"  ✅ Отпечатки установки: {len(fingerprints)} файлов — по ним обновление отличит "
@@ -795,7 +800,7 @@ def main():
             print(f"  ✅ отказ записи мимо службы: {rg_shown[:150]}")
     elif not wall_step.is_file():
         print(f"  ⚠️ шага {wall_step.name} нет в {migr_dir} — отказ записи мимо службы НЕ включён: "
-              f"запись в rules и owner_words мимо службы в этом контуре проходит")
+              f"прямая запись в правила, память, ленту и карточки в этом контуре проходит")
         soft_failures.append(f"отказ записи мимо службы не включён: нет {wall_step.name}")
     else:
         print("  ⚠️ службы в контуре нет — отказ записи мимо службы НЕ включён (отказывать записи, когда единственный "

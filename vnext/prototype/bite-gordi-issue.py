@@ -207,7 +207,7 @@ def main() -> int:
         container = stand / "container"
         (container / ".mezosync" / "scripts").mkdir(parents=True, exist_ok=True)
         db = container / ".mezosync" / "mezosync.db"
-        src = sqlite3.connect(f"file:{mezo_paths.live_db(__file__).as_posix()}?mode=ro", uri=True)   # только чтение
+        src = sqlite3.connect(str(mezo_paths.live_db(__file__)))
         dst = sqlite3.connect(str(db))
         src.backup(dst)
         dst.close()

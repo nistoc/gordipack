@@ -53,7 +53,7 @@ check	bite-bridge-letter-fields.py	файл=patched#1@scripts/bridge_letter.py,p
 # не-прочитано: main#3 — замена по шаблону (re.sub)
 check	bite-bridge-own-letters.py	файл=main#1@scripts/bridge_letter.py,main#2@scripts/bridge_letter.py,scripts/guard-all.py	не-прочитано=1
 # мимо: set_with — замена по шаблону правит вывод испытуемого перед сравнением, не копию файла
-check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with	поля=GUARD_BREAKS:2,3
+check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
@@ -118,7 +118,7 @@ check	bite-loud-cleanup.py	файл=vnext/prototype/mezo_stand.py	мимо=main
 check	bite-machine-paths.py	файл=vnext/prototype/guard-machine-paths.py	мимо=main
 check	bite-md-phase.py	файл=scripts/read-phoenix.py
 check	bite-measure-rhythm.py	файл=vnext/prototype/measure-rhythm.py
-check	bite-memory-archive-nodate.py	файл=vnext/prototype/memory-archive.py,SELF_BREAKS@vnext/prototype/bite-memory-archive-nodate.py	поля=SELF_BREAKS:2,3
+check	bite-memory-archive-nodate.py	файл=vnext/prototype/memory-archive.py
 # мимо: STALE_ARCHIVE_BREAK, SEED_OFF_BREAK — имена двух поломок стенда (ключи --break), не реестры
 # без-образца: stale-archive (архив роли на копии не чищен), seed-off (посев недостающего выключен) — поломки стенда, не текста; держит их прогон приёмки с --break
 check	bite-memory-history-fold.py	файл=vnext/prototype/memory-history-fold.py	мимо=STALE_ARCHIVE_BREAK,SEED_OFF_BREAK	без-образца=stale-archive,seed-off
@@ -203,7 +203,7 @@ check	bite-rule-expiry.py	файл=vnext/prototype/guard-rule-expiry.py
 check	bite-rules-annex.py	файл=scripts/rules-from-pack.py
 # мимо: RETIRE_FILL — словарь «дыра в напечатанной команде → значение»: заполняет вывод испытуемого перед запуском
 # не-прочитано: patch_show_duplicate_pack_text — функция по признаку 3 без замены: вставляет две строки по строке-якорю комментария (что якорь один, сверяет сама приёмка)
-check	bite-rules-from-pack.py	файл=scripts/rules-from-pack.py,patch_common_like@scripts/mezo_paths.py,patch_common_first@scripts/mezo_paths.py,patch_common_literal@scripts/mezo_paths.py,ROOT_BREAKS@vnext/prototype/bite-rules-from-pack.py	мимо=RETIRE_FILL	не-прочитано=1	поля=ROOT_BREAKS:2,3
+check	bite-rules-from-pack.py	файл=scripts/rules-from-pack.py,patch_common_like@scripts/mezo_paths.py,patch_common_first@scripts/mezo_paths.py,patch_common_literal@scripts/mezo_paths.py	мимо=RETIRE_FILL	не-прочитано=1
 check	bite-rules-mirror-search.py	файл=vnext/prototype/check-rules-mirror.py
 check	bite-save-phoenix-dryrun-lease.py	файл=scripts/save-phoenix.py
 check	bite-schema-step-wal-tail.py	файл=scripts/migrations/20260808-schema-journal-fingerprint.py
@@ -257,8 +257,8 @@ check	bite-update-tools-merge.py	файл=scripts/update-tools.py	мимо=BREAK
 # мимо: make_contour — подставляет корень в шаблон файла стенда (входные данные)
 # мимо: plan_rows — re.sub срезает приставку ключа в строке плана (вывод)
 # не-прочитано: broken_copy#1–#3, patched_pack#1 — аргументы из BREAKS.get(BREAK) под условным выражением (образцы — записи BREAKS, они читаются по «поля=»)
-# раз: helper-shadowed — «show_name(» стоит в update-tools.py двенадцать раз (определение помощника плана и одиннадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 12 живёт в двух местах — count=12 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
-check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:12
+# раз: helper-shadowed — «show_name(» стоит в update-tools.py тринадцать раз (определение помощника плана и двенадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 13 живёт в двух местах — count=13 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
+check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:13
 # не-прочитано: модуль#6 — замена по шаблону (re.sub)
 check	bite-update-tools-rev.py	файл=scripts/update-tools.py	не-прочитано=1
 # мимо: mutate — правит файлы-подделки установленного стенда («A = 1» и т. п.), не копию испытуемого
@@ -269,9 +269,9 @@ check	bite-viewer-readonly-routes.py	файл=vnext/prototype/check-viewer-reado
 check	bite-wake-brief.py	файл=scripts/read-messages.py
 check	bite-wall-memory-check.py	файл=scripts/mezo_wall.py
 check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py,READY_BREAKS@scripts/mezo_wall.py,URL_BREAKS@scripts/mezo_wall.py
-# файл: main — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева (входные данные проверки)
+# файл: main#1 — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева, main#2 — случай ⑬ копию scripts/update-tools.py
 # поля: main — литерал поломок П1–П3 «имя, якорь, замена, …»: образец на месте 2, замена на месте 3
-check	bite-wall-writers.py	файл=main@scripts/remove-rows.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py,main[4]@vnext/tools/guard-wall-writers.py	поля=main:2,3
+check	bite-wall-writers.py	файл=main#1@scripts/remove-rows.py,main#2@scripts/update-tools.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py,main[4]@vnext/tools/guard-wall-writers.py,main[5]@vnext/tools/guard-wall-writers.py,main[6]@vnext/tools/guard-wall-writers.py,main[7]@vnext/tools/guard-wall-writers.py,main[8]@vnext/tools/guard-wall-writers.py,main[9]@vnext/tools/guard-wall-writers.py	поля=main:2,3
 
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 # мимо: MUTANTS — реестр поломок стоит ниже sys.exit снятой приёмки и не исполняется; файл оставлен как след
@@ -327,7 +327,8 @@ ci	bite-improve-measure.py	поломки службы вкладываются 
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
-ci	bite-wall-guard.py	поломки записаны функциями p1–p21 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
+ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
+ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────
 service	bite-bridge-layouts.py	не-прочитано=1	служебные правки собирает включение из реестра GROUPS_BREAKS; его образцы сверяет строка check этой приёмки (поля=)

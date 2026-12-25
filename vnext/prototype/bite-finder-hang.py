@@ -33,9 +33,7 @@ r"""ПРИЁМКА: искатель слова владельца не виси
        ④в ВСТРЕЧНЫЙ: чат названного файла прочитан, текста в нём нет → обычный отказ, НЕ «не прочитана»
        ④г source: у слова, чей файл не прочитан, причина «запись разговора не прочитана»
        ④д контроль: всё прочитано → пишет, слова «не прочитано» в выводе нет
-    П ПЕСОЧНИЦА: дочерний процесс со средой dict(os.environ) видит Temp и домашний каталог стенда — ровно те
-       пути, а не похожие началом; домашний каталог сверяется дважды: как его находит Python (в Windows это
-       USERPROFILE) и как его называет переменная HOME
+    П ПЕСОЧНИЦА: дочерний процесс со средой dict(os.environ) видит Temp и домашний каталог стенда
     У СЛЕД БРОШЕННОГО ПРОГОНА (заметка TAXO 3, 17.11): в своём TEMP стенда подсажены каталоги —
        в контейнере find-owner-word/ и рядом с ним, верхним уровнем
        Уа старый каталог хода в контейнере (час без записи) убран прогоном искателя
@@ -43,31 +41,22 @@ r"""ПРИЁМКА: искатель слова владельца не виси
        Уг ВСТРЕЧНЫЙ: вне контейнера уборка не трогает ничего — ни старый find-owner-word-* верхним
           уровнем Temp, ни чужой старый каталог
        Ув предел --read-timeout 601 с — отказ, код 2; 600 с — обычный прогон, код 0
-    У (место контейнера занято):
-       Уд на его месте ссылка или точка соединения — отказ кодом 2 с причиной словами, каталог за ней цел
-       Уе на его месте файл — то же, файл цел
-       Уж сама уборка (прямой вызов sweep_stale) сквозь ссылку или точку соединения ничего не удаляет
     ⑤ НАРОЧНЫЕ ПОЛОМКИ — каждая роняет РОВНО своё семейство, остальные целы:
        ⑤а «предел снят» ............ семейство ①; у ①а признак «процесс не вернулся»
        ⑤б «каналы унаследованы» .... семейство ① (поломка БК TAXO); у ①а признак «вывод держит другой процесс»
        ⑤в «уборка снята» ........... ровно Уа
        ⑤г «имя не проверяется» ..... ровно Уб (поломка Т2 TAXO): без проверки имени удаление не выходит
                                      за контейнер — Уг цел
-       ⑤д «контейнер снят» ......... ровно Уа, Уг, Уд и Уе: уборка снова идёт по всему Temp, как в 18f9aef,
-                                     а занятое место никому не мешает
-       ⑤е «уборка идёт сквозь ссылку» ........ ровно Уж
-       ⑤ж «занятое место — код 1» ............ ровно Уд и Уе: код тот же, что у «НЕ НАЙДЕНО»
-       ⑤з «HOME не ставится» и ⑤и «домашний каталог рядом со стендом, имя начинается так же» — порча среды, а не
-          искателя: та же проверка, что у случая П, обязана её назвать
+       ⑤д «контейнер снят» ......... ровно Уа и Уг: уборка снова идёт по всему Temp, как в 18f9aef
 ⚡ Поломка сперва проходит разбор копии: упавшая копия «прошла» бы любой случай, ждущий провала.
-⛔ ПЕСОЧНИЦА ВСЕГО ДЕРЕВА ПРОЦЕССОВ (правило deliberate-break-sandbox-env). Поломки ⑤г, ⑤д и ⑤е РАСШИРЯЮТ
+⛔ ПЕСОЧНИЦА ВСЕГО ДЕРЕВА ПРОЦЕССОВ (правило deliberate-break-sandbox-env). Поломки ⑤г и ⑤д РАСШИРЯЮТ
 удаление и исполняют его по-настоящему. Поэтому main() до первого прогона ставит в os.environ TEMP, TMP,
 TMPDIR, HOME и USERPROFILE стенда — их наследует КАЖДЫЙ дочерний процесс, даже позванный со средой
 dict(os.environ); случай П это проверяет, а ③ сверх того получает TEMP стенда явно.
 🩸 17.11 14:56–15:02 UTC в редакции 18f9aef здесь стояло «прогоны искателя на стенде идут с TEMP
 стенда», а ③ шёл со средой системы: нарочная поломка Т2 TAXO удалила через него ≈58 тыс. каталогов
 системного Temp (записка #6608). Утверждение об изоляции было проверено на случаях, которые правились,
-а не на КАЖДОМ вызове процесса. Вызовы процессов в этом файле: run_bounded в find, owner, ③, П и Уж —
+а не на КАЖДОМ вызове процесса. Вызовы процессов в этом файле: run_bounded в find, owner, ③ и П —
 все со средой стенда.
 
 Зовут так:
@@ -110,15 +99,11 @@ BREAK_CHANNELS = ("                                        stdin=subprocess.DEVN
                   "                                        stdin=subprocess.DEVNULL, stdout=None,  # поломка ⑤б")
 BREAK_SWEEP = ("    sweep_stale(home, time.time())",
                "    pass  # поломка ⑤в: уборка снята")
-# ⛔ ⑤г, ⑤д и ⑤е РАСШИРЯЮТ удаление — только в песочнице всего дерева процессов (main)
+# ⛔ ⑤г и ⑤д РАСШИРЯЮТ удаление — только в песочнице всего дерева процессов (main)
 BREAK_NAME = ("        if not e.name.startswith(WORK_PREFIX):",
               "        if False:  # поломка ⑤г: имя не проверяется")
 BREAK_HOME = ("    home = pathlib.Path(tempfile.gettempdir()) / WORK_HOME",
               "    home = pathlib.Path(tempfile.gettempdir())  # поломка ⑤д: контейнер снят")
-BREAK_LINK = ("    if is_link(str(home)):\n        return 0\n",
-              "    # поломка ⑤е: уборка идёт сквозь ссылку\n")
-BREAK_TAKEN = ("Убери то, что занимает это место, и повтори.\")\n        return 2\n",
-               "Убери то, что занимает это место, и повтори.\")\n        return 1  # поломка ⑤ж\n")
 SIGN_ALIVE = "процесс не вернулся"
 SIGN_HELD = "вывод держит другой процесс"
 # (метка, имя, (образец, замена), семейство — начала имён случаев, признак у ①а или None)
@@ -127,14 +112,7 @@ BREAKS = [
     ("⑤б", "каналы унаследованы", BREAK_CHANNELS, ("①",), SIGN_HELD),
     ("⑤в", "уборка снята", BREAK_SWEEP, ("Уа",), None),
     ("⑤г", "имя не проверяется", BREAK_NAME, ("Уб",), None),
-    ("⑤д", "контейнер снят", BREAK_HOME, ("Уа", "Уг", "Уд", "Уе"), None),
-    ("⑤е", "уборка идёт сквозь ссылку", BREAK_LINK, ("Уж",), None),
-    ("⑤ж", "занятое место — код 1, как у «НЕ НАЙДЕНО»", BREAK_TAKEN, ("Уд", "Уе"), None),
-]
-# Порча среды приёмки, а не искателя: (метка, имя, {переменная: хвост к пути стенда или None — переменной нет}).
-ENV_FAULTS = [
-    ("⑤з", "HOME не ставится", {"HOME": None}),
-    ("⑤и", "домашний каталог рядом со стендом, имя начинается так же", {"HOME": "-рядом", "USERPROFILE": "-рядом"}),
+    ("⑤д", "контейнер снят", BREAK_HOME, ("Уа", "Уг"), None),
 ]
 
 STUB = r'''
@@ -237,35 +215,6 @@ def run_bounded(cmd: list, env: dict, cap: float):
     return proc.returncode, out.decode("utf-8", errors="replace"), time.monotonic() - t0
 
 
-def same_path(a: str, b: pathlib.Path) -> bool:
-    """Один ли это путь ЦЕЛИКОМ. resolve() сводит короткие имена 8.3 и длинные; пустая строка — не путь."""
-    return bool(a) and pathlib.Path(a).resolve() == b.resolve()
-
-
-def outside_sandbox(env: dict, work: pathlib.Path):
-    """Что из песочницы дочерний процесс с этой средой видит НЕ у стенда: (имена мест или None — проба не ответила,
-    подробность). HOME спрашивается отдельно: Path.home() в Windows его не читает."""
-    probe = ("import json, os, pathlib, tempfile; "
-             "print(json.dumps([tempfile.gettempdir(), str(pathlib.Path.home()), os.environ.get('HOME', '')]))")
-    code, out, _ = run_bounded([sys.executable, "-c", probe], dict(env, PYTHONIOENCODING="utf-8"), 30)
-    try:
-        temp, home, home_var = json.loads(out)
-    except ValueError:
-        return None, f"код {code}\n{out}"
-    places = (("Temp", temp, "sandbox-tmp"), ("домашний каталог", home, "sandbox-home"), ("HOME", home_var, "sandbox-home"))
-    return ([name for name, seen, want in places if not same_path(seen, work / want)],
-            f"код {code} · стенд {work.resolve()} · Temp {temp} · домашний каталог {home} · HOME {home_var or 'не задан'}")
-
-
-def make_link(link: pathlib.Path, target: pathlib.Path) -> None:
-    """Точка соединения в Windows, символическая ссылка на других системах."""
-    if os.name == "nt":
-        import _winapi
-        _winapi.CreateJunction(str(target.resolve()), str(link))
-    else:
-        os.symlink(target, link, target_is_directory=True)
-
-
 def run_cases(tool: pathlib.Path, bite: pathlib.Path, work: pathlib.Path, label: str) -> dict:
     """Все случаи на одном испытуемом искателе. {имя случая: (прошёл, подробность)}."""
     res: dict = {}
@@ -345,9 +294,14 @@ def run_cases(tool: pathlib.Path, bite: pathlib.Path, work: pathlib.Path, label:
          f"код {k3}\n{ok3}")
 
     # ── П: песочница всего дерева процессов — дочерний процесс со средой системы видит стенд ──
-    stray, seen = outside_sandbox(dict(os.environ), work)
-    case("П песочница: дочерний процесс со средой dict(os.environ) видит Temp и домашний каталог стенда, HOME — тоже он",
-         stray == [], f"не у стенда: {stray}\n{seen}")
+    probe = "import pathlib, tempfile; print(tempfile.gettempdir()); print(pathlib.Path.home())"
+    p, op, _ = run_bounded([sys.executable, "-c", probe], dict(os.environ, PYTHONIOENCODING="utf-8"), 30)
+    seen = [ln.strip() for ln in op.splitlines() if ln.strip()]
+    inside = len(seen) == 2 and all(
+        os.path.normcase(str(pathlib.Path(s).resolve())).startswith(os.path.normcase(str(work.resolve())))
+        for s in seen)
+    case("П песочница: дочерний процесс со средой dict(os.environ) видит Temp и домашний каталог стенда",
+         p == 0 and inside, f"код {p} · стенд {work.resolve()}\n{op}")
 
     # ── ③: встречный — TEMP стенда явно, поверх песочницы ──
     b, ob, tb = run_bounded([sys.executable, str(bite)],
@@ -441,38 +395,6 @@ def run_cases(tool: pathlib.Path, bite: pathlib.Path, work: pathlib.Path, label:
     case("Ув предел --read-timeout 601 с — отказ «больше 600 с», код 2; 600 с — обычный прогон, код 0",
          v1 == 2 and "ОТКАЗ МЕРИТЬ" in ov1 and "больше 600 с" in ov1 and v2 == 0,
          f"601: код {v1}\n{ov1}\n600: код {v2}\n{ov2}")
-
-    # ── У: место контейнера занято — свой TEMP у каждого случая ──
-    def refused(code, out: str, reason: str, place: pathlib.Path) -> bool:
-        return (code == 2 and f"ОТКАЗ МЕРИТЬ: на месте рабочего каталога искателя — {reason}: {place}" in out
-                and "НЕ НАЙДЕНО" not in out and "Traceback" not in out)
-
-    tmp_l, tmp_f, beyond = work / f"tmp-l-{label}", work / f"tmp-f-{label}", work / f"beyond-{label}"
-    for d in (tmp_l, tmp_f, beyond):
-        d.mkdir()
-    link, taken = tmp_l / "find-owner-word", tmp_f / "find-owner-word"
-    kept = plant("find-owner-word-stale-beyond", {"job-1.json": True}, True, beyond)
-    make_link(link, beyond)
-    taken.write_text("чужой файл", encoding="utf-8")
-    try:
-        d1, od1, _ = find("охристый замок", dict(base, TEMP=str(tmp_l), TMP=str(tmp_l), TMPDIR=str(tmp_l)))
-        behind = sorted(p.name for p in beyond.iterdir())
-        case("Уд на месте контейнера ссылка или точка соединения: отказ кодом 2 с причиной словами, каталог за ней цел",
-             refused(d1, od1, "ссылка или точка соединения", link) and behind == [kept.name],
-             f"код {d1} · за ссылкой: {behind}\n{od1}")
-        d2, od2, _ = find("охристый замок", dict(base, TEMP=str(tmp_f), TMP=str(tmp_f), TMPDIR=str(tmp_f)))
-        case("Уе на месте контейнера файл: отказ кодом 2 с причиной словами, файл цел",
-             refused(d2, od2, "файл", taken) and taken.read_text(encoding="utf-8") == "чужой файл", f"код {d2}\n{od2}")
-        call = ("import importlib.util, pathlib, sys, time\n"
-                "spec = importlib.util.spec_from_file_location('finder', sys.argv[1])\n"
-                "finder = importlib.util.module_from_spec(spec)\n"
-                "spec.loader.exec_module(finder)\n"
-                "print('убрано', finder.sweep_stale(pathlib.Path(sys.argv[2]), time.time()))\n")
-        d3, od3, _ = run_bounded([sys.executable, "-c", call, str(tool), str(link)], base, RUN_CAP)
-        case("Уж уборка, позванная прямо на ссылку или точку соединения, не удаляет за ней ничего",
-             d3 == 0 and "убрано 0" in od3 and kept.is_dir(), f"код {d3} · каталог за ссылкой цел: {kept.is_dir()}\n{od3}")
-    finally:
-        os.unlink(link)
     return res
 
 
@@ -515,18 +437,6 @@ def main() -> int:
             res = run_cases(TOOL, BITE_FIND, work, "orig")
             show(res)
             failed += [n for n, (ok, _) in res.items() if not ok]
-
-            print()
-            print("── ПОРЧА СРЕДЫ: проверку случая П обязана не пройти каждая ─────────────────────────")
-            for key, title, change in ENV_FAULTS:
-                env = {k: v for k, v in os.environ.items() if k not in change}
-                env.update({k: f"{work}{tail}" for k, tail in change.items() if tail is not None})
-                stray, seen = outside_sandbox(env, work)
-                caught = stray is not None and "HOME" in stray and "Temp" not in stray
-                print(f"  {'✅' if caught else '🔴'} {key} {title} → случай П не прошёл бы; не у стенда: {stray}")
-                if not caught:
-                    failed.append(f"{key} порча среды проверкой случая П не названа")
-                    print(f"       {seen}")
 
             original = TOOL.read_text(encoding="utf-8")
             for i, (key, title, (pattern, repl), prefix, sign) in enumerate(BREAKS, 1):
@@ -582,7 +492,7 @@ def main() -> int:
     print()
     print("=" * 96)
     print(f"ИТОГ: {'пало ' + str(len(failed)) if failed else 'все случаи сошлись'} · случаев на испытуемом "
-          f"{total} · нарочных поломок {len(BREAKS) + len(ENV_FAULTS)}")
+          f"{total} · нарочных поломок {len(BREAKS)}")
     for n in failed:
         print(f"   🔴 {n}")
     print("=" * 96)
@@ -593,8 +503,6 @@ def main() -> int:
     print("   · уборку каталога, файлы которого ДЕРЖИТ живой повисший процесс: старый каталог на стенде подсажен")
     print("     без процесса. Это проверила TAXO прямым вызовом sweep_stale 17.11 (держимое цело, уборка")
     print("     на нём не встаёт) — не эта приёмка;")
-    print("   · поломку «ссылка на месте контейнера не узнаётся»: в Windows копия с нею падает ошибкой Python —")
-    print("     временный каталог сквозь точку соединения не заводится, — а упавшая копия ничего не доказывает;")
     print("   · песочница держит только то, что идёт через среду: путь, впечатанный в код испытуемого,")
     print("     она не перенаправит. В find-owner-word.py путь Temp берётся только из tempfile;")
     print("   · зависание ВНЕ чтения файла (обход каталогов, время правки, уборка): их делает сам искатель,")

@@ -55,7 +55,7 @@ def usage_error(res):
 
 def execute(circuit, sql, params=()):
     """Записать в базу контура напрямую (подготовка состояния для теста)."""
-    conn = circuit.connect()
+    conn = circuit.connect_for_seed()
     try:
         conn.execute(sql, params)
         conn.commit()

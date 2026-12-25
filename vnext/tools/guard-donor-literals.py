@@ -34,11 +34,6 @@
 ОТКУДА ЧИТАЕТСЯ ПАКЕТ. По умолчанию — рабочее дерево: файл есть на диске — читается с диска, так
 видны и ещё не закоммиченные файлы переноса. Корень — каталог выше vnext/tools. --commit X —
 версия X через git. Файлы данных — рядом с этим файлом (--data-dir меняет каталог).
-С --commit X рядом берётся ТОЛЬКО файл имён. Перечень файлов ядра и перечень исключений — ИЗ САМОГО X,
-по тому же пути внутри пакета (каталог данных лежит вне пакета — по пути vnext/tools): оба меняются
-вместе с кодом. Перечень другой версии назвал бы находкой файл, которого он ещё не знает, и промолчал бы
-о строке, с которой исключение уже снято. Перечня в X нет — код 2 словами; перечень рабочего дерева
-вместо него не подставляется.
 
 КОД ВЫХОДА. 0 — находок нет · 1 — есть находки (с --strict — и исключения без попадания) ·
 2 — проверить не удалось: нет файла данных, git, коммита, файл не разобран — словами, чего
@@ -63,8 +58,8 @@
      дерева НЕ подставляются: пустой сделал бы находкой любую строку вне счёта, рабочего дерева — вернул
      бы прежнюю ошибку. Версия замера Э2 (7e2d2b0) старше перечня: в ней его нет, поэтому её сверка идёт
      по п. 1. Из какого источника взят перечень, сверка печатает строкой «перечень исключений: …».
-Файл имён и перечень файлов ядра СВЕРКА читает из каталога данных рабочего дерева: версия замера Э2 старше
-и перечня ядра, взять его из неё нельзя.
+Файл имён и перечень файлов ядра читаются из каталога данных рабочего дерева: это настройки проверки,
+а не суждения о строках конкретной версии.
 """
 import argparse
 import json
@@ -84,7 +79,6 @@ COMPARED_KINDS = ("code", "shown")         # виды, по которым дв�
 CORE_FILE = "core-files.txt"
 NAMES_FILE = "donor-names.json"
 ALLOWED_FILE = "donor-literals-allowed.tsv"
-PACK_DATA_DIR = "vnext/tools/"             # где перечни лежат в пакете: каталог данных вне его пути не подсказывает
 SECTION_CORE = "[ядро]"
 SECTION_OUTSIDE = "[вне ядра]"
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
@@ -112,11 +106,6 @@ def load_core_files(path):
         raw = Path(path).read_text(encoding="utf-8-sig")
     except OSError:
         raise Incomplete("нет файла перечня файлов ядра: %s" % path)
-    return parse_core_files(raw, path)
-
-
-def parse_core_files(raw, path):
-    """-> (список файлов ядра, {файл вне ядра: причина}). path — только для сообщений об ошибках."""
     core, outside, section = [], {}, SECTION_CORE
     for number, line in enumerate(raw.replace("\r\n", "\n").split("\n"), start=1):
         s = line.strip()
@@ -163,47 +152,6 @@ def parse_allowed(raw, path):
     return rows
 
 
-def data_dir_in_pack(root, data_dir):
-    """Путь каталога данных внутри пакета с «/» на конце; None — каталог лежит вне пакета."""
-    try:
-        rel = Path(data_dir).resolve().relative_to(Path(root).resolve()).as_posix()
-    except ValueError:
-        return None
-    return "" if rel == "." else rel + "/"
-
-
-def file_of_commit(root, commit, rel):
-    """Текст файла rel из commit; None — в commit его нет. Нет самого commit — отказ словами."""
-    rc, _, err = run_git(root, "rev-parse", "--verify", "--quiet", commit + "^{commit}")
-    if rc != 0:
-        raise Incomplete("в пакете %s нет commit %s%s" % (root, commit, (": " + err) if err else ""))
-    rc, out, _ = run_git(root, "show", "%s:%s" % (commit, rel))
-    if rc != 0:
-        return None
-    try:
-        return out.decode("utf-8-sig")
-    except UnicodeDecodeError as e:
-        raise Incomplete("%s:%s не прочитан как UTF-8: %s" % (commit, rel, e))
-
-
-def lists_of_commit(root, data_dir, commit):
-    """-> (файлы ядра, файлы вне ядра, исключения) из САМОГО судимого commit — для проверки с --commit.
-    Перечня в commit нет — отказ словами: чужой перечень дал бы ложную находку или ложное «чисто»."""
-    folder = data_dir_in_pack(root, data_dir)
-    if folder is None:
-        folder = PACK_DATA_DIR
-    texts = []
-    for name, what in ((CORE_FILE, "перечня файлов ядра"), (ALLOWED_FILE, "перечня исключений")):
-        rel = folder + name
-        text = file_of_commit(root, commit, rel)
-        if text is None:
-            raise Incomplete("в commit %s нет %s %s, а судить версию перечнем другой версии нельзя: он назвал бы "
-                             "находкой файл, которого ещё не знает, и промолчал бы о строке, с которой исключение "
-                             "уже снято" % (commit, what, rel))
-        texts.append((text, "%s:%s" % (commit, rel)))
-    return (*parse_core_files(*texts[0]), parse_allowed(*texts[1]))
-
-
 def allowed_of_commit(root, data_dir, commit):
     """Перечень исключений из САМОГО судимого commit (git show <commit>:<путь перечня>).
     Исключение держится за текст строки кода, поэтому годится только той версии, для которой написано:
@@ -211,19 +159,24 @@ def allowed_of_commit(root, data_dir, commit):
     (лишние находки у строк, которых перечень не знает; исключения без попадания у строк, которых в версии нет).
     Перечня в commit нет — отказ словами (Incomplete), а НЕ пустой перечень: с пустым перечнем любая строка
     вне счёта стала бы находкой, и сверка разошлась бы по причине, которой нет."""
-    folder = data_dir_in_pack(root, data_dir)
-    if folder is None:
+    root, data_dir = Path(root), Path(data_dir)
+    try:
+        rel_dir = data_dir.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
         raise Incomplete("каталог данных %s лежит вне пакета %s: перечень судимого commit по нему не найти — "
                          "назовите файл перечня ключом --reconcile-allowed" % (data_dir, root))
-    rel = folder + ALLOWED_FILE
-    raw = file_of_commit(root, commit, rel)
-    if raw is None:
+    rel = ALLOWED_FILE if rel_dir in ("", ".") else "%s/%s" % (rel_dir, ALLOWED_FILE)
+    rc, _, err = run_git(root, "rev-parse", "--verify", "--quiet", commit + "^{commit}")
+    if rc != 0:
+        raise Incomplete("в пакете %s нет commit %s%s" % (root, commit, (": " + err) if err else ""))
+    rc, out, _ = run_git(root, "show", "%s:%s" % (commit, rel))
+    if rc != 0:
         raise Incomplete("в commit %s нет перечня исключений %s: перечень появился в пакете позже этой версии. "
                          "Судить версию перечнем другой версии нельзя — он держится за текст строк и дал бы ложные "
                          "расхождения в обе стороны. Назовите перечень, написанный для этой версии (по соглашению он "
                          "лежит рядом: donor-literals-allowed-<commit>.tsv), ключом --reconcile-allowed"
                          % (commit, rel))
-    return parse_allowed(raw, "%s:%s" % (commit, rel))
+    return parse_allowed(out.decode("utf-8-sig"), "%s:%s" % (commit, rel))
 
 
 # ---------------------------------------------------------------- источники файлов
@@ -335,21 +288,15 @@ def find_unlisted(paths, core_set, outside):
 
 def check(root, data_dir, commit=None, allowed=None):
     """Проверка пакета. Ничего не печатает и не пишет. Всё, чего не удалось, — в res.problems.
-    Без commit перечни файлов ядра и исключений читаются из data_dir, с commit — из него самого.
-    allowed — перечень исключений ([AllowedRow]), уже выбранный сверкой: с ним перечень ядра берётся из
-    data_dir и при commit (версия замера старше перечня ядра)."""
+    allowed — уже прочитанный перечень исключений ([AllowedRow]); без него читается файл из data_dir."""
     root, data_dir = Path(root), Path(data_dir)
     source = CommitSource(root, commit) if commit else TreeSource(root)
     res = Result(root, source.label)
     try:
         names = donor_scan.load_names(data_dir / NAMES_FILE)
-        if commit and allowed is None:
-            res.core, res.outside, allowed = lists_of_commit(root, data_dir, commit)
-            res.label += " · перечни файлов ядра и исключений — из него же"
-        else:
-            res.core, res.outside = load_core_files(data_dir / CORE_FILE)
-            if allowed is None:
-                allowed = load_allowed(data_dir / ALLOWED_FILE)
+        res.core, res.outside = load_core_files(data_dir / CORE_FILE)
+        if allowed is None:
+            allowed = load_allowed(data_dir / ALLOWED_FILE)
         paths = source.list_py()
         texts = source.read_all(paths)
     except (donor_scan.NamesError, Incomplete) as e:
@@ -588,13 +535,11 @@ def main(argv=None):
         epilog="Код выхода: 0 — находок нет; 1 — есть находки (с --strict — и исключения без попадания); "
                "2 — проверить не удалось, причина названа словами.")
     ap.add_argument("--commit", metavar="КОММИТ",
-                    help="проверить версию из git вместо рабочего дерева; перечни файлов ядра и исключений берутся "
-                         "из неё же")
+                    help="проверить версию из git вместо рабочего дерева")
     ap.add_argument("--root", metavar="КАТАЛОГ", default=str(HERE.parent.parent),
                     help="корень пакета (по умолчанию — каталог выше vnext/tools)")
     ap.add_argument("--data-dir", metavar="КАТАЛОГ", default=str(HERE),
-                    help="каталог с файлами данных (по умолчанию — рядом с этой проверкой); с --commit из него "
-                         "берётся только файл имён")
+                    help="каталог с файлами данных (по умолчанию — рядом с этой проверкой)")
     ap.add_argument("--strict", action="store_true",
                     help="исключение без попадания тоже провал (по умолчанию только печатается)")
     ap.add_argument("--reconcile-with", metavar="КАТАЛОГ",

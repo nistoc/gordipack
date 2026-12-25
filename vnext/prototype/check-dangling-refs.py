@@ -305,21 +305,18 @@ PATH_TAIL = re.compile(r"(?:[\\/]+[^\s\\/«»\"'`<>|()\[\],;]+)+")
 PATH_EDGE = re.compile(r"[^\s«»\"'`<>|()\[\],;]*$")
 # Части, которые сами по себе не называют прогона: общий каталог стендов пакета, корень чатов
 # и сама черновая папка чата.
-GENERIC_SEGMENTS = {"gordi", "claude", "scratchpad", "s"}
+GENERIC_SEGMENTS = {"gordi", "claude", "scratchpad"}
 # Каталог проекта под корнем чатов — путь проекта с заменой «:» и «\» на «-» (C--work--proj):
 # «%TEMP%\claude\C--work--proj» — слова о папке всех чатов проекта, а не о прогоне.
 # Замер 2026-10-18 18:23 UTC на последних 1000 записках эталона: из 57 найденных путей три кончались
 # корнем чатов проекта или самой черновой папкой («%TEMP%\claude\…\scratchpad»).
-# С 22.11.2026 приложение называет этот каталог и 16 шестнадцатеричными знаками, а у короткой раскладки
-# (claude/s/<12 цифр>/scratchpad) имени проекта нет вовсе. Номер чата в пути — тоже слова о папке чата.
-# Замер 25.12.2026 00:59 UTC на последних 1000 записках: из 50 путей три кончались каталогом из 16 знаков.
-PLACE_DIR = re.compile(r"[a-z]--.*|[0-9a-f]{16}|[0-9]{12}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+PROJECT_DIR = re.compile(r"[a-z]--", re.I)
 
 
 def _concrete(segment: str) -> bool:
     s = segment.rstrip(".:!?").lower()
     return (bool(s) and s not in GENERIC_SEGMENTS and "…" not in s and s.strip(".*") != ""
-            and not PLACE_DIR.fullmatch(s))
+            and not PROJECT_DIR.match(s))
 
 
 def find_temp(text: str) -> list:

@@ -275,10 +275,10 @@ CLIENT_BREAKS = {
         "    elif code in (1, 64) or code == 70:  # нарочная поломка: любой код 70 принят за отказ службы\n", {"⑮"}),
     "dry-copy-kept": (
         "    conn.close()\n    _answer = _write_by_service(_request)\n"
-        "    conn = _reader_after_service(db_path, bool(args.dry_run))\n",
+        "    conn = _reader(db_path)\n",
         "    if not args.dry_run:  # нарочная поломка: холостой прогон держит свою копию базы и после вызова службы\n"
         "        conn.close()\n    _answer = _write_by_service(_request)\n"
-        "    if not args.dry_run:\n        conn = _reader_after_service(db_path, False)\n", {"⑯", "⑰"}),
+        "    if not args.dry_run:\n        conn = _reader(db_path)\n", {"⑯", "⑰"}),
     "dry-copy-held": (
         "    conn.close()\n    _answer = _write_by_service(_request)\n",
         "    if not args.dry_run:  # нарочная поломка: копия базы закрывается только при настоящей отправке\n"

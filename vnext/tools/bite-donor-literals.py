@@ -58,12 +58,6 @@
   Случаи ⑮–⑰ гоняют проверку на подставном git-репозитории во временном каталоге и подставном каталоге замеров
   (заглушка count-core.py печатает заданный счёт); настоящий пакет и настоящий каталог замеров не читаются.
   Нет git — «НЕ ПРОВЕРЕН».
-  ⑱ обычная проверка с --commit X берёт перечень файлов ядра ИЗ X: рабочее дерево стоит на прежней версии, в его
-     перечне нет файла, появившегося в X, — ложной находки «файл ядра не в перечне» нет; в X перечня нет — отказ
-     словами с кодом 2, хотя в рабочем дереве он лежит;
-  ⑲ так же с перечнем исключений: исключение, записанное в X, действует; снятое в X — нет, хотя в рабочем дереве
-     оно ещё есть; в X перечня нет — отказ словами с кодом 2.
-  Случаи ⑱ и ⑲ — на подставном git-репозитории во временном каталоге; нет git — «НЕ ПРОВЕРЕН».
 
 НАРОЧНЫЕ ПОЛОМКИ применяются К ТЕКСТУ проверки В ПАМЯТИ (compile + exec); на диск ничего не пишется.
 Ожидание каждой записано ЗАРАНЕЕ (таблица BREAKS ниже): поломка роняет свой случай и ничего больше.
@@ -82,14 +76,12 @@
 Поломки перехватчика правят ТЕКСТ его копии в подставном репозитории (настоящий файл не трогается);
 ожидание — НАБОР провалившихся случаев ⑪–⑭ — записано заранее (HookBreak.expect), все четыре гоняются
 под каждой поломкой, провалиться обязаны ровно записанные:
-Поломки выбора перечня (случаи ⑮–⑲) правят ТЕКСТ проверки в памяти; ожидание — тоже НАБОР случаев, записан заранее
-(ReconBreak.expect). Под каждой гоняются ①–⑧ и ⑮–⑲, провалиться обязаны ровно записанные:
+Поломки сверки (случаи ⑮–⑰) правят ТЕКСТ проверки в памяти; ожидание — тоже НАБОР случаев, записан заранее
+(ReconBreak.expect). Под каждой гоняются ①–⑧ и ⑮–⑰, провалиться обязаны ровно записанные:
   allowed-from-tree       перечень читается из рабочего дерева — как было до правки  → ⑮ ⑯
   absent-list-as-empty    в commit перечня нет — берётся тихий пустой перечень      → ⑯
   named-list-ignored      перечень, названный ключом, не читается                   → ⑰
   named-missing-as-empty  названного перечня нет — берётся пустой                    → ⑰
-  commit-lists-from-tree  с --commit перечни читаются из каталога рядом с проверкой  → ⑱ ⑲
-  absent-lists-from-tree  в commit перечня нет — молча берётся перечень рабочего дерева → ⑱ ⑲
 Поломки перехватчика (⑪–⑭), как и выше:
   hook-off                перехватчик выключен — выход сразу      → ⑪ ⑬ ⑭
   guard-not-called        перехватчик не зовёт проверку           → ⑪ ⑬ ⑭
@@ -98,7 +90,7 @@
   fail-open-no-guard      нет файла проверки — commit пропущен    → ⑭
   fail-open-guard-error   проверка не удалась — commit пропущен   → ⑭
 Исход каждого случая — один из трёх: прошёл · провалился · НЕ ПРОВЕРЕН (⑨ без каталога замеров или без перечня
-версии замера; ⑪–⑭ без git или без файла перехватчика; ⑮–⑲ без git).
+версии замера; ⑪–⑭ без git или без файла перехватчика; ⑮–⑰ без git).
 """
 from __future__ import annotations
 
@@ -128,7 +120,7 @@ HOOK_PATH = PACK_ROOT / ".githooks" / "pre-commit"      # перехватчик
 
 FICTIONAL = ("ZZQ", "ZZW")      # выдуманные роли подставного мини-пакета
 CASE_MARKS = {1: "①", 2: "②", 3: "③", 4: "④", 5: "⑤", 6: "⑥", 7: "⑦", 8: "⑧", 9: "⑨", 10: "⑩",
-              11: "⑪", 12: "⑫", 13: "⑬", 14: "⑭", 15: "⑮", 16: "⑯", 17: "⑰", 18: "⑱", 19: "⑲"}
+              11: "⑪", 12: "⑫", 13: "⑬", 14: "⑭", 15: "⑮", 16: "⑯", 17: "⑰"}
 CASE_TITLES = {
     1: "литерал роли в коде — находка",
     2: "литерал в печати — находка",
@@ -147,8 +139,6 @@ CASE_TITLES = {
     15: "сверка судит commit перечнем исключений из этого же commit, а не из рабочего дерева",
     16: "встречный: в судимом commit перечня нет — отказ словами, не пустой перечень и не перечень рабочего дерева",
     17: "встречный: перечень, названный ключом, берёт верх над перечнем commit; названного нет — отказ словами",
-    18: "проверка с --commit берёт перечень файлов ядра из этого commit; там его нет — отказ словами",
-    19: "проверка с --commit берёт перечень исключений из этого commit; там его нет — отказ словами",
 }
 
 CASES = 0
@@ -875,90 +865,8 @@ def case17(ctx: Ctx):
                 f"(ждём: commit <судимый>; записей 0)" + trail(ok, t1 + "\n" + t2 + "\n" + t3 + "\n" + t4, "сверки"))
 
 
-# ── случаи ⑱–⑲: обычная проверка с --commit берёт оба перечня из самого commit ────────────────
-
-CORE_REL = "vnext/tools/core-files.txt"
-
-
-def core_list(*files) -> str:
-    return "[ядро]\n" + "".join(f"{f}\n" for f in files) + "[вне ядра]\n"
-
-
-def versions_stand(ctx: Ctx, name: str, versions) -> tuple[Path, list]:
-    """Подставной пакет под git: по commit на версию; версия — {путь: текст, None — файл убран}. -> (корень, хэши)."""
-    root = ctx.tmp / name
-    root.mkdir()
-    for args in (("init", "-q"), ("config", "user.name", "приёмка"), ("config", "user.email", "bite@localhost.test"),
-                 ("config", "core.autocrlf", "false"), ("config", "commit.gpgsign", "false")):
-        git(root, *args)
-    ids = []
-    for number, files in enumerate(versions):
-        for rel, text in files.items():
-            write(root / rel, text) if text is not None else (root / rel).unlink()
-        git(root, "add", "-A")
-        code, out = git(root, "commit", "-q", "--no-verify", "-m", f"версия {number}")
-        if code != 0:
-            raise AssertionError(f"стенд: версия {number} не записана: {out.strip()}")
-        ids.append(head(root))
-    return root, ids
-
-
-def judge_from(ctx: Ctx, root: Path, tree: str, judged: str) -> tuple[int, str]:
-    """Рабочее дерево — на версии tree, судится версия judged ключом --commit."""
-    code, out = git(root, "checkout", "-q", tree)
-    if code != 0:
-        raise AssertionError(f"стенд: рабочее дерево не переведено на {tree}: {out.strip()}")
-    with without_git_env():
-        return run_main(ctx, root, "--commit", judged)
-
-
-def case18(ctx: Ctx):
-    why = git_missing()
-    if why:
-        return None, why
-    root, ids = versions_stand(ctx, "c18", [
-        {"scripts/a.py": "X = 1\n", CORE_REL: core_list("scripts/a.py"), ALLOWED_REL: allowed_tsv(),
-         "vnext/tools/donor-names.json": names_json(FICTIONAL)},
-        {"scripts/b.py": "X = 1\n", CORE_REL: core_list("scripts/a.py", "scripts/b.py")},
-        {CORE_REL: None}])
-    code1, t1 = judge_from(ctx, root, ids[0], ids[1])
-    wired = "scripts/b.py" not in (root / CORE_REL).read_text(encoding="utf-8")   # перечень дерева файла не знает
-    code2, t2 = judge_from(ctx, root, ids[0], ids[2])
-    ok1 = wired and code1 == 0 and "файл ядра не в перечне" not in t1 and "файлов ядра в перечне: 2" in t1
-    ok2 = code2 == 2 and "НЕ ПРОВЕРЕНО" in t2 and f"в commit {ids[2]} нет перечня файлов ядра" in t2
-    return (ok1 and ok2), (
-        f"(i) файл новее перечня рабочего дерева: код {code1} (ждём 0), находка «файл ядра не в перечне» "
-        f"{'ЕСТЬ' if 'файл ядра не в перечне' in t1 else 'нет'} (ждём нет); "
-        f"(ii) в судимом commit перечня нет, в рабочем дереве есть: код {code2} (ждём 2), причина названа: "
-        f"{'да' if ok2 else 'НЕТ'}" + trail(ok1 and ok2, t1 + "\n" + t2, "проверки"))
-
-
-def case19(ctx: Ctx):
-    why = git_missing()
-    if why:
-        return None, why
-    root, ids = versions_stand(ctx, "c19", [
-        {"scripts/a.py": "X = 1\n", CORE_REL: core_list("scripts/a.py"), ALLOWED_REL: allowed_tsv(),
-         "vnext/tools/donor-names.json": names_json(FICTIONAL)},
-        {"scripts/a.py": PRINT_LINE + "\n", ALLOWED_REL: allowed_tsv([PRINT_ROW])},
-        {ALLOWED_REL: allowed_tsv()},
-        {ALLOWED_REL: None}])
-    code1, t1 = judge_from(ctx, root, ids[0], ids[1])
-    code2, t2 = judge_from(ctx, root, ids[1], ids[2])
-    code3, t3 = judge_from(ctx, root, ids[1], ids[3])
-    ok1 = code1 == 0 and "исключений покрыто 1 из 1" in t1
-    ok2 = code2 == 1 and "находка: scripts/a.py:1 · ZZQ" in t2 and "исключений покрыто 0 из 0" in t2
-    ok3 = code3 == 2 and "НЕ ПРОВЕРЕНО" in t3 and f"в commit {ids[3]} нет перечня исключений" in t3
-    return (ok1 and ok2 and ok3), (
-        f"(i) исключение есть только в судимом commit: код {code1} (ждём 0); (ii) исключение снято в судимом commit, "
-        f"в рабочем дереве ещё есть: код {code2} (ждём 1), находка названа: {'да' if ok2 else 'НЕТ'}; "
-        f"(iii) в судимом commit перечня нет: код {code3} (ждём 2), причина названа: {'да' if ok3 else 'НЕТ'}"
-        + trail(ok1 and ok2 and ok3, t1 + "\n" + t2 + "\n" + t3, "проверки"))
-
-
 CASE_FUNCS = {1: case1, 2: case2, 3: case3, 4: case4, 5: case5, 6: case6, 7: case7, 8: case8, 9: case9, 10: case10,
-              11: case11, 12: case12, 13: case13, 14: case14, 15: case15, 16: case16, 17: case17,
-              18: case18, 19: case19}
+              11: case11, 12: case12, 13: case13, 14: case14, 15: case15, 16: case16, 17: case17}
 
 
 # ── нарочные поломки: ожидание записано ЗАРАНЕЕ ──────────────────────────────────
@@ -1045,33 +953,26 @@ def hook_breaks():
 class ReconBreak(NamedTuple):
     key: str
     title: str
-    expect: tuple         # какие случаи ⑮–⑲ обязаны провалиться — РОВНО они (записано заранее)
+    expect: tuple         # какие случаи ⑮–⑰ обязаны провалиться — РОВНО они (записано заранее)
     patch: Callable       # patch(текст проверки) -> (новый текст, сколько раз нашлась цель)
 
 
 def recon_breaks():
-    """Нарочные поломки выбора перечня. Правится ТЕКСТ проверки в памяти; на диск ничего не пишется."""
+    """Нарочные поломки сверки. Правится ТЕКСТ проверки в памяти; на диск ничего не пишется."""
     return [
         ReconBreak("allowed-from-tree", "перечень читается из рабочего дерева", (15, 16),
                    lambda s: replace_once(s, "            allowed = allowed_of_commit(root, data_dir, commit)\n",
                                           "            allowed = load_allowed(Path(data_dir) / ALLOWED_FILE)\n")),
         ReconBreak("absent-list-as-empty", "в commit перечня нет — берётся тихий пустой перечень", (16,),
-                   lambda s: replace_once(s, "    raw = file_of_commit(root, commit, rel)\n    if raw is None:\n",
-                                          "    raw = file_of_commit(root, commit, rel)\n    if raw is None:\n"
-                                          "        return []\n    if raw is None:\n")),
+                   lambda s: replace_once(s, '    rc, out, _ = run_git(root, "show", "%s:%s" % (commit, rel))\n    if rc != 0:\n',
+                                          '    rc, out, _ = run_git(root, "show", "%s:%s" % (commit, rel))\n    if rc != 0:\n'
+                                          '        return []\n    if rc != 0:\n')),
         ReconBreak("named-list-ignored", "перечень, названный при запуске, не читается", (17,),
                    lambda s: replace_once(s, "        if allowed_file is not None:\n            allowed = load_allowed(allowed_file)\n",
                                           "        if False:\n            allowed = load_allowed(allowed_file)\n")),
         ReconBreak("named-missing-as-empty", "названного перечня нет — берётся пустой", (17,),
                    lambda s: replace_once(s, "            allowed = load_allowed(allowed_file)\n",
                                           "            allowed = load_allowed(allowed_file) if Path(allowed_file).is_file() else []\n")),
-        ReconBreak("commit-lists-from-tree", "с --commit перечни читаются из каталога рядом с проверкой", (18, 19),
-                   lambda s: replace_once(s, "        if commit and allowed is None:\n", "        if False:\n")),
-        ReconBreak("absent-lists-from-tree", "в commit перечня нет — молча берётся перечень рабочего дерева", (18, 19),
-                   lambda s: replace_once(s, "        if text is None:\n",
-                                          "        if text is None and (Path(data_dir) / name).is_file():\n"
-                                          "            text = (Path(data_dir) / name).read_text(encoding=\"utf-8-sig\")\n"
-                                          "        if text is None:\n")),
     ]
 
 
@@ -1101,7 +1002,7 @@ def remove_stand(path: Path) -> None:
 def run_clean(goal, real_role) -> bool:
     scan, guard = load_pair()
     ok_all = True
-    for n in sorted(CASE_FUNCS):
+    for n in range(1, 18):
         verdict, detail = run_case(n, scan, guard, goal, real_role)
         ok_all &= case(f"{CASE_MARKS[n]} {CASE_TITLES[n]}", verdict, detail)
     return ok_all
@@ -1178,20 +1079,20 @@ def run_hook_breaks(keys) -> bool:
 
 
 def run_recon_breaks(keys, real_role) -> bool:
-    """Каждая поломка выбора перечня: гоняются ①–⑧ и ⑮–⑲, провалиться обязаны РОВНО записанные заранее."""
+    """Каждая поломка сверки: гоняются ①–⑧ и ⑮–⑰, провалиться обязаны РОВНО записанные заранее."""
     ok_all = True
     table = {b.key: b for b in recon_breaks()}
     marks = lambda ns: " ".join(CASE_MARKS[n] for n in sorted(ns)) or "ни одного"      # noqa: E731
     for key in keys:
         b = table[key]
-        title = f"поломка выбора перечня «{b.title}» роняет ровно {marks(b.expect)}"
+        title = f"поломка сверки «{b.title}» роняет ровно {marks(b.expect)}"
         try:
             scan, guard = load_pair(None, b.patch)
         except AssertionError as e:
             ok_all &= case(title, False, str(e))
             continue
         failed, unchecked = set(), set()
-        for n in (1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17, 18, 19):
+        for n in (1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17):
             verdict, _ = run_case(n, scan, guard, None, real_role)
             if verdict is None:
                 unchecked.add(n)
@@ -1202,14 +1103,14 @@ def run_recon_breaks(keys, real_role) -> bool:
             continue
         exact = failed == set(b.expect)
         ok_all &= case(title, exact, f"провалились: {marks(failed)} (ждали ровно {marks(b.expect)}); "
-                                     f"остальные из ①–⑧ и ⑮–⑲ прошли" + (f"; не проверены: {marks(unchecked)}" if unchecked else ""))
+                                     f"остальные из ①–⑧ и ⑮–⑰ прошли" + (f"; не проверены: {marks(unchecked)}" if unchecked else ""))
     return ok_all
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Приёмка проверки guard-donor-literals.py: случаи на подставном мини-пакете и нарочные поломки.",
-        epilog="Исход: 0 — принято; 1 — не принято; 2 — приёмку выполнить не удалось или случай ⑨ (⑪–⑭, ⑮–⑲) не проверен.")
+        epilog="Исход: 0 — принято; 1 — не принято; 2 — приёмку выполнить не удалось или случай ⑨ (⑪–⑭, ⑮–⑰) не проверен.")
     ap.add_argument("--goal-dir", metavar="КАТАЛОГ",
                     help="каталог goal-gordi-core с замером Э2 и счётом Э3 — нужен случаю ⑨; без него ⑨ «НЕ ПРОВЕРЕН»")
     ap.add_argument("--cases", action="store_true", help="только случаи, без нарочных поломок")
@@ -1256,7 +1157,7 @@ def main() -> int:
         print(f"🔴 НЕ ПРИНЯТО — проверено {CASES}, прошло {PASSED}, не проверено {UNCHECKED}")
         return 1
     if UNCHECKED:
-        print(f"⚪ ПРИНЯТО НЕ ПОЛНОСТЬЮ — проверено {CASES}, прошло {PASSED}, НЕ ПРОВЕРЕНО {UNCHECKED} (⑨ — нужен --goal-dir, git с нужным commit и перечень версии замера рядом с проверкой; ⑪–⑭ — нужен git и файл перехватчика; ⑮–⑲ — нужен git)")
+        print(f"⚪ ПРИНЯТО НЕ ПОЛНОСТЬЮ — проверено {CASES}, прошло {PASSED}, НЕ ПРОВЕРЕНО {UNCHECKED} (⑨ — нужен --goal-dir, git с нужным commit и перечень версии замера рядом с проверкой; ⑪–⑭ — нужен git и файл перехватчика; ⑮–⑰ — нужен git)")
         return 2
     print(f"✅ ПРИНЯТО — проверено {CASES}, прошло {PASSED}")
     return 0
