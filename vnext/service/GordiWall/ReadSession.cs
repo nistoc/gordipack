@@ -50,9 +50,11 @@ internal static class ReadSession
             SELECT id, role, tools, reason, taken_at, until_utc,
                    (SELECT group_concat(n.value, ', ') FROM json_each(:names) n
                     WHERE instr(' ' || replace(replace(replace(replace(tools, ',', ' '), char(9), ' '), char(10), ' '), char(13), ' ') || ' ',
-                                ' ') > 0) AS shared
+                                ' ' || n.value || ' ') > 0) AS shared
             FROM tool_leases
-            WHERE 1
+            WHERE released_at IS NULL
+              AND until_utc > datetime('now')
+              AND upper(trim(role)) <> :role
             ORDER BY id)
         WHERE shared IS NOT NULL
         """;
@@ -92,10 +94,10 @@ internal static class ReadSession
             new("SELECT id, until_utc FROM tool_leases WHERE id = last_insert_rowid()"),
             new(BusyTools),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_take', :tools, :note WHERE changes() > 0"),
-            new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_take_alongside', "
+            new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_take_other', "
               + "(SELECT max(id) FROM tool_leases), 'рядом с чужими: ' || who || ' · причина: ' || :alongside FROM (SELECT "
               + $"group_concat('#' || id || ' ' || role || ' (общее: ' || shared || ')', '; ') AS who FROM ({BusyTools})) "
-              + "WHERE :alongside IS NOT NULL"),
+              + "WHERE who IS NOT NULL AND :alongside IS NOT NULL"),
         ],
         // объявление снято своей ролью (lease.py)
         ["lease-release"] =
