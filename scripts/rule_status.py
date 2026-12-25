@@ -108,20 +108,26 @@ def send_advice(conn, scripts_dir):
 
 def send_advice_for(script_file, db=None):
     """Совет об отправке для инструмента `script_file`: база — `db` либо база его контура.
-    Базы не нашлось (копия вне контура) — совет без свода, и он говорит это словом."""
+    Базы или службы не нашлось (копия вне контура) — совет без свода, и он говорит это словом."""
     from pathlib import Path
     scripts_dir = Path(script_file).resolve().parent.as_posix()
     try:
         if db is None:
             import mezo_paths
             db = mezo_paths.default_db(script_file)
-        conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
     except (SystemExit, Exception):   # noqa: BLE001 — default_db зовёт sys.exit вне контура
         return send_advice(None, scripts_dir) + " (свода не видно: база контура не найдена)"
     try:
-        return send_advice(conn, scripts_dir)
-    finally:
-        conn.close()
+        import mezo_read
+        conn = mezo_read.connect(Path(db), __file__, quiet=True)
+        try:
+            return send_advice(conn, scripts_dir)
+        finally:
+            conn.close()
+    except (ImportError, SystemExit):   # SystemExit — mezo_read.NoService
+        return send_advice(None, scripts_dir) + " (свода не видно: служба контура не ответила)"
+    except Exception:                   # noqa: BLE001 — совет не вправе ронять того, кто его печатает
+        return send_advice(None, scripts_dir) + " (свода не видно: база контура не найдена)"
 
 
 def read_rules(conn, order='rule_key'):

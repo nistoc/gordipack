@@ -59,7 +59,7 @@ PACK_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 STEP = "20261031-read-mark-at-save"
 CHAT_ENV = "CLAUDE_CODE_SESSION_ID"
 ROLE = "PROTO"
-BUDGET_S = 240
+BUDGET_S = 300                     # полный прогон ≈220 с, на загруженной машине до 275: проверка объявлений зовёт службу
 
 H = "2026-10-01 12:00:00"          # час сохранения state своей рукой
 BEFORE = "2026-10-01 11:00:00"
