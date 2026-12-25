@@ -63,10 +63,61 @@ public sealed record Piece(object? Value, string? Reason)
         Reason is null ? Field.Fill(path, label, Value!, source) : Field.Unknown(path, label, source, Reason!);
 }
 
-/// <summary>Ответ хранилища: все строки запроса (значения — текстом, NULL — null) либо отказ с причиной.</summary>
-public sealed record StorageResult(bool Ok, IReadOnlyList<string?[]> Rows, string Reason)
+/// <summary>
+/// Ответ читающего инструмента хранилища (db-q.py), разобранный НЕДОВЕРЧИВО: строки значений сверены с числом
+/// в строке-шапке; слова об обрезании, пустой ответ и неразбираемая форма — отказ с причиной, а не догадка.
+/// </summary>
+public sealed record StorageResult(bool Ok, IReadOnlyList<string[]> Rows, string Reason)
 {
+    /// <summary>Так читающий инструмент печатает NULL.</summary>
+    public const string NullMark = "∅";
+
+    private static readonly Regex CountLine = new(@"^──\s*строк:\s*(\d+)\b", RegexOptions.Compiled);
+
     public static StorageResult Fail(string reason) => new(false, [], reason);
+
+    public static StorageResult Parse(string stdout, string stderr)
+    {
+        var lines = stdout.Replace("\r\n", "\n").Split('\n').ToList();
+        if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+
+        // Число строк называет читающий инструмент: в потоке ошибок (так печатает нынешний) или в выводе (так могла печатать старая копия)
+        int? declared = null;
+        foreach (var l in stderr.Replace("\r\n", "\n").Split('\n'))
+            if (CountLine.Match(l.Trim()) is { Success: true } m) declared = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        for (var i = lines.Count - 1; i >= 0; i--)
+            if (CountLine.Match(lines[i].Trim()) is { Success: true } m)
+            {
+                declared = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                lines.RemoveAt(i);
+            }
+
+        var cut = stderr.Replace("\r\n", "\n").Split('\n')
+            .FirstOrDefault(l => l.Contains("ЕСТЬ ЕЩЁ", StringComparison.Ordinal) || l.Contains("обреза", StringComparison.OrdinalIgnoreCase));
+        if (cut is not null)
+            return Fail("ответ читающего инструмента прочитан не целиком: он сам назвал обрезание («" + Short(cut) + "»)");
+
+        if (lines.Count == 0)
+            return Fail("ответ читающего инструмента пуст: нет даже строки имён столбцов");
+        if (declared is null)
+            return Fail("полноту ответа проверить нечем: в выводе читающего инструмента нет строки с числом строк (установленная копия db-q.py старше?)");
+
+        var header = lines[0].Split('\t');
+        var rows = new List<string[]>();
+        foreach (var l in lines.Skip(1))
+        {
+            var cells = l.Split('\t', header.Length);
+            if (cells.Length != header.Length)
+                return Fail($"ответ читающего инструмента не разбирается: у строки {cells.Length} столбцов вместо {header.Length}");
+            rows.Add(cells);
+        }
+        if (rows.Count != declared)
+            return Fail($"ответ читающего инструмента прочитан не целиком: в строке-шапке строк {declared}, разобрано {rows.Count}");
+
+        return new StorageResult(true, rows, "");
+    }
+
+    private static string Short(string s) => s.Trim().Length > 120 ? s.Trim()[..120] + "…" : s.Trim();
 }
 
 /// <summary>Порядок имён по байтам UTF-8: так сортируют обе стороны (служба и приёмка), а не по алфавиту и не без учёта регистра.</summary>
@@ -95,25 +146,25 @@ public static class Fold
 /// </summary>
 public sealed record InstallRecord(Piece Commit, Piece Package, Piece RecordedAt, Piece Hash, Piece Files, string Version = "")
 {
-    /// <summary>Значение общего поля версии из строки template_commit: обрезка пробелов, длина 1..80; иначе пустая строка.</summary>
-    public static string PickVersion(string? raw)
+    /// <summary>Значение общего поля версии из строки template_commit: обрезка пробелов, длина 1..80, не метка пустого значения; иначе пустая строка.</summary>
+    public static string PickVersion(string raw)
     {
-        var one = raw?.Trim() ?? "";
-        return one.Length <= 80 ? one : "";
+        var one = raw.Trim();
+        return one.Length is > 0 and <= 80 && one != StorageResult.NullMark ? one : "";
     }
 
-    public static InstallRecord Read(Func<string, StorageResult> ask)
+    public static InstallRecord Read(Func<string, int, StorageResult> ask)
     {
-        var small = ask("SELECT key, value FROM meta WHERE key IN ('template_commit','template_source','template_recorded_at')");
-        var files = ask("SELECT value FROM meta WHERE key='template_files_sha'");
+        var small = ask("SELECT key, value FROM meta WHERE key IN ('template_commit','template_source','template_recorded_at')", 100);
+        var files = ask("SELECT value FROM meta WHERE key='template_files_sha'", 10);
 
         Piece FromMeta(string key)
         {
             if (!small.Ok) return Piece.Fail(small.Reason);
-            var row = small.Rows.FirstOrDefault(r => r[0] == key);
+            var row = small.Rows.FirstOrDefault(r => r.Length == 2 && r[0] == key);
             if (row is null) return Piece.Fail($"хранилище ответило, но записи установщика НЕТ: в таблице meta нет строки {key}");
-            var v = row[1]?.Trim() ?? "";
-            return v.Length == 0 ? Piece.Fail($"в строке meta.{key} значения нет (пусто)") : Piece.Of(v);
+            var v = row[1].Trim();
+            return v.Length == 0 || v == StorageResult.NullMark ? Piece.Fail($"в строке meta.{key} значения нет (пусто)") : Piece.Of(v);
         }
 
         var (hash, count) = ReadFiles(files);
@@ -125,7 +176,7 @@ public sealed record InstallRecord(Piece Commit, Piece Package, Piece RecordedAt
 
         // Граница (договор 2.2.1, карточка 823): общее поле — commit как есть и целость записи установки не проверяет; при записи, не принятой целиком, «нечем проверить» отвечает manifest.tooling.version.
         // общее поле версии — из того же чтения, что и поля записи; не вышло прочесть commit — пустая строка, а не догадка
-        var version = small.Ok ? PickVersion(small.Rows.FirstOrDefault(r => r[0] == "template_commit")?[1]) : "";
+        var version = small.Ok ? PickVersion(small.Rows.FirstOrDefault(r => r.Length == 2 && r[0] == "template_commit")?[1] ?? "") : "";
         return new InstallRecord(all[0], all[1], all[2], all[3], all[4], version);
     }
 
@@ -141,7 +192,7 @@ public sealed record InstallRecord(Piece Commit, Piece Package, Piece RecordedAt
         var pairs = new List<(string Name, string Print)>();
         try
         {
-            using var doc = JsonDocument.Parse(files.Rows[0][0] ?? "");
+            using var doc = JsonDocument.Parse(files.Rows[0][0]);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 return Bad($"запись установки (meta.template_files_sha) не разбирается: ждали объект «имя файла → отпечаток», пришло {doc.RootElement.ValueKind}");
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -178,18 +229,21 @@ public static class RulesRecord
     public const string SourceActive = "хранилище контура, таблица rules: число правил со status='active'";
     public const string SourceRevoked = "хранилище контура, таблица rules: число правил с любым другим status (снятых и замещённых)";
 
-    public static IReadOnlyList<Field> Read(Func<string, StorageResult> ask)
+    public static IReadOnlyList<Field> Read(Func<string, int, StorageResult> ask)
     {
-        var r = ask("SELECT rule_key, version, status FROM rules ORDER BY rule_key");
-        if (!r.Ok)
+        var r = ask("SELECT rule_key, version, status FROM rules ORDER BY rule_key", 100000);
+        if (!r.Ok || r.Rows.Any(x => x.Length != 3))
+        {
+            var why = r.Ok ? "ответ по таблице rules не разбирается: ждали три столбца" : r.Reason;
             return
             [
-                Field.Unknown("judge.rules", "отпечаток свода правил", SourceFold, r.Reason),
-                Field.Unknown("judge.rules_active", "правил действующих", SourceActive, r.Reason),
-                Field.Unknown("judge.rules_revoked", "правил снятых", SourceRevoked, r.Reason),
+                Field.Unknown("judge.rules", "отпечаток свода правил", SourceFold, why),
+                Field.Unknown("judge.rules_active", "правил действующих", SourceActive, why),
+                Field.Unknown("judge.rules_revoked", "правил снятых", SourceRevoked, why),
             ];
+        }
 
-        var active = r.Rows.Where(x => x[2] == "active").Select(x => (Key: x[0] ?? "", Version: x[1])).ToList();
+        var active = r.Rows.Where(x => x[2] == "active").Select(x => (Key: x[0], Version: x[1])).ToList();
         active.Sort((a, b) => Utf8Order.Instance.Compare(a.Key, b.Key));
         var rulesText = string.Concat(active.Select(x => x.Key + "\t" + x.Version + "\n"));
         var rulesFold = Fold.Sha12(rulesText);
@@ -226,7 +280,7 @@ public static class WriteGuardRecord
 
     private static List<string> NamesOf(string[] tables) => tables.SelectMany(t => Events.Select(e => Prefix + t + "_" + e)).ToList();
 
-    public static Field Read(Func<string, StorageResult> ask, string? scriptsDir)
+    public static Field Read(Func<string, int, StorageResult> ask, string? scriptsDir)
     {
         var step = (scriptsDir is null ? "<каталог скриптов контура>" : scriptsDir.Replace('\\', '/').TrimEnd('/')) + "/migrations/" + StepFile;
         var expected = NamesOf(Tables);
@@ -234,10 +288,12 @@ public static class WriteGuardRecord
         static string Count(List<string> names) =>
             "count(CASE WHEN name IN (" + string.Join(",", names.Select(n => "'" + n + "'")) + ") THEN 1 END)";
         var r = ask("SELECT " + Count(expected) + ", " + Count(previous) + ", count(*) FROM sqlite_master "
-                    + "WHERE type='trigger' AND name GLOB 'gordi_wall_guard_*'");
+                    + "WHERE type='trigger' AND name GLOB 'gordi_wall_guard_*'", 10);
         if (!r.Ok)
             return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, r.Reason);
-        var (exact, old, all) = (long.Parse(r.Rows[0][0]!), long.Parse(r.Rows[0][1]!), long.Parse(r.Rows[0][2]!));   // три count() — всегда одна строка из трёх чисел
+        if (r.Rows.Count != 1 || r.Rows[0].Length != 3 || !long.TryParse(r.Rows[0][0], out var exact)
+            || !long.TryParse(r.Rows[0][1], out var old) || !long.TryParse(r.Rows[0][2], out var all))
+            return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, "ответ по sqlite_master не разбирается: ждали три числа");
         var total = expected.Count;
         if (exact == total && all == total)
             return Field.Fill("judge.write_guard", "отказ записи мимо службы", $"включён: {exact} из {total} триггеров", Source);
@@ -254,8 +310,8 @@ public static class WriteGuardRecord
 }
 
 /// <summary>
-/// Поле статуса и ограничение CHECK по нему у таблицы rules. Служба судит по ТЕКСТУ CREATE TABLE из sqlite_master (только чтение);
-/// записью не пробует. Пересборка таблицы (новая, копия строк, DROP, RENAME) теряет CHECK,
+/// Поле статуса и ограничение CHECK по нему у таблицы rules. Служба судит по ТЕКСТУ CREATE TABLE из sqlite_master (только чтение,
+/// тем же читающим инструментом); записью не пробует. Пересборка таблицы (новая, копия строк, DROP, RENAME) теряет CHECK,
 /// если новый CREATE написан без него. Те же слова и тот же признак, что у mezo_wall.rules_status_check.
 /// </summary>
 public static class RulesStatusRecord
@@ -267,16 +323,18 @@ public static class RulesStatusRecord
     private static readonly Regex ColumnDef = new(@"[(,]\s*[""'`\[]?status[""'`\]]?\s", RegexOptions.Compiled);
     private static readonly Regex CheckDef = new(@"check\s*\(\s*[""'`\[]?status[""'`\]]?\s+in\s*\(", RegexOptions.Compiled);
 
-    public static Field Read(Func<string, StorageResult> ask)
+    public static Field Read(Func<string, int, StorageResult> ask)
     {
         const string label = "поле статуса и CHECK у таблицы rules";
         var r = ask("SELECT lower(replace(replace(replace(sql, char(10), ' '), char(13), ' '), char(9), ' ')) FROM sqlite_master "
-                    + "WHERE type='table' AND name='rules'");
+                    + "WHERE type='table' AND name='rules'", 10);
         if (!r.Ok)
             return Field.Unknown("judge.rules_status", label, Source, r.Reason);
         if (r.Rows.Count == 0)
             return Field.Fill("judge.rules_status", label, "НЕТ: таблицы rules нет", Source);
-        var text = Regex.Replace(r.Rows[0][0]!, @"\s+", " ");   // у таблицы текст CREATE TABLE есть всегда
+        if (r.Rows.Count != 1 || r.Rows[0].Length != 1 || r.Rows[0][0] == StorageResult.NullMark)
+            return Field.Unknown("judge.rules_status", label, Source, "ответ по sqlite_master не разбирается: ждали текст CREATE TABLE одной строкой");
+        var text = Regex.Replace(r.Rows[0][0], @"\s+", " ");
         if (!ColumnDef.IsMatch(text))
             return Field.Fill("judge.rules_status", label, "НЕТ: у таблицы rules нет поля статуса (status)", Source);
         if (!CheckDef.IsMatch(text))

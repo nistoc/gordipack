@@ -12,13 +12,6 @@
   ⛔ НЕ блокирует файл средствами системы: наши инструменты — короткоживущие программы,
      они не держат файл открытым, и замок ОС им нечего защищать.
 
-БАЗУ ЧИТАЕТ СЛУЖБА (mezo_read.py): проверка перед работой, показ и запись ожидания. Сам этот файл открывает базу в
-одном месте — запись объявления (take, release).
-  ⛔ СЛУЖБЫ НЕТ — ОБЪЯВЛЕНИЕ НИКОГО НЕ ОСТАНАВЛИВАЕТ, но проверка говорит об этом строкой в stderr «объявления о правке
-     не проверены: служба контура не ответила»: иначе чистка слов или шаг схемы пошли бы поверх чужой правки, не зная
-     о ней. Команде, которой служба нужна, она откажет сама (код 69); обслуживающая работает дальше. Прежде объявление
-     действовало и без службы: проверка открывала файл базы сама.
-
 ТРИ СВОЙСТВА, БЕЗ КОТОРЫХ АРЕНДА ВРЕДНЕЕ ОТСУТСТВИЯ:
   ① ГАСНЕТ САМО. Забытое объявление не имеет права держать контур: вечный запрет учит
      обходить запреты, и первым обойдёт тот, кому нужнее всего.
@@ -124,27 +117,33 @@ def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -
     ⚖️ Почему это лежит здесь, а не в отдельной команде «встань в очередь»: механизм,
     о котором надо ВСПОМНИТЬ, умирает — четыре таких в контуре имеют НОЛЬ вызовов
     на тысячах записей. Здесь роль не делает НИЧЕГО лишнего.
-    ⛔ Не падает при любой беде: таблицы нет (копия старше шага), база занята, прав нет, службы нет.
+    ⛔ Не падает при любой беде: таблицы нет (копия старше шага), база занята, прав нет.
     Отказ в работе инструмента важнее, чем след о нём, и заслонять его нельзя.
-    Пишет служба, она же решает, не лежит ли строка уже: первый отказ ценнее последующих,
-    он несёт ЧАС, с которого роль ждёт.
     Возвращает пустую строку, когда ожидание записано (или уже лежит), иначе — причину:
     по ней отказ говорит «не записано», а не обещает роли то, чего не случилось.
     """
     # Роль названа явно (отказ при взятии знает её из --role) — берём её; иначе прежний путь.
     role_name = role_name or _who_is_calling()
     try:
-        import mezo_read
-        con = mezo_read.connect(db, __file__, timeout=2, quiet=True)
-        try:
-            con.mark("lease-wait", lease=lease_id, role=role_name, tool=tool)
-        finally:
-            con.close()
+        con = sqlite3.connect(db, timeout=2)
+    except sqlite3.Error as e:
+        return f"база не открылась: {e}"
+    try:
+        # Первый отказ ценнее последующих: он несёт ЧАС, с которого роль ждёт.
+        existing = con.execute(
+            "SELECT 1 FROM tool_lease_waits WHERE lease_id=? AND tool=? "
+            "AND ((role IS NULL AND ? IS NULL) OR role = ?)",
+            (lease_id, tool, role_name, role_name)).fetchone()
+        if not existing:
+            con.execute(
+                "INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (?,?,?)",
+                (lease_id, role_name, tool))
+            con.commit()
         return ""
-    except (ImportError, sqlite3.Error) as e:
+    except sqlite3.Error as e:
         return str(e)
-    except mezo_read.NoService as e:
-        return f"служба не ответила: {e}"
+    finally:
+        con.close()
 
 
 def _note_foreign_refusal(db, script_file, tool: str, lease_id, role) -> None:
@@ -159,17 +158,6 @@ def _note_foreign_refusal(db, script_file, tool: str, lease_id, role) -> None:
                                     program="lease")
     except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
         pass
-
-
-_unchecked_said = False
-
-
-def _say_unchecked() -> None:
-    """Службы нет — объявлений не видно. Строка одна на программу, сколько бы раз та ни спросила путь к базе."""
-    global _unchecked_said
-    if not _unchecked_said:
-        print("объявления о правке не проверены: служба контура не ответила", file=sys.stderr)
-    _unchecked_said = True
 
 
 def check(db, script_file, quiet: bool = False, readonly: bool | None = None) -> None:
@@ -206,18 +194,13 @@ def check(db, script_file, quiet: bool = False, readonly: bool | None = None) ->
         except Exception:  # noqa: BLE001 — не смогли назвать живую базу: ведём себя как раньше
             pass
     try:
-        import mezo_read                         # здесь, а не наверху: модуль грузят и там, где клиента службы рядом нет
-        con = mezo_read.connect(db, script_file, timeout=3, quiet=True)
-        try:
-            live = _live(con, tool)
-        finally:
-            con.close()                          # соединение закрыто, служба ждёт следующего чтения этой же программы
-    except ImportError:
-        return _say_unchecked()                  # клиента службы рядом нет — исход тот же, что без службы
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
     except sqlite3.Error:
         return                                   # базы нет — об этом скажет сам инструмент
-    except mezo_read.NoService:
-        return _say_unchecked()                  # см. шапку: объявление никого не останавливает, но не молча
+    try:
+        live = _live(con, tool)
+    finally:
+        con.close()
     if not live:
         return
 
@@ -310,10 +293,9 @@ def _cli() -> int:
     a = ap.parse_args()
 
     db = resolve_db(a.db, __file__)
+    con = sqlite3.connect(db, timeout=5)
 
     if a.cmd == "status":
-        import mezo_read
-        con = mezo_read.connect(db, __file__)
         rows = con.execute(
             "SELECT id, role, tools, reason, taken_at, until_utc, released_at, note "
             "FROM tool_leases ORDER BY id DESC LIMIT 20").fetchall()
@@ -335,7 +317,6 @@ def _cli() -> int:
 
     if not a.role:
         sys.exit("ERR: нужен --role")
-    con = sqlite3.connect(db, timeout=5)
 
     if a.cmd == "take":
         if not a.tools or not a.reason:

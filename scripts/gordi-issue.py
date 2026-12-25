@@ -91,8 +91,8 @@ def _find_coordinator(db_path=None):
     # уже вписанное. Здесь остаются ТОЛЬКО слова отказа.
     lookup = mezo_paths.find_coordinator(db)
     if lookup.error:
-        # роли не прочитаны, а не «не названы»: совет вписать слово увёл бы править то, что цело
-        return None, f"таблица ролей не прочитана ({lookup.error}) — кто координатор, неизвестно"
+        return None, (f"база координатора недоступна ({lookup.error}) — "
+                       f"найдено 0 ролей. {how_to_name}")
     if lookup.name:
         return lookup.name, "roles.lifecycle_reason (таблица ролей контура)"
     found = ("найдено 0 живых ролей-координаторов" if not lookup.found

@@ -866,7 +866,7 @@ GUARD_LEGAL_PATH = {
 GUARD_TABLES = tuple(GUARD_LEGAL_PATH)
 
 # таблица вне отказа → почему
-_MARKS = "отметки «прочитано» и «показано»: текстов нет, пишут read_mark.py и служба по просьбе программ чтения"
+_MARKS = "отметки «прочитано» и «показано»: текстов нет, пишут и read_mark.py, mezo_hints.py"
 _HOURS = "часы и адреса чатов: текстов нет, пишут signal-templates.py и rebirth-mark.py"
 _COUNTS = "счётчики и объявления о правке: каждую пишет своя программа"
 _SERVICE = "пишет только служба, новую программу-писателя ловит guard-wall-writers.py"

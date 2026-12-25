@@ -53,13 +53,13 @@ import importlib.util
 import io
 import math
 import re
+import sqlite3
 import sys
 import time
 from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import mezo_paths
-import mezo_read                    # чтение базы — через службу
 import mezo_hints                   # #586: общая подсказка печатается роли один раз
 
 HERE = Path(__file__).resolve().parent
@@ -614,7 +614,7 @@ def main() -> int:
     # ⚖️ Соединение ТОЛЬКО ДЛЯ ЧТЕНИЯ — инструмент ничего в память не пишет.
     # Подсказка ниже пишет отметку показа СВОИМ отдельным соединением (db_path),
     # как и role-brief.py; на это соединение это правило не распространяется.
-    conn = mezo_read.connect(db, __file__)
+    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
 
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "phoenix_records_fts" not in tables:
