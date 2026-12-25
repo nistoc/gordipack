@@ -1,0 +1,459 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""ПРИЁМКА: чтение базы через службу (mezo_read.py) отдаёт то же, что sqlite3, а отказ службы не похож на «строк нет».
+
+ПОВОД (карточка 806, пункт ①). Программы пакета открывали файл базы сами. mezo_read.py открывает его службой: программа
+получает строки, а не файл. Перевод годится, только если замена не видна программе: те же значения тех же видов, те же
+ошибки теми же словами, — и если отказ службы нельзя принять за пустой ответ.
+
+ЧТО СУДИТСЯ — на стенде, живая база не открывается на запись:
+  ① ответы: на каждом запросе перечня строки, виды значений и описание столбцов равны ответу sqlite3 на той же базе
+  ② отказы базы: тот же класс исключения и те же слова, строки до отказа доходят
+  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился
+  ④ брошенный недочитанный ответ не держит базу: после следующего вопроса другой пишет и сворачивает журнал WAL
+  ⑤ чужая запись видна следующему же запросу
+  ⑥ на программу один процесс службы; программа кончилась — его нет, упала — тоже нет
+  ⑦ службы нет: код 69, причина в потоке ошибок, ветка «except sqlite3.Error» отказа не ловит
+  ⑧ quiet=True: исключение то же, в поток ошибок — ни знака
+  ⑨ служба без режима чтения (старше программы): код 69 со словами про обновление
+  ⑩ программа говорит по более новой версии разговора, чем служба: код 69; служба новее — чтение работает
+  ⑪ служба умерла посреди чтения: код 69, а не пустой ответ
+  ⑫ row_factory = sqlite3.Row: доступ по имени и по номеру, как у прежних программ
+  ⑬ отметки о чтении: названные две пишутся, повтор ожидания строки не добавляет, чужая отметка — отказ
+
+ЗОВУТ ТАК:
+    python bite-read-session.py             случаи
+    python bite-read-session.py --break     нарочные поломки: в копии клиента и в копии исходников службы (сборка)
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mezo_paths    # noqa: E402
+import mezo_stand    # noqa: E402
+import mezo_target   # noqa: E402
+
+# В дереве пакета испытуются его же скрипты, а база строится из его схемы: контура рядом может не быть (задание Windows в CI).
+# В контуре — установленные скрипты и схема его базы.
+PACK = Path(__file__).resolve().parents[2]
+SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
+    (PACK / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]))
+CLIENT = PACK / "scripts" / "mezo_read.py" if SCHEMAS else mezo_target.script("mezo_read.py")
+NO_SERVICE = 69
+
+# Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
+PROBE = r'''# -*- coding: utf-8 -*-
+import json, os, sqlite3, sys
+import mezo_read
+
+db, part = sys.argv[1], sys.argv[2]
+
+
+def direct():
+    return sqlite3.connect("file:" + db.replace(os.sep, "/") + "?mode=ro", uri=True)
+
+
+def outcome(connection, sql, params):
+    """Чем кончился запрос: строки с видами значений, описание столбцов, класс и слова отказа, сколько строк дошло до него."""
+    rows, cursor = [], None
+    try:
+        cursor = connection.execute(sql, params)
+        for row in cursor:
+            rows.append(repr(row))
+        failure = None
+    except (sqlite3.Error, sqlite3.Warning, OverflowError, MemoryError) as e:
+        failure = f"{type(e).__name__}: {e}"
+    return {"failure": failure, "names": repr(cursor.description) if failure is None else None, "rows": rows}
+
+
+def compare(queries):
+    bad = []
+    mine, theirs = mezo_read.connect(db, __file__), direct()
+    for name, sql, params in queries:
+        a, b = outcome(mine, sql, params), outcome(theirs, sql, params)
+        # Python теряет строку, уже прочитанную перед отказом следующей; служба её отдаёт — это не расхождение
+        if b["failure"] and a["rows"][:len(b["rows"])] == b["rows"] and len(a["rows"]) - len(b["rows"]) == 1:
+            a["rows"].pop()
+        if a != b:
+            field = next(k for k in a if a[k] != b[k])
+            bad.append(f"{name}: {field}: служба {str(a[field])[:160]} · sqlite3 {str(b[field])[:160]}")
+    return bad
+
+
+MANY = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 1234) SELECT n, 'строка ' || n FROM c"
+ANSWERS = [
+    ("кириллица", "SELECT id, writer_role, body_md FROM messages WHERE body_md LIKE ? ORDER BY id", ("%ЗАПИСКА%",)),
+    ("все виды значений", "SELECT * FROM probe_values ORDER BY id", ()),
+    ("вид каждого значения", "SELECT id, typeof(v) FROM probe_values ORDER BY id", ()),
+    ("поиск по словам", "SELECT rowid, snippet(probe_fts, 0, '[', ']', '…', 5) FROM probe_fts WHERE probe_fts MATCH ? ORDER BY rank", ('"карточка"',)),
+    ("дробные", "SELECT 1.0, 0.1 + 0.2, 1e300, -0.0, 9e999, -9e999, julianday('2026-12-25 06:30:00'), 5e-324", ()),
+    ("края целых", "SELECT 9223372036854775807, -9223372036854775808, 0", ()),
+    ("ответ длиннее порции", MANY, ()),
+    ("одна строка длиннее порции", "SELECT n, hex(zeroblob(900000)) FROM (SELECT 1 AS n UNION SELECT 2 UNION SELECT 3)", ()),
+    ("пустой ответ", "SELECT id, body_md FROM messages WHERE id < 0", ()),
+    ("одинаковые и русские имена столбцов", "SELECT 1 AS a, 2 AS a, 3 AS «имя», 4", ()),
+    ("устройство таблицы", "PRAGMA table_info(messages)", ()),
+    ("план запроса", "EXPLAIN QUERY PLAN SELECT * FROM messages WHERE id = 1", ()),
+    ("значения по порядку", "SELECT ?, ?, ?, ?, ?, ?", (None, "", "ё🙂\n\"'", -7, 2.5, b"\x00\xff")),
+    ("пустое двоичное", "SELECT ?, typeof(?), x''", (b"", b"")),
+    ("дробное без дробной части", "SELECT ?, typeof(?)", (3.0, 3.0)),
+    ("бесконечность и не-число", "SELECT ?, ?, typeof(?)", (float("inf"), float("-inf"), float("nan"))),
+    ("логическое", "SELECT ?, ?", (True, False)),
+    ("значения по именам", "SELECT :role, @n, $x, :role", {"role": "СТЕНД", "n": 5, "x": None, "лишнее": 1}),
+    ("значения по номерам", "SELECT ?2, ?1, ?2", ("первое", "второе")),
+    ("пояснение после запроса", "SELECT 1 ; -- пояснение\n /* ещё */ ", ()),
+    ("пустой запрос", "", ()),
+    ("одно пояснение", "-- ничего", ()),
+    ("нулевой знак внутри текста", "SELECT 'а' || char(0) || 'б'", ()),
+]
+FAILURES = [
+    ("нет столбца", "SELECT нет_такого FROM messages", ()),
+    ("нет таблицы", "SELECT 1 FROM нет_такой", ()),
+    ("ошибка записи запроса", "SELEC 1", ()),
+    ("два запроса", "SELECT 1; SELECT 2", ()),
+    ("вторая точка с запятой", "SELECT 1 ; /* ещё */ ;", ()),
+    ("значений меньше", "SELECT ?, ?", (1,)),
+    ("значений больше", "SELECT 1", (1,)),
+    ("имя не дано", "SELECT :a", {"b": 1}),
+    ("словарь к безымянному", "SELECT ?", {"a": 1}),
+    ("вид значения не хранится", "SELECT ?", (object(),)),
+    ("целое вне 64 бит", "SELECT ?", (1 << 63,)),
+    ("битый текст", "SELECT CAST(X'41ff42' AS TEXT) AS t", ()),
+    ("битый текст кириллицей", "SELECT CAST(X'd09fff42' AS TEXT) AS t", ()),
+    ("отказ на первой строке", "SELECT abs(-9223372036854775808)", ()),
+    ("отказ после тысячи строк", MANY.replace("SELECT n, ", "SELECT CASE WHEN n = 1100 THEN abs(-9223372036854775808) ELSE n END, "), ()),
+    ("неизвестная функция", "SELECT нет_функции(1)", ()),
+]
+
+if part == "answers":
+    result = compare(ANSWERS)
+elif part == "failures":
+    result = compare(FAILURES)
+    for name, path in (("файла базы нет", db + ".нет"), ("файл — не база", __file__)):
+        said = []
+        for opener in (lambda: mezo_read.connect(path, __file__),
+                       lambda: sqlite3.connect("file:" + path.replace(os.sep, "/") + "?mode=ro", uri=True)):
+            try:
+                opener().execute("SELECT count(*) FROM sqlite_master").fetchall()
+                said.append("отказа нет")
+            except sqlite3.Error as e:
+                said.append(f"{type(e).__name__}: {e}")
+        if said[0] != said[1]:
+            result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
+elif part == "write":
+    result = []
+    for name, sql in (("UPDATE", "UPDATE messages SET body_md = 'испорчено'"), ("CREATE", "CREATE TABLE чужая (a)"),
+                      ("DELETE", "DELETE FROM probe_values")):
+        a, b = outcome(mezo_read.connect(db, __file__), sql, ()), outcome(direct(), sql, ())
+        if a["failure"] is None or a["failure"] != b["failure"]:
+            result.append(f"{name}: служба {a['failure']} · sqlite3 {b['failure']}")
+elif part == "abandoned":
+    connection = mezo_read.connect(db, __file__)
+    cursor = connection.execute(MANY.replace("FROM c", "FROM c, messages"))
+    next(cursor)
+    del cursor                                       # недочитан и брошен
+    connection.execute("SELECT 1").fetchall()        # с этим вопросом служба узнаёт, что он не нужен
+    writer = sqlite3.connect(db, timeout=0.5, isolation_level=None)
+    result = []
+    try:
+        writer.execute("INSERT INTO probe_values (v) VALUES ('после брошенного ответа')")
+        if writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            result.append("журнал WAL не свернуть: служба держит снимок базы под брошенным ответом")
+    except sqlite3.Error as e:
+        result.append(f"запись другого соединения: {type(e).__name__}: {e}")
+elif part == "fresh":
+    connection = mezo_read.connect(db, __file__)
+    count = "SELECT count(*) FROM probe_values"
+    before = connection.execute(count).fetchone()[0]
+    writer = sqlite3.connect(db, timeout=0.5, isolation_level=None)
+    writer.execute("INSERT INTO probe_values (v) VALUES ('чужая запись')")
+    after = connection.execute(count).fetchone()[0]
+    result = [] if after == before + 1 else [f"было {before}, после чужой записи {after}"]
+elif part in ("processes", "crash"):
+    first, second = mezo_read.connect(db, __file__), mezo_read.connect(db, __file__)
+    first.execute("SELECT 1").fetchall()
+    first.close()
+    third = mezo_read.connect(db, __file__)
+    result = sorted({c._service.process.pid for c in (first, second, third)})
+    if part == "crash":
+        print(json.dumps(result), flush=True)
+        os._exit(3)
+elif part == "names":
+    connection = mezo_read.connect(db, __file__)
+    connection.row_factory = sqlite3.Row
+    row = connection.execute("SELECT 7 AS id, 'СТЕНД' AS writer_role").fetchone()
+    checks = {"по имени": row["writer_role"] == "СТЕНД", "по имени без учёта регистра": row["ID"] == 7, "по номеру": row[0] == 7,
+              "перечень имён": row.keys() == ["id", "writer_role"], "словарь": dict(row) == {"id": 7, "writer_role": "СТЕНД"},
+              "распаковка": tuple(row) == (7, "СТЕНД")}
+    try:
+        row["нет"]
+        checks["нет такого имени"] = False
+    except IndexError:
+        pass
+    result = [name for name, ok in checks.items() if not ok]
+elif part == "marks":
+    connection = mezo_read.connect(db, __file__, quiet=True)
+    for fingerprint in ("а1", "б2"):
+        connection.mark("hint", role="СТЕНД", key="порядок", hash=fingerprint)
+    for role in ("СТЕНД", "СТЕНД", None, None):
+        connection.mark("lease-wait", lease=7, role=role, tool="probe.py")
+    result = []
+    hints = connection.execute("SELECT role, hint_key, content_hash, abs(julianday('now') - julianday(shown_at)) < 0.01, "
+                               "length(shown_at), substr(shown_at, 11, 1) FROM hint_seen WHERE hint_key = 'порядок'").fetchall()
+    if hints != [("СТЕНД", "порядок", "б2", 1, 19, "T")]:
+        result.append(f"подсказка: {hints}")
+    waits = connection.execute("SELECT lease_id, role, tool FROM tool_lease_waits WHERE lease_id = 7 ORDER BY id").fetchall()
+    if waits != [(7, "СТЕНД", "probe.py"), (7, None, "probe.py")]:
+        result.append(f"ожидание: {waits}")
+    try:
+        connection.mark("DELETE FROM messages")
+        result.append("чужая отметка принята")
+    except mezo_read.NoService as e:
+        if "не знает" not in e.text:
+            result.append(f"чужая отметка: {e.text}")
+elif part in ("swallow", "quiet", "killed"):
+    quiet = part == "quiet"
+    try:
+        connection = mezo_read.connect(db, __file__, quiet=quiet)
+        if part == "killed":
+            connection._service.process.kill()
+            connection._service.process.wait()
+        rows = connection.execute("SELECT id FROM messages").fetchall()
+        print("ДОШЛИ СТРОКИ", len(rows))
+    except sqlite3.Error:
+        print("ПРИНЯТО ЗА ПУСТОЙ ОТВЕТ")
+        sys.exit(0)
+    except mezo_read.NoService as e:
+        if quiet:
+            print("ПОЙМАНО", bool(e.text))
+        raise
+    sys.exit(0)
+print(json.dumps(result, ensure_ascii=False))
+'''
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def new_base(db: Path) -> None:
+    """Пустая база стенда: из последней схемы пакета, а в контуре — по схеме его базы."""
+    if not SCHEMAS:
+        mezo_stand.empty_db(mezo_paths.live_db(), db)
+        return
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMAS[-1].read_text(encoding="utf-8"))
+    con.close()
+
+
+def seed(db: Path) -> None:
+    """Свои строки стенда: записки кириллицей, все виды значений и таблица поиска по словам."""
+    con = sqlite3.connect(db)
+    con.executemany("INSERT INTO messages (writer_role, body_md) VALUES (?, ?)",
+                    [("СТЕНД", f"ЗАПИСКА {i}: «кавычки», перевод\nстроки и знак 🙂") for i in range(3)])
+    con.execute("CREATE TABLE probe_values (id INTEGER PRIMARY KEY, v)")
+    con.executemany("INSERT INTO probe_values (v) VALUES (?)",
+                    [(None,), (0,), (1.0,), (-1.5,), ("",), ("1",), (b"",), (b"\x00\x01\xff",), ("ё" * 3000,), (1 << 62,)])
+    con.execute("CREATE VIRTUAL TABLE probe_fts USING fts5(t, tokenize='unicode61 remove_diacritics 2')")
+    con.executemany("INSERT INTO probe_fts (t) VALUES (?)",
+                    [("Карточка о чтении базы",), ("записка без нужного слова",), ("ещё одна КАРТОЧКА, она длиннее прочих",)])
+    con.commit()
+    con.close()
+
+
+def layout(folder: Path, client_text: str | None = None, exe: Path | None = None) -> Path:
+    """Каталог программы-пробы: копия клиента с соседями, адрес службы и сама проба. Вернуть путь пробы."""
+    copied = mezo_stand.copy_tool(CLIENT, folder)
+    if client_text is not None:
+        copied.write_text(client_text, encoding="utf-8", newline="\n")
+    if exe is not None:
+        mezo_stand.point_client_to(folder, exe)
+    probe = folder / "probe.py"
+    probe.write_text(PROBE, encoding="utf-8", newline="\n")
+    return probe
+
+
+def ask(probe: Path, db: Path, part: str) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    return subprocess.run([sys.executable, "-X", "utf8", str(probe), str(db), part], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=180, env=env)
+
+
+def gone(pid: int, seconds: float = 10) -> bool:
+    """Кончился ли процесс; ждём недолго: служба выходит сама, как только закрылся её ввод."""
+    until = time.monotonic() + seconds
+    while mezo_stand._pid_alive(pid):
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None = None, only=None, show=True) -> list[str]:
+    """Прогнать случаи против клиента и службы; вернуть номера не прошедших."""
+    failed: list[str] = []
+    probe = layout(root / "program", client_text, exe)
+
+    def case(number: str, name: str, ok: bool, detail: str = "") -> None:
+        if not ok:
+            failed.append(number)
+        if show or not ok:
+            print(f"{'✅' if ok else '🔴'} {number} {name}" + (f"\n     {detail[:900]}" if detail and not ok else ""))
+
+    def wanted(number: str) -> bool:
+        return only is None or number in only
+
+    def listed(number: str, name: str, part: str) -> None:
+        """Случай, у которого проба печатает перечень расхождений: пусто — прошёл."""
+        done = ask(probe, db, part)
+        try:
+            bad = json.loads(done.stdout)
+        except ValueError:
+            bad = [f"проба не ответила: код {done.returncode}, {(done.stderr or done.stdout).strip()[-700:]}"]
+        case(number, name, not bad, " ‖ ".join(map(str, bad)))
+
+    if wanted("①"):
+        listed("①", "ответы равны ответам sqlite3: значения, их виды, описание столбцов", "answers")
+    if wanted("②"):
+        listed("②", "отказы базы — того же класса и теми же словами, строки до отказа доходят", "failures")
+    if wanted("③"):
+        before = digest(db)
+        listed("③", "запись отвергнута теми же словами, что при открытии только на чтение", "write")
+        case("③", "файл базы после попыток записи не изменился", digest(db) == before)
+    if wanted("④"):
+        listed("④", "брошенный недочитанный ответ не держит базу", "abandoned")
+    if wanted("⑤"):
+        listed("⑤", "чужая запись видна следующему запросу", "fresh")
+    if wanted("⑥"):
+        for part, name, code in (("processes", "кончилась", 0), ("crash", "упала", 3)):
+            done = ask(probe, db, part)
+            pids = json.loads(done.stdout) if done.stdout.strip() else []
+            case("⑥", f"три соединения — один процесс службы; программа {name} — процесса нет",
+                 done.returncode == code and len(pids) == 1 and gone(pids[0]),
+                 f"код {done.returncode}, процессы {pids}, {done.stderr.strip()[-400:]}")
+
+    def refused(number: str, name: str, where: Path, part: str, words: str, silent=False) -> None:
+        done = ask(where, db, part)
+        said = done.stderr.strip()
+        ok = done.returncode == NO_SERVICE and "ПРИНЯТО ЗА ПУСТОЙ ОТВЕТ" not in done.stdout and "ДОШЛИ" not in done.stdout
+        ok = ok and (said == "" and "ПОЙМАНО True" in done.stdout if silent else words in said)
+        case(number, name, ok, f"код {done.returncode} · вывод: {done.stdout.strip()[:200]} · ошибки: {said[-500:]}")
+
+    text = client_text if client_text is not None else CLIENT.read_text(encoding="utf-8")
+    if wanted("⑦") or wanted("⑧"):
+        lost = layout(root / "no-service", client_text, exe)
+        (lost.parent / "wall-origin.txt").write_text(f"{(root / 'нет' / 'gordi-wall').as_posix()}\n{lost.parent.as_posix()}\n",
+                                                     encoding="utf-8", newline="\n")
+        if wanted("⑦"):
+            refused("⑦", "службы нет: код 69 с причиной, за пустой ответ не принимается", lost, "swallow", "служба не найдена")
+        if wanted("⑧"):
+            refused("⑧", "службы нет, quiet=True: в поток ошибок ни знака", lost, "quiet", "", silent=True)
+    for number, name, old, new, words in (
+            ("⑨", "служба не знает режима чтения: код 69 со словами про обновление", '[str(exe), "read"]', '[str(exe), "read-earlier"]', "старше этой программы"),
+            ("⑩", "программа новее службы: код 69", "\nPROTOCOL = 1 ", "\nPROTOCOL = 99 ", "служба старше этой программы")):
+        if not wanted(number):
+            continue
+        if text.count(old) != 1:
+            case(number, name, False, f"место замены в клиенте найдено {text.count(old)} раз: случай не поставлен")
+            continue
+        refused(number, name, layout(root / f"client-{ord(number)}", text.replace(old, new), exe), "swallow", words)
+    if wanted("⑩"):
+        done = ask(layout(root / "client-older", text.replace("\nPROTOCOL = 1 ", "\nPROTOCOL = 0 "), exe), db, "names")
+        case("⑩", "служба новее программы: чтение работает", done.returncode == 0 and done.stdout.strip() == "[]",
+             f"код {done.returncode} · {(done.stderr or done.stdout).strip()[-500:]}")
+    if wanted("⑪"):
+        refused("⑪", "служба умерла посреди чтения: код 69, а не пустой ответ", probe, "killed", "замолчала")
+    if wanted("⑫"):
+        listed("⑫", "строка с доступом по имени и номеру", "names")
+    if wanted("⑬"):
+        listed("⑬", "отметки о чтении: подсказка и ожидание записаны по одному разу, чужая отметка — отказ", "marks")
+    return failed
+
+
+# ══ НАРОЧНЫЕ ПОЛОМКИ: имя · где · образец · замена · какой случай обязан не пройти ══
+CLIENT_BREAKS = (
+    ("отказ службы стал ошибкой базы", "class NoService(SystemExit):", "class NoService(sqlite3.OperationalError):", "⑦"),
+    ("молчание службы стало пустым ответом", "        said = self.stop()\n        raise _refuse(silence", "        said = self.stop()\n        if question.get(\"op\") == \"query\":\n            return {}\n        raise _refuse(silence", "⑪"),
+    ("классы ошибок базы забыты", "_ERROR_CLASSES.get(code & 0xFF, sqlite3.DatabaseError)", "sqlite3.DatabaseError", "②"),
+    ("брошенный ответ службе не назван", "self.connection._service.dropped.append(self._more)", "pass", "④"),
+    ("quiet не слушают", "    if lead:\n        sys.stderr.write", "    if True:\n        sys.stderr.write", "⑧"),
+)
+SERVICE_BREAKS = (
+    ("ответ кончается на первой порции", "ReadSession.cs", "                    more = true;\n", "                    more = rows < 0;\n", "①"),
+    ("дробное отдаётся целым", "SqliteStatement.cs", "ReadNative.sqlite3_column_double(_stmt, column)", "SqliteNative.sqlite3_column_int64(_stmt, column)", "①"),
+    ("ожидание пишется при каждом отказе", "ReadSession.cs", " AND role IS :role)", " AND role IS :role AND 0)", "⑬"),
+    ("служба не понимает прежних программ", "ReadSession.cs", "asked <= ProtocolVersion", "asked == ProtocolVersion", "⑩"),
+    ("база открыта и на запись", "Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)", "Open(path, OpenReadWrite | (OpenReadOnlyFlag & 0), busyMs)", "③"),
+)
+
+
+def breaks(root: Path, db: Path) -> int:
+    text = CLIENT.read_text(encoding="utf-8")
+    survived = []
+
+    def verdict(name: str, expected: str, failed: list[str] | None, why: str = "") -> None:
+        caught = failed is not None and expected in failed
+        if not caught:
+            survived.append(name)
+        print(f"{'✅ поймана' if caught else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}"
+              + (f"; {why}" if why else f"; не прошли: {', '.join(failed) if failed else 'нет таких'}"))
+
+    for number, (name, old, new, expected) in enumerate(CLIENT_BREAKS, 1):
+        print(f"═══ в копии клиента: {name} ═══")
+        if text.count(old) != 1:
+            verdict(name, expected, None, f"образец найден {text.count(old)} раз — поломка не поставлена")
+            continue
+        verdict(name, expected, judge(fresh(root / f"c{number}"), db, text.replace(old, new), only={expected}, show=False))
+    for number, (name, file, old, new, expected) in enumerate(SERVICE_BREAKS, 1):
+        print(f"═══ в копии службы: {name} ═══")
+        place = fresh(root / f"s{number}")
+        copy = place / "copy.db"
+        shutil.copyfile(db, copy)
+        try:
+            exe = mezo_stand.build_broken_service(CLIENT, [(file, old, new)], place)
+        except mezo_stand.BrokenServiceRefused as e:
+            verdict(name, expected, None, f"поломка не построена: {e}")
+            continue
+        verdict(name, expected, judge(place, copy, exe=exe, only={expected}, show=False))
+    total = len(CLIENT_BREAKS) + len(SERVICE_BREAKS)
+    print("-" * 76)
+    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {total - len(survived)} из {total}"
+          + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
+    return 1 if survived else 0
+
+
+def fresh(path: Path) -> Path:
+    path.mkdir(parents=True)
+    return path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--break", dest="broken", action="store_true", help="после случаев — нарочные поломки (собирает службу)")
+    args = parser.parse_args()
+    print(f"⚖️ испытуется: {'скрипты пакета, база из ' + SCHEMAS[-1].name if SCHEMAS else mezo_target.label()}")
+    root = mezo_stand.new("read-session-")
+    db = root / "stand.db"
+    new_base(db)
+    seed(db)
+    failed = judge(fresh(root / "main"), db)
+    print("-" * 76)
+    if failed:
+        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(dict.fromkeys(failed))}")
+        return 1
+    print("✅ ПРИНЯТО: чтение через службу неотличимо от sqlite3, отказ службы — не пустой ответ")
+    return breaks(root / "breaks", db) if args.broken else 0
+
+
+if __name__ == "__main__":
+    sys.exit(mezo_stand.finish(main()))

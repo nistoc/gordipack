@@ -1,5 +1,9 @@
 r"""
-guard-all.py — ВСЕ гарды контура одним вызовом. exit 0 — чисто, exit 1 — есть красное.
+guard-all.py — ВСЕ гарды контура одним вызовом. exit 0 — чисто, exit 1 — есть непройденные, exit 69 — прогон не состоялся.
+
+ЧТЕНИЕ БАЗЫ — ЧЕРЕЗ СЛУЖБУ (mezo_read). Служба не отвечает — прогон останавливается на первом чтении, называет причину один
+раз и выходит кодом 69: проверки, которым нечем читать базу, повторили бы её каждая. Служба не ответила одной из проверок —
+та выходит кодом 69, и прогон печатает «не проверено», а не находку; в непрошедшие её имя входит.
 
 ЗАЧЕМ (П4, слово владельца 16.07 18:07 UTC). До этого каждый гард запускался ДИСЦИПЛИНОЙ:
 guard-utc, guard-scripts-drift, гард хронологии — работали, только если кто-то вспомнил.
@@ -46,6 +50,7 @@ from pathlib import Path
 # **Починка, не доехавшая до образца, лечит одного и учит неправде всех** — этот донос
 # закрывает обратную половину: починка образца доезжает до живой копии.
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402 — чтение базы через службу
 import bridge_letter  # noqa: E402 — шапка письма между контурами (Э7, карточка #681)
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -467,6 +472,32 @@ def counted(name):
     return True
 
 
+NOT_CHECKED = []       # проверки, которым не ответила служба (код 69): (имя, причина)
+
+
+def not_checked(name, said):
+    """Проверка вышла кодом 69: служба ей не ответила. Это не находка и не «чисто» — имя входит в непрошедшие, а причина
+    печатается один раз: у следующих проверок она та же."""
+    lead = next((lead for lead in (mezo_read.NOT_CHECKED, mezo_read.NOT_FOUND) if lead in said), "")
+    why = (said.split(lead, 1)[1] if lead else said).strip().splitlines()
+    why = why[0].strip() if why else "причина не названа"
+    known = why in [w for _, w in NOT_CHECKED]
+    NOT_CHECKED.append((name, why))
+    check(name, False, "не проверено: служба не ответила — " + ("причина та же" if known else why))
+
+
+_CONN = None
+
+
+def own_conn():
+    """Соединение самого прогона — одно на всё его чтение. Отказ службы проходит наверх, к концу файла: до итога прогон без неё
+    не доходит."""
+    global _CONN
+    if _CONN is None:
+        _CONN = mezo_read.connect(DB, __file__, quiet=True)
+    return _CONN
+
+
 _FINGERPRINTS_CACHE: dict | None = None
 
 
@@ -474,16 +505,14 @@ def installed_fingerprints() -> dict:
     """Отпечатки положенного (meta.template_files_sha) — их пишут init-group.py (шаг 7б′) и
     update-tools.py при каждой установке/каждом взятии свежего: имя файла → отпечаток его
     СОДЕРЖИМОГО (не байтов). Читается лениво и кэшируется — за один прогон отпечатки не
-    меняются (сам гард только читает, БД открыта mode=ro), а подпроверок без цели не одна.
+    меняются (сам гард только читает), а подпроверок без цели не одна.
     Любая беда чтения (ключа нет, значение не разбирается) отвечает ПУСТЫМ словарём — тем же
     самым «различить нечем», что печатается вслух у вызывающего, а не трассировкой.
     """
     global _FINGERPRINTS_CACHE
     if _FINGERPRINTS_CACHE is None:
         try:
-            c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-            row = c.execute("SELECT value FROM meta WHERE key = 'template_files_sha'").fetchone()
-            c.close()
+            row = own_conn().execute("SELECT value FROM meta WHERE key = 'template_files_sha'").fetchone()
             _FINGERPRINTS_CACHE = json.loads(row[0]) if row and row[0] else {}
         except Exception:                                       # noqa: BLE001
             _FINGERPRINTS_CACHE = {}
@@ -503,9 +532,7 @@ def installed_closure() -> set | None:
     if _CLOSURE_CACHE is None:
         names = None
         try:
-            c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-            row = c.execute("SELECT value FROM meta WHERE key = 'template_closure'").fetchone()
-            c.close()
+            row = own_conn().execute("SELECT value FROM meta WHERE key = 'template_closure'").fetchone()
             if row and row[0]:
                 names = set(json.loads(row[0]))
         except Exception:                                       # noqa: BLE001
@@ -586,6 +613,9 @@ def sub_guard(name, script, skip, *extra, script_path=None):
                        capture_output=True, text=True)
     lines = [l.rstrip() for l in (r.stdout or r.stderr).strip().splitlines() if l.strip()]
 
+    if r.returncode == mezo_read.NO_SERVICE_CODE:
+        not_checked(name, (r.stderr or "") + (r.stdout or ""))
+        return
     if r.returncode == 0:
         # ⚖️ Строки-проброс считаем ДО check(): если они есть, «✅ имя» обязано печататься
         # СРАЗУ (force_print) — предупреждению нужна подпись рядом, иначе оно повиснет без
@@ -781,7 +811,7 @@ def main():
     # проверить его самого было нечем — подложить образец сохранённой памяти можно было лишь испортив
     # живую. Проверка, которую нельзя запустить по копии, нельзя и удостоверить: её «зелёное»
     # приходится принимать на веру, а это ровно то, чего проверки и должны избавлять.
-    # ⚠️ Открывается mode=ro: даже по копии гард ничего не пишет.
+    # ⚠️ Служба открывает её только на чтение: даже по копии гард ничего не пишет.
     ap.add_argument("--db", default=None,
                     help="путь к БД (по умолчанию живая) — для прогона проверок по копии")
     args = ap.parse_args()
@@ -795,7 +825,7 @@ def main():
     if not DB.exists():
         print(f"⛔ БД не найдена: {DB}")
         sys.exit(1)
-    conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    conn = own_conn()        # первым делом: без службы прогон кончается здесь, а не отказом каждой проверки
 
     # ① ② подпроцессные гарды
     sub_guard("utc", "guard-utc.py", skip)
@@ -1626,14 +1656,10 @@ def main():
     # в инструмент соседа и заставляло его мерить чужое (находка контура tapas 19.08).
     # ⛔ ГРАНИЦА, названная прямо: письмо, где первой строки такого вида нет (67 старых),
     # судится ПО-ПРЕЖНЕМУ. Молчать о них было бы хуже: неизвестное авторство — не «наше».
-    _own_name = None
     try:
-        import sqlite3 as _s3
-        _c3 = _s3.connect(str(mezo_paths.live_db()))
-        _r3 = _c3.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
-        _c3.close()
-        _own_name = (_r3[0] if _r3 else "") or None
-    except Exception:                                      # noqa: BLE001
+        _named = conn.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
+        _own_name = (_named[0] if _named else "") or None
+    except sqlite3.Error:
         _own_name = None
 
     # ⚡ ПИСЬМА С ПОЛЯМИ (Э7, карточка #681). Письмо с годной шапкой судится ПО ПОЛЯМ — кто
@@ -2367,11 +2393,25 @@ def main():
     # отдельными строками при --full — порядок сохранён (ЗЕЛЁНЫЕ копится по ходу прогона).
     if not FULL and GREENS:
         print(f"✅ прошли {len(GREENS)}: " + " · ".join(GREENS))
+    if NOT_CHECKED:
+        print(f"⛔ не проверено, служба не ответила: {len(NOT_CHECKED)} — " + ", ".join(n for n, _ in NOT_CHECKED))
     bad = [n for n, ok, _ in RESULTS if not ok]
     print(f"\n{'⛔ НЕ ПРОШЛИ: ' + str(len(bad)) + ' — ' + ', '.join(bad) if bad else '✅ ВСЕ ПРОВЕРКИ ПРОШЛИ'}"
           f" ({len(RESULTS)} проверок)")
     sys.exit(1 if bad else 0)
 
 
+def no_service_verdict(why):
+    """Прогон без службы: причина один раз, чем её разобрать и итог — «не проверено», а не «чисто»."""
+    print(f"⛔ не проверено: служба не ответила — {why}")
+    print(f"   👉 что со службой: python {(SCRIPTS / 'guard-wall.py').as_posix()} --db {Path(DB).as_posix()}")
+    print(f"\n⛔ ПРОГОН НЕ СОСТОЯЛСЯ: базу читает служба, без неё проверять нечем — выполнено проверок до отказа: {len(RESULTS)}."
+          " Это НЕ «чисто»")
+    return mezo_read.NO_SERVICE_CODE
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except mezo_read.NoService as refusal:
+        sys.exit(no_service_verdict(refusal))

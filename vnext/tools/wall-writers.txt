@@ -58,9 +58,11 @@ vnext/prototype/bite-backup-shrink.py · стенд
 vnext/prototype/bite-brief-views.py · стенд
 vnext/prototype/bite-card-close-answer.py · стенд
 vnext/prototype/bite-check-rules-mirror.py · стенд
+vnext/prototype/bite-checks-read.py · стенд
 vnext/prototype/bite-clean-words.py · стенд
 vnext/prototype/bite-empty-data-reasons.py · стенд
 vnext/prototype/bite-ev.py · стенд
+vnext/prototype/bite-exports-read.py · стенд
 vnext/prototype/bite-finder-hang.py · стенд
 vnext/prototype/bite-fresh-circuit.py · стенд
 vnext/prototype/bite-guard-all-retired-wiring.py · стенд
@@ -78,6 +80,7 @@ vnext/prototype/bite-owner-word-case.py · стенд
 vnext/prototype/bite-owner-word-source.py · стенд
 vnext/prototype/bite-pack-rule-expiry.py · стенд
 vnext/prototype/bite-pack-rule-refs.py · стенд
+vnext/prototype/bite-periscope-read.py · стенд
 vnext/prototype/bite-phoenix-volume.py · стенд
 vnext/prototype/bite-pool-brief.py · стенд
 vnext/prototype/bite-printed-forms-sources.py · стенд
@@ -99,6 +102,7 @@ vnext/prototype/bite-scratch-folders.py · стенд
 vnext/prototype/bite-seed-rules.py · стенд
 vnext/prototype/bite-send-ban-pause.py · стенд
 vnext/prototype/bite-set-rule-revoke.py · стенд
+vnext/prototype/bite-shared-read.py · стенд
 vnext/prototype/bite-skills-foreign-contour.py · стенд
 vnext/prototype/bite-skills-fresh.py · стенд
 vnext/prototype/bite-stand-needed-signs.py · стенд

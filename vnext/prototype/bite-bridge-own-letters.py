@@ -153,6 +153,10 @@ def seeded_bridge_run(stand: Path) -> str:
     root = stand / "seeded"
     shutil.copytree(mezo_target.scripts_root(), root / ".mezosync" / "scripts",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
+    lost = mezo_stand.give_service(mezo_target.scripts_root(), root / ".mezosync" / "scripts")
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     db = mezo_stand.empty_db(live / "mezosync.db", root / ".mezosync" / "mezosync.db")
     con = sqlite3.connect(db)
     con.execute("INSERT INTO meta (key, value) VALUES ('group_name', 'atlas') "
@@ -251,6 +255,10 @@ def neighbor_old_names_run(stand: Path, tag: str, break_from: str = "", break_to
     root = stand / tag / "own"
     shutil.copytree(mezo_target.scripts_root(), root / ".mezosync" / "scripts",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
+    lost = mezo_stand.give_service(mezo_target.scripts_root(), root / ".mezosync" / "scripts")
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     if break_from:
         copy_path = root / ".mezosync" / "scripts" / "guard-all.py"
         text = copy_path.read_bytes().decode("utf-8")

@@ -69,6 +69,8 @@
   ⑭ Э4: у стенда нет адреса службы — форма тонкого клиента (код 69, «служба не найдена»)
      — находка «СЛУЖБА НЕ НАЙДЕНА», а не «✅ отвечает»                    РАЗЛИЧАЮЩИЙ
   ⑭-бис ВСТРЕЧНЫЙ к ⑭: копия проверки без ветки кода 69 — та же форма снова «✅» РАЗЛИЧАЮЩИЙ
+  ⑭-тер тот же стенд: форма проверки, которой служба не ответила (код 69, «не проверено: служба не ответила»),
+     — тоже находка; копия без этих слов отказа печатает её «✅»           РАЗЛИЧАЮЩИЙ
   ⑮ сбой тела службы судит один код 70 (находка приёмки 05.12.2026): строка «тело <имя>: …» с начала,
      приклеенная к хвосту вывода, с отступом или вовсе отсутствующая — всё сбой тела; та же строка
      при кодах 0, 1, 2 и 64 — не сбой тела                              РАЗЛИЧАЮЩИЙ
@@ -106,6 +108,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_target  # noqa: E402 — какую копию испытываем, решается ОДНИМ местом
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read  # noqa: E402 — слова отказа проверки, случай ⑭-тер
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
 TOOL = Path(__file__).resolve().parent / "guard-launcher-forms.py"
@@ -234,6 +237,8 @@ BODY_BRANCH_PATCH = ("        elif refused and (line := body_failure(",
                      "        elif False and (line := body_failure(")
 NO_SERVICE_BRANCH_PATCH = ("        elif refused and (line := no_service(",
                            "        elif False and (line := no_service(")
+# поломка ⑭-тер: слова отказа проверки забыты — известны только слова отказа программы
+CHECK_WORDS_PATCH = ('NO_SERVICE_WORDS = ("служба не найдена", mezo_read.NOT_CHECKED.rstrip(" —"))', 'NO_SERVICE_WORDS = ("служба не найдена",)')
 # Случай ⑮: четыре вида вывода упавшего тела. Второй и третий — пробы приёмщика (05.12.2026): клиент успел
 # напечатать часть ответа без перевода строки, и строка причины приклеилась к хвосту; строка с отступом
 BODY_OUTPUTS = (("с начала строки", "тело role-rights: IndexError: 1\n"),
@@ -246,6 +251,8 @@ BODY_LINE_START_PATCH = ("    found = BODY_LINE.search(out)\n",
                          "                 if line.startswith(\"тело \") and \": \" in line), None)\n")
 # Случай ⑭: тонкие клиенты и их заведомо годные формы — первый, чей файл в испытуемом месте зовёт службу
 THIN_FORMS = (("role-rights.py", "list"), ("set-rule.py", "--list"))
+# Случай ⑭-тер: проверка, читающая базу через службу
+READING_CHECK = "check-rules-mirror.py"
 # Случаи ⑰…⑳ (карточка #843): проверка стоит в СВОЁМ контуре — её копия лежит в каталоге скриптов стенда, он же
 # ей «домашний», и пути из памяти идут в запуск как названы. Подставные программы пишут метку рядом с собой;
 # печатают они латиницей, чтобы исход формы не зависел от кодировки вывода дочернего процесса.
@@ -474,9 +481,7 @@ def tool_copy(stand, patches):
     # раскладке, — иначе поломка и целый код различались бы ещё и раскладкой, а не одной правкой.
     home_guard()
     tdir = HOME_GUARD["dir"] / ".mezosync" / ("tool-copy-" + stand.name)
-    tdir.mkdir(exist_ok=True)
-    for name in ("mezo_stand.py", "mezo_paths.py"):
-        shutil.copy2(TOOL.parent / name, tdir / name)
+    mezo_stand.copy_tool(TOOL, tdir)      # соседи и адрес службы: базу проверка форм читает через службу
     text = TOOL.read_text(encoding="utf-8")
     for old, new in patches:
         if text.count(old) != 1:
@@ -1852,6 +1857,19 @@ def main() -> int:
                 ok &= case(title14b, bool(f14b["ok"]) and not f14b["red"],
                            f"код {code14b} · {name14} {tail14}: {'«✅»' if f14b['ok'] else 'НЕ «✅»'} (ждём «✅») · "
                            f"находок {len(f14b['red'])} (ждём 0)", differ=True)
+            title14c = "⑭-тер проверка, которой служба не ответила: её форма — находка; без слов отказа проверки — снова «✅»"
+            if not (scripts14 / READING_CHECK).is_file() or not hasattr(mezo_read, "NOT_CHECKED"):
+                case_skip(title14c, f"в испытуемом месте нет {READING_CHECK} или клиент чтения — старше слов «не проверено»")
+            else:
+                seed_source(db14, chr(10) + "```" + chr(10) + f"python {path14}/{READING_CHECK}" + chr(10) + "```" + chr(10), wipe=True)
+                out14c, code14c = run(scripts14, db14, "--only", READING_CHECK)
+                f14c = forms(out14c, READING_CHECK)
+                deaf14, why_deaf14 = tool_copy(stand14, [CHECK_WORDS_PATCH])
+                f14d = forms(run_copy(deaf14, stand14, scripts14, db14, only=READING_CHECK)[0], READING_CHECK) if deaf14 else None
+                ok &= case(title14c, code14c != 0 and bool(f14c["red"]) and not f14c["ok"] and f"механизм не работает: {mezo_read.NOT_CHECKED}" in out14c
+                           and f14d is not None and bool(f14d["ok"]) and not f14d["red"],
+                           why_deaf14 or f"код {code14c} · находок {len(f14c['red'])} · копия без слов: «✅» {len(f14d['ok'])}, находок {len(f14d['red'])}",
+                           differ=True)
 
     # ═══ ⑰…⑳ КАРТОЧКА #843: проверка на СВОЁМ контуре — пишущий флаг, долгие по природе, приёмки, счёт ═══
     # До этого места каждый случай звал проверку со стендом, ОТЛИЧНЫМ от её «домашнего» каталога: пути контура

@@ -44,11 +44,11 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 ОТПЕЧАТОК = "СОБРАНО ИЗ БАЗЫ"
 # 🪤 Первая редакция принимала только латинские ключи ([a-z0-9-]) — и на ключе
@@ -99,7 +99,7 @@ def main() -> int:
               "Это НЕ «всё свежо»: появятся — эта проверка начнёт их сличать со сводом.")
         return 0
     db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
-    con = sqlite3.connect(str(db))
+    con = mezo_read.connect(db, __file__, check=True)
     свод = {r[0]: (r[1][:16] if r[1] else "", r[2]) for r in
             con.execute("SELECT rule_key, updated_at, status FROM rules")}
     # ⚖️ Поле решения о доставке может отсутствовать: база старше шага

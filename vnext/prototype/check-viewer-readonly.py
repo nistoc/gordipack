@@ -10,12 +10,12 @@
   3. перечень маршрутов службы (см. ниже) — прогон ВСЕХ, дважды (второй раз — после
      паузы, чтобы захватить и фоновый пересчёт);
   4. integrity_check и отпечаток — ПОСЛЕ: байт в байт совпали;
-  5. /api/health.readOnly — ЗАМЕР самой службы по живому соединению (три замка:
-     Mode, query_only, канарейка записи). false = КРАСНЫЙ.
+  5. /api/health.readOnly — ЗАМЕР самой службы по живому соединению: библиотеки SQLite в её
+     процессе нет, а попытка записи получила отказ службы контура (gordi-wall read). false — не прошло.
 
-⚖️ ГРАНИЦА: пункт 5 верит замеру службы. Что замер не подделан константой,
-   доказывается НАРОЧНОЙ ПОЛОМКОЙ (подменить Mode в ReadOnlyDb.cs → этот скрипт обязан
-   покраснеть на копии) — прогон поломки входит в приёмку, не в этот скрипт.
+⚖️ ГРАНИЦА: пункт 5 верит замеру службы. Что замер не подделан константой, доказывает
+   приёмка bite-periscope-read.py: служба контура, открывшая базу на запись, обязана сделать
+   readOnly ложным.
 
 ⬆️ ДОПИСАНО 26.08 (карточка #247, найдено контуром tapas, воспроизведено @COORD):
   0. ОЖИДАЕМАЯ БАЗА СВЕРЯЕТСЯ МАШИНОЙ, а не глазом. 🩸 Оплачено соседями: их служба
@@ -70,7 +70,6 @@ import argparse
 import hashlib
 import json
 import re
-import sqlite3
 import sys
 import time
 import urllib.error
@@ -79,6 +78,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — ожидание по умолчанию выводится, не впечатано
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 
 def normalized_path(p) -> str:
@@ -239,7 +239,7 @@ def fingerprint(db: Path) -> str:
 
 
 def integrity(db: Path) -> str:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = mezo_read.connect(db, __file__, check=True)
     try:
         return con.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
@@ -358,7 +358,7 @@ def main() -> int:
         print("⛔ НЕ ПРОШЛО: " + " · ".join(red))
         return 1
     print("✅ read-only доказан: integrity ok до/после · отпечаток не изменился · "
-          "health.readOnly=true (замер трёх замков живым соединением)"
+          "health.readOnly=true (замер по живому соединению)"
           + (" · покрытие маршрутов полное" if source is not None else ""))
     return 0
 

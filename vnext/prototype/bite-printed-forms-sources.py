@@ -238,6 +238,11 @@ def zz(mod, db, known, scripts, defs):
 mod = load(GUARD, "gpf_live")
 guard_src = GUARD.read_text(encoding="utf-8")
 stand = mezo_stand.new("bite-pfs-")
+# поломанные копии (wmod) лежат на стенде и читают базу через службу: без её адреса они не ответили бы вовсе
+no_service = mezo_stand.give_service(HERE, stand)
+if no_service:
+    print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {no_service}")
+    raise SystemExit(mezo_stand.finish(2))
 live_before = mezo_stand.traces(LIVE_DB, TRACE_MARKS)
 
 # ── песочница: свой инструмент, свой канон, подставная база со строками свода ────────
