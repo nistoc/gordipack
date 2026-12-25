@@ -87,6 +87,10 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mezo_refs  # noqa: E402
+try:
+    import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
+except ImportError:                   # рядом нет mezo_wall.py — отказа записи там нет вовсе
+    mezo_wall = None
 
 RULE = "history-compression-policy v2"
 AGE_DAYS = 7
@@ -333,6 +337,8 @@ def main() -> int:
     if not os.path.isfile(db):
         sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: базы нет: {db}")
     conn = sqlite3.connect(db)
+    if mezo_wall is not None:
+        mezo_wall.register_writer(conn)
     if "messages_archive" not in {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}:
         sys.exit("⛔ НЕ ЗАПУСТИЛСЯ: архивной таблицы нет. Сначала шаг схемы "

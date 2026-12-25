@@ -756,7 +756,7 @@ db1 = db1_dir / "mezosync.db"
 upd1 = db1_dir / "scripts" / "update-tools.py"
 meta_before = meta_of(db1)
 
-# Свежий контур отказывает записи в rules и owner_words мимо службы, а инструменты OLD_REV пишут в них сами: на таком
+# Свежий контур отказывает прямой записи мимо службы, а инструменты OLD_REV пишут в его таблицы сами: на таком
 # контуре --rev отказывает (судит bite-update-tools-back.py). Здесь предмет — какая версия взята, поэтому отказ снят.
 mezo_stand.strip_wall_guard(db1)
 rc1, out1 = run(upd1, "--source", str(PACKAGE), "--rev", OLD_REV, "--apply")

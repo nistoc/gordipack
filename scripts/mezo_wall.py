@@ -55,7 +55,7 @@ Windows), и правка его одного обязана давать дру
     python mezo_wall.py check  [--wall-dir <каталог сборок>]
 Коды: 0 — успех, 1 — отказ одной строкой.
 
-ОТКАЗ ЗАПИСИ МИМО СЛУЖБЫ (раздел внизу файла): триггеры на таблицах rules и owner_words, функция gordi_wall_writes_only,
+ОТКАЗ ЗАПИСИ МИМО СЛУЖБЫ (раздел внизу файла): триггеры на таблицах из GUARD_LEGAL_PATH, функция gordi_wall_writes_only,
 перечень писателей SANCTIONED_WRITERS, guard_state / enable_guard / disable_guard / register_writer. Включает отказ шаг схемы
 scripts/migrations/20261203-wall-write-guard.py, состояние судит guard-wall.py. Защита от случайной записи, не от умысла.
 
@@ -824,58 +824,125 @@ def call_body(script_file, name: str, request: dict, timeout: float | None = Non
 
 # ───────────────────────────── отказ записи мимо службы ─────────────────────────────
 #
-# ЗАМЫСЕЛ. Таблицы rules и owner_words пишет только служба (тонкие клиенты set-rule.py и owner-word.py отдают работу ей).
-# На каждой из двух таблиц стоят по три триггера BEFORE INSERT / UPDATE / DELETE; тело триггера зовёт функцию
-# gordi_wall_writes_only() и отказывает, если она не вернула 1. Функцию регистрирует в своём соединении только служба
-# (и поимённо названные писатели из SANCTIONED_WRITERS). Соединение без неё получает «no such function:
-# gordi_wall_writes_only», строки не меняются.
-# ГРАНИЦА: это защита от СЛУЧАЙНОЙ записи, не от умысла. Кто умеет регистрировать функцию сам или снимать триггеры, обойдёт
-# её; пересборка таблицы (новая таблица, копия строк, DROP, RENAME) уносит триггеры вместе со старой — проверка
-# guard_state это называет (состояние «повреждён»). Таблица audit_log под отказ не идёт.
+# ЗАМЫСЕЛ. Правила, слова владельца, память ролей, ленту, карточки и права пишет только служба: тонкие клиенты отдают работу ей.
+# На каждой таблице из GUARD_LEGAL_PATH стоят три триггера BEFORE INSERT / UPDATE / DELETE; тело триггера зовёт функцию
+# gordi_wall_writes_only('<таблица>') и отказывает, если она не вернула 1. Функцию регистрирует в своём соединении только служба
+# (для всех таблиц) и поимённо названные писатели из SANCTIONED_WRITERS (каждый — для своих таблиц). Соединение без неё получает
+# «no such function: gordi_wall_writes_only», строки не меняются.
+# КАЖДАЯ ТАБЛИЦА КОНТУРА — РОВНО В ОДНОМ СПИСКЕ: под отказом (GUARD_LEGAL_PATH, с командой, которой писать) или вне его
+# (GUARD_FREE_TABLES, с причиной). Новый шаг схемы, заводящий таблицу, вписывает её сюда — иначе приёмка bite-wall-guard.py
+# провалится. Те же списки берёт проверка vnext/tools/guard-wall-writers.py.
+# ГРАНИЦА: это защита от СЛУЧАЙНОЙ записи, не от умысла. Кто умеет регистрировать функцию сам или снимать триггеры, обойдёт её.
+# ПЕРЕСБОРКА ТАБЛИЦЫ (новая таблица, копия строк, DROP, RENAME) уносит триггеры вместе со старой. Шаг схемы, который
+# пересобирает таблицу под отказом, обязан взять их тексты до DROP (guard_triggers_of) и исполнить после RENAME в той же
+# транзакции: иначе состояние «повреждён», record_step такой шаг откатывает, а установка пакета называет таблицу.
 
 GUARD_FUNCTION = "gordi_wall_writes_only"
-GUARD_TABLES = ("rules", "owner_words")
 GUARD_EVENTS = ("INSERT", "UPDATE", "DELETE")
 GUARD_PREFIX = "gordi_wall_guard_"
-_GUARD_LEGAL_PATH = {"rules": "set-rule.py", "owner_words": "owner-word.py"}
+
+# таблица под отказом → команда, которой в неё пишут (её называет текст отказа)
+GUARD_LEGAL_PATH = {
+    "rules": "set-rule.py",
+    "owner_words": "owner-word.py",
+    "phoenix": "save-phoenix.py",
+    "phoenix_history": "save-phoenix.py",
+    "phoenix_history_archive": "save-phoenix.py",
+    "phoenix_archive": "memory-archive.py",
+    "phoenix_records": "memory-records.py",
+    "messages": "write-message.py",
+    "messages_archive": "messages-fold.py",
+    "messages_history": "clean-words.py",
+    "message_addressee": "write-message.py",
+    "message_task": "write-message.py",
+    "message_thread": "write-message.py",
+    "backlog": "backlog.py",
+    "backlog_events": "backlog.py",
+    "backlog_tests": "set-registry.py test",
+    "tracks": "track.py",
+    "track_verdicts": "track.py",
+    "role_rights": "role-rights.py",
+}
+GUARD_TABLES = tuple(GUARD_LEGAL_PATH)
+
+# таблица вне отказа → почему
+_MARKS = "отметки «прочитано» и «показано»: текстов нет, пишут и read_mark.py, mezo_hints.py"
+_HOURS = "часы и адреса чатов: текстов нет, пишут signal-templates.py и rebirth-mark.py"
+_COUNTS = "счётчики и объявления о правке: каждую пишет своя программа"
+_SERVICE = "пишет только служба, новую программу-писателя ловит guard-wall-writers.py"
+_SEARCH = "поиск по памяти: SQLite обновляет их сама вслед за phoenix_records"
+GUARD_FREE_TABLES = {
+    "audit_log": "журнал правок пишут и программы, которые правят не через службу: проверки, объявления о правке, уборка",
+    "meta": "манифест контура пишут установщик и сборка",
+    "schema_migrations": "журнал шагов схемы пишут сами шаги",
+    "roles": "новую роль и перемену её состояния записывают рукой: команды для этого нет (правило role-lifecycle)",
+    **dict.fromkeys(("read_cursors", "read_batches", "read_batch_voids", "cursor_segments", "broadcast_acks", "chat_seen",
+                     "hint_seen", "phoenix_read_marks"), _MARKS),
+    **dict.fromkeys(("role_status", "role_sessions", "role_sessions_history", "role_rebirths", "role_rebirths_foreign"), _HOURS),
+    **dict.fromkeys(("sync_backoff", "stats_log", "tool_leases", "tool_lease_waits"), _COUNTS),
+    **dict.fromkeys(("improve_classes", "improve_events", "improve_class_log", "improve_measures", "invariants", "templates",
+                     "bridge_reviewed", "cross_links", "role_skill"), _SERVICE),
+    **dict.fromkeys(("phoenix_records_fts", "phoenix_records_fts_config", "phoenix_records_fts_data",
+                     "phoenix_records_fts_docsize", "phoenix_records_fts_idx"), _SEARCH),
+}
+
+# отказа на этих таблицах нет, а пишет их только служба: программу, которая пишет в них сама, ловит проверка по тексту
+SERVICE_ONLY_TABLES = tuple(t for t, why in GUARD_FREE_TABLES.items() if why == _SERVICE)
+
+# Прежний набор: до выпуска 24.12.2026 отказ стоял на двух таблицах, а функция звалась без аргумента.
+GUARD_PREVIOUS_TABLES = ("rules", "owner_words")
 
 
 def guard_trigger_name(table: str, event: str) -> str:
     return f"{GUARD_PREFIX}{table}_{event.lower()}"
 
 
-def guard_trigger_sql(table: str, event: str) -> str:
-    """Текст триггера — единственное место, где он живёт: им и ставят, и сверяют."""
-    if table not in GUARD_TABLES or event not in GUARD_EVENTS:
+def guard_trigger_sql(table: str, event: str, previous: bool = False) -> str:
+    """Текст триггера — единственное место, где он живёт: им и ставят, и сверяют. previous — текст прежнего набора."""
+    if table not in (GUARD_PREVIOUS_TABLES if previous else GUARD_TABLES) or event not in GUARD_EVENTS:
         raise WallError(f"отказ записи: нет такого триггера ({table}, {event})")
-    text = f"запись в таблицу {table} мимо службы запрещена: пишите через {_GUARD_LEGAL_PATH[table]}"
+    text = f"запись в таблицу {table} мимо службы запрещена: пишите через {GUARD_LEGAL_PATH[table]}"
+    argument = "" if previous else f"'{table}'"
     return (f"CREATE TRIGGER {guard_trigger_name(table, event)} BEFORE {event} ON {table} BEGIN "
-            f"SELECT RAISE(ABORT, '{text}') WHERE {GUARD_FUNCTION}() IS NOT 1; END")
+            f"SELECT RAISE(ABORT, '{text}') WHERE {GUARD_FUNCTION}({argument}) IS NOT 1; END")
 
 
 def _norm_sql(text) -> str:
     return " ".join(str(text).split())
 
 
-def guard_expected() -> dict:
-    """Имя триггера → ожидаемый текст (шесть записей)."""
-    return {guard_trigger_name(t, e): guard_trigger_sql(t, e) for t in GUARD_TABLES for e in GUARD_EVENTS}
+def guard_expected(previous: bool = False) -> dict:
+    """Имя триггера → ожидаемый текст: по три на каждую таблицу под отказом; previous — шесть прежнего набора."""
+    return {guard_trigger_name(t, e): guard_trigger_sql(t, e, previous)
+            for t in (GUARD_PREVIOUS_TABLES if previous else GUARD_TABLES) for e in GUARD_EVENTS}
+
+
+def guard_triggers_of(conn, table: str) -> list:
+    """Тексты триггеров отказа, которые стоят на таблице сейчас (пусто — отказ не включён). Шаг схемы, пересобирающий таблицу,
+    берёт их до DROP и исполняет после RENAME."""
+    return [r[0] for r in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND name GLOB ? ORDER BY name",
+        (table, GUARD_PREFIX + "*"))]
 
 
 def guard_state(conn) -> tuple:
-    """(исход, найденные имена, слова): исход «on» — ровно шесть ожидаемых имён и текст каждого равен ожидаемому;
-    «off» — триггеров с приставкой нет ни одного; всё остальное — «broken»."""
+    """(исход, найденные имена, слова). Исходы: «on» — ровно ожидаемые имена и текст каждого равен ожидаемому; «off» —
+    триггеров с приставкой нет ни одного; «previous» — ровно прежний набор, шесть триггеров с прежним текстом; всё
+    остальное — «broken»."""
     rows = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB ? ORDER BY name",
                         (GUARD_PREFIX + "*",)).fetchall()
     found = [r[0] for r in rows]
-    total = len(guard_expected())
+    want = guard_expected()
+    total = len(want)
     if not rows:
         return "off", found, f"отказ записи мимо службы НЕ включён: триггеров с приставкой {GUARD_PREFIX} нет (0 из {total})"
-    want = guard_expected()
-    have = {name: sql for name, sql in rows}
+    have = {name: _norm_sql(sql) for name, sql in rows}
+    if have == {name: _norm_sql(sql) for name, sql in guard_expected(previous=True).items()}:
+        return "previous", found, (f"отказ записи мимо службы включён прежним набором: защищены {', '.join(GUARD_PREVIOUS_TABLES)}, "
+                                   f"без защиты — {', '.join(t for t in GUARD_TABLES if t not in GUARD_PREVIOUS_TABLES)}")
     missing = [n for n in want if n not in have]
     extra = [n for n in have if n not in want]
-    other_text = [n for n in want if n in have and _norm_sql(have[n]) != _norm_sql(want[n])]
+    other_text = [n for n in want if n in have and have[n] != _norm_sql(want[n])]
     if not (missing or extra or other_text):
         return "on", found, f"отказ записи мимо службы включён: {total} из {total} триггеров, текст каждого верный"
     parts = []
@@ -914,7 +981,7 @@ def _drop_guard_triggers(conn) -> None:
 
 
 def enable_guard(conn) -> None:
-    """Поставить шесть триггеров одной транзакцией; прежние с приставкой снимаются первыми (повтор безвреден).
+    """Поставить триггеры на все таблицы списка одной транзакцией; прежние с приставкой снимаются первыми (повтор безвреден).
     Условия включения (служба цела, клиенты тонкие) здесь НЕ проверяются — это дело шага схемы."""
     conn.commit()
     conn.execute("BEGIN IMMEDIATE")
@@ -940,29 +1007,35 @@ def disable_guard(conn) -> None:
         raise
 
 
-# ПОИМЁННЫЙ ПЕРЕЧЕНЬ писателей мимо службы. Это РЕШЕНИЕ, а не лазейка: каждый из этих файлов считается путём записи МИМО
-# службы и сам регистрирует функцию отказа в своём соединении. Файл → таблицы, которые ему разрешено писать.
-# Таблицы в перечне — ЗАЯВЛЕНИЕ, а не запрет: функция таблиц не различает, и зарегистрированный писатель пишет в обе.
-# rules-from-pack.py в перечне нет (пишет через set-rule.py), share-rules.py — тоже (пишет в чужую базу).
-# schema_journal.py в перечне нет: журнал схемы пишет свои таблицы, rules и owner_words не трогает — право без нужды было бы
-# лишней дорогой мимо службы.
+# ПОИМЁННЫЙ ПЕРЕЧЕНЬ писателей мимо службы. Это РЕШЕНИЕ, а не лазейка: каждый из этих файлов пишет МИМО службы и сам
+# регистрирует функцию отказа в своём соединении. Файл → таблицы, которые ему разрешено писать; на любой другой таблице под
+# отказом его функция отвечает 0, и база отказывает.
+# rules-from-pack.py в перечне нет (пишет через set-rule.py), share-rules.py — тоже (в чужую базу с включённым отказом он не
+# пишет, а отдаёт файл). schema_journal.py в перечне нет: журнал схемы пишет свои таблицы, они вне отказа.
 SANCTIONED_WRITERS = {
-    "fix-relative-invocations.py": ("rules",),
-    "remove-rows.py": ("rules", "owner_words"),
     "20260904-rule-skill-delivery.py": ("rules",),
+    "check-errors.py": ("messages",),
+    "clean-words.py": ("messages", "messages_archive", "messages_history", "backlog", "backlog_events"),
+    "fix-relative-invocations.py": ("rules", "phoenix"),
+    "memory-history-fold.py": ("phoenix_history", "phoenix_history_archive"),
+    "messages-fold.py": ("messages", "messages_archive"),
+    "remove-rows.py": GUARD_TABLES,      # таблицу называет вызывающий, строки уходят в audit_log
 }
 
 
 def register_writer(conn) -> None:
-    """Зарегистрировать функцию отказа в соединении писателя из перечня. Имя вызывающего файла берётся из кадра вызова,
-    а не из аргумента: назвать себя чужим именем можно только скопировав файл под это имя."""
+    """Зарегистрировать функцию отказа в соединении писателя из перечня — только для его таблиц. Имя вызывающего файла берётся
+    из кадра вызова, а не из аргумента: назвать себя чужим именем можно только скопировав файл под это имя."""
     caller = Path(sys._getframe(1).f_code.co_filename).name
     if caller not in SANCTIONED_WRITERS:
         raise WallError(f"{caller or 'вызывающий файл'} не назван в перечне писателей мимо службы "
                         f"(SANCTIONED_WRITERS в {Path(__file__).name}): регистрировать {GUARD_FUNCTION} ему нельзя")
+    allowed = frozenset(SANCTIONED_WRITERS[caller])
     # Python не умеет ставить флаг INNOCUOUS, поэтому доверие схеме включается на этом соединении
     conn.execute("PRAGMA trusted_schema=ON")
-    conn.create_function(GUARD_FUNCTION, 0, lambda: 1)
+    conn.create_function(GUARD_FUNCTION, 1, lambda table: 1 if table in allowed else 0)
+    if allowed & set(GUARD_PREVIOUS_TABLES):
+        conn.create_function(GUARD_FUNCTION, 0, lambda: 1)      # прежний набор зовёт функцию без аргумента
 
 
 # ───────────────────────────── команды ─────────────────────────────
