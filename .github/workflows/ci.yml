@@ -264,15 +264,6 @@ jobs:
           python vnext/tools/guard-wall-writers.py
           python vnext/prototype/bite-wall-writers.py
 
-      # Базу контура должна открывать только служба. Пока чтение переносится, программа, которая открывает базу сама и не названа
-      # в перечне vnext/tools/wall-readers.txt, здесь не проходит; итоговая строка называет, сколько ещё не перенесено. Приёмка
-      # судит и соседнюю программу count-db-opens.py — счёт открытий во время работы.
-      - name: Перечень программ, которые открывают базу сами, мимо службы (guard-wall-readers.py и её приёмка)
-        working-directory: pack
-        run: |
-          python vnext/tools/guard-wall-readers.py
-          python vnext/prototype/bite-wall-readers.py
-
       # Приёмка того, что пишущий инструмент находит базу при любом рабочем каталоге. С 15.08 по 18.12.2026
       # она не исполнялась: её стенд собирался из двух файлов, а инструмент стал звать третий, — и этого
       # никто не видел, потому что в CI её не было. Второй запуск — самопроверка: прогон без поломки и две
@@ -317,16 +308,6 @@ jobs:
       # отказ, код 2.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
         run: python pack/vnext/prototype/bite-memory-write.py
-
-      # Чтение базы через службу: на одной базе ответы и отказы mezo_read.py сличаются с sqlite3, запись не проходит, отказ
-      # службы не похож на «строк нет». С --break — восемь нарочных поломок: пять в копии клиента, три в копии службы (сборки).
-      - name: Приёмка чтения базы через службу (bite-read-session.py)
-        run: python pack/vnext/prototype/bite-read-session.py --break
-
-      # Перископ читает базу через ту же службу. Приёмка собирает его из исходников, ставит на стенд базу и службу и спрашивает
-      # все адреса GET; отдельно — службы нет, служба старая, запрос оборван. С --break — восемь нарочных поломок одной сборкой.
-      - name: Приёмка Перископа через службу (bite-periscope-read.py)
-        run: python pack/vnext/prototype/bite-periscope-read.py --break
 
       # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
       # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
@@ -561,14 +542,6 @@ jobs:
       # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
         run: python vnext/prototype/bite-memory-write.py
-
-      # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
-      - name: Приёмка чтения базы через службу (bite-read-session.py)
-        run: python vnext/prototype/bite-read-session.py
-
-      # Та же приёмка, что в задании python: процессы, файлы и сборка Перископа на Windows устроены иначе.
-      - name: Приёмка Перископа через службу (bite-periscope-read.py)
-        run: python vnext/prototype/bite-periscope-read.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

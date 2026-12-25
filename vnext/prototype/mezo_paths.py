@@ -842,7 +842,7 @@ def is_zero_day(db) -> bool:
     True — только когда лента проверена и пуста. Нет ленты, нет базы, ошибка чтения — False."""
     own = None
     try:
-        if hasattr(db, "execute"):      # соединение sqlite3 либо чтение через службу (mezo_read)
+        if isinstance(db, sqlite3.Connection):
             con = db
         else:
             own = con = sqlite3.connect(f"file:{Path(db).resolve().as_posix()}?mode=ro", uri=True)
@@ -1041,7 +1041,7 @@ def find_coordinator(source) -> CoordinatorLookup:
     словами, а не упасть трассировкой там, где ждал имя.
     """
     try:
-        if hasattr(source, "execute"):  # соединение sqlite3 либо чтение через службу (mezo_read)
+        if isinstance(source, sqlite3.Connection):
             rows = _alive_roles(source)
         else:
             uri = "file:" + quote(Path(source).as_posix(), safe="/:") + "?mode=ro"
