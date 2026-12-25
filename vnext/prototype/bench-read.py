@@ -51,6 +51,8 @@ for name, sets in (("db-q.py", [(q,) for q in QUERIES] + [(q, "--limit", "100000
         if name == "find-phoenix.py":
             import re
             x, y = (tuple(re.sub(r"[\d.,]+ с\b", "<время> с", v) if isinstance(v, str) else v for v in w) for w in (x, y))
+        said = (a.stdout.strip() or a.stderr.strip() or "<молчит>").splitlines()
+        print(f"  {name} {' '.join(args)[:60]} · код {a.returncode} · знаков {len(a.stdout)} · {said[0][:90]} … {said[-1][:90]}")
         if x == y: same += 1
         else:
             other += 1
