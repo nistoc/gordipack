@@ -221,6 +221,14 @@
 #                9 клиентов) и строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 #                выпуск 24.12, возврат к прежней версии: добавлена bite-update-tools-back.py (своя: учебный пакет и контур
 #                строит git в стенде, служба у него учебная). «Было» 0 31 0 — 18 случаев и 13 нарочных поломок.
+#                выпуск 25.12, замечания приёмщиков к приёмкам: bite-loud-cleanup.py 0 17 0 → 0 19 0 — случай У11
+#                (пояснение провала У10) и поломка ЛУ7 (повторы без паузы); bite-rules-from-pack.py 0 129 0 → 0 139 0 —
+#                пять прямых проб границы пути и по поломке на каждую.
+#                выпуск 25.12, краткий счёт моста: bite-brief-views.py 0 19 0 → 0 21 0 — 12 случаев, 6 нарочных
+#                поломок, строка итога и два знака в названиях случаев ⑨ и ⑩. Новые поломки (д) и (е): ответ по имени
+#                темы не входит в краткий счёт моста — у соседа с исходящей папкой и у соседа без неё. Посчитано по
+#                устройству приёмки, целиком прогоном не снято (ей нужна собранная служба): прогнана её часть о
+#                guard-all.py — случаи ⑥–⑩ и пять поломок. Числа сверяются по набору приёмок вне CI: шага CI у этих приёмок нет.
 bite-actor-role-hint.py                  Г1     own  0 30 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -228,7 +236,7 @@ bite-archive-move-look.py                Г4     done  0 38 9
 bite-archive-move-records.py             Г1     done  0 27 0
 bite-backfill-addressee.py               Г1     own  0 11 0
 bite-bridge-own-letters.py               Г1     done  0 32 0
-bite-brief-views.py                      Г2     done  0 19 0
+bite-brief-views.py                      Г2     done  0 21 0
 bite-call-form-counterexample.py         Г1     done  0 7 0
 bite-card-close-answer.py                Г1     own  0 39 0
 bite-card-edit.py                        Г1     own  0 9 0
@@ -275,7 +283,7 @@ bite-lease-read-subcommands.py           Г1     done  0 8 0
 bite-lease-release-tells-waiters.py      Г1     done  0 15 0
 bite-local-dir.py                        Г1     done  0 67 0
 bite-local-paths.py                      Г1     own  0 63 0
-bite-loud-cleanup.py                     Г1     own  0 17 0
+bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
 bite-memory-records.py                   Г3     done  0 24 0
@@ -303,7 +311,7 @@ bite-review-queue.py                     Г1     own  0 7 0
 bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
-bite-rules-from-pack.py                  Г1     done  0 129 0
+bite-rules-from-pack.py                  Г1     done  0 139 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0

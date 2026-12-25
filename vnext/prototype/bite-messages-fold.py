@@ -231,7 +231,7 @@ def main() -> int:
     stand = pathlib.Path(tempfile.mkdtemp(prefix="bite-fold-"))
     try:
         db = stand / "copy.db"
-        src = sqlite3.connect(str(mezo_paths.live_db(__file__)))
+        src = sqlite3.connect(f"file:{mezo_paths.live_db(__file__).as_posix()}?mode=ro", uri=True)   # только чтение
         dst = sqlite3.connect(str(db))
         src.backup(dst)
         dst.close()

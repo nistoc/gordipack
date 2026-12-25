@@ -18,6 +18,16 @@ r"""ПРОВЕРКА: публичный образец не несёт путе
 ⛔ Заполнители не трогаем: `<ваш контейнер>`, `C:\path\to\...`, `…` — они уже обезличены,
    и требовать от них чистоты значит требовать переписать верный текст ради нуля в замере.
 
+ИСКЛЮЧЕНИЯ — ПОИМЁННО, В ДАННЫХ. Есть места, где путь машины и есть предмет: данные приёмки,
+словарь имён. Они записаны в `vnext/prototype/machine-paths-allowed.tsv` ОСМАТРИВАЕМОГО дерева
+(в пакете — рядом с этим файлом): файл, образец строки, причина. Из дерева, а не от места
+проверки: установленная в контур копия судит пакет по его же перечню.
+  · строка перечня снимает ОДНУ строку файла; образец подошёл к нескольким — не снята ни одна;
+  · строка без причины — перечень не принят, код 2: исключение без довода неотличимо от забытого;
+  · снятое печатается поимённо, образец без попадания — предупреждением.
+
+Коды выхода: 0 — живых путей нет · 1 — есть · 2 — мерить нечем (нет дерева, перечень не разобран).
+
 Зовут так (пример намеренно без пути одной машины — им же и меряемся):
     python <КОНТУР>/vnext-tools/guard-machine-paths.py            # образец
     python <КОНТУР>/vnext-tools/guard-machine-paths.py --root .   # любое дерево
@@ -341,6 +351,60 @@ def judge_file(path: Path):
     return reds, yellows
 
 
+ALLOWED_FILE = "vnext/prototype/machine-paths-allowed.tsv"
+ALLOWED_FIELDS = ("файл", "образец строки", "причина")
+
+
+class AllowedListError(Exception):
+    """Перечень исключений не разобран: судить по нему нельзя."""
+
+
+def load_allowed(path: Path) -> list[tuple[str, ...]]:
+    """Строки перечня: (файл, образец строки, причина). Все три поля обязательны."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise AllowedListError(f"{path} не прочитан: {e}") from e
+    entries = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = [f.strip() for f in line.split("\t")]
+        absent = [name for name, value in zip(ALLOWED_FIELDS, fields + [""] * 3) if not value]
+        if absent:
+            raise AllowedListError(f"{path}, строка {n}: не названо — {', '.join(absent)}")
+        if len(fields) > len(ALLOWED_FIELDS):
+            raise AllowedListError(f"{path}, строка {n}: полей {len(fields)}, а нужно три через "
+                                   f"табуляцию — {', '.join(ALLOWED_FIELDS)}")
+        entries.append(tuple(fields))
+    return entries
+
+
+def apply_allowed(reds, allowed, root: Path):
+    """(остались находками, сняты перечнем, замечания к самому перечню).
+
+    Число строк, подошедших образцу, считается по всему файлу, а не по находкам: находки зависят
+    от каталогов этой машины, а годность перечня — нет."""
+    excused, notes = {}, []
+    for rel, sample, reason in allowed:
+        path = root / rel
+        if not path.is_file():
+            notes.append(f"{rel}: файла в дереве нет — строка перечня устарела")
+            continue
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        hits = [n for n, line in enumerate(lines, 1) if sample in line]
+        if len(hits) == 1:
+            excused[path, hits[0]] = reason
+        elif hits:
+            notes.append(f"{rel}: образец «{sample}» подошёл к строкам {', '.join(map(str, hits))} — "
+                         "не снята ни одна, уточни образец")
+        else:
+            notes.append(f"{rel}: образец «{sample}» не встретился — строка перечня устарела")
+    kept = [x for x in reds if (x[0], x[1]) not in excused]
+    removed = [(p, n, excused[p, n]) for p, n, *_ in reds if (p, n) in excused]
+    return kept, removed, notes
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", help="дерево, которое смотрим (по умолчанию — публичный образец)")
@@ -351,6 +415,12 @@ def main() -> int:
     if not root.is_dir():
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: смотреть нечего — {root}")
         return 2
+    allowed_path = root / ALLOWED_FILE
+    try:
+        allowed = load_allowed(allowed_path) if allowed_path.is_file() else []
+    except AllowedListError as e:
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: перечень исключений не принят — {e}")
+        return 2
 
     files, source_note = files_to_judge(root)
     all_reds, all_yellows = [], []
@@ -358,13 +428,20 @@ def main() -> int:
         reds_here, yellows_here = judge_file(p)
         all_reds += [(p, *x) for x in reds_here]
         all_yellows += [(p, *x) for x in yellows_here]
+    all_reds, removed, notes = apply_allowed(all_reds, allowed, root)
 
     print("=" * 84)
     print(f"ПУТИ ОДНОЙ МАШИНЫ В ОБРАЗЦЕ — смотрено: {root}")
     print(f"  файлов {len(files)} ({source_note}) · 🔴 живых {len(all_reds)} "
           f"· 🟡 в прозе {len(all_yellows)}")
+    print(f"  снято поимённо {len(removed)} — перечень {ALLOWED_FILE}, строк {len(allowed)}"
+          if allowed_path.is_file() else f"  перечня исключений в дереве нет ({ALLOWED_FILE})")
     print("=" * 84)
 
+    for p, n, reason in removed:
+        print(f"➖ {p.relative_to(root)}:{n}  (снято перечнем: {reason})")
+    for note in notes:
+        print(f"⚠️ перечень исключений · {note}")
     for p, n, text, reason in all_reds:
         print(f"🔴 {p.relative_to(root)}:{n}  ({reason})")
         print(f"     {text}")
