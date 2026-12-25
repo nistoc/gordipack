@@ -43,8 +43,7 @@ internal static partial class MemoryWriteBody
         OnlyOwn(io, who, lost);
         return Write(io, who, lost, (conn, p) =>
         {
-            p.Step = "начало записи";
-            Begin(conn);
+            Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
             var (before, savedAt) = CheckSeen(io, conn, who, section, seen, lost);
             if (before is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{section} нет");

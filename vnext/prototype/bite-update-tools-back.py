@@ -353,9 +353,9 @@ def refusal_damaged_by_a_step(w: World) -> None:
 def service_build(w: World) -> None:
     c = w.ready.copy("no-build")
     files = c.files()
-    shutil.rmtree(c.wall / (w.record.get("wall_digest") or "нет")[:16], ignore_errors=True)
+    gone = mezo_stand.remove_tree(c.wall / (w.record.get("wall_digest") or "нет")[:16])
     code, out = c.run("--back", "--apply")
-    w.case("сборки службы нет", код=code == 1, слова="НЕ ВОЗВРАЩАЮ" in out and f"--rev {w.second}" in out,
+    w.case("сборки службы нет", убрана=gone, код=code == 1, слова="НЕ ВОЗВРАЩАЮ" in out and f"--rev {w.second}" in out,
            не_собрана="СОБРАНА ЗАНОВО" not in out, файлы=c.files() == files)
 
     c = w.ready.copy("other-build")
