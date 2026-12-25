@@ -197,8 +197,10 @@ class Stand:
                 (ME, "записка без находок", "normal")), 1):
             run("INSERT INTO messages (id, writer_role, body_md, priority) VALUES (?, ?, ?, ?)", (n, role, body, priority))
         run("INSERT INTO message_thread (message_id, reply_to) VALUES (3, 2)")
-        # память роли с находкой почти для каждой проверки: пересказ чисел, цель без файла, относительный вызов, час не по UTC
+        # память роли с находкой почти для каждой проверки: пересказ чисел, цель без файла, относительный вызов, час не по UTC.
+        # Второй путь — с буквой диска: guard-command-targets.py ищет цели только такого вида, и на Linux путь стенда ей не виден
         sections = {"state": f"КАНОН: ролей 9, правил 77\nзови: python {self.scripts.as_posix()}/no-such-tool.py\n"
+                             "зови: python C:/no-such-folder/no-such-tool.py\n"
                              f"python {self.scripts.as_posix()}/guard-all.py — 11 проверок\n"
                              "python .mezosync/scripts/guard-all.py\nСМОТРИ раздел «НЕБЫВАЛЫЙ»\n" + "знаки " * 4000,
                     "plan": "план стенда\nобновлено 2026-01-10 10:12 UTC\n",
