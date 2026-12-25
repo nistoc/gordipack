@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-exports-read.py --break;vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-improve-pilot.py"}, {"n": 2, "calls": "vnext/prototype/bite-improve-guard.py --break;vnext/prototype/bite-improve-baseline.py;vnext/prototype/bite-measure-rhythm.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-exports-read.py --break;vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-improve-pilot.py"}, {"n": 2, "calls": "vnext/prototype/bite-improve-guard.py;vnext/prototype/bite-improve-baseline.py;vnext/prototype/bite-measure-rhythm.py"}]
     defaults:
       run:
         shell: bash
