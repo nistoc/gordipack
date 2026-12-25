@@ -1,7 +1,7 @@
 """mezo_memory.py — общая часть инструментов, которые пишут память ролей.
 
 Память роли (разделы, их версии, архив, записи с полями) пишет служба контура: тело memory-write,
-vnext/service/GordiWall/MemoryWriteBody*.cs. Инструментов, которые её об этом просят, три:
+vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (mezo_read.py). Инструментов, которые её об этом просят, три:
   save-phoenix.py ..... сохранить раздел, отметить взгляд;
   memory-archive.py ... перенести куски раздела в архив;
   memory-records.py ... разобрать раздел на записи, дописать, снять или перенести запись.
@@ -24,9 +24,11 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Инструментов, кото�
 import hashlib
 import importlib.util
 import json
-import pathlib
 import sqlite3
 import sys
+
+import mezo_read         # чтение памяти — через службу контура
+import mezo_wall         # запись — телом службы memory-write
 
 NO_SERVICE_CODE = 69
 UNKNOWN_OUTCOME_CODE = 7
@@ -49,9 +51,9 @@ LOST = {
 # ───────────────────────────── чтение ─────────────────────────────
 
 def open_to_read(db):
-    """Открыть базу только на чтение. Файла нет — отказ словами, а не пустая новая база."""
+    """Соединение чтения через службу. Файла базы нет — отказ словами; службы нет — код 69 и причина (mezo_read.NoService)."""
     try:
-        return sqlite3.connect(f"file:{pathlib.Path(db).as_posix()}?mode=ro", uri=True, timeout=5)
+        return mezo_read.connect(db, __file__)
     except sqlite3.OperationalError:
         sys.exit(f"ERR: БД не найдена: {db}")
 
@@ -226,14 +228,7 @@ def write(script_file, request, look):
     look — чем посмотреть, что лежит в базе: печатается при неизвестном исходе."""
     lost = LOST[request["cmd"]]
     dry = request["dry_run"]
-    try:
-        import mezo_wall
-    except ImportError as e:
-        code, out, err = (NO_SERVICE_CODE, "",
-                          f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
-                          f"его кладёт обновление контура: update-tools.py --apply\n")
-    else:
-        code, out, err = mezo_wall.call_body(script_file, "memory-write", request)
+    code, out, err = mezo_wall.call_body(script_file, "memory-write", request)
     said = [line for line in err.splitlines() if not (dry and line.startswith(DRY_LINES))]
     sys.stdout.flush()
 
