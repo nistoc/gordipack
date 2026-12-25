@@ -77,6 +77,7 @@ check	bite-export-source.py
 # мимо: __init__ — подменяет читателя строк в копиях программ (одна строка import), не нарочная поломка
 # мимо: normal — убирает из ответов пути стенда и часы прогона перед сличением
 check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
+check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
 check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py

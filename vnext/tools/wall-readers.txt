@@ -12,23 +12,11 @@
 # другого файла (подставная база самопроверки, база правил пакета), вид меняется на «остаётся» с причиной.
 
 # команды работы роли: память, лента, карточки, сводка
-scripts/gordi-issue.py · перенести · мест 1
 scripts/md-phase.py · перенести · мест 1
-scripts/new-bridge-letter.py · перенести · мест 3
-scripts/read-messages.py · перенести · мест 1
 scripts/rebirth-mark.py · перенести · мест 1
-scripts/role-brief.py · перенести · мест 1
-scripts/role-prompts.py · перенести · мест 1
 scripts/sync_backoff.py · перенести · мест 4
-scripts/write-message.py · перенести · мест 4
-vnext/prototype/role-card.py · перенести · мест 2
 vnext/prototype/scratch-folders.py · перенести · мест 2 · одно место открывает файлы баз в черновых папках, а не базу контура
 vnext/prototype/signal-templates.py · перенести · мест 1
-
-# напоминания и наблюдение в фоне
-vnext/prototype/hook-unread-digest.py · перенести · мест 1
-vnext/prototype/watch-feed.py · перенести · мест 1
-plugins/turn-status/examples/unread-notes.py · перенести · мест 1
 
 # показ человеку и выгрузки
 scripts/share-rules.py · перенести · мест 2 · одно место открывает базу соседнего контура
