@@ -246,6 +246,9 @@
 #                выпуск 25.12, чтение памяти ролей через службу: добавлена bite-memory-read.py (своя: базу строит из
 #                схемы источника, память сажает службой). «Было» 0 38 0 — 10 случаев, у ① и ③ по строке на команду (11),
 #                у ④ — на программу (4), у ②, ⑨ и ⑩ по две-три; поломки — с ключом --break, он стоит в шаге CI.
+#                выпуск 25.12, выгрузки и замеры читают базу через службу: добавлена bite-exports-read.py (своя: базу
+#                строит из схемы источника и сеет сама). «Было» 0 74 0 — 6 случаев, у ①, ③ и ④ по строке на вызов (17),
+#                у ⑥ — 15, у ⑤ — на выгрузку (5), у ② две, и строка итога; поломки — с ключом --break, он стоит в шаге CI.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -275,6 +278,7 @@ bite-dryrun-commit-paths.py              Г1     own  0 11 0
 bite-dryrun-tool-boundary.py             Г1     done  0 9 0
 bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
+bite-exports-read.py                     Г1     own  0 74 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
 bite-feed-note.py                        Г1     own  0 36 0
 bite-feed-narrow-view.py                 Г1     own  0 60 0

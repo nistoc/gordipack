@@ -150,11 +150,9 @@ def copy_with_old_pattern() -> tuple[pathlib.Path | None, str]:
     text = TOOL.read_text(encoding="utf-8")
     if text.count(PATTERN_FIXED) != 1:
         return None, f"поломка не легла: верный образец найден {text.count(PATTERN_FIXED)} раз"
-    stand = mezo_stand.new("bite-rhythm-literal-")
-    (stand / TOOL.name).write_text(text.replace(PATTERN_FIXED, PATTERN_OLD), encoding="utf-8")
-    (stand / "mezo_paths.py").write_text((TOOL.parent / "mezo_paths.py").read_text(encoding="utf-8"),
-                                         encoding="utf-8")
-    return stand / TOOL.name, ""
+    copy = mezo_stand.copy_tool(TOOL, mezo_stand.new("bite-rhythm-literal-"))   # с соседями и адресом службы
+    copy.write_text(text.replace(PATTERN_FIXED, PATTERN_OLD), encoding="utf-8")
+    return copy, ""
 
 
 def _call_old_flags(records_dir: pathlib.Path, at: dt.datetime) -> tuple:

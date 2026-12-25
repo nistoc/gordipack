@@ -23,6 +23,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import mezo_paths
+import mezo_read                    # чтение базы — через службу
 
 OWNER_TAGS = ("owner-word", "needs-owner-word", "owner-decision")
 # Подпись роли — первое предложение её зоны, не длиннее этого числа знаков.
@@ -96,7 +97,7 @@ def roles_from_data(con):
 
 
 def collect(db_path):
-    con = sqlite3.connect(db_path)
+    con = mezo_read.connect(db_path, __file__)
     con.row_factory = sqlite3.Row
     now = datetime.now(timezone.utc).replace(microsecond=0)
     data = {"now": now, "db": os.path.abspath(db_path)}
@@ -448,10 +449,11 @@ def main():
         raise SystemExit(f"БД не найдена: {args.db}")
 
     data = collect(args.db)
+    page = render(data)              # до открытия файла: открытие на запись стирает прежнюю страницу
     out_dir = os.path.dirname(os.path.abspath(args.out))
     os.makedirs(out_dir, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
-        f.write(render(data))
+        f.write(page)
     print(f"OK → {os.path.abspath(args.out)}  (снимок {data['now'].strftime('%Y-%m-%d %H:%M UTC')})")
 
 

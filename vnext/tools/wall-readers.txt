@@ -39,13 +39,8 @@ vnext/prototype/watch-feed.py · перенести · мест 1
 plugins/turn-status/examples/unread-notes.py · перенести · мест 1
 
 # показ человеку и выгрузки
-scripts/dashboard.py · перенести · мест 1
-scripts/export-channels.py · перенести · мест 1
-scripts/export-markdown.py · перенести · мест 1
-scripts/export-rules.py · перенести · мест 1
 scripts/share-rules.py · перенести · мест 2 · одно место открывает базу соседнего контура
 scripts/stats.py · перенести · мест 1
-vnext/prototype/rules-to-skills.py · перенести · мест 2
 src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs · перенести · мест 1
 
 # проверки контура
@@ -85,19 +80,6 @@ vnext/prototype/guard-shift-end.py · перенести · мест 1
 vnext/prototype/guard-skills-fresh.py · перенести · мест 1
 vnext/prototype/guard-stale-commands.py · перенести · мест 2 · одно место — своя подставная база самопроверки
 vnext/prototype/sieve-role-memory.py · перенести · мест 1
-
-# замеры
-vnext/prototype/measure-card-selfcontained.py · перенести · мест 1
-vnext/prototype/measure-context-cost.py · перенести · мест 1
-vnext/prototype/measure-fact-origin.py · перенести · мест 1
-vnext/prototype/measure-improve-baseline.py · перенести · мест 1 · меряет по названной копии базы, не по рабочей
-vnext/prototype/measure-improve-pilot.py · перенести · мест 1 · меряет по названной копии базы, не по рабочей
-vnext/prototype/measure-memory-search.py · перенести · мест 1
-vnext/prototype/measure-old-words.py · перенести · мест 2
-vnext/prototype/measure-owner-replies.py · перенести · мест 1
-vnext/prototype/measure-rhythm.py · перенести · мест 1
-vnext/prototype/measure-rights-wider-than-given.py · перенести · мест 1
-vnext/prototype/measure-urgency-threshold.py · перенести · мест 1
 
 # обслуживание, которое может читать через службу
 scripts/rules-from-pack.py · перенести · мест 3 · одно место открывает базу правил пакета, а не контура

@@ -72,6 +72,9 @@ check	bite-dryrun-commit-paths.py	файл=scripts/dryrun.py
 check	bite-dryrun-confirmation.py	файл=scripts/write-message.py
 check	bite-empty-data-reasons.py	файл=lag-always-empty@vnext/prototype/guard-section-lag.py,rights-always-empty@vnext/prototype/guard-rights-registry.py	поля=BREAKS:2,3
 check	bite-export-source.py
+# мимо: __init__ — подменяет читателя строк в копиях программ (одна строка import), не нарочная поломка
+# мимо: normal — убирает из ответов пути стенда и часы прогона перед сличением
+check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
 check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py
