@@ -1,5 +1,5 @@
-# Проба чтения через службу. Живёт только в ветке try-periscope, в main не вливается.
-name: Проба чтения через службу
+# Проба Перископа. Живёт только в ветке try-periscope, в main не вливается.
+name: Проба Перископа через службу
 
 on:
   push:
@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/try-steps-births.py"}]
     defaults:
       run:
         shell: bash
