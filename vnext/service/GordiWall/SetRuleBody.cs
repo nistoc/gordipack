@@ -491,30 +491,15 @@ internal static class SetRuleBody
     internal static void LogEdit(SqliteDb conn, string actor, string key, SqliteRow? old)
     {
         static string Basis(SqliteRow r) =>
-            $"основание: {PyText.Show(r[3])}
-разрешил: {PyText.Show(r[4])}
-сказано: {PyText.Show(r[5])}
-отмена: {PyText.Show(r[6])}"
+            $"основание: {PyText.Show(r[3])}\nразрешил: {PyText.Show(r[4])}\nсказано: {PyText.Show(r[5])}\nотмена: {PyText.Show(r[6])}"
             + (PyText.Truthy(r[7]) ? $" — {PyText.Show(r[7])}" : "");
         var now = RuleRow(conn, key)!;
         conn.Query("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?,?,?,?)",
             actor, old is not null ? "update_rule" : "create_rule", key,
             $"v{(old is not null ? PyText.Show(old[2]) : "0")} → v{PyText.Show(now[2])}"
-            + $"
-
---- БЫЛО ---
-{(old is not null ? PyText.Show(old[0]) : "(нет)")}"
-            + $"
-
-[основание было]
-{(old is not null ? Basis(old) : "(нет)")}"
-            + $"
-
---- СТАЛО ---
-{PyText.Show(now[0])}
-
-[основание стало]
-{Basis(now)}");
+            + $"\n\n--- БЫЛО ---\n{(old is not null ? PyText.Show(old[0]) : "(нет)")}"
+            + $"\n\n[основание было]\n{(old is not null ? Basis(old) : "(нет)")}"
+            + $"\n\n--- СТАЛО ---\n{PyText.Show(now[0])}\n\n[основание стало]\n{Basis(now)}");
     }
 
     private static void WriteOrShow(SqliteDb conn, BodyOutput io, Args a)

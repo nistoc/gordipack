@@ -6,24 +6,23 @@ check-errors.py — COORD: быстрый сбор ошибок двойной �
     python <КОНТУР>/.mezosync/scripts/check-errors.py --resolve 5 7
     python <КОНТУР>/.mezosync/scripts/check-errors.py --stats
 
-Показ и счёт читает служба контура (mezo_read.py); службы нет — код 69 и причина. Пометку --resolve программа пишет в базу
-сама: она в перечне писателей mezo_wall.SANCTIONED_WRITERS, а команды службы, которая ставит эту пометку, пока нет.
+Базу программа не открывает: показ и счёт читает служба контура (mezo_read.py), пометку --resolve ставит она же — тело
+«feed-write», подкоманда resolve (vnext/service/GordiWall/FeedWriteBody.Resolve.cs). Службы нет — код 69 и причина; служба
+отказала — её код и слова, не помечено ничего; ответ службы не разобран — код 6: пометки могли лечь.
 """
 
 import argparse
 import datetime
 import json
-import sqlite3
 import sys
 from pathlib import Path
 
 import mezo_read
+import mezo_wall
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
-try:
-    import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
-except ImportError:                   # рядом нет mezo_wall.py — отказа записи там нет вовсе
-    mezo_wall = None
 
+# Служба запускалась, а ответ не разобран: пометки могли лечь. Код тот же, что у write-message.py и read-broadcasts.py
+UNKNOWN_OUTCOME_CODE = 6
 
 # карточка #384 (слово владельца 29.08.2026): показ «UTC (местное)» вернулся — но ОДНИМ
 # местом, модулем local_time.py (зона host OS на дату записи; хранение — только UTC).
@@ -51,24 +50,11 @@ def main():
         sys.exit(1)
 
     if args.resolve:
-        conn = sqlite3.connect(str(db_path), timeout=5)
-        if mezo_wall is not None:
-            mezo_wall.register_writer(conn)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=5000")
-        _ensure_resolved_column(conn)
-        _resolve(conn, args.resolve)
-    else:
-        conn = mezo_read.connect(db_path, __file__)
-        (_stats if args.stats else _show_open)(conn)
+        return _resolve(db_path, args.resolve)
+    conn = mezo_read.connect(db_path, __file__)
+    (_stats if args.stats else _show_open)(conn)
     conn.close()
-
-
-def _ensure_resolved_column(conn):
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()]
-    if "resolved" not in cols:
-        conn.execute("ALTER TABLE messages ADD COLUMN resolved INTEGER DEFAULT 0")
-        conn.commit()
+    return 0
 
 
 def _show_open(conn):
@@ -97,17 +83,29 @@ def _show_open(conn):
     print(f"Разрешить: python {Path(__file__).resolve().as_posix()} --resolve {' '.join(str(r[0]) for r in rows)}")
 
 
-def _resolve(conn, ids):
-    for msg_id in ids:
-        cur = conn.execute(
-            "UPDATE messages SET resolved = 1 WHERE id = ? AND tags LIKE '%\"DWERR\"%'",
-            (msg_id,)
-        )
-        if cur.rowcount:
-            print(f"  ✅ #{msg_id} resolved")
-        else:
-            print(f"  ⚠️  #{msg_id} не найден или не DWERR")
-    conn.commit()
+def _answers_all(out, ids) -> bool:
+    """Ответ службы — по строке на каждый номер, тем же порядком, и ничего сверх."""
+    lines = out.split("\n")
+    return len(lines) == len(ids) + 1 and lines[-1] == "" and all(
+        line in (f"  ✅ #{n} resolved", f"  ⚠️  #{n} не найден или не DWERR") for line, n in zip(lines, ids))
+
+
+def _resolve(db_path, ids) -> int:
+    code, out, err = mezo_wall.call_body(__file__, "feed-write", {"cmd": "resolve", "db": str(db_path), "ids": ids})
+    refused = (code in (1, 64, mezo_wall.NO_SERVICE_CODE) or code == 70 and err.startswith("тело feed-write:"))
+    if refused or code == 0 and _answers_all(out, ids):
+        sys.stdout.write(out)
+        sys.stdout.flush()
+        sys.stderr.write(err)
+        if code in (64, 70):
+            print("⛔ не помечено ничего" + (": служба старше этой программы. Обновите контур: update-tools.py --apply"
+                                            if code == 64 else ": служба откатила весь вызов"), file=sys.stderr)
+        return code
+    print("⛔ исход неизвестен — посмотри, что осталось открытым: check-errors.py; повтор --resolve безвреден: он ставит ту же "
+          "пометку", file=sys.stderr)
+    said = " · ".join(part for part in (out.strip()[:300], " ".join(err.split())[:300]) if part)
+    print(f"   служба: код {code}; ответ: {said or 'пусто'}", file=sys.stderr)
+    return UNKNOWN_OUTCOME_CODE
 
 
 def _stats(conn):
@@ -139,4 +137,4 @@ def _stats(conn):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
