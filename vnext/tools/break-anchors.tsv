@@ -153,6 +153,9 @@ check	bite-pack-copy-paths.py	файл=vnext/prototype/mezo_paths.py	поля=BR
 # без-образца: insert-drops-expiry — делается strip_expiry (замена всех вхождений и re.sub); честной её держит сама приёмка: ноль снятых заголовков или строк — «НЕ ЗАПУСТИЛАСЬ»
 # не-прочитано: main#1, main#2 — пара из BREAKS.get(…) (образцы — записи BREAKS, они читаются по «поля=»)
 check	bite-pack-rule-expiry.py	файл=rules/universal.sql,scripts/rules-from-pack.py	мимо=strip_expiry	не-прочитано=2	поля=BREAKS:2	без-образца=insert-drops-expiry	поломок=BREAKS
+# мимо: breaks — вставляет в замену условие «действует эта поломка» вместо знака «@@», не копия файла
+# мимо: build — помощник сборки: образцы и замены ему передают из BREAKS, там они и сверены
+check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[8]@periscope-alive.py	мимо=breaks,build	поля=BREAKS:3,4
 check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-changed-vs-gone.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
@@ -220,6 +223,7 @@ check	bite-send-ban-pause.py	файл=vnext/prototype/sieve-role-memory.py
 check	bite-session-store-choice.py	мимо=quiet
 # не-прочитано: main — пары из BREAKS[имя поломки][0] (индекс не номером; образцы — записи BREAKS, они читаются)
 check	bite-set-rule-revoke.py	файл=scripts/set-rule.py	не-прочитано=1
+check	bite-shared-read.py	файл=scripts/lease.py,scripts/mezo_paths.py,scripts/mezo_read.py,scripts/rule_status.py,scripts/backlog_view.py,scripts/machine_layer.py	мимо=breaks	поля=BREAKS:3,4,2
 check	bite-shift-end.py	файл=vnext/prototype/guard-shift-end.py
 # мимо: BREAK_FAILS — словарь «поломка → случаи»
 # мимо: BREAK_ALIASES — словарь «прежнее имя поломки → имя»

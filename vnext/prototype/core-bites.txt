@@ -243,9 +243,15 @@
 #                программы-образцы строит сама, базы контура и службы не касается). «Было» 0 60 0 — 27 случаев, 32 нарочные
 #                поломки и строка итога, снято прогоном. Ей нужен каталог vnext/tools пакета: из каталога инструментов контура
 #                она отвечает «НЕ ЗАПУСТИЛАСЬ» кодом 2.
+#                выпуск чтения Перископа через службу: добавлена bite-periscope-read.py (своя: базу строит из схемы источника и
+#                сеет сама, Перископ собирает из исходников пакета). «Было» 0 7 0 — шесть случаев и строка итога; поломки —
+#                только с ключом --break, он стоит в шаге CI. Нет .NET SDK или мало памяти на сборку — код 2, это не провал.
 #                выпуск 25.12, чтение памяти ролей через службу: добавлена bite-memory-read.py (своя: базу строит из
-#                схемы источника, память сажает службой). «Было» 0 38 0 — 10 случаев, у ① и ③ по строке на команду (11),
-#                у ④ — на программу (4), у ②, ⑨ и ⑩ по две-три; поломки — с ключом --break, он стоит в шаге CI.
+#                схемы источника, память сажает службой). «Было» 0 37 0 — 10 случаев, у ① и ③ по строке на команду (11),
+#                у ④ — на программу (4), у ⑨ и ⑩ по две-три; поломки — с ключом --break, он стоит в шаге CI.
+#                выпуск 25.12, общие модули читают базу через службу: добавлена bite-shared-read.py (своя: база из
+#                empty_db, роли, записку, карточку, правило и объявление сеет сама). «Было» 0 15 0 — 14 случаев и строка
+#                итога; 17 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -303,7 +309,7 @@ bite-local-paths.py                      Г1     own  0 63 0
 bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-read.py                      Г1     own  0 38 0
+bite-memory-read.py                      Г1     own  0 37 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
 bite-memory-volume.py                    Г1     done  0 46 5
@@ -317,6 +323,7 @@ bite-pass-by-index.py                    Г1     done  0 8 0
 bite-phoenix-block-metric.py             Г1     own  0 12 0
 bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
+bite-periscope-read.py                   Г1     own  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
@@ -336,6 +343,7 @@ bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
 bite-session-store-choice.py             Г1     done  0 30 0
 bite-set-rule-revoke.py                  Г1     done  0 28 0
+bite-shared-read.py                      Г1     own  0 15 0
 bite-shown-count.py                      Г1     done  0 9 1
 bite-sleeping-addressee.py               Г1     done  0 11 0
 bite-stand-cleanup.py                    Г1     own  0 0 0

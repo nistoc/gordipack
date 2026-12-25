@@ -6,12 +6,11 @@
 сами; теперь строки им отдаёт служба (mezo_read.py), а отметку «подсказка показана роли» пишет она же (mezo_hints.py).
 
 ЧЕМ СУДИТСЯ. Счётчик открытий: sitecustomize.py в PYTHONPATH ставит в каждый процесс Python обработчик событий аудита и пишет
-в файл, КАКОЙ модуль позвал sqlite3.connect. Свой вызов из команды памяти или её модулей — провал. Поимённый перечень NEIGHBOURS —
-общие модули, которые ещё открывают базу сами: перевели модуль — случай ② велит убрать его отсюда.
+в файл, КАКОЙ модуль позвал sqlite3.connect. Любой свой вызов — провал, чей бы модуль его ни сделал.
 
 ЧТО СУДИТСЯ — на стенде, живая база только читается:
   ① каждая команда отвечает по делу, а базу не открывает ни она, ни модули памяти — и на показ, и в холостом прогоне, и при записи
-  ② счётчик не слеп: программа, открывшая базу сама, в нём видна; модуль из перечня NEIGHBOURS открывает базу на деле
+  ② счётчик не слеп: программа, открывшая базу сама, в нём видна
   ③ службы нет: код 69 и причина у каждой команды, ответа «ничего не нашлось» нет
   ④ файла базы нет: прежние слова «БД не найдена» и код 1
   ⑤ подсказка read-phoenix.py: первый показ целиком, второй — строкой; отметка в базе
@@ -63,7 +62,6 @@ CALLS = (
     ("save-phoenix.py", (*SEAT, "--restore", "1"), "✔ сличение после записи"),
 )
 TOOLS = tuple(dict.fromkeys(tool for tool, _args, _words in CALLS))
-NEIGHBOURS = {"lease.py", "backlog_view.py", "machine_layer.py", "mezo_paths.py"}
 
 COUNTER = '''# -*- coding: utf-8 -*-
 import os
@@ -212,21 +210,16 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: s
         case("⑤", "read-phoenix.py: подсказка целиком один раз, дальше строкой", whole == [True, False]
              and f"подсказка «{key}» показана" in shows[1].stdout and bench.marks(key) == 1,
              f"целиком: {whole}, отметок {bench.marks(key)} · {told(shows[1])}")
-    if wanted("①", "②"):
-        neighbours: set[str] = set()
+    if wanted("①"):
         for tool, args, words in CALLS:
             done = bench.run(tool, "--db", bench.db, *args)
-            own = bench.opened() - NEIGHBOURS
-            neighbours |= bench.opened() & NEIGHBOURS
+            own = bench.opened()
             shown = " ".join(a.splitlines()[0] for a in args)
-            if wanted("①"):
-                case("①", f"{tool} {shown}: ответ есть, базу открывает служба", done.returncode == 0 and words in done.stdout and not own,
-                     f"базу открыли сами: {', '.join(sorted(own)) or 'никто'} · {told(done)}")
-        if wanted("②"):
-            done, _ = bench.probe("opens")
-            case("②", "счётчик видит программу, открывшую базу сама", bench.opened() == {"probe.py"}, f"{bench.opened()} · {told(done)}")
-            case("②", f"ещё открывают базу сами: {', '.join(sorted(NEIGHBOURS)) or 'никто'}", neighbours == NEIGHBOURS,
-                 f"больше не открывают, уберите из NEIGHBOURS: {', '.join(sorted(NEIGHBOURS - neighbours))}")
+            case("①", f"{tool} {shown}: ответ есть, базу открывает служба", done.returncode == 0 and words in done.stdout and not own,
+                 f"базу открыли сами: {', '.join(sorted(own)) or 'никто'} · {told(done)}")
+    if wanted("②"):
+        done, _ = bench.probe("opens")
+        case("②", "счётчик видит программу, открывшую базу сама", bench.opened() == {"probe.py"}, f"{bench.opened()} · {told(done)}")
     if wanted("③"):
         for tool, args, _words in CALLS:
             done = lost.run(tool, "--db", lost.db, *args)

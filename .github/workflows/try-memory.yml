@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-write.py --break;vnext/prototype/bite-improve-events.py --break;vnext/prototype/bite-direction-focus.py;vnext/prototype/bite-memory-read.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-feed-read-nokey.py;vnext/prototype/bite-brief-views.py;vnext/prototype/bite-phoenix-confirm.py;vnext/prototype/bite-dry-run.py"}, {"n": 3, "calls": "vnext/prototype/bite-launcher-forms.py;vnext/prototype/bite-off-pool.py;vnext/prototype/bite-phoenix-empty.py;vnext/prototype/bite-wall-guard.py"}, {"n": 4, "calls": "vnext/prototype/bite-tool-brevity.py;vnext/prototype/bite-interview-gates.py;vnext/prototype/bite-archive-move-look.py"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-improve-events.py;vnext/prototype/bite-memory-read.py --break;vnext/prototype/bite-shared-read.py --break"}]
     defaults:
       run:
         shell: bash
