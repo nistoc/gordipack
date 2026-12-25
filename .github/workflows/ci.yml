@@ -354,6 +354,12 @@ jobs:
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-read-session.py --break
 
+      # Перископ читает базу через ту же службу. Приёмка собирает его из исходников, ставит на стенд базу и службу и спрашивает
+      # все адреса GET; отдельно — службы нет, служба старая, запрос оборван. С --break — восемь нарочных поломок одной сборкой.
+      - name: Приёмка Перископа через службу (bite-periscope-read.py)
+        if: matrix.part == 4
+        run: python pack/vnext/prototype/bite-periscope-read.py --break
+
       # Память ролей читает служба: счётчик открытий базы в каждом процессе Python не находит ни одного у команд памяти, без
       # службы у каждой код 69 и причина, отметку показанной подсказки пишет служба. С --break — одиннадцать нарочных
       # поломок, все заменами в копиях программ: сборка не нужна.
@@ -621,6 +627,10 @@ jobs:
       # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
       - name: Приёмка чтения базы через службу (bite-read-session.py)
         run: python vnext/prototype/bite-read-session.py
+
+      # Та же приёмка, что в задании python: процессы, файлы и сборка Перископа на Windows устроены иначе.
+      - name: Приёмка Перископа через службу (bite-periscope-read.py)
+        run: python vnext/prototype/bite-periscope-read.py
 
       # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
       - name: Приёмка чтения памяти через службу (bite-memory-read.py)
