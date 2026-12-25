@@ -351,7 +351,7 @@ BREAKS = (
     ("совет об отправке роняет вызывающего", "rule_status.py", "except (ImportError, SystemExit):   # SystemExit — mezo_read", "except ImportError:   # mezo_read", "⑪"),
     ("напоминание о карточках роняет вызывающего", "backlog_view.py", "except (ImportError, SystemExit) as e:", "except ImportError as e:", "⑨"),
     ("машинный слой роняет вызывающего", "machine_layer.py", "except (ImportError, SystemExit) as e:", "except ImportError as e:", "⑪"),
-    ("громкость отказа общая на все соединения", "mezo_read.py", "        self._service.quiet = self._quiet\n        answer", "        answer", "⑫"),
+    ("громкость отказа общая на все соединения", "mezo_read.py", "        self._service.lead = self._lead\n        answer", "        answer", "⑫"),
     ("клиент чтения входит в поиск нужды", "mezo_paths.py", 'seen = {tool.stem, own, "mezo_read"}', "seen = {tool.stem, own}", "⑬"),
 )
 

@@ -61,6 +61,7 @@ import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 DB = mezo_paths.live_db()
 FAST_SECTIONS = ("state", "plan")
@@ -169,7 +170,7 @@ def run(role=None, db_path=DB, places=None):
         if why != "нет файла":
             print(f"⚠️ phoenix_lag.py пропущен — {why}: {old.as_posix()} · считаю по {where.as_posix()}")
     limit = lag.LAG_HOURS
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    con = mezo_read.connect(p, __file__, check=True)
     rows = measure(con, lag, role)
 
     if not rows:

@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -43,6 +42,7 @@ import mezo_paths  # noqa: E402  — КОПИЯ ИЗ ЭТОЙ ЖЕ ПАПКИ, �
 # ⚠️ Копий модуля путей ДВЕ и они РАЗНЫЕ: у живой (.mezosync/scripts) нет live_db()
 # и live_scripts(), они есть только здесь. Импортировать надо соседнюю — иначе инструмент
 # зовёт функцию, которой в найденной копии нет. Замер 2026-08-10 15:34 UTC.
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 # Строка ПРЕДОСТЕРЕГАЕТ или хоронит, а не приказывает. Тот же приём, что в признаке
 # «форма вызова»: без него роль получает красное ЗА ПРАВИЛЬНО ЗАПИСАННЫЙ УРОК (карточка #50).
@@ -213,7 +213,7 @@ def _window(line: str, span: tuple[int, int], width: int = 150) -> str:
 
 
 def sieve(db: str, role: str, show_excused: bool, remeasure_days: int = 2) -> int:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = mezo_read.connect(db, __file__, check=True)
     rows = con.execute(
         "SELECT section, body, saved_at FROM phoenix WHERE UPPER(role)=? ORDER BY section",
         (role.upper(),)).fetchall()

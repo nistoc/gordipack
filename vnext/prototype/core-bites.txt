@@ -255,6 +255,11 @@
 #                выпуск 25.12, выгрузки и замеры читают базу через службу: добавлена bite-exports-read.py (своя: базу
 #                строит из схемы источника и сеет сама). «Было» 0 74 0 — 6 случаев, у ①, ③ и ④ по строке на вызов (17),
 #                у ⑥ — 15, у ⑤ — на выгрузку (5), у ② две, и строка итога; поломки — с ключом --break, он стоит в шаге CI.
+#                выпуск 25.12, проверки контура читают базу через службу: добавлена bite-checks-read.py (своя: базу строит из
+#                схемы источника и сеет сама). «Было» 0 76 0 — по строке на проверку со службой (37) и без неё (34), четыре
+#                случая общего прогона и разбора ссылок и строка итога; 13 нарочных поломок — только с ключом --break, он
+#                стоит в шаге CI. Тем же выпуском bite-verify-install.py 0 23 0 → 0 25 0 — случай В15 (служба не отвечает) и
+#                поломка Л6.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -269,6 +274,7 @@ bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
 bite-card-turn.py                        Г1     own  0 51 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
+bite-checks-read.py                      Г1     own  0 76 0
 bite-claim-second-hand.py                Г1     own  0 13 0
 bite-clean-words.py                      Г1     own  0 190 0
 bite-common-helpers.py                   Г1     own  0 10 0
@@ -358,6 +364,6 @@ bite-unreachable-addressee.py            Г1     done  0 9 0
 bite-update-tools-back.py                Г1     own  0 37 0
 bite-update-tools-merge.py               Г1     own  0 47 0
 bite-update-tools-rev.py                 Г1     own  0 40 0
-bite-verify-install.py                   Г1     own  0 23 0
+bite-verify-install.py                   Г1     own  0 25 0
 bite-wake-brief.py                       Г3     done  0 7 0
 bite-wall-readers.py                     Г1     own  0 60 0

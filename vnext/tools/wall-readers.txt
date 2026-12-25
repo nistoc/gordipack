@@ -36,41 +36,6 @@ scripts/stats.py · перенести · мест 1
 
 # проверки контура
 scripts/check-errors.py · перенести · мест 1
-scripts/check-retired-mechanism.py · перенести · мест 1
-scripts/check-rules-mirror.py · перенести · мест 1
-scripts/guard-all.py · перенести · мест 5 · одно место открывает другие файлы баз, найденные рядом: ищет пустые
-scripts/guard-command-targets.py · перенести · мест 1
-scripts/guard-cursor-segments.py · перенести · мест 1
-scripts/guard-stub-expectations.py · перенести · мест 1
-scripts/guard-write-without-read.py · перенести · мест 1
-scripts/verify-install.py · перенести · мест 1
-vnext/prototype/check-dangling-refs.py · перенести · мест 2
-vnext/prototype/check-false-signature.py · перенести · мест 1
-vnext/prototype/check-phoenix-invariant.py · перенести · мест 1
-vnext/prototype/check-retold-numbers.py · перенести · мест 1
-vnext/prototype/check-rule-basis.py · перенести · мест 1
-vnext/prototype/check-rules-mirror.py · перенести · мест 1
-vnext/prototype/check-stale-urgency.py · перенести · мест 1
-vnext/prototype/check-viewer-readonly.py · перенести · мест 1
-vnext/prototype/guard-launcher-forms.py · перенести · мест 2
-vnext/prototype/guard-mechanism-unused.py · перенести · мест 1
-vnext/prototype/guard-memory-section-refs.py · перенести · мест 1
-vnext/prototype/guard-phoenix-time.py · перенести · мест 3 · одно место — своя подставная база самопроверки
-vnext/prototype/guard-phoenix-volume.py · перенести · мест 1
-vnext/prototype/guard-printed-forms.py · перенести · мест 2
-vnext/prototype/guard-printed-names.py · перенести · мест 1
-vnext/prototype/guard-relative-invocations.py · перенести · мест 1
-vnext/prototype/guard-rights-registry.py · перенести · мест 1
-vnext/prototype/guard-role-sessions-live.py · перенести · мест 1
-vnext/prototype/guard-role-standard.py · перенести · мест 3 · два места — своя подставная база самопроверки
-vnext/prototype/guard-rule-expiry.py · перенести · мест 1
-vnext/prototype/guard-schema-contract.py · перенести · мест 1
-vnext/prototype/guard-section-lag.py · перенести · мест 2 · одно место — своя подставная база самопроверки
-vnext/prototype/guard-seed-rules.py · перенести · мест 3 · одно место — временная база, в которую разбирается посев правил
-vnext/prototype/guard-shift-end.py · перенести · мест 1
-vnext/prototype/guard-skills-fresh.py · перенести · мест 1
-vnext/prototype/guard-stale-commands.py · перенести · мест 2 · одно место — своя подставная база самопроверки
-vnext/prototype/sieve-role-memory.py · перенести · мест 1
 
 # обслуживание, которое может читать через службу
 scripts/rules-from-pack.py · перенести · мест 3 · одно место открывает базу правил пакета, а не контура
@@ -91,6 +56,12 @@ scripts/clean-words.py · остаётся · мест 4 · названный �
 vnext/prototype/memory-history-fold.py · остаётся · мест 1 · названный писатель: переносит старые версии памяти в архив
 vnext/prototype/fix-relative-invocations.py · остаётся · мест 1 · названный писатель: правит команды в правилах и памяти; рабочую базу — только с особым ключом
 scripts/guard-wall.py · остаётся · мест 3 · судит саму службу: через неё же этого не сделать
+scripts/guard-all.py · остаётся · мест 1 · ищет рядом с базой посторонние пустые файлы баз: это не база контура, она читается через службу
+vnext/prototype/guard-phoenix-time.py · остаётся · мест 1 · своя подставная база самопроверки
+vnext/prototype/guard-role-standard.py · остаётся · мест 2 · своя подставная база самопроверки
+vnext/prototype/guard-section-lag.py · остаётся · мест 1 · своя подставная база самопроверки
+vnext/prototype/guard-seed-rules.py · остаётся · мест 1 · временная база, в которую разбирается посев правил
+vnext/prototype/guard-stale-commands.py · остаётся · мест 1 · своя подставная база самопроверки
 vnext/tools/build-pack-rules-db.py · остаётся · мест 3 · сборка пакета: строит базу правил пакета, базы контура не касается
 vnext/tools/diff-schema-sample.py · остаётся · мест 2 · сборка пакета: сличает образец схемы с базой контура, в работе контура не участвует
 vnext/tools/gen-schema.py · остаётся · мест 1 · сборка пакета: снимает с базы контура только схему, в работе контура не участвует

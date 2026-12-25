@@ -30,6 +30,7 @@ import re
 import sqlite3
 import sys
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 DEFAULT_DB = str(mezo_paths.live_db())
 WORD = re.compile(r"слов[оаму]\w*\s+владельц\w*|по\s+слову|владелец\s+\w+\s*:", re.I)
@@ -117,8 +118,7 @@ def has_fields(row) -> bool:
 
 
 def audit(db: str):
-    con = sqlite3.connect(f"file:{db.replace(chr(92), '/')}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(db, __file__, check=True)
     # 🪤 ПРОВЕРКА МЕРИЛА СТАРЫЙ СОСУД. 08.08 у правил завелись ПОЛЯ основания, я записал
     # в них четыре правила по слову владельца — и проверка назвала их слепыми, потому что
     # искала основание ПРОЗОЙ в теле. Данные переехали, прибор остался у прежней трубы.

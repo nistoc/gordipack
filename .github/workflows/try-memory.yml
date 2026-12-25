@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-exports-read.py --break;vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-improve-pilot.py"}, {"n": 2, "calls": "vnext/prototype/bite-improve-guard.py;vnext/prototype/bite-improve-baseline.py;vnext/prototype/bite-measure-rhythm.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-exports-read.py --break;vnext/prototype/bite-read-session.py --break;vnext/prototype/bite-card-turn.py;vnext/prototype/bite-tasks-by-track.py;vnext/prototype/bite-shared-read.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-checks-read.py --break;vnext/prototype/bite-brief-views.py;vnext/prototype/bite-tool-brevity.py;vnext/prototype/bite-update-tools-back.py;vnext/prototype/bite-fresh-circuit.py"}, {"n": 3, "calls": "vnext/prototype/bite-launcher-forms.py;vnext/prototype/bite-wall-guard.py;vnext/prototype/bite-two-locks.py;vnext/prototype/bite-update-tools-merge.py"}, {"n": 4, "calls": "vnext/prototype/bite-card-close-answer.py;vnext/prototype/bite-wall-install.py;vnext/prototype/bite-stand-sweep-notice.py;vnext/prototype/bite-update-tools-rev.py"}, {"n": 5, "calls": "vnext/prototype/bite-improve-guard.py;vnext/prototype/bite-memory-write.py;vnext/prototype/bite-guard-verify-line.py;vnext/prototype/bite-verify-install.py"}]
     defaults:
       run:
         shell: bash
