@@ -104,6 +104,10 @@ UNKNOWN_VERSION = "версия неизвестна"   # заглушка fetch
 # meta: {"commit": …, "wall_digest": …, "replaced_by": …, "replaced_at": …} — версия, стоявшая до последнего обновления, и
 # отпечаток её службы; её ставит --back
 PREVIOUS_KEY = "template_previous"
+# Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
+# ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
+MANIFEST_KEYS = ("template_commit", "template_source", "template_recorded_at", "template_files_sha", "template_closure",
+                 PREVIOUS_KEY, "wall_digest")
 
 # Файлы scripts/ пакета, которые сборка НЕ кладёт в контур: сборщик живёт в шаблоне, а не в контуре.
 # ⚖️ БЛИЗНЕЦ init-group.py, шаг 7 (BUILDER_ONLY там же) — меняешь список в одном месте, правь
@@ -870,9 +874,7 @@ def cmd_accept_merge(db_path: pathlib.Path, tools: pathlib.Path, rel_arg: str,
     got = {k: v for k, v in conn.execute("SELECT key, value FROM meta")}
     fingerprints = json.loads(got.get("template_files_sha") or "{}")
     fingerprints[meta["rel"]] = meta["pack_fingerprint"]
-    conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                 ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)))
+    put_manifest(conn, [("template_files_sha", json.dumps(fingerprints, ensure_ascii=False))])
     conn.commit()
     conn.close()
 
@@ -942,24 +944,55 @@ def previous_version(recorded: str | None, installed: str | None) -> dict:
     return found if known else {}
 
 
-def tables_refusing_unknown_writers(db: pathlib.Path, src_dir: pathlib.Path) -> list[str]:
-    """Таблицы, где база отказывает записи мимо службы, а программы ставимой версии пишут в них сами и остановились бы на
-    первой записи. Таблицы, об отказе на которых версия знает (GUARD_TABLES её mezo_wall.py), не в счёт. Запись ищется
-    поиском по тексту: таблицу, чьё имя подставлено из переменной, он не видит."""
+def refusal_against_version(db: pathlib.Path, src_dir: pathlib.Path) -> tuple[list[str], str]:
+    """Таблицы, где база отказывает записи мимо службы так, что ставимая версия осталась бы без записи, и почему. Причин две:
+    триггер передаёт функции отказа имя таблицы, а служба этой версии знает её только без имени, — откажет и служба; либо
+    версия об отказе на таблице не знает (нет в GUARD_TABLES её mezo_wall.py), а её программы пишут туда сами. Запись
+    ищется поиском по тексту: таблицу, чьё имя подставлено из переменной, он не видит."""
     wall_mod = load_wall_module(src_dir)
     prefix = getattr(wall_mod, "GUARD_PREFIX", "gordi_wall_guard_")
     conn = sqlite3.connect(str(db))
     try:
-        refusing = {row[0] for row in conn.execute(
-            "SELECT DISTINCT tbl_name FROM sqlite_master WHERE type='trigger' AND name GLOB ?", (prefix + "*",))}
+        triggers = conn.execute(
+            "SELECT tbl_name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB ?", (prefix + "*",)).fetchall()
     finally:
         conn.close()
+    refusing = {table for table, _ in triggers}
+    by_name = {table for table, sql in triggers if f"('{table}')" in sql}
+    expected = getattr(wall_mod, "guard_expected", dict)().values()
+    if by_name and not any(re.search(r"\('\w+'\)", sql) for sql in expected):
+        return sorted(by_name), "служба этой версии имени таблицы не понимает: база отказала бы и ей"
     unknown = refusing - set(getattr(wall_mod, "GUARD_TABLES", ()))
     if not unknown:
-        return []
+        return [], ""
     texts = [p.read_text(encoding="utf-8", errors="replace") for p in sorted((src_dir / "scripts").rglob("*.py"))]
     return sorted(table for table in unknown
-                  if any(re.search(rf"\b(?:INTO|UPDATE|DELETE\s+FROM)\s+{re.escape(table)}\b", text) for text in texts))
+                  if any(re.search(rf"\b(?:INTO|UPDATE|DELETE\s+FROM)\s+{re.escape(table)}\b", text) for text in texts)), \
+        "инструменты этой версии пишут в них сами и остановились бы на первой записи"
+
+
+def put_manifest(conn, pairs) -> None:
+    """Записать пары «ключ, значение» в meta. Ключ не из MANIFEST_KEYS — ошибка программы, такая пара не пишется."""
+    for key, value in pairs:
+        if key not in MANIFEST_KEYS:
+            raise KeyError(f"ключ {key} не объявлен в MANIFEST_KEYS этой программы")
+        conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+def damaged_refusal(db: pathlib.Path, tools: pathlib.Path) -> str | None:
+    """Слова о повреждённом отказе записи мимо службы: у части таблиц триггеров нет или их текст чужой. Обычно их унёс шаг схемы,
+    пересобравший таблицу. None — отказ цел или не включён."""
+    wall_mod = load_wall_module(tools.parent) if (tools / "mezo_wall.py").is_file() and tools.name == "scripts" else None
+    if not hasattr(wall_mod, "guard_state"):
+        return None
+    conn = sqlite3.connect(str(db))
+    try:
+        state, _found, words = wall_mod.guard_state(conn)
+    finally:
+        conn.close()
+    step = (tools / "migrations" / "20261203-wall-write-guard.py").as_posix()
+    return f"{words}. Починить: python {step}" if state == "broken" else None
 
 
 def reads_the_base(tools: pathlib.Path, db: pathlib.Path) -> str | None:
@@ -1175,13 +1208,11 @@ def main() -> int:
                         fingerprints[fingerprint_key(second_rel(f.name))] = digest(f.read_bytes())
                         second_taken += 1
             conn = sqlite3.connect(str(db))
-            for k, v in (("template_source", source), ("template_commit", rev),
-                         ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)),
-                         ("template_recorded_at",
-                          conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')")
-                          .fetchone()[0] + " UTC")):
-                conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                             "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+            put_manifest(conn, [("template_source", source), ("template_commit", rev),
+                                ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)),
+                                ("template_recorded_at",
+                                 conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')")
+                                 .fetchone()[0] + " UTC")])
             conn.commit()
             conn.close()
             print(f"✅ Записано происхождение: {source} · версия {rev} · "
@@ -1575,11 +1606,10 @@ def main() -> int:
                       f"--apply. Контур не тронут.")
                 return 1
 
-        refusing = tables_refusing_unknown_writers(db, src_dir)
+        refusing, why = refusal_against_version(db, src_dir)
         if refusing:
             step = "migrations/20261203-wall-write-guard.py"
-            print(f"⛔ НЕ СТАВЛЮ: база отказывает записи мимо службы в таблицах {', '.join(refusing)}, а инструменты версии "
-                  f"{rev} пишут в них сами и остановились бы на первой записи.")
+            print(f"⛔ НЕ СТАВЛЮ {rev}: база отказывает записи мимо службы в таблицах {', '.join(refusing)}, а {why}.")
             print(f"   Сначала снять отказ: python {(tools / step).as_posix()} --remove")
             print("   Он снимается со всех таблиц разом. Контур не тронут.")
             return 1
@@ -1686,9 +1716,7 @@ def main() -> int:
             known = replaced if replaced != UNKNOWN_VERSION else None
             meta_updates.append((PREVIOUS_KEY, json.dumps({"commit": known, "wall_digest": got.get("wall_digest"),
                                                            "replaced_by": rev, "replaced_at": now}, ensure_ascii=False)))
-        for k, v in meta_updates:
-            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
-                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+        put_manifest(conn, meta_updates)
         conn.commit()
         conn.close()
         print(f"{NEWLINE}✅ Забрано файлов: {len(taking)} · записана версия {rev} · "
@@ -1726,6 +1754,10 @@ def main() -> int:
         mirror = mezo_paths.local_path("mirror_repo", mezo_dir=pathlib.Path(db).resolve().parent)
         if taking and mirror.path is not None:
             print(f"🪞 Зеркало скриптов ({mirror.path.as_posix()}) теперь отстаёт: guard-scripts-drift.py --sync")
+        damaged = damaged_refusal(db, tools)
+        if damaged:
+            print(f"⛔ ФАЙЛЫ ПОСТАВЛЕНЫ, НО {damaged}")
+            return 1
         trouble = reads_the_base(tools, db) if a.back else None
         if trouble:
             print(f"⛔ ВЕРСИЯ {rev} ПОСТАВЛЕНА, НО С ЭТОЙ БАЗОЙ НЕ РАБОТАЕТ. {trouble}")

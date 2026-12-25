@@ -58,7 +58,7 @@ def _db_state(circuit, skip=()):
 
 def _exec(circuit, sql, params=()):
     """Правка базы мимо инструментов — так готовится поломка, которую ловит гард."""
-    conn = circuit.connect()
+    conn = circuit.connect_for_seed()
     try:
         conn.execute(sql, params)
         conn.commit()

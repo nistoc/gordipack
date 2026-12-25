@@ -257,40 +257,53 @@ public static class RulesRecord
 }
 
 /// <summary>
-/// Отказ записи мимо службы: триггеры BEFORE INSERT/UPDATE/DELETE на таблицах rules и owner_words. Служба считает ТОЛЬКО
+/// Отказ записи мимо службы: триггеры BEFORE INSERT/UPDATE/DELETE на таблицах под отказом. Служба считает ТОЛЬКО
 /// число триггеров с точными именами; текст триггеров она не судит — его судит проверка на Python (guard-wall.py).
-/// Имена и приставка те же, что в mezo_wall.py (GUARD_PREFIX, GUARD_TABLES, GUARD_EVENTS).
+/// Имена, приставка и прежний набор те же, что в mezo_wall.py (GUARD_PREFIX, GUARD_TABLES, GUARD_EVENTS,
+/// GUARD_PREVIOUS_TABLES); что списки не разошлись, судит приёмка bite-wall-guard.py.
 /// </summary>
 public static class WriteGuardRecord
 {
     public const string Prefix = "gordi_wall_guard_";
-    private static readonly string[] Tables = ["rules", "owner_words"];
+    private static readonly string[] Tables =
+    [
+        "rules", "owner_words", "phoenix", "phoenix_history", "phoenix_history_archive", "phoenix_archive", "phoenix_records",
+        "messages", "messages_archive", "messages_history", "message_addressee", "message_task", "message_thread", "backlog",
+        "backlog_events", "backlog_tests", "tracks", "track_verdicts", "role_rights"
+    ];
+    private static readonly string[] PreviousTables = ["rules", "owner_words"];
     private static readonly string[] Events = ["insert", "update", "delete"];
     public const string StepFile = "20261203-wall-write-guard.py";
     public const string Source =
-        "хранилище контура, таблица sqlite_master: число триггеров с точными именами gordi_wall_guard_<таблица>_<событие> (6 ожидаемых); "
+        "хранилище контура, таблица sqlite_master: число триггеров с точными именами gordi_wall_guard_<таблица>_<событие> (по три на каждую таблицу под отказом); "
         + "граница: служба считает имена, а текст триггеров не судит — это делает проверка guard-wall.py";
 
-    public static IReadOnlyList<string> ExpectedNames() =>
-        Tables.SelectMany(t => Events.Select(e => Prefix + t + "_" + e)).ToList();
+    private static List<string> NamesOf(string[] tables) => tables.SelectMany(t => Events.Select(e => Prefix + t + "_" + e)).ToList();
 
     public static Field Read(Func<string, int, StorageResult> ask, string? scriptsDir)
     {
         var step = (scriptsDir is null ? "<каталог скриптов контура>" : scriptsDir.Replace('\\', '/').TrimEnd('/')) + "/migrations/" + StepFile;
-        var names = string.Join(",", ExpectedNames().Select(n => "'" + n + "'"));
-        var r = ask("SELECT count(CASE WHEN name IN (" + names + ") THEN 1 END), count(*) FROM sqlite_master "
+        var expected = NamesOf(Tables);
+        var previous = NamesOf(PreviousTables);
+        static string Count(List<string> names) =>
+            "count(CASE WHEN name IN (" + string.Join(",", names.Select(n => "'" + n + "'")) + ") THEN 1 END)";
+        var r = ask("SELECT " + Count(expected) + ", " + Count(previous) + ", count(*) FROM sqlite_master "
                     + "WHERE type='trigger' AND name GLOB 'gordi_wall_guard_*'", 10);
         if (!r.Ok)
             return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, r.Reason);
-        if (r.Rows.Count != 1 || r.Rows[0].Length != 2
-            || !long.TryParse(r.Rows[0][0], out var exact) || !long.TryParse(r.Rows[0][1], out var all))
-            return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, "ответ по sqlite_master не разбирается: ждали два числа");
-        var total = ExpectedNames().Count;
+        if (r.Rows.Count != 1 || r.Rows[0].Length != 3 || !long.TryParse(r.Rows[0][0], out var exact)
+            || !long.TryParse(r.Rows[0][1], out var old) || !long.TryParse(r.Rows[0][2], out var all))
+            return Field.Unknown("judge.write_guard", "отказ записи мимо службы", Source, "ответ по sqlite_master не разбирается: ждали три числа");
+        var total = expected.Count;
         if (exact == total && all == total)
             return Field.Fill("judge.write_guard", "отказ записи мимо службы", $"включён: {exact} из {total} триггеров", Source);
         if (all == 0)
             return Field.Fill("judge.write_guard", "отказ записи мимо службы",
                 $"НЕ включён: 0 из {total} триггеров; включить: python {step}", Source);
+        if (old == previous.Count && all == old)
+            return Field.Fill("judge.write_guard", "отказ записи мимо службы",
+                $"включён прежним набором, только на {string.Join(" и ", PreviousTables)}: {all} из {total} триггеров; "
+                + $"защитить остальные таблицы: python {step}", Source);
         return Field.Fill("judge.write_guard", "отказ записи мимо службы",
             $"повреждён: {exact} из {total} ожидаемых триггеров, всего с этой приставкой {all}", Source);
     }
