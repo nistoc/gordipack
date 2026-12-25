@@ -116,6 +116,9 @@ def build_guard_stand(root: Path) -> dict:
     ours = root / "atlas"
     shutil.copytree(mezo_target.scripts_root(), ours / ".mezosync" / "scripts",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    why = mezo_stand.give_service(mezo_target.scripts_root(), ours / ".mezosync" / "scripts")
+    if why:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}\n   Это отказ мерить, а не провал: код 2.")
     mezo_stand.snapshot_db(mezo_paths.live_db(__file__), ours / ".mezosync" / "mezosync.db")
     theirs = root / "neigh"
     (theirs / ".mezosync").mkdir(parents=True)

@@ -72,6 +72,7 @@ check	bite-dryrun-commit-paths.py	файл=scripts/dryrun.py
 check	bite-dryrun-confirmation.py	файл=scripts/write-message.py
 check	bite-empty-data-reasons.py	файл=lag-always-empty@vnext/prototype/guard-section-lag.py,rights-always-empty@vnext/prototype/guard-rights-registry.py	поля=BREAKS:2,3
 check	bite-export-source.py
+check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
 check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py

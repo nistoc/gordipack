@@ -364,6 +364,11 @@ class Connection:
         self.row_factory = None
         self.in_transaction = False
 
+    @property
+    def service_pid(self) -> int:
+        """Номер процесса службы. Долгой программе: сменился — прежняя служба умерла, и заведена новая."""
+        return self._service.process.pid
+
     def _check(self) -> None:
         if self._closed:
             raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
