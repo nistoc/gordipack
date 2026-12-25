@@ -16,12 +16,22 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_stand  # noqa: E402 — копия испытуемого файла для нарочной поломки
+
 SCHEMA_FILE = HERE / "schema_vnext.sql"
 CA_FILE = HERE / "cursor-advance.py"
 
-_spec = importlib.util.spec_from_file_location("cursor_advance", CA_FILE)
-ca = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ca)
+
+def load_tool(path):
+    """Загрузить cursor-advance.py как модуль: дефис в имени файла не даёт подключить его через import."""
+    spec = importlib.util.spec_from_file_location("cursor_advance", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ca = load_tool(CA_FILE)
 
 
 def fresh():
@@ -143,12 +153,29 @@ MUTANTS = {
 }
 
 
+def run_on_copy(target, text):
+    """Все случаи против копии файла target с текстом text; сам файл только читается."""
+    global SCHEMA_FILE, ca
+    original_schema, original_tool = SCHEMA_FILE, ca
+    with mezo_stand.broken_copy(target, text) as copied:
+        if target == SCHEMA_FILE:
+            SCHEMA_FILE = copied
+        else:
+            ca = load_tool(copied)
+        try:
+            return run()
+        finally:
+            SCHEMA_FILE, ca = original_schema, original_tool
+
+
 def selftest():
-    clean = run()
+    # копия живёт отдельно от соседей: не проходят случаи уже на ней — пойманная поломка ничего бы не доказала
+    clean = [result for target in dict.fromkeys(target for target, _ in MUTANTS.values())
+             for result in run_on_copy(target, target.read_text(encoding="utf-8"))]
     red = sum(1 for _, ok in clean if not ok)
-    print(f"ЧИСТО: {len(clean)-red}/{len(clean)}")
+    print(f"На копии без поломки прошло {len(clean)-red}/{len(clean)}")
     if red:
-        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА КОПИИ БЕЗ ПОЛОМКИ — самопроверка невозможна")
         return 1
     survived = 0
     for name, (target, mut) in MUTANTS.items():
@@ -159,24 +186,13 @@ def selftest():
                   f"считаю ВЫЖИВШИМ (не вставшая нарочная поломка ничего не доказывает)")
             survived += 1
             continue
-        target.write_text(bad, encoding="utf-8")
-        try:
-            importlib.util.spec_from_file_location("cursor_advance", CA_FILE)
-            _s = importlib.util.spec_from_file_location("ca2", CA_FILE)
-            m = importlib.util.module_from_spec(_s); _s.loader.exec_module(m)
-            globals()["ca"] = m
-            r = run()
-            nred = sum(1 for _, ok in r if not ok)
-            caught = nred > 0
-            print(f"{'✅' if caught else '🔴'} {name} [{target.name}]: "
-                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли {nred}/{len(r)})")
-            if not caught:
-                survived += 1
-        finally:
-            target.write_text(orig, encoding="utf-8")
-            _s = importlib.util.spec_from_file_location("ca_restore", CA_FILE)
-            m = importlib.util.module_from_spec(_s); _s.loader.exec_module(m)
-            globals()["ca"] = m
+        r = run_on_copy(target, bad)
+        nred = sum(1 for _, ok in r if not ok)
+        caught = nred > 0
+        print(f"{'✅' if caught else '🔴'} {name} [{target.name}]: "
+              f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли {nred}/{len(r)})")
+        if not caught:
+            survived += 1
     print(f"\nИТОГ: {len(MUTANTS)-survived}/{len(MUTANTS)} нарочных поломок поймано "
           f"(число из len(MUTANTS))")
     return 1 if survived else 0
