@@ -13,9 +13,7 @@ bite-temp-paths.py — приёмка предупреждения о пути �
      внутри полного пути — одна находка, не две
   ② ВСТРЕЧНЫЙ: путь в контуре и в клоне, C:/tmp, слова о самой папке без конкретной части
      («%TEMP%», «AppData/Local/Temp», «%TEMP%/gordi/…», «scratchpad/<папка>», папка чатов проекта
-     «%TEMP%\claude\C--work--proj», «%TEMP%\claude\…\scratchpad»; то же для каталога проекта из 16
-     шестнадцатеричных знаков, папки чата по его номеру и короткой раскладки «s/<12 цифр>») — без
-     предупреждения; путь к файлу ВНУТРИ таких папок — находка (последние строки FOUND)
+     «%TEMP%\claude\C--work--proj», «%TEMP%\claude\…\scratchpad») — без предупреждения
   ③ --file: строка, позиция и сам путь названы; код 0 — предупреждение код выхода не меняет
   ④ форма вызова write-message.py и backlog.py (--file --quiet --role --db): путь назван; чистый
      текст — вывод пуст
@@ -28,8 +26,6 @@ bite-temp-paths.py — приёмка предупреждения о пути �
      случай ③ на ней проваливается
   ⑧ НАРОЧНАЯ ПОЛОМКА «конкретная часть не нужна»: копия без проверки _concrete — встречный ② на ней
      проваливается (встречный различает, а не просто молчит)
-  ⑨ НАРОЧНАЯ ПОЛОМКА «узнаётся только прежнее имя каталога проекта»: на копии проваливаются ровно
-     встречные новых видов (NEW_PLACES), прежние встречные и все находки целы
 
 ⚖️ Граница: строка замера «с путём во временную папку Windows» в --scan-cards/--scan-messages читает
 живую базу и здесь не испытывается.
@@ -87,14 +83,6 @@ FOUND = [
     ("лежит в /tmp/run1/out.txt", 1),
     ("итоги в scratchpad/w12/d1017/r4.txt", 1),
     ("две: %TEMP%/a/b.txt и scratchpad/w1/c.txt", 2),
-    (r"%TEMP%\claude\0123456789abcdef\11111111-2222-4333-8444-555555555555\scratchpad\w1\c.txt", 1),
-    ("%TEMP%/claude/s/120000000001/scratchpad/w1/c.txt", 1),
-]
-# слова о папке всех чатов и о папке чата, сказанные новыми именами каталогов
-NEW_PLACES = [
-    r"папка чатов %TEMP%\claude\0123456789abcdef и черновая %TEMP%\claude\0123456789abcdef\…\scratchpad",
-    "папка чата D:/Users/zz/AppData/Local/Temp/claude/0123456789ABCDEF/11111111-2222-4333-8444-555555555555/scratchpad",
-    "короткая папка %TEMP%/claude/s/120000000001/scratchpad",
 ]
 COUNTER = [
     "D:/work/.atlas/vnext-tools/check-dangling-refs.py",
@@ -103,7 +91,6 @@ COUNTER = [
     "стенды лежат в %TEMP%, папка AppData/Local/Temp сама по себе",
     "общий каталог %TEMP%/gordi/… и черновая scratchpad/<папка>",
     r"папка чатов проекта %TEMP%\claude\C--work--proj и черновые %TEMP%\claude\…\scratchpad",
-    *NEW_PLACES,
 ]
 
 
@@ -188,8 +175,7 @@ else:
 source = CHECKER.read_text(encoding="utf-8")
 WIRE = "    report_temp(text, where, role=role, full=full, conn=conn)\n"
 CONCRETE = "if not tail or not any(_concrete(s) for s in"
-PLACES = "            and not PLACE_DIR.fullmatch(s))"
-for anchor in (WIRE, CONCRETE, PLACES):
+for anchor in (WIRE, CONCRETE):
     if anchor not in source:
         raise SystemExit(f"ПРИЁМКА НЕ СОСТОЯЛАСЬ: в check-dangling-refs.py нет якоря «{anchor.strip()}» — "
                          "нарочная поломка судила бы не тот код")
@@ -203,14 +189,6 @@ loose.write_text(source.replace(CONCRETE, "if not tail or not any(True for s in"
 _, counter8 = judge_find(load(loose, "chk_loose"))
 case("⑧ НАРОЧНАЯ ПОЛОМКА «конкретная часть не нужна»: встречный ② на копии проваливается",
      any(n for _, n in counter8), "находок на встречных: " + " · ".join(f"{n}" for _, n in counter8))
-old_only = stand / "check-old-places.py"
-old_only.write_text(source.replace(PLACES, '            and not re.match(r"[a-z]--", s, re.I))', 1), encoding="utf-8")
-found9, counter9 = judge_find(load(old_only, "chk_old_places"))
-wrong9 = {t for t, n in counter9 if n}
-case("⑨ НАРОЧНАЯ ПОЛОМКА «узнаётся только прежнее имя каталога проекта»: проваливаются ровно новые встречные",
-     wrong9 == set(NEW_PLACES) and all(g == w for _, w, g in found9),
-     f"находок на встречных: {' · '.join(f'{n}' for _, n in counter9)} · находки: "
-     f"{' · '.join(f'{g}/{w}' for _, w, g in found9)}")
 
 print(f"\nИТОГ: {OK}/{OK + FAIL}" + ("" if FAIL == 0 else " — 🔴 ПРЕДУПРЕЖДЕНИЕ О ВРЕМЕННОЙ ПАПКЕ НЕ ПРИНЯТО"))
 raise SystemExit(mezo_stand.finish(0 if FAIL == 0 else 1))

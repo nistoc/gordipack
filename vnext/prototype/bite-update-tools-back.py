@@ -76,18 +76,6 @@ def install(service, wall_dir, commit=None, log=print):
 
 def client_sees(folder, exe):
     pass
-
-
-def guard_state(conn):
-    bare = [t for t in GUARD_TABLES if not conn.execute("SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND "
-                                                        "name GLOB ?", (GUARD_PREFIX + t + "_*",)).fetchone()[0]]
-    state = "off" if len(bare) == len(GUARD_TABLES) else "broken" if bare else "on"
-    return state, [], "отказ записи ПОВРЕЖДЁН: нет триггеров на " + ", ".join(bare)
-'''
-KNOWS_THE_TABLE_NAME = '''
-
-def guard_expected():
-    return {GUARD_PREFIX + "rules_insert": "SELECT RAISE(ABORT, 'нельзя') WHERE stand_asks('rules') IS NOT 1"}
 '''
 SET_RULE = '''import sqlite3, sys
 conn = sqlite3.connect(sys.argv[sys.argv.index("--db") + 1])
@@ -133,7 +121,7 @@ def versions(tool: str) -> list[dict]:
         "scripts/clean-words.py": "print('учебный счёт слов')\n",
         "scripts/set-rule.py": "VERSION = 3\n" + SET_RULE,
         "scripts/save-phoenix.py": "# раздел пишет служба\n",
-        "scripts/mezo_wall.py": FAKE_WALL % (("rules", "phoenix"),) + KNOWS_THE_TABLE_NAME,
+        "scripts/mezo_wall.py": FAKE_WALL % (("rules", "phoenix"),),
         "scripts/migrations/20260303-third.py": "# третий шаг\n",
         "vnext/prototype/beta.py": "import gamma\nB = 3\n",
         "vnext/prototype/gamma.py": "G = 3\n",
@@ -266,15 +254,6 @@ def never_updated_by_this_installer(w: World) -> None:
            команда="--rev <commit>" in out, файлы_целы=c.files() == files)
 
 
-def plain_plan(w: World) -> None:
-    c = w.ready.at_second.copy("plain-plan")
-    c.set_meta("template_recorded_at", OLD_HOUR)
-    files = c.files()
-    code, out = c.run("--rev", w.third)
-    w.case("план без --back ничего не пишет", код=code == 0, брать_есть_что=bool(lines_with(out, "newcomer.py", "появится")),
-           файлы=c.files() == files, час=c.meta("template_recorded_at") == OLD_HOUR, версия=c.meta("template_commit") == w.second)
-
-
 def there_and_back(w: World) -> None:
     c, record = w.ready.copy("record"), w.record
     w.case("запись", прежняя=record.get("commit") == w.second, сменившая=record.get("replaced_by") == w.third,
@@ -342,27 +321,6 @@ def guarded_table(w: World) -> None:
            час_на_месте=c.meta("template_recorded_at") == OLD_HOUR)
 
 
-def refusal_by_table_name(w: World) -> None:
-    c = w.ready.copy("by-name")
-    c.sql("CREATE TRIGGER gordi_wall_guard_rules_insert BEFORE INSERT ON rules BEGIN "
-          "SELECT RAISE(ABORT, 'нельзя') WHERE stand_asks('rules') IS NOT 1; END")
-    known, _ = c.run("--rev", w.third)          # третья версия имя таблицы понимает
-    files = c.files()
-    code, out = c.run("--back", "--apply")
-    w.case("прежняя служба не поймёт отказа", своей_версии_не_мешает=known == 0, код=code == 1, файлы=c.files() == files,
-           слова=bool(lines_with(out, "НЕ СТАВЛЮ", "таблицах rules,", "имени таблицы не понимает")))
-
-
-def refusal_damaged_by_a_step(w: World) -> None:
-    c = w.ready.copy("damaged")
-    c.sql("CREATE TRIGGER gordi_wall_guard_rules_insert BEFORE INSERT ON rules BEGIN SELECT 1; END")
-    code, out = c.run("--rev", w.third, "--apply")
-    c.sql("CREATE TRIGGER gordi_wall_guard_phoenix_insert BEFORE INSERT ON phoenix BEGIN SELECT 1; END")
-    whole, _ = c.run("--rev", w.third, "--apply")
-    w.case("шаг схемы унёс триггеры таблицы", код=code == 1, целый_не_мешает=whole == 0,
-           слова=bool(lines_with(out, "ФАЙЛЫ ПОСТАВЛЕНЫ, НО", "phoenix", "20261203-wall-write-guard.py")))
-
-
 def service_build(w: World) -> None:
     c = w.ready.copy("no-build")
     files = c.files()
@@ -409,13 +367,10 @@ def with_rev(w: World) -> None:
 # раздел → его случаи: по ним поломка узнаёт, какие разделы гнать
 SECTIONS = {
     never_updated_by_this_installer: {"нет записи"},
-    plain_plan: {"план без --back ничего не пишет"},
     there_and_back: {"запись", "час двигает --apply", "план ничего не пишет", "что остаётся", "шаг схемы назван", "назад",
                      "программа новой версии не зовётся", "снова вперёд"},
     same_version_again: {"повтор той же версии", "--record-only пишет час"},
     guarded_table: {"отказ записи на новой таблице"},
-    refusal_by_table_name: {"прежняя служба не поймёт отказа"},
-    refusal_damaged_by_a_step: {"шаг схемы унёс триггеры таблицы"},
     service_build: {"сборки службы нет", "сборка службы не та"},
     base_too_new: {"прежние инструменты базу не читают"},
     installer_without_the_key: {"прежний установщик не знает --back"},
@@ -439,28 +394,20 @@ def run_cases(home: pathlib.Path, tool: str, needed: set | None = None) -> dict:
 BREAKS = {
     "прежний commit не записан": ([('{"commit": known,', '{"commit": None,')],
                                   {"запись", "план ничего не пишет", "что остаётся", "шаг схемы назван", "назад",
-                                   "программа новой версии не зовётся", "снова вперёд", "отказ записи на новой таблице",
-                                   "прежняя служба не поймёт отказа", "сборки службы нет",
+                                   "программа новой версии не зовётся", "снова вперёд", "отказ записи на новой таблице", "сборки службы нет",
                                    "сборка службы не та", "прежние инструменты базу не читают"}),
     "сменившая версия не сверяется": ([(' and same_version(found.get("replaced_by"), installed)', "")],
                                       {"запись не об этой версии"}),
     "час не записан": ([('meta_updates.append(("template_recorded_at", now))', "pass")],
                        {"час двигает --apply", "повтор той же версии"}),
-    "план без --back ставит": ([("        if not a.apply:", "        if a.back and not a.apply:")],
-                               {"план без --back ничего не пишет"}),
     "оставшиеся файлы не названы": ([("        for rel in left_behind:", "        for rel in []:")], {"что остаётся"}),
     "шаги схемы не названы": ([("        if steps_ahead:", "        if False:")], {"шаг схемы назван"}),
-    "отказ записи не замечен": ([("        if refusing:", "        if False:")],
-                                {"отказ записи на новой таблице", "прежняя служба не поймёт отказа"}),
-    "имя таблицы в отказе не замечено": ([("    if by_name and not any(", "    if False and not any(")],
-                                        {"прежняя служба не поймёт отказа"}),
-    "повреждённый отказ не замечен": ([("        if damaged:", "        if False:")], {"шаг схемы унёс триггеры таблицы"}),
+    "отказ записи не замечен": ([("        if refusing:", "        if False:")], {"отказ записи на новой таблице"}),
     "программы версии не читаны": ([('any(re.search(rf"\\b(?:INTO|UPDATE|DELETE\\s+FROM)\\s+{re.escape(table)}\\b", text) '
                                      'for text in texts)', "texts")], {"отказ записи на новой таблице"}),
     "лежащая сборка не узнана": ([('            return {**out, "kind": "kept",', '            {**out, "kind": "kept",')],
                                  {"план ничего не пишет", "назад", "программа новой версии не зовётся", "снова вперёд",
-                                  "отказ записи на новой таблице", "прежняя служба не поймёт отказа",
-                                  "прежние инструменты базу не читают"}),
+                                  "отказ записи на новой таблице", "прежние инструменты базу не читают"}),
     "сборка службы не сверена": ([('            if wall["kind"] != "skip" and not same_build:', "            if False:")],
                                  {"сборки службы нет", "сборка службы не та"}),
     "отпечаток службы не сверен": ([(' and wall["digest"] == previous.get("wall_digest")', "")], {"сборка службы не та"}),

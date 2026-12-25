@@ -108,12 +108,7 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
        Путь от 260 знаков корзина не берёт, и Windows стёр бы его насовсем (260 — предел
        MAX_PATH вместе с завершающим нулём, поэтому отказ уже с 260 знаков ровно). Длина —
        в знаках UTF-16, как считает Windows: знак вне BMP (например, эмодзи) — два.
-       Обход отказ называет: переименовать подпапку в короткий путь и переносить в корзину
-       оттуда. Сам инструмент этого не делает (решение 25.12.2026): корзина помнит адрес, с
-       которого папку убрали, и вернула бы её по короткому пути, а не на прежнее место, —
-       такое решает хозяин папки, зная, что теряет.
-  «убрать» — всё остальное. Ссылка (symlink, junction) ВНУТРИ подпапки переносу не мешает: Корзина уносит её саму и
-       по ней не идёт; план называет её путь и цель, чтобы хозяин папки знал об этом до уборки.
+  «убрать» — всё остальное.
 
 КОПИЯ БАЗЫ КООРДИНАЦИИ — файл с заголовком «SQLite format 3» И таблицей messages.
   Не по имени файла: мусор с именем mezosync.db копией не считается, а снимок с любым
@@ -136,9 +131,7 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
        сборкой Microsoft.VisualBasic · сеанс без рабочего стола · задана политика
        NoRecycleFiles или RecycleBinSize (HKCU/HKLM …\Policies\Explorer) · корзина тома
        выключена (NukeOnDelete) или её вместимость не узнать (BitBucket\Volume\{GUID},
-       SHQueryRecycleBinW) · MEZO_TRASH_DIR задан при настоящем корне черновых папок ·
-       папка чата лежит не на том томе, который назван буквой диска в её пути (каталог
-       выше — ссылка на другой том): проверена была бы не та корзина;
+       SHQueryRecycleBinW) · MEZO_TRASH_DIR задан при настоящем корне черновых папок;
   ПЕРЕД каждой папкой — перемер (ожила — оставлена; стала отказом — в список отказов);
        сверка места (сумма по именам × TRASH_MARGIN больше свободного — «отказ: не влезает
        в корзину»); пробное переименование рядом и обратно (не прошло — папка занята
@@ -269,7 +262,6 @@ class TreeScan:
     denied: list = field(default_factory=list)
     unreadable: list = field(default_factory=list)    # (путь, причина)
     is_link: bool = False
-    links: list = field(default_factory=list)         # ссылки внутри дерева: (путь от его верха, куда ведёт)
     truncated: bool = False                           # обход оборван по времени (--brief)
 
     @property
@@ -344,25 +336,6 @@ def is_link_path(p: Path) -> bool:
         return os.path.islink(p) or bool(getattr(os.path, "isjunction", lambda _x: False)(p))
     except OSError:
         return False
-
-
-def link_target(path: str) -> str:
-    """Куда ведёт ссылка — словами; не прочиталась — так и говорим."""
-    try:
-        return os.readlink(path).removeprefix("\\\\?\\")
-    except OSError:
-        return "цель не читается"
-
-
-def links_words(links) -> str:
-    """Ссылки внутри подпапки. Корзина уносит саму ссылку и не идёт по ней (опыт с junction 25.12.2026 02:58 UTC: файл
-    цели на месте, ссылка лежит в Корзине внутри папки), поэтому это не отказ, а строка плана."""
-    if not links:
-        return ""
-    path, target = links[0]
-    more = f" и ещё {len(links) - 1}" if len(links) > 1 else ""
-    return (f" · внутри ссылка на другое место: {path} → {target}{more}; в Корзину уйдёт сама ссылка, "
-            f"её цель остаётся")
 
 
 def has_messages_table(path: str) -> bool:
@@ -452,7 +425,6 @@ def scan_tree(top: Path, deadline: float | None = None, exact: bool = True) -> T
             if is_link_entry(entry):
                 # ссылку не проходим (она ведёт за пределы папки) и её собственный час не
                 # берём: её появление уже сдвинуло час правки каталога, где она лежит
-                scan.links.append((os.path.relpath(path, top_s), link_target(path)))
                 continue
             try:
                 is_dir = entry.is_dir(follow_symlinks=False)
@@ -833,13 +805,12 @@ def decide(scan: TreeScan, refs, now: float, signs=()):
         return REFUSE, "отказ: ссылка на другое место"
     if scan.longest >= LONG_PATH:
         return REFUSE, (f"отказ: путь длиннее 260 знаков (самый длинный — {scan.longest} знаков "
-                        f"UTF-16; предел Windows — 259 и завершающий ноль). Обход — переименовать подпапку "
-                        f"в короткий путь и убрать оттуда; из корзины она вернётся по короткому пути")
+                        f"UTF-16; предел Windows — 259 и завершающий ноль)")
     if scan.denied:
         return REFUSE, "отказ: нет доступа"
     if scan.unreadable:
         return REFUSE, f"отказ: не читается ({scan.unreadable[0][1]})"
-    return REMOVE, "убрать" + links_words(scan.links)
+    return REMOVE, "убрать"
 
 
 def measure_folder(scratch: Path, index: dict, now: float, sources=None):
@@ -1335,12 +1306,9 @@ def run_contour(args) -> int:
     # новая раскладка: чей каталог из 16 знаков, по имени не узнать — берём только чаты,
     # которые знает база контура, а папки остальных чатов рядом с ними называем числом
     known_ids = {k for k in list(owners) + list(history) if UUID_RE.fullmatch(k)}
-    new_tops, linked_tops, strangers = [], [], 0
+    new_tops, strangers = [], 0
     for top_name, top, link in top_level_dirs(root):
-        if not HEX16_RE.fullmatch(top_name):
-            continue
-        if link:
-            linked_tops.append(top_name)
+        if link or not HEX16_RE.fullmatch(top_name):
             continue
         try:
             with os.scandir(top) as it:
@@ -1382,8 +1350,6 @@ def run_contour(args) -> int:
         (live if role else closed).append(scan)
     if links:
         print(f"   не мерены — каталог чата или scratchpad сами ссылка на другое место: {', '.join(links)}")
-    if linked_tops:
-        print(f"   не мерены — каталог новой раскладки сам ссылка на другое место: {', '.join(linked_tops)}")
     if new_tops:
         print(f"   в каталогах новой раскладки рядом с чатами контура лежит папок чатов, которых "
               f"база не знает: {strangers} — не мерены: чьи они, по имени каталога не узнать")
@@ -1578,24 +1544,11 @@ def print_plan(reports, trash: Trash) -> None:
         print(f"   ⛔ не трогаю {r.name} · {r.words.removeprefix('отказ: ')}")
 
 
-def device_of(path: Path) -> int:
-    """Том, на котором путь лежит на самом деле: ссылки в пути пройдены."""
-    return os.stat(path).st_dev
-
-
-def folders_off_volume(folders) -> list:
-    """Папки не на том томе, чья корзина будет проверена. Она берётся по букве диска в пути, а каталог выше может
-    быть ссылкой на другой том. Буквы нет (не Windows) — папки сверяются с первой из них."""
-    first = folders[0]
-    home = device_of(Path(first.drive + "\\") if first.drive else first)
-    return [f for f in folders if device_of(f) != home]
-
-
 def apply_cleanup(args, reports, folders, now: float) -> int:
-    away = folders_off_volume(folders)
-    if away:
-        print(f"⛔ УБОРКА НЕ НАЧАТА: не на своём томе лежит {', '.join(str(f) for f in away)} — каталог выше ведёт "
-              f"ссылкой на другой том, а корзина у каждого тома своя: проверена была бы не та. Ничего не тронуто.")
+    drives = sorted({f.drive.lower() for f in folders})
+    if len(drives) > 1:
+        print(f"⛔ УБОРКА НЕ НАЧАТА: папки чата лежат на разных томах ({', '.join(drives)}) — "
+              f"корзина у каждого тома своя, и место одной сверкой не проверить. Ничего не тронуто.")
         return 2
     trash, why = choose_trash(folders[0])
     if trash is None:

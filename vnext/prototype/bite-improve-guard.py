@@ -852,9 +852,7 @@ def case_7(run: Run) -> tuple:
 
 def case_8(run: Run) -> tuple:
     root, scripts, db = run.contour("timing")
-    mezo_stand.strip_wall_guard(db)     # наполнение пишет карточки прямо в базу стенда; после него отказ возвращается
     volume = fill_volume(db)
-    mezo_stand.arm_wall_guard(db)
     times: dict = {True: [], False: []}
     codes: dict = {True: [], False: []}
     complete = True

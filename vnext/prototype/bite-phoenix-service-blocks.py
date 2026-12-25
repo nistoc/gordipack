@@ -32,6 +32,7 @@ import argparse
 import atexit
 import hashlib
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -265,10 +266,14 @@ def main():
         mezo_stand.snapshot_db(live_db, db)
         db_kind = "согласованная КОПИЯ живой"
 
+    runner = Path(workdir) / "save-phoenix.py"
+    shutil.copy(tool, runner)
+    # модули лежат рядом с инструментом — зовём копию ОТТУДА же, а не из временного места
     runner = tool
 
     if a.corruption == "none":
-        # Порча ставится на КОПИИ инструмента, на стенде: соседние модули едут вместе с ней.
+        # ⚠️ Порча ставится на КОПИИ инструмента в его же каталоге: модули рядом.
+        corrupted = tool.with_name("_порча_519_save-phoenix.py")
         t = tool.read_text(encoding="utf-8")
         original = t
         t = t.replace("    line_num, block_line = service_block(body)",
@@ -276,8 +281,8 @@ def main():
         if t == original:
             sys.exit("⛔ ПОРЧА НЕ ВСТАЛА: строки вызова проверки в инструменте нет.\n"
                      "   Это отказ ОПЫТА: без поставленной поломки успех ничего не доказывает.")
-        runner = mezo_stand.copy_tool(tool, Path(workdir) / "broken")
-        runner.write_text(t, encoding="utf-8")
+        corrupted.write_text(t, encoding="utf-8")
+        runner = corrupted
 
     before_fingerprint = fingerprint(db)
     start_hour = _hour_now(db)
@@ -355,6 +360,11 @@ def main():
             print("       │ допиши знак в СЛУЖЕБНЫЕ_ЗНАКИ инструмента save-phoenix.py")
             print("       │ и в EXPECTED_SERVICE_MARKS здесь — иначе блок поедет в память молча")
 
+    if a.corruption == "none":
+        try:
+            (tool.with_name("_порча_519_save-phoenix.py")).unlink()
+        except OSError:
+            pass
     mezo_stand.remove_tree(workdir)
 
     print("─" * 92)

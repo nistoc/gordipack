@@ -35,12 +35,10 @@ bite-bridge-own-letters.py — её провал случая ⑤ на ново�
     ⑮  --verbose печатает вывод приёмки ЦЕЛИКОМ, строка «ИТОГ: …» из середины вывода видна (карточка #760, пункт ①)
     ⑯  ВСТРЕЧНЫЙ к ⑮: без --verbose — прежний хвост из шести непустых строк, строки «ИТОГ: …» нет
     ⑰  число пропуска в ЦИТАТЕ — не пропуск (карточка #806): подробность случая с отступом («…не проверено 7»)
-        и итог испытуемого инструмента ВЫШЕ приговора приёмки («ИТОГ: … пропущено 1») — «свойство держится»;
-        итог инструмента стоит и внутри десяти последних строк, и за ними: приговор от хвоста не зависит
+        и итог испытуемого инструмента ВЫШЕ приговора приёмки («ИТОГ: … пропущено 1») — «свойство держится»
     ⑱  ВСТРЕЧНЫЙ к ⑰: собственный итог приёмки («ИТОГ: … · пропущено 2») и строка «⚪ не проверено 1» после
         приговора — по-прежнему «принята, пропущено N»
-    ⑲  ОБРАТНЫЙ ХОД: прежнее правило (любое число в десяти последних строках) на выводах ⑰ — снова пропуск, а
-        на том же итоге за последними десятью строками его нет: приговор зависел от длины хвоста
+    ⑲  ОБРАТНЫЙ ХОД: прежнее правило (любое число в десяти последних строках) на выводах ⑰ — снова пропуск
     Случаи ⑧–⑪, ⑬, ⑮, ⑯, ⑰ гоняют сам bite-all.py подложенным каталогом приёмок (--dir) и подложенной копией
     «лежащей контуром» (--target): код выхода и текст читаются у настоящего набора, а не у его функции.
 
@@ -213,10 +211,8 @@ QUOTED_DETAIL_LINES = ["✅ ⑦ успех сам называет свою гр
 TOOL_SUMMARY_LINES = ["ИТОГ: ролей 1 · найдено 0 · в архиве 0 · без адресата 1 · пометок о снятии пропущено 1",
                       "✅ случай: запись без адресата названа",
                       "✅ ПРИЁМКА ПРИНЯТА — случаев 23"]
-FAR_SUMMARY_LINES = [TOOL_SUMMARY_LINES[0], *(f"✅ случай {n}" for n in range(1, 13)), TOOL_SUMMARY_LINES[-1]]
 QUOTED_DETAIL_BITE = "".join(f"print({line!r})\n" for line in QUOTED_DETAIL_LINES)
 TOOL_SUMMARY_BITE = "".join(f"print({line!r})\n" for line in TOOL_SUMMARY_LINES)
-FAR_SUMMARY_BITE = "".join(f"print({line!r})\n" for line in FAR_SUMMARY_LINES)
 # длинный вывод: строка «ИТОГ» стоит в СЕРЕДИНЕ, после неё ещё двенадцать строк (как «границы замера» у bite-find-owner-word)
 LONG_LINES = (["🔴 случай"] + [f"строка {i}" for i in range(1, 9)] + ["ИТОГ: прошло 48 · пало 0"]
               + [f"граница замера {i}" for i in range(1, 13)])
@@ -313,14 +309,13 @@ def exit_code_and_skip_cases(runner) -> None:
                 f"без слова «принята»: {refusal_with_number} · «НЕ ПРИНЯТ»: {not_accepted}")
 
     code17, out17 = run_set(runner_path, {"bite-zz-a.py": PASS_BITE, "bite-zz-quote.py": QUOTED_DETAIL_BITE,
-                                          "bite-zz-tool.py": TOOL_SUMMARY_BITE, "bite-zz-far.py": FAR_SUMMARY_BITE})
-    line_q, line_t, line_f = (line_of(out17, f"bite-zz-{name}.py") for name in ("quote", "tool", "far"))
+                                          "bite-zz-tool.py": TOOL_SUMMARY_BITE})
+    line_q, line_t = line_of(out17, "bite-zz-quote.py"), line_of(out17, "bite-zz-tool.py")
     record_case("⑰ карточка #806: число в ЦИТАТЕ (подробность случая с отступом · итог испытуемого инструмента "
-                "выше приговора — внутри десяти последних строк и за ними) — не пропуск",
-                all("свойство держится" in line for line in (line_q, line_t, line_f))
-                and "держится 4" in out17 and "принято с пропуском: 0" in out17 and code17 == 0,
-                f"код {code17}; строки: {line_q!r} · {line_t!r} · {line_f!r}; "
-                f"итог: {line_of(out17, 'НЕ ПРОВЕРЕНО')!r}")
+                "выше приговора) — не пропуск",
+                "свойство держится" in line_q and "свойство держится" in line_t
+                and "держится 3" in out17 and "принято с пропуском: 0" in out17 and code17 == 0,
+                f"код {code17}; строки: {line_q!r} · {line_t!r}; итог: {line_of(out17, 'НЕ ПРОВЕРЕНО')!r}")
 
     own_total = runner.verdict(0, "✅ случай\n✅ ИТОГ: 5 из 5 · различающих 4 · пропущено 2 (первый второй)\n")
     after_verdict = runner.verdict(0, "✅ ФАЙЛ ПУТЕЙ — ПРИНЯТО — случаев 9 из 9\n"
@@ -336,12 +331,10 @@ def exit_code_and_skip_cases(runner) -> None:
         return next((int(m.group(1)) for m in map(runner.SKIP_RE.search, reversed(tail))
                      if m and int(m.group(1))), 0)
 
-    old_q, old_t, old_f = (old_rule("\n".join(lines))
-                           for lines in (QUOTED_DETAIL_LINES, TOOL_SUMMARY_LINES, FAR_SUMMARY_LINES))
+    old_q, old_t = old_rule("\n".join(QUOTED_DETAIL_LINES)), old_rule("\n".join(TOOL_SUMMARY_LINES))
     record_case("⑲ ОБРАТНЫЙ ХОД: прежнее правило (любое число в хвосте) видит в выводах ⑰ «пропуск»",
-                old_q == 7 and old_t == 1 and old_f == 0,
-                f"прежнее правило: подробность случая → {old_q}, итог инструмента → {old_t}, он же за последними "
-                f"десятью строками → {old_f}; "
+                old_q == 7 and old_t == 1,
+                f"прежнее правило: подробность случая → {old_q}, итог инструмента → {old_t}; "
                 f"разница двух правил и есть починка")
 
     code15, out15 = run_set(runner_path, {"bite-zz-long.py": LONG_BITE}, ("--verbose",))

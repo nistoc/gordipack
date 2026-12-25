@@ -570,44 +570,6 @@ def copy_tool(tool, dest, *, service_address=True) -> Path:
     return copied
 
 
-def _container_of(tool) -> str | None:
-    """Контур, который находит сам инструмент на своём месте; None — не находит никакого."""
-    try:
-        import mezo_paths  # здесь, а не наверху: этот помощник кладут в стенд и без соседей
-        return str(mezo_paths.container_root(tool))
-    except (ImportError, SystemExit):
-        return None
-
-
-@contextlib.contextmanager
-def broken_copy(tool, text: str):
-    """Копия испытуемого файла с текстом text — на время блока with, во временном каталоге. Отдаёт путь копии.
-
-    ЗАЧЕМ (карточка 839). Приёмки вносили нарочную поломку прямо в испытуемый файл и потом возвращали прежний текст.
-    В контуре этот файл — рабочий инструмент ролей: прерванный прогон оставлял его испорченным, а соседний прогон
-    в ту же минуту судил чужую поломку. Здесь настоящий файл только читается.
-    Инструмент на Python едет вместе с соседями, которых подключает по имени (copy_tool); другой файл едет один.
-    Контур инструмент ищет вверх от своего места, а копия лежит не там: на время блока контур называет переменная
-    MEZO_CONTAINER, потом она возвращается к прежнему.
-    ⚖️ Соседей, которых инструмент зовёт по ПУТИ, копия не получает. Поэтому приёмка сперва гонит случаи на копии
-    без поломки: не прошли — судить поломки на такой копии нельзя.
-    """
-    tool = Path(tool)
-    with temp_dir("bite-broken-copy-") as folder:
-        copied = copy_tool(tool, folder) if tool.suffix == ".py" else Path(shutil.copy2(tool, folder))
-        copied.write_text(text, encoding="utf-8")
-        before, home = os.environ.get(_CONTAINER_ENV), _container_of(tool)
-        if home:
-            os.environ[_CONTAINER_ENV] = home
-        try:
-            yield copied
-        finally:
-            if before is None:
-                os.environ.pop(_CONTAINER_ENV, None)
-            else:
-                os.environ[_CONTAINER_ENV] = before
-
-
 class BrokenServiceRefused(Exception):
     """Нарочную поломку службы построить не удалось: нечего было ломать или сборка не вышла.
     Текст адресован человеку; приёмка называет такой случай «не запустилась», а не «поймана» и не «прошла»."""
@@ -747,7 +709,7 @@ def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
 
 # ───────────── отказ записи мимо службы на копиях и стендах (шаг 8б) ─────────────
 #
-# Живая база несёт триггеры отказа записи мимо службы (mezo_wall.GUARD_TABLES, приставка GUARD_PREFIX). Подставную базу
+# Живая база несёт триггеры отказа записи в rules и owner_words (mezo_wall, приставка GUARD_PREFIX). Подставную базу
 # делают, чтобы сеять в неё прямым SQL, — триггеры защищают живую базу, а не её данные, поэтому копия по умолчанию
 # идёт БЕЗ них (об этом одна строка на процесс). strip_wall_guard / arm_wall_guard работают ТОЛЬКО на стендах этого
 # модуля: не «на живой базе нельзя», а «можно только на стенде» — база соседа или копия другого контура живой не опознаётся.
@@ -840,7 +802,7 @@ def strip_wall_guard(db) -> int:
 
 def arm_wall_guard(db) -> None:
     """Поставить отказ записи мимо службы на базу СТЕНДА (только на стенде mezo_stand). Условий шага включения
-    (служба цела, скрипты — её клиенты) не проверяет: они на стенде тут не судятся. Ставит триггеры
+    (служба цела, клиенты тонкие) не проверяет: служба и клиенты на стенде тут не судятся. Ставит шесть триггеров
     по тексту mezo_wall.guard_expected() одной транзакцией. Вызывать ПОСЛЕ посева: с триггерами прямая запись отказывает."""
     db = _require_stand("arm_wall_guard", db)
     wall = _wall_module()
@@ -1080,10 +1042,6 @@ def seed_roles(db, names) -> list[str]:
     if not names:
         return names
     conn = sqlite3.connect(str(db))
-    # посев роли — и на стенде с включённым отказом записи: функция, которую зовут его триггеры, есть у этого соединения
-    conn.execute("PRAGMA trusted_schema=ON")
-    for argc in (0, 1):
-        conn.create_function("gordi_wall_writes_only", argc, lambda *_: 1)
     try:
         with conn:
             for role in names:

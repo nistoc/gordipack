@@ -261,7 +261,7 @@ def main() -> int:
     # средой СТЕНДА, не средой вызывающего — иначе MEZO_CONTAINER вызывающего доедет до них.
     stand_env = mezo_stand.stand_env(tmp)
     live_fp = file_fingerprint(src)
-    tool = TOOL
+    tool = TOOL; broken_copy = None
     save = mezo_target.script("save-phoenix.py")  # нужен и посеву (ниже), и случаю ⑧
     seed_enabled = a.break_name != SEED_OFF_BREAK
     if a.break_name and a.break_name in BREAKS:
@@ -269,8 +269,9 @@ def main() -> int:
         text = TOOL.read_text(encoding="utf-8")
         if was not in text:
             print(f"⛔ порчу «{a.break_name}» навести не удалось: образец не найден в коде"); return 2
-        tool = mezo_stand.copy_tool(TOOL, tmp / "broken")   # сам инструмент только читается
-        tool.write_text(text.replace(was, became, 1), encoding="utf-8")
+        broken_copy = HERE / f"memory-history-fold.__break_{a.break_name}__.py"
+        broken_copy.write_text(text.replace(was, became, 1), encoding="utf-8")
+        tool = broken_copy
         print(f"⚠️ ПОРЧА «{a.break_name}» ВЗВЕДЕНА — ждём провала в случаях ③ · ③-в · ③-г (одно свойство с двух сторон)\n")
     elif a.break_name == STALE_ARCHIVE_BREAK:
         print(f"⚠️ ПОРЧА «{STALE_ARCHIVE_BREAK}» ВЗВЕДЕНА — архив роли на копии НЕ чищен, "
@@ -654,6 +655,7 @@ def main() -> int:
              all(v[0] == "unknown" and "НЕ ПРОВЕРЕНО" in shrunk_words(*v) for v in unknown_rows.values()),
              "исходы: " + ", ".join(f"{k}→{v[0]}" for k, v in unknown_rows.items()))
     finally:
+        if broken_copy and broken_copy.exists(): broken_copy.unlink()
         if conn is not None:
             conn.close()
         mezo_stand.remove_tree(tmp)

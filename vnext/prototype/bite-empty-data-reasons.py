@@ -156,13 +156,14 @@ BREAKS = {
 }
 
 
-def broken_copy(key, stand):
-    """Копия проверки с поломкой — на стенде, вместе с соседями, которых она подключает."""
+def broken_copy(key):
+    """Копия гарда со взведённой поломкой — РЯДОМ с оригиналом (иначе import mezo_paths
+    не найдётся из временного каталога), удаляется вызывающим."""
     tool, was, became = BREAKS[key]
     text = tool.read_text(encoding="utf-8")
     if was not in text:
         return None, f"поломку «{key}» НЕ УДАЛОСЬ навести: образец не найден в коде"
-    copy = mezo_stand.copy_tool(tool, stand / "broken" / key)
+    copy = HERE / f"~bite-empty-data-{key}.py"
     copy.write_text(text.replace(was, became, 1), encoding="utf-8")
     return copy, ""
 
@@ -261,16 +262,22 @@ def main() -> int:
                                   "ОТКАЗ: сохранённой памяти не найдено" in out)),
             "rights-always-empty": ("③", lambda code, out: not (code == 2 and "ПУСТ" in out)),
         }.items():
-            copy, trouble = broken_copy(key, stand)
+            copy, trouble = broken_copy(key)
             if copy is None:
                 case(f"⑤ поломка «{key}»", False, trouble)
                 continue
-            code, out = run_guard(copy, db2 if key == "lag-always-empty" else db3, stand)
-            caught = should_break(code, out)
-            case(f"⑤ поломка «{key}» проваливает случай {about} (условие подменено на "
-                 f"всегда-истинное)", caught,
-                 "" if caught else f"случай {about} не провалился под поломкой: код {code}, "
-                                   f"{out[:300]}")
+            try:
+                if key == "lag-always-empty":
+                    code, out = run_guard(copy, db2, stand)
+                else:
+                    code, out = run_guard(copy, db3, stand)
+                caught = should_break(code, out)
+                case(f"⑤ поломка «{key}» проваливает случай {about} (условие подменено на "
+                     f"всегда-истинное)", caught,
+                     "" if caught else f"случай {about} не провалился под поломкой: код {code}, "
+                                       f"{out[:300]}")
+            finally:
+                copy.unlink(missing_ok=True)
 
         print()
         print(f"{'✅ ПРИЁМКА ПРИНЯТА' if OK else '🔴 НЕ ПРИНЯТА'} — {CASES} из {CASES}")

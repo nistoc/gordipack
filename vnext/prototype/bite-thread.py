@@ -19,9 +19,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import mezo_stand  # noqa: E402 — копия испытуемого файла для нарочной поломки
-
 SCHEMA_FILE = HERE / "schema_vnext.sql"
 
 
@@ -202,18 +199,6 @@ MUTANTS = {
 }
 
 
-def run_on_copy(target, text):
-    """Все случаи против копии файла схемы с текстом text; сам файл только читается."""
-    global SCHEMA_FILE
-    original = SCHEMA_FILE
-    with mezo_stand.broken_copy(target, text) as copied:
-        SCHEMA_FILE = copied
-        try:
-            return run()
-        finally:
-            SCHEMA_FILE = original
-
-
 def selftest():
     clean = run()
     red = sum(1 for _, ok in clean if not ok)
@@ -233,18 +218,22 @@ def selftest():
                   f"считаю ВЫЖИВШИМ (не вставшая нарочная поломка ничего не доказывает)")
             survived += 1
             continue
+        target.write_text(bad, encoding="utf-8")
         try:
-            r = run_on_copy(target, bad)
-            nred = sum(1 for _, ok in r if not ok)
-        except sqlite3.Error as e:
-            # Схема, сломавшаяся насмерть, — тоже пойманная поломка, но говорим об этом
-            # вслух: иначе «поймал» скроет, что поймано не свойство, а синтаксис.
-            nred, r = 1, [("схема не собралась: " + str(e)[:60], False)]
-        caught = nred > 0
-        print(f"{'✅' if caught else '🔴'} {name}: "
-              f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли {nred}/{len(r)})")
-        if not caught:
-            survived += 1
+            try:
+                r = run()
+                nred = sum(1 for _, ok in r if not ok)
+            except sqlite3.Error as e:
+                # Схема, сломавшаяся насмерть, — тоже пойманный мутант, но говорим об этом
+                # вслух: иначе «поймал» скроет, что поймано не свойство, а синтаксис.
+                nred, r = 1, [("схема не собралась: " + str(e)[:60], False)]
+            caught = nred > 0
+            print(f"{'✅' if caught else '🔴'} {name}: "
+                  f"{'поймал' if caught else 'НЕ ПОЙМАЛ'} (не прошли {nred}/{len(r)})")
+            if not caught:
+                survived += 1
+        finally:
+            target.write_text(orig, encoding="utf-8")
     print(f"\nИТОГ: {len(MUTANTS)-survived}/{len(MUTANTS)} нарочных поломок поймано "
           f"(число из len(MUTANTS))")
     return 1 if survived else 0
