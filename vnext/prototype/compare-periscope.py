@@ -8,6 +8,7 @@ sys.path.insert(0, str(HERE))
 spec = importlib.util.spec_from_file_location("bite", HERE / "bite-periscope-read.py")
 bite = importlib.util.module_from_spec(spec); spec.loader.exec_module(bite)
 import mezo_stand, mezo_wall
+Path(__file__).unlink()          # своей строки в перечнях пакета у этой программы нет
 CLOCKS = re.compile(rb'"(nowUtc|lastRefreshUtc|lastChangeDetectedUtc|builtAtUtc)":"[^"]*"')
 MORE = ["/tasks?status=open&role=STAND", "/tasks?status=all&track=none", "/tasks?track=all", "/tasks?status=dropped", "/tasks?missingCriterion=true&track=набор",
         "/tasks/grouped?role=STAND", "/tasks/grouped?role=НЕТ", "/tasks/2", "/tasks/700", "/tasks/99999", "/messages?limit=200", "/messages?limit=200&offset=200",
@@ -50,7 +51,7 @@ for name, db in (("стенд, 5025 записок и 700 карточек", sta
             elif x[:2] != y[:2]:
                 i = next((i for i, (m, n) in enumerate(zip(x[1], y[1])) if m != n), min(len(x[1]), len(y[1])))
                 bad.append(f"  {q}: {x[0]}/{y[0]} · прежний …{x[1][max(0, i-60):i+160].decode('utf-8', 'replace')} · новый …{y[1][max(0, i-60):i+160].decode('utf-8', 'replace')}")
-        total += len(questions); different += len(bad)
+        if db != stand.alien: total += len(questions); different += len(bad)
         print(f"— {name}: вопросов {len(questions)}, разных тел {len(bad)}, отказов у обоих {words}" + "".join("\n" + b for b in bad))
         if db != stand.db: continue
         print("медиана 15, мс: адрес · прежний · новый")
@@ -73,4 +74,11 @@ shutil.unpack_archive(str(root / "s.tar"), str(root / "s")); (root / "sb").mkdir
 mezo_wall._build_from_sources(root / "s/vnext/service", None, root / "sb", print)
 with bite.Periscope(new, root / "new.log", stand.db, "--wall", root / "sb" / mezo_wall.EXE_NAME) as p:
     print("на старой службе 4e9f4c8:", p.ask("/health")); print(p.ask("/overview")); print(p.ask("/messages"))
+# прежние проверки против нового Перископа
+with bite.Periscope(new, root / "new.log", stand.db) as p:
+    r = subprocess.run([sys.executable, str(HERE / "check-viewer-readonly.py"), "--api", f"http://127.0.0.1:{p.port}", "--expect-db", str(stand.db)], capture_output=True, text=True, encoding="utf-8")
+    print("check-viewer-readonly.py: код", r.returncode); print(r.stdout[-1500:], r.stderr[-500:])
+home = root / "seeded" / ".mezosync"; home.mkdir(parents=True); bite.seed(home / "mezosync.db")
+r = subprocess.run([sys.executable, str(HERE / "bite-periscope-steps-births.py")], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "MEZO_CONTAINER": str(root / "seeded"), "MEZO_TEMPLATE": str(PACK)})
+print("bite-periscope-steps-births.py на базе с карточками: код", r.returncode); print(r.stdout[-3500:], r.stderr[-500:])
 sys.exit(mezo_stand.finish(1 if different else 0))

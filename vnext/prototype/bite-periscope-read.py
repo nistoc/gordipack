@@ -12,7 +12,8 @@
   ③ файл базы открывает служба, только на чтение: в сборке нет библиотек SQLite, а readOnly — замер: служба, открывшая
     базу на запись, делает его ложным
   ④ переключение базы действует; выбран файл, который не база, — статус «error» и причина словами
-  ⑤ службы нет, служба старше Перископа, --wall называет не то — статус «error», ответ 503 и причина словами
+  ⑤ службы нет, служба старше Перископа, --wall называет не то — статус «error», ответ 503 и причина словами; команда
+    periscope-alive.py такой Перископ живым не называет
   ⑥ после обхода и оборванного запроса нет ни одного процесса службы, файлы базы те же
 
 ЗОВУТ ТАК (нужен .NET SDK 10; нет его или мало памяти на сборку — код 2 с причиной):
@@ -44,6 +45,7 @@ import mezo_stand    # noqa: E402
 import mezo_wall     # noqa: E402
 
 PROJECT = Path(os.environ.get("PERISCOPE_PROJECT") or mezo_paths.template_root() / "src" / "Gordi.Periscope.Api")
+ALIVE = PROJECT.parents[1] / "periscope-alive.py"
 CARDS, MOVED = 700, 610          # больше порции службы (500 строк): и карточек, и событий
 LONG_NOTE = 1_200_000            # знаков в одной записке — больше порции по знакам (1 000 000)
 HANG = "stand-hang"              # на запросе с этим словом подставная служба молчит
@@ -128,6 +130,8 @@ class Stand:
         self.alone = root / "alone" / "copy.db"
         self.alone.parent.mkdir()
         shutil.copyfile(self.loose, self.alone)
+        self.alive = root / ALIVE.name
+        shutil.copyfile(ALIVE, self.alive)
         self.writer = sqlite3.connect(self.db, isolation_level=None)
         self.writer.execute("PRAGMA wal_autocheckpoint = 0")
 
@@ -142,15 +146,18 @@ class Stand:
 
 
 # ══ СБОРКА И ЗАПУСК ══
+def altered(path: Path, old: str, new: str) -> bytes:
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    if text.count(old) != 1:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: место поломки в {path.name} найдено {text.count(old)} раз — {old.strip()[:100]}")
+    return text.replace(old, new).encode("utf-8")
+
+
 def build(folder: Path, edits=()) -> Path:
     """Собрать копию исходников Перископа; сеть закрыта: пакетов у него нет, качать нечего. Вернуть программу."""
     shutil.copytree(PROJECT, folder, ignore=shutil.ignore_patterns("bin", "obj"))
     for name, old, new in edits:
-        path = folder / name
-        text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
-        if text.count(old) != 1:
-            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: место поломки в {name} найдено {text.count(old)} раз — {old.strip()[:100]}")
-        path.write_bytes(text.replace(old, new).encode("utf-8"))
+        (folder / name).write_bytes(altered(folder / name, old, new))
     try:
         dotnet, _sdk = mezo_wall.find_dotnet_sdk()
         print(f"   {mezo_wall.check_build_memory()}")
@@ -356,13 +363,22 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
                 bad.append(f"база вне корня обхода: код {code}, {answer}")
         case("④", "переключение базы действует, а файл «не база» — отказ словами", bad)
 
+    def alive(periscope: Periscope) -> tuple[int, str]:
+        """Команда «жив ли Перископ»; окна на стенде нет, его адресом назван сам Перископ: корень отвечает и у него."""
+        env = {**os.environ, "PERISCOPE_CLIENT_PORT": str(periscope.port), "PERISCOPE_API_PORT": str(periscope.port)}
+        done = subprocess.run([sys.executable, "-X", "utf8", str(stand.alive)], capture_output=True, text=True, encoding="utf-8", env=env, timeout=60)
+        return done.returncode, done.stdout + done.stderr
+
     if wanted("⑤"):
         with run(stand.db) as periscope:
             hidden = stand.current.with_name("hidden.txt")
             stand.current.rename(hidden)
             bad = refused(periscope, "служба пропала на ходу", "служба чтения не найдена", "update-tools.py --apply")
+            without = alive(periscope)
             hidden.rename(stand.current)
             bad += mismatches(periscope, "/health", {"status": "ok", "lastError": None})
+            if without[0] != 2 or "служба чтения не найдена" not in without[1] or alive(periscope)[0] != 0:
+                bad.append(f"periscope-alive.py: службы нет — {without}, служба есть — {alive(periscope)}")
         for name, args, service, *words in (("службы нет", (), "", "служба чтения не найдена", "--wall"),
                                             ("--wall называет не то", ("--wall", stand.alone.with_name("нет")), "", "такого файла нет"),
                                             ("служба старше Перископа", ("--wall", fake), "earlier", "Обнови контур", "отказ:")):
@@ -400,7 +416,8 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
 
 
 # ══ НАРОЧНЫЕ ПОЛОМКИ: имя · файл · образец · замена · какой случай обязан не пройти ══
-# Все стоят в одной копии исходников — сборка одна; действует та, чей номер назван переменной STAND_BREAK. «@@» — «поломка действует»
+# Поломки Перископа стоят в одной копии исходников — сборка одна; действует та, чей номер назван переменной STAND_BREAK,
+# «@@» — «поломка действует». Поломка periscope-alive.py — в его копии
 BREAKS = (
     ("ответ кончается на первой порции", "Data/WallSession.cs", "if (_more is not { } cursor) return false;", "if (_more is not { } cursor || @@) return false;", "①"),
     ("дробное читается целым", "Data/WallSession.cs", "=> double.Parse(real.GetString()!, CultureInfo.InvariantCulture)",
@@ -411,15 +428,18 @@ BREAKS = (
     ("отказ службы не попадает в статус", "Endpoints/ApiEndpoints.cs", "lastError = e.Message;", "if (!@@) lastError = e.Message;", "⑤"),
     ("закрытое соединение не кончает процесс службы", "Data/WallSession.cs", "        _stopOnCancel.Dispose();\n",
      "        if (@@) { AppDomain.CurrentDomain.SetData(Guid.NewGuid().ToString(), _process); return; }\n        _stopOnCancel.Dispose();\n", "⑥"),
+    ("отказ службы не мешает назвать Перископ живым", "periscope-alive.py", ' and j.get("status") != "ok":', ' and j.get("status") is None:', "⑤"),
 )
 
 
 def breaks(root: Path, stand: Stand, fake: Path, log: Path) -> int:
     print("═══ нарочные поломки в копии исходников Перископа ═══")
     dll = build(root / "broken", [(file, old, new.replace("@@", f'(Environment.GetEnvironmentVariable("STAND_BREAK") == "{number}")'))
-                                  for number, (_name, file, old, new, _case) in enumerate(BREAKS, 1)])
+                                  for number, (_name, file, old, new, _case) in enumerate(BREAKS, 1) if file != ALIVE.name])
     survived = []
-    for number, (name, _file, _old, _new, expected) in enumerate(BREAKS, 1):
+    for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
+        if file == ALIVE.name:
+            stand.alive.write_bytes(altered(ALIVE, old, new))
         caught = expected in judge(dll, stand, fake, log, only=expected, broken=str(number))
         if not caught:
             survived.append(name)

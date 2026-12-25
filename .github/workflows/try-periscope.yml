@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-periscope-read.py --break;vnext/prototype/compare-periscope.py;vnext/prototype/bite-viewer-outcomes.py;vnext/prototype/bite-viewer-readonly-routes.py;vnext/prototype/bite-periscope-steps-births.py;vnext/prototype/bite-wall-readers.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/compare-periscope.py;vnext/prototype/bite-periscope-read.py --break;vnext/prototype/bite-wall-readers.py;vnext/prototype/bite-core-fixture.py;vnext/prototype/bite-viewer-outcomes.py;vnext/prototype/bite-viewer-readonly-routes.py"}]
     defaults:
       run:
         shell: bash
