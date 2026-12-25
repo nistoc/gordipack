@@ -242,6 +242,9 @@
 #                программы-образцы строит сама, базы контура и службы не касается). «Было» 0 60 0 — 27 случаев, 32 нарочные
 #                поломки и строка итога, снято прогоном. Ей нужен каталог vnext/tools пакета: из каталога инструментов контура
 #                она отвечает «НЕ ЗАПУСТИЛАСЬ» кодом 2.
+#                выпуск чтения Перископа через службу: добавлена bite-periscope-read.py (своя: базу строит из схемы источника и
+#                сеет сама, Перископ собирает из исходников пакета). «Было» 0 7 0 — шесть случаев и строка итога; поломки —
+#                только с ключом --break, он стоит в шаге CI. Нет .NET SDK или мало памяти на сборку — код 2, это не провал.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -312,6 +315,7 @@ bite-pass-by-index.py                    Г1     done  0 8 0
 bite-phoenix-block-metric.py             Г1     own  0 12 0
 bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
+bite-periscope-read.py                   Г1     own  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
