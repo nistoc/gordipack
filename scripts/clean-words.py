@@ -66,10 +66,6 @@ import mezo_stand  # noqa: E402
 import plain_words  # noqa: E402
 import read_mark  # noqa: E402
 from plain_words import flat  # noqa: E402
-try:
-    import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
-except ImportError:                   # рядом нет mezo_wall.py — отказа записи там нет вовсе
-    mezo_wall = None
 
 # ЕДИНСТВЕННЫЙ перечень того, что программа меняет. Правил и памяти ролей здесь нет намеренно.
 WRITE = {"messages": ("body_md",), "messages_archive": ("body_md",), "messages_history": ("body_md",),
@@ -129,8 +125,6 @@ def open_db(path, write=False) -> sqlite3.Connection:
     target = str(path) if write else "file:" + quote(Path(path).as_posix(), safe="/:") + "?mode=ro"
     conn = sqlite3.connect(target, uri=not write, timeout=20)
     conn.isolation_level = None
-    if write and mezo_wall is not None:
-        mezo_wall.register_writer(conn)
     return conn
 
 
