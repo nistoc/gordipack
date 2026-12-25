@@ -875,7 +875,8 @@ GUARD_FREE_TABLES = {
     "audit_log": "журнал правок пишут и программы, которые правят не через службу: проверки, объявления о правке, уборка",
     "meta": "манифест контура пишут установщик и сборка",
     "schema_migrations": "журнал шагов схемы пишут сами шаги",
-    "roles": "новую роль и перемену её состояния записывают рукой: команды для этого нет (правило role-lifecycle)",
+    "roles": "новую роль и перемену её состояния записывают рукой: команды для этого нет (правило role-lifecycle); "
+             "пометку координатора в lifecycle_reason пишет служба — role-rights.py coordinator",
     **dict.fromkeys(("read_cursors", "read_batches", "read_batch_voids", "cursor_segments", "broadcast_acks", "chat_seen",
                      "hint_seen", "phoenix_read_marks"), _MARKS),
     **dict.fromkeys(("role_status", "role_sessions", "role_sessions_history", "role_rebirths", "role_rebirths_foreign"), _HOURS),
