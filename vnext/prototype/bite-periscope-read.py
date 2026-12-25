@@ -11,7 +11,8 @@
   ② значения доходят как есть: кириллица, пустые, дробные; в поиске «%», «_» и «\\» — обычные знаки
   ③ файл базы открывает служба, только на чтение: в сборке нет библиотек SQLite, а readOnly — замер: служба, открывшая
     базу на запись, делает его ложным
-  ④ переключение базы действует; выбран файл, который не база, — статус «error» и причина словами
+  ④ переключение базы действует; выбран файл, который не база, — статус «error» и причина словами; отказ прежней базы,
+    пришедший после переключения, новой не приписан
   ⑤ службы нет, служба старше Перископа, --wall называет не то — статус «error», ответ 503 и причина словами; команда
     periscope-alive.py такой Перископ живым не называет
   ⑥ после обхода и оборванного запроса нет ни одного процесса службы, файлы базы те же
@@ -58,6 +59,9 @@ SERVICE_EDITS = (
     ("ReadSession.cs", '                Bind(statement, q.GetProperty("params"));\n',
      f'                if (q.GetProperty("params").GetRawText().Contains("{HANG}")) Thread.Sleep(Timeout.Infinite);\n'
      '                Bind(statement, q.GetProperty("params"));\n'),
+    ("ReadSession.cs", "        private void Open(Utf8JsonWriter w, JsonElement q)\n        {\n",
+     '        private void Open(Utf8JsonWriter w, JsonElement q)\n        {\n'
+     '            if (Environment.GetEnvironmentVariable("STAND_SERVICE") == "slow" && q.GetProperty("db").GetString()!.EndsWith("not-a-base.db")) Thread.Sleep(3000);\n'),
 )
 
 
@@ -361,6 +365,10 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
             code, answer = periscope.ask("/sources/select", {"path": str(stand.alone)})
             if code != 400:
                 bad.append(f"база вне корня обхода: код {code}, {answer}")
+        with run(stand.alien, "--dir", stand.contour, "--wall", fake, service="slow") as periscope:
+            periscope.ask("/sources/select", {"path": str(stand.loose)})
+            time.sleep(5)         # опрос прежней базы, начатый до переключения, за это время кончился отказом
+            bad += mismatches(periscope, "/health", {"status": "ok", "lastError": None}) + mismatches(periscope, "/overview", {"tasksTotal.value": 1})
         case("④", "переключение базы действует, а файл «не база» — отказ словами", bad)
 
     def alive(periscope: Periscope) -> tuple[int, str]:
@@ -376,6 +384,10 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
             bad = refused(periscope, "служба пропала на ходу", "служба чтения не найдена", "update-tools.py --apply")
             without = alive(periscope)
             hidden.rename(stand.current)
+            for _ in range(60):   # ошибку фонового опроса снимает следующий удачный
+                if periscope.ask("/health")[1]["status"] == "ok":
+                    break
+                time.sleep(0.5)
             bad += mismatches(periscope, "/health", {"status": "ok", "lastError": None})
             if without[0] != 2 or "служба чтения не найдена" not in without[1] or alive(periscope)[0] != 0:
                 bad.append(f"periscope-alive.py: службы нет — {without}, служба есть — {alive(periscope)}")
@@ -428,6 +440,7 @@ BREAKS = (
     ("отказ службы не попадает в статус", "Endpoints/ApiEndpoints.cs", "lastError = e.Message;", "if (!@@) lastError = e.Message;", "⑤"),
     ("закрытое соединение не кончает процесс службы", "Data/WallSession.cs", "        _stopOnCancel.Dispose();\n",
      "        if (@@) { AppDomain.CurrentDomain.SetData(Guid.NewGuid().ToString(), _process); return; }\n        _stopOnCancel.Dispose();\n", "⑥"),
+    ("отказ прежней базы достаётся новой", "Services/SnapshotRefreshService.cs", "catch when (sources.ActivePath != path)", "catch when (!@@ && sources.ActivePath != path)", "④"),
     ("отказ службы не мешает назвать Перископ живым", "periscope-alive.py", ' and j.get("status") != "ok":', ' and j.get("status") is None:', "⑤"),
 )
 

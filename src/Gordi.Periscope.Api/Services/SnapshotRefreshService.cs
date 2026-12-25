@@ -71,10 +71,21 @@ public sealed class SnapshotRefreshService(
             return;
         }
 
+        // Пока читали, базу могли переключить: тогда и прочитанное, и отказ — о прежней, показывать их под новой нельзя.
+        PeriscopeSnapshot snapshot;
+        try { snapshot = Read(path, fingerprint, cancel); }
+        catch when (sources.ActivePath != path) { return; }
+        if (sources.ActivePath != path) return;
+
+        store.Publish(snapshot, changed: previous is null || previous.Fingerprint != fingerprint);
+    }
+
+    private PeriscopeSnapshot Read(string path, string fingerprint, CancellationToken cancel)
+    {
         using var c = sources.OpenActive(cancel);
         var caps = SchemaCapabilities.Probe(c);
 
-        var snapshot = new PeriscopeSnapshot(
+        return new PeriscopeSnapshot(
             DbPath: path,
             Fingerprint: fingerprint,
             BuiltAtUtc: DateTimeOffset.UtcNow,
@@ -85,7 +96,5 @@ public sealed class SnapshotRefreshService(
             Schema: MezosyncReader.ReadSchemaReport(caps),
             Pools: MezosyncReader.ReadPools(c, caps),
             TrackDeclarations: MezosyncReader.ReadTrackDeclarations(c, caps));
-
-        store.Publish(snapshot, changed: previous is null || previous.Fingerprint != fingerprint);
     }
 }
