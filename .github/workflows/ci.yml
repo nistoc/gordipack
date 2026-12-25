@@ -467,8 +467,9 @@ jobs:
   windows:
     name: Windows (pytest, hooks, turn-status)
     runs-on: windows-latest
-    # 35 минут: тесты ставят службу GordiWall в свои контуры
-    timeout-minutes: 35
+    # Тесты ставят службу GordiWall в свои контуры. Предел поднят с 35 до 45 минут 25.12: задание шло 11–12 минут,
+    # приёмка записи памяти на Windows — ещё 13 (замер 24.12: 779 с).
+    timeout-minutes: 45
     env:
       # Вывод pytest и скриптов — по-русски; без этого лог Windows-раннера печатает \uXXXX.
       PYTHONUTF8: "1"
@@ -518,6 +519,10 @@ jobs:
       # подставной dotnet здесь — файл .cmd; на Linux ни то, ни другое не проверяется.
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
         run: python vnext/prototype/bite-wall-memory-check.py
+
+      # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
+      - name: Приёмка записи памяти через службу (bite-memory-write.py)
+        run: python vnext/prototype/bite-memory-write.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
