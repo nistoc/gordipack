@@ -43,7 +43,12 @@ import mezo_paths    # noqa: E402
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
 
-CLIENT = mezo_target.script("mezo_read.py")
+# В дереве пакета испытуются его же скрипты, а база строится из его схемы: контура рядом может не быть (задание Windows в CI).
+# В контуре — установленные скрипты и схема его базы.
+PACK = Path(__file__).resolve().parents[2]
+SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
+    (PACK / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]))
+CLIENT = PACK / "scripts" / "mezo_read.py" if SCHEMAS else mezo_target.script("mezo_read.py")
 NO_SERVICE = 69
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
@@ -241,6 +246,16 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def new_base(db: Path) -> None:
+    """Пустая база стенда: из последней схемы пакета, а в контуре — по схеме его базы."""
+    if not SCHEMAS:
+        mezo_stand.empty_db(mezo_paths.live_db(), db)
+        return
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMAS[-1].read_text(encoding="utf-8"))
+    con.close()
+
+
 def seed(db: Path) -> None:
     """Свои строки стенда: записки кириллицей, все виды значений и таблица поиска по словам."""
     con = sqlite3.connect(db)
@@ -426,10 +441,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--break", dest="broken", action="store_true", help="после случаев — нарочные поломки (собирает службу)")
     args = parser.parse_args()
-    print(f"⚖️ испытуется: {mezo_target.label()}")
+    print(f"⚖️ испытуется: {'скрипты пакета, база из ' + SCHEMAS[-1].name if SCHEMAS else mezo_target.label()}")
     root = mezo_stand.new("read-session-")
     db = root / "stand.db"
-    mezo_stand.empty_db(mezo_paths.live_db(), db)
+    new_base(db)
     seed(db)
     failed = judge(fresh(root / "main"), db)
     print("-" * 76)

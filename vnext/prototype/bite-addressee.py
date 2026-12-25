@@ -222,11 +222,13 @@ def run_on_copy(target, text):
 
 
 def run_selftest():
-    clean = run_properties()
+    # копия живёт отдельно от соседей: не проходят случаи уже на ней — пойманная поломка ничего бы не доказала
+    clean = [result for target in dict.fromkeys(target for target, _ in MUTANTS.values())
+             for result in run_on_copy(target, target.read_text(encoding="utf-8"))]
     clean_red = sum(1 for _, ok in clean if not ok)
-    print(f"ЧИСТАЯ схема: {len(clean) - clean_red}/{len(clean)} — ожидание: все ✅")
+    print(f"На копии без поломки прошло {len(clean) - clean_red}/{len(clean)}")
     if clean_red:
-        print("🔴 ПРИЁМКА УЖЕ ПРОВАЛИЛАСЬ НА ЧИСТОМ — самопроверка невозможна")
+        print("🔴 ПРИЁМКА ПРОВАЛИЛАСЬ НА КОПИИ БЕЗ ПОЛОМКИ — самопроверка невозможна")
         return 1
 
     survived = 0

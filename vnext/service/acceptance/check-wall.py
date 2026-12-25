@@ -802,15 +802,17 @@ def cases_791(args, work, manifest, contract_doc, carg, v3, s2c):
         c5s.close()
     ver_lines5 = [l for l in out5.splitlines() if l.startswith("версия тулинга")]
     ver_lines5ok = [l for l in out5ok.splitlines() if l.startswith("версия тулинга")]
+    # commit сборки службы — другое поле: у контура, поставленного из того же commit, числа совпадают законно
+    named5 = [l for l in out5.splitlines() if stand_commit5 in l and l != build_line(out5)]
     ok5e = (removed5 > 0 and bool(stand_commit5)
             and "записи установщика НЕТ" in out5 and "нечем проверить" in out5
-            and stand_commit5 not in out5 and bool(ver_lines5) and all("нечем проверить" in l for l in ver_lines5)
+            and not named5 and bool(ver_lines5) and all("нечем проверить" in l for l in ver_lines5)
             and any(stand_commit5 in l for l in ver_lines5ok) and "записи установщика НЕТ" not in out5ok)
     v3.add("791-К5", ok5e, "пустая запись установщика: поля из хранилища говорят «записи установщика НЕТ — нечем проверить» и не показывают версию; целая запись версию показывает",
            "на своей копии удалено строк template_*: %d\n"
-           "копия: «записи установщика НЕТ»: %s · «нечем проверить»: %s · версия стенда (%s) в тексте (ждали: нет): %s · строка версии — «нечем проверить»: %s\n"
+           "копия: «записи установщика НЕТ»: %s · «нечем проверить»: %s · строк, где названа версия стенда (%s), кроме строки «commit сборки» (ждали: 0): %d · строка версии — «нечем проверить»: %s\n"
            "встречный, целая запись: версия стенда в строке «версия тулинга»: %s · «записи установщика НЕТ» нет: %s"
-           % (removed5, "записи установщика НЕТ" in out5, "нечем проверить" in out5, stand_commit5, stand_commit5 in out5,
+           % (removed5, "записи установщика НЕТ" in out5, "нечем проверить" in out5, stand_commit5, len(named5),
               bool(ver_lines5) and all("нечем проверить" in l for l in ver_lines5),
               any(stand_commit5 in l for l in ver_lines5ok), "записи установщика НЕТ" not in out5ok))
 
