@@ -64,18 +64,6 @@ def exists(conn: sqlite3.Connection, n: int) -> bool:
     return resolve(conn, n) is not None
 
 
-def mark_resolved(conn: sqlite3.Connection, n: int) -> str | None:
-    """Поставить resolved=1 записке #n ТАМ, ГДЕ ОНА ЛЕЖИТ. Возвращает источник или None.
-    ⚡ Прежде write-message.py делал UPDATE messages — у унесённой записки это меняло ноль строк
-    МОЛЧА, и «снято» не доходило до читателя старой записки."""
-    row = resolve(conn, n)
-    if row is None:
-        return None
-    таблица = dict(ИСТОЧНИКИ)[row["source"]]
-    conn.execute(f"UPDATE {таблица} SET resolved = 1 WHERE id = ?", (n,))
-    return row["source"]
-
-
 def existing_ids(conn: sqlite3.Connection, ids) -> set:
     """Какие из номеров существуют — одним обходом источников (для проверок с сотнями ссылок)."""
     ids = {int(i) for i in ids}

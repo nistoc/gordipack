@@ -441,8 +441,12 @@ def make_empty_repo_source(dest: pathlib.Path, rel: str, content: bytes) -> path
     return dest
 
 
-def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
+def make_contour(root: pathlib.Path, under_test: pathlib.Path, *, refusal: bool = True) -> pathlib.Path:
     """Свежий контур из ПАКЕТА, с испытуемым update-tools.py (и соседями) НА МЕСТЕ шаблонного.
+
+    refusal=False — отказ записи мимо службы снят. Так просят случаи, чей источник не целая версия пакета, а несколько
+    файлов или версия старше отказа: при включённом отказе update-tools такую версию не ставит, и до предмета случая
+    дело не дошло бы (сам этот отказ судит bite-update-tools-back.py).
 
     🪤 ПОЧЕМУ КОПИРУЕМ TARGET ВНУТРЬ, А НЕ ЗОВЁМ ЕГО СНАРУЖИ С --db/MEZO_CONTAINER:
     update-tools.py находит СВОЙ контур через mezo_paths, а mezo_paths резолвится от
@@ -465,6 +469,8 @@ def make_contour(root: pathlib.Path, under_test: pathlib.Path) -> pathlib.Path:
     check_build_count(f"после контура {root.name}", out)
     copy_to_stand_scripts(under_test, db_dir / "scripts")   # испытуемый + соседи — ПОВЕРХ шаблонного
     check_own_service(db_dir)                               # случай Б — до первого запуска инструмента стенда
+    if not refusal:
+        mezo_stand.strip_wall_guard(db_dir / "mezosync.db")
     return db_dir
 
 
@@ -751,7 +757,7 @@ else:
 
 # ═══ ② --rev берёт названную версию (не HEAD) + source в meta не меняется без слова
 t1 = stand / "t1"
-db1_dir = make_contour(t1, TARGET)
+db1_dir = make_contour(t1, TARGET, refusal=False)
 db1 = db1_dir / "mezosync.db"
 upd1 = db1_dir / "scripts" / "update-tools.py"
 meta_before = meta_of(db1)
@@ -854,7 +860,7 @@ case("③-3 встречный: следующий план ДЕЙСТВИТЕЛ
 # ═══ ③-1а (возврат OPSSRE): источник — ВЫГРУЗКА БЕЗ ИСТОРИИ. Обязана сказать «истории нет»,
 # а НЕ «в истории такого содержимого нет» — это РАЗНЫЕ ответы: второй лжёт, что смотрели.
 t2a = stand / "t2a"
-db2a_dir = make_contour(t2a, TARGET)
+db2a_dir = make_contour(t2a, TARGET, refusal=False)
 upd2a = db2a_dir / "scripts" / "update-tools.py"
 dump_src = stand / "dump-source"
 make_dump_source(dump_src, "scripts/backlog.py", HEAD_CONTENT)
@@ -873,7 +879,7 @@ case("③-1а источник-выгрузка (без .git вовсе) → «�
 # здесь — ФАЙЛ-УКАЗАТЕЛЬ на PACKAGE/.git (см. make_worktree_like_source): PACKAGE
 # при этом НИ РАЗУ не открывается на запись — контроль «пакет не тронут» ниже это проверяет.
 t2b = stand / "t2b"
-db2b_dir = make_contour(t2b, TARGET)
+db2b_dir = make_contour(t2b, TARGET, refusal=False)
 upd2b = db2b_dir / "scripts" / "update-tools.py"
 worktree_src = stand / "worktree-like-source"
 make_worktree_like_source(worktree_src, "scripts/backlog.py", HEAD_CONTENT)
@@ -890,7 +896,7 @@ case("③-1б источник с `.git`-ФАЙЛОМ (как worktree) → ис
 # ПАКЕТА. Обязана сказать «каталог внутри другого репозитория», а НЕ «нет в истории»: второе
 # лгало бы, что смотрели в правильном месте.
 t2c = stand / "t2c"
-db2c_dir = make_contour(t2c, TARGET)
+db2c_dir = make_contour(t2c, TARGET, refusal=False)
 upd2c = db2c_dir / "scripts" / "update-tools.py"
 outer_repo = stand / "outer-repo"
 nested_src = make_nested_repo_source(outer_repo, "scripts/backlog.py", HEAD_CONTENT)
@@ -907,7 +913,7 @@ case("③-1в источник — подкаталог чужого репоз�
 # ═══ ③-1г (граница OPSSRE из повтора ③-1, записка #5116): источник — корень репозитория без
 # единого коммита. История пуста; «в истории пакета такого содержимого нет» лгало бы, что искали.
 t2d = stand / "t2d"
-db2d_dir = make_contour(t2d, TARGET)
+db2d_dir = make_contour(t2d, TARGET, refusal=False)
 upd2d = db2d_dir / "scripts" / "update-tools.py"
 empty_repo_src = make_empty_repo_source(stand / "empty-repo-source", "scripts/backlog.py", HEAD_CONTENT)
 (db2d_dir / "scripts" / "backlog.py").write_bytes(OLD_CONTENT)
@@ -966,7 +972,7 @@ case("⑪в встречный: текст, которого в истории �
      f"текст на месте: {ghost_kept}")
 
 t11g = stand / "t11g"
-db11g_dir = make_contour(t11g, TARGET)
+db11g_dir = make_contour(t11g, TARGET, refusal=False)
 upd11g = db11g_dir / "scripts" / "update-tools.py"
 dump_src11 = stand / "dump-source-11"
 make_dump_source(dump_src11, "scripts/backlog.py", HEAD_CONTENT)
@@ -1023,7 +1029,7 @@ if broken_text == original_text:
 broken_tool.write_text(broken_text, encoding="utf-8")
 
 t3 = stand / "t3"
-db3_dir = make_contour(t3, broken_tool)
+db3_dir = make_contour(t3, broken_tool, refusal=False)
 db3 = db3_dir / "mezosync.db"
 upd3 = db3_dir / "scripts" / "update-tools.py"
 meta3_before = meta_of(db3)
@@ -1078,7 +1084,7 @@ broken2_tool.write_text(old_check_src.replace(old_check_anchor, old_check_replac
                         encoding="utf-8")
 
 t2b_broken = stand / "t2b-broken"
-db2b_broken_dir = make_contour(t2b_broken, broken2_tool)
+db2b_broken_dir = make_contour(t2b_broken, broken2_tool, refusal=False)
 upd2b_broken = db2b_broken_dir / "scripts" / "update-tools.py"
 worktree_src2 = stand / "worktree-like-source-2"
 make_worktree_like_source(worktree_src2, "scripts/backlog.py", HEAD_CONTENT)
@@ -1091,7 +1097,7 @@ case("⑦ поломка (вернули `.is_dir()`) ПРОВАЛИВАЕТ р�
      f"код {rc7a} · «истории у источника нет» напечатано (ложно): {case_1b_turned_red}")
 
 t2a_broken = stand / "t2a-broken"
-db2a_broken_dir = make_contour(t2a_broken, broken2_tool)
+db2a_broken_dir = make_contour(t2a_broken, broken2_tool, refusal=False)
 upd2a_broken = db2a_broken_dir / "scripts" / "update-tools.py"
 dump_src2 = stand / "dump-source-2"
 make_dump_source(dump_src2, "scripts/backlog.py", HEAD_CONTENT)
@@ -1129,7 +1135,7 @@ if prefix_check_anchor not in prefix_check_src:
 broken3_tool.write_text(prefix_check_src.replace(prefix_check_anchor, ""), encoding="utf-8")
 
 t2c_broken = stand / "t2c-broken"
-db2c_broken_dir = make_contour(t2c_broken, broken3_tool)
+db2c_broken_dir = make_contour(t2c_broken, broken3_tool, refusal=False)
 upd2c_broken = db2c_broken_dir / "scripts" / "update-tools.py"
 outer_repo2 = stand / "outer-repo-2"
 nested_src2 = make_nested_repo_source(outer_repo2, "scripts/backlog.py", HEAD_CONTENT)
@@ -1144,7 +1150,7 @@ case("⑧ поломка (сняли --show-prefix) ПРОВАЛИВАЕТ ро�
      f"код {rc8a} · фраза пропала и вернулось ложное «нет в истории»: {case_1v_turned_red}")
 
 t2b_broken3 = stand / "t2b-broken3"
-db2b_broken3_dir = make_contour(t2b_broken3, broken3_tool)
+db2b_broken3_dir = make_contour(t2b_broken3, broken3_tool, refusal=False)
 upd2b_broken3 = db2b_broken3_dir / "scripts" / "update-tools.py"
 worktree_src3 = stand / "worktree-like-source-3"
 make_worktree_like_source(worktree_src3, "scripts/backlog.py", HEAD_CONTENT)
@@ -1157,7 +1163,7 @@ case("⑧ та же поломка НЕ трогает ③-1б: там --show-pr
      f"срабатывала")
 
 t2a_broken3 = stand / "t2a-broken3"
-db2a_broken3_dir = make_contour(t2a_broken3, broken3_tool)
+db2a_broken3_dir = make_contour(t2a_broken3, broken3_tool, refusal=False)
 upd2a_broken3 = db2a_broken3_dir / "scripts" / "update-tools.py"
 dump_src3 = stand / "dump-source-3"
 make_dump_source(dump_src3, "scripts/backlog.py", HEAD_CONTENT)
@@ -1186,7 +1192,7 @@ if head_check_anchor not in head_check_src:
 broken4_tool.write_text(head_check_src.replace(head_check_anchor, ""), encoding="utf-8")
 
 t2d_broken = stand / "t2d-broken"
-db2d_broken_dir = make_contour(t2d_broken, broken4_tool)
+db2d_broken_dir = make_contour(t2d_broken, broken4_tool, refusal=False)
 upd2d_broken = db2d_broken_dir / "scripts" / "update-tools.py"
 empty_repo_src2 = make_empty_repo_source(stand / "empty-repo-source-2", "scripts/backlog.py", HEAD_CONTENT)
 (db2d_broken_dir / "scripts" / "backlog.py").write_bytes(OLD_CONTENT)
@@ -1199,7 +1205,7 @@ case("⑨ поломка (сняли проверку HEAD) ПРОВАЛИВАЕ
      f"код {rc9a} · фраза пропала и вернулась прежняя ложь: {case_1g_turned_red}")
 
 t2b_broken4 = stand / "t2b-broken4"
-db2b_broken4_dir = make_contour(t2b_broken4, broken4_tool)
+db2b_broken4_dir = make_contour(t2b_broken4, broken4_tool, refusal=False)
 upd2b_broken4 = db2b_broken4_dir / "scripts" / "update-tools.py"
 worktree_src4 = stand / "worktree-like-source-4"
 make_worktree_like_source(worktree_src4, "scripts/backlog.py", HEAD_CONTENT)
@@ -1242,7 +1248,7 @@ def make_minimal_source(root: pathlib.Path, with_pack_db: bool) -> pathlib.Path:
 
 
 t10 = stand / "t10"
-db10_dir = make_contour(t10, TARGET)
+db10_dir = make_contour(t10, TARGET, refusal=False)
 upd10 = db10_dir / "scripts" / "update-tools.py"
 copy_to_stand_scripts(RFP_TOOL, db10_dir / "scripts")   # испытуемый зовёт его подпроцессом
 
@@ -1281,7 +1287,7 @@ if occurrences != 2:
 broken5_tool.write_text(call_pattern.sub("", broken5_src), encoding="utf-8")
 
 t10d = stand / "t10d"
-db10d_dir = make_contour(t10d, broken5_tool)
+db10d_dir = make_contour(t10d, broken5_tool, refusal=False)
 upd10d = db10d_dir / "scripts" / "update-tools.py"
 copy_to_stand_scripts(RFP_TOOL, db10d_dir / "scripts")
 src_with_db2 = make_minimal_source(stand / "pack-with-rules-db-2", with_pack_db=True)
@@ -1313,7 +1319,7 @@ def drop_rfp_from_stand(db_dir: pathlib.Path) -> None:
 
 
 t10g = stand / "t10g"
-db10g_dir = make_contour(t10g, TARGET)
+db10g_dir = make_contour(t10g, TARGET, refusal=False)
 drop_rfp_from_stand(db10g_dir)           # это и есть случай: у контура инструмента нет
 upd10g = db10g_dir / "scripts" / "update-tools.py"
 rc10g, out10g = run(upd10g, "--source", str(src_without_db))
@@ -1353,7 +1359,7 @@ patched6 = broken6_src.replace(
 broken6_tool.write_text(patched6, encoding="utf-8")
 
 t10h = stand / "t10h"
-db10h_dir = make_contour(t10h, broken6_tool)
+db10h_dir = make_contour(t10h, broken6_tool, refusal=False)
 drop_rfp_from_stand(db10h_dir)           # та же предпосылка, что у ⑩г
 upd10h = db10h_dir / "scripts" / "update-tools.py"
 rc10i, out10i = run(upd10h, "--source", str(src_without_db))

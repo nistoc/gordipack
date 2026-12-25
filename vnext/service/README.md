@@ -123,7 +123,8 @@ record-revoke и record-layer (поля, снятие и слой записи).
 потери текста и печать остались в скриптах, их общий модуль — `mezo_memory.py`; у `bridge-groups.py` —
 `bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы соседа) **пишет** в базу контура, и это
 не обход:
-функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (таблицы `rules` и `owner_words`), принадлежит коду
+функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (правила, слова
+владельца, память ролей, лента, карточки, права — список в `mezo_wall.py`), принадлежит коду
 службы и регистрируется в обоих режимах одним и тем же вызовом `RegisterWritesOnlyFunction`. Соединение без неё (обычный Python, сырой SQL)
 получает «no such function» и ничего не меняет. Это защита от случайной записи, не от умысла. Состояние отказа показывает поле
 `details.judge.write_guard` вызова `contour_info`; рядом `details.judge.rules_status` говорит, на месте ли у таблицы `rules`
@@ -269,7 +270,7 @@ python scripts/mezo_wall.py check  [--wall-dir <каталог сборок>]   
 
 `contract/gordi-contract.json` — единственный источник. В нём: закрытый перечень исходов,
 форма ответа, обязательный у каждого вызова аргумент `contour`, необязательный `next_part`, раздел `wall_options` (общие ключи службы) и 12 вызовов.
-Версия договора 2.3.1; поле `stage` остаётся `E3`, пока этап Э4 не завершён, и общая справка печатает «(этап E3)» (первая часть этапа Э4, карточка 806: у вызова `contour_info` добавлены два поля ответа, `judge.write_guard` и `judge.rules_status`, остальное не тронуто; 2.3.1 — новые слова описания вызова `feed_read`; прежде — этап Э3, карточки 821 и 823; варианты вызова и `exec.env` — решение PROTO от 17.11.2026 01:55 UTC, карточка 781, версия 2.0.0):
+Версия договора 2.3.3; поле `stage` остаётся `E3`, пока этап Э4 не завершён, и общая справка печатает «(этап E3)» (первая часть этапа Э4, карточка 806: у вызова `contour_info` добавлены два поля ответа, `judge.write_guard` и `judge.rules_status`, остальное не тронуто; 2.3.1 — новые слова описания вызова `feed_read`; 2.3.2 — примечание поля `manifest.installed.at`; 2.3.3 — слова поля `judge.write_guard`; прежде — этап Э3, карточки 821 и 823; варианты вызова и `exec.env` — решение PROTO от 17.11.2026 01:55 UTC, карточка 781, версия 2.0.0):
 
 ```
 чтение  memory_read        память роли · view: wake (по умолчанию) | edit
@@ -396,14 +397,14 @@ details.manifest.tooling.source.commit    meta.template_commit
 details.manifest.tooling.hash             свёртка записи установки meta.template_files_sha; тела файлов служба не перечитывает
 details.manifest.tooling.files            число файлов (пар) в записи установки
 details.manifest.storage.path             поле storage манифеста контуров
-details.manifest.installed.at             meta.template_recorded_at (час записи происхождения; обновление установленного его не двигает)
+details.manifest.installed.at             meta.template_recorded_at (час последней записи установщика: --apply или --record-only)
 details.judge.service_build_commit        commit сборки службы
 details.judge.contract_version            версия договора
 details.judge.contract_fingerprint        отпечаток файла договора
 details.judge.rules                       свёртка свода правил (действующие правила)
 details.judge.rules_active                число правил со status='active'
 details.judge.rules_revoked               число остальных правил
-details.judge.write_guard                 отказ записи мимо службы: число триггеров (6 из 6 включён, 0 из 6 не включён, 1–5 повреждён)
+details.judge.write_guard                 отказ записи мимо службы: число триггеров (все — включён, ни одного — не включён, прежний набор на двух таблицах — назван, иначе — повреждён)
 details.judge.rules_status                поле статуса и CHECK по нему у таблицы rules: «на месте» или «НЕТ: …» (по тексту CREATE TABLE)
 details.notes                             строки-предупреждения (не поле)
 ```

@@ -6,12 +6,8 @@
 заменяет правило, которое надо помнить.
 
 Запуск (обычно его делает не человек, а расширение turn-status перед ходом):
-  python tools/unread-notes.py --session-id local_<идентификатор чата>
-  python tools/unread-notes.py --role COORD --explain
-
-Где журнал: первый .mezosync/mezosync.db выше этого файла, а если там нет — выше рабочего
-каталога (расширение запускает команду из корня проекта). Другой — ключом --db. Команды
-в подсказках строятся от найденной базы, а не вписаны сюда.
+  python onto-archs/tools/unread-notes.py --session-id local_<идентификатор чата>
+  python onto-archs/tools/unread-notes.py --role COORD --explain
 
 Что печатает: ровно одну строку или ничего. Молчит, когда сказать нечего:
 непрочитанных нет, базы нет, база занята писателем. Ничего не пишет: соединение
@@ -29,38 +25,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-BASE = os.path.join('.mezosync', 'mezosync.db')
-
-
-def find_db():
-    """Ближайшая база контура: сперва выше этого файла, потом выше рабочего каталога."""
-    for start in (Path(__file__).resolve().parent, Path.cwd()):
-        for folder in (start, *start.parents):
-            if (folder / BASE).is_file():
-                return str(folder / BASE)
-    return None
-
-
-def command(tool):
-    """Начало команды, путь — полный: рабочий каталог читающего может быть любым."""
-    path = tool.as_posix()
-    return 'python "%s"' % path if ' ' in path else 'python %s' % path
-
-
-def reader_hint(db, role):
-    return '%s --role %s' % (command(Path(db).resolve().parent / 'scripts' / 'read-messages.py'), role)
-
-
-def register_hint(db, session_id):
-    """Команда записи в реестр. Инструмент лежит рядом с базой либо в vnext-tools контура."""
-    base = Path(db).resolve().parent
-    for tool in (base / 'scripts' / 'signal-templates.py',
-                 base.parent / 'vnext-tools' / 'signal-templates.py'):
-        if tool.is_file():
-            return ('%s --role <ТВОЯ РОЛЬ> --set-address "<твой адрес>" --session-id %s'
-                    % (command(tool), session_id))
-    return ('инструментом signal-templates.py из пакета (каталог vnext/prototype) — '
-            'в этом контуре он не установлен')
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_DB = os.path.join(os.path.dirname(os.path.dirname(HERE)), '.mezosync', 'mezosync.db')
+READER = 'python C:/github/.onto/.mezosync/scripts/read-messages.py --role %s'
+REGISTER = ('python C:/github/.onto/.mezosync/scripts/signal-templates.py '
+            '--role <ТВОЯ РОЛЬ> --set-address "<твой адрес>" --session-id %s')
 
 
 def notes_word(n):
@@ -141,8 +110,7 @@ def main():
         description='Строка о непрочитанных записках общего журнала для роли этого чата')
     ap.add_argument('--session-id', help='идентификатор чата; принимает и local_<uuid>, и голый uuid')
     ap.add_argument('--role', help='назвать роль прямо, минуя опознание по чату')
-    ap.add_argument('--db', help='файл базы контура; без ключа — ближайшая выше этого файла '
-                                 'или выше рабочего каталога')
+    ap.add_argument('--db', default=DEFAULT_DB, help='файл базы контура')
     ap.add_argument('--min', type=int, default=1, dest='minimum',
                     help='молчать, пока непрочитанных меньше этого числа')
     ap.add_argument('--explain', action='store_true',
@@ -154,11 +122,6 @@ def main():
             sys.stderr.write(why + '\n')
         return 0
 
-    if args.db is None:
-        args.db = find_db()
-        if args.db is None:
-            return explain('базы контура (%s) нет ни выше этого файла, ни выше рабочего каталога — '
-                           'это дерево не контурное' % Path(BASE).as_posix())
     if not os.path.exists(args.db):
         return explain('базы контура нет по пути %s — это дерево не контурное' % args.db)
 
@@ -177,7 +140,7 @@ def main():
         # Молчание тут неотличимо от «всё прочитано», поэтому чат говорит о себе сам.
         print('Этот чат не записан в реестр ролей, поэтому счёт непрочитанных записок '
               'для него не ведётся. Если это чат роли — запиши себя: %s'
-              % register_hint(args.db, args.session_id or '<local_идентификатор этого чата>'))
+              % (REGISTER % (args.session_id or '<local_идентификатор этого чата>')))
         return 0
 
     try:
@@ -198,7 +161,7 @@ def main():
         parts.append(', отметки прочитанного ещё нет')
     else:
         parts.append(', отметка прочитанного не двигалась %s' % age(mark))
-    parts.append(' — прочитать: %s' % reader_hint(args.db, role))
+    parts.append(' — прочитать: %s' % (READER % role))
     print(''.join(parts))
     return 0
 

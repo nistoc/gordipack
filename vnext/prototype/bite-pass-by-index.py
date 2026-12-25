@@ -100,7 +100,7 @@ def main() -> int:
             print(f"🔴 НЕ ЗАПУСТИЛАСЬ: нет по пути {p}")
             return 2
     refuse_without_service()
-    probe = sqlite3.connect(f"file:{LIVE_DB.as_posix()}?mode=ro", uri=True)     # только чтение
+    probe = sqlite3.connect(LIVE_DB)
     views = {r[0] for r in probe.execute("SELECT name FROM sqlite_master WHERE type='view'")}
     probe.close()
     if "cursor_gaps" not in views:

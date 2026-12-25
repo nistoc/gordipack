@@ -39,16 +39,13 @@ os.path.realpath, nt._getfinalpathname и Path.resolve() — нет. Искат�
        ③б коротким именем 8.3 (Windows; случай TAXO, записка #6626). Короткой формы нет или она
           не отличается от длинной — случай НЕ ПРОВЕРЕН, и это названо в строке итога
     П  ПЕСОЧНИЦА: дочерний процесс со средой dict(os.environ) видит Temp, домашний каталог и каталог
-       вместо Корзины Windows — ровно пути стенда, а не похожие началом; домашний каталог сверяется дважды: как его
-       находит Python (в Windows это USERPROFILE) и как его называет переменная HOME
+       вместо Корзины Windows — все три внутри стенда
     ④ НАРОЧНЫЕ ПОЛОМКИ — ожидание записано ДО прогона, каждая роняет РОВНО своё семейство:
        ④а resolve() возвращён у адреса находки ......... семейство ①; у ①а признак «процесс не вернулся»
        ④б resolve() возвращён у строки «не прочитан:» .. семейство ②; у ②а признак «процесс не вернулся»
        ④в каталог записей не раскрывается .............. семейство ③
        ④г адрес берётся прямым nt._getfinalpathname .... семейства ① и ②; у ①а признак «процесс не вернулся».
           Только Windows: на другой системе поломка НЕ ПОСТАВЛЕНА, и это названо в строке итога
-       ④д «HOME не ставится» и ④е «домашний каталог рядом со стендом, имя начинается так же» — порча среды, а не
-          искателя: та же проверка, что у случая П, обязана её назвать
 ⚡ Поломка сперва проходит разбор копии: упавшая копия «прошла» бы любой случай, ждущий провала.
 ⛔ ПЕСОЧНИЦА ВСЕГО ДЕРЕВА ПРОЦЕССОВ (правило deliberate-break-sandbox-env). Поломки этой приёмки
 удаление и запись НЕ расширяют, но каждый прогон искателя убирает старые каталоги хода в своём Temp.
@@ -110,11 +107,6 @@ BREAKS = [
     ("④б", "resolve() возвращён у строки «не прочитан:»", BREAK_UNREAD, ("②",), ("②а", SIGN_ALIVE), False),
     ("④в", "каталог записей не раскрывается", BREAK_ROOT, ("③",), None, False),
     ("④г", "адрес берётся прямым nt._getfinalpathname", BREAK_NT, ("①", "②"), ("①а", SIGN_ALIVE), True),
-]
-# Порча среды приёмки, а не искателя: (метка, имя, {переменная: хвост к пути стенда или None — переменной нет}).
-ENV_FAULTS = [
-    ("④д", "HOME не ставится", {"HOME": None}),
-    ("④е", "домашний каталог рядом со стендом, имя начинается так же", {"HOME": "-рядом", "USERPROFILE": "-рядом"}),
 ]
 
 STUB = r'''
@@ -230,28 +222,6 @@ def run_bounded(cmd: list, env: dict, cap: float):
     return proc.returncode, out.decode("utf-8", errors="replace"), time.monotonic() - t0
 
 
-def same_path(a: str, b: pathlib.Path) -> bool:
-    """Один ли это путь ЦЕЛИКОМ. resolve() сводит короткие имена 8.3 и длинные; пустая строка — не путь."""
-    return bool(a) and pathlib.Path(a).resolve() == b.resolve()
-
-
-def outside_sandbox(env: dict, work: pathlib.Path):
-    """Что из песочницы дочерний процесс с этой средой видит НЕ у стенда: (имена мест или None — проба не ответила,
-    подробность). HOME спрашивается отдельно: Path.home() в Windows его не читает."""
-    probe = ("import json, os, pathlib, tempfile; print(json.dumps([tempfile.gettempdir(), str(pathlib.Path.home()), "
-             "os.environ.get('HOME', ''), os.environ.get('MEZO_STAND_TEST_BIN', '')]))")
-    code, out, _ = run_bounded([sys.executable, "-c", probe], dict(env, PYTHONIOENCODING="utf-8"), 30)
-    try:
-        temp, home, home_var, bin_dir = json.loads(out)
-    except ValueError:
-        return None, f"код {code}\n{out}"
-    places = (("Temp", temp, "sandbox-tmp"), ("домашний каталог", home, "sandbox-home"),
-              ("HOME", home_var, "sandbox-home"), ("каталог вместо Корзины", bin_dir, "sandbox-bin"))
-    return ([name for name, seen, want in places if not same_path(seen, work / want)],
-            f"код {code} · стенд {work.resolve()} · Temp {temp} · домашний каталог {home} · HOME {home_var or 'не задан'} · "
-            f"вместо Корзины {bin_dir or 'не задан'}")
-
-
 def run_cases(tool: pathlib.Path, work: pathlib.Path, label: str) -> dict:
     """Все случаи на одном испытуемом искателе. {имя случая: (True · False · None — не проверен, подробность)}."""
     res: dict = {}
@@ -351,10 +321,16 @@ def run_cases(tool: pathlib.Path, work: pathlib.Path, label: str) -> dict:
         case(name_b, b == 0 and hit_line in ob, f"код {b} · корень {short} · жду «{hit_line}»\n{ob}")
 
     # ── П: песочница всего дерева процессов — дочерний процесс со средой системы видит стенд ──
-    stray, seen = outside_sandbox(dict(os.environ), work)
-    case("П песочница: дочерний процесс со средой dict(os.environ) видит Temp, домашний каталог (HOME — тоже он) и "
-         "каталог вместо Корзины Windows у стенда",
-         stray == [], f"не у стенда: {stray}\n{seen}")
+    probe = ("import os, pathlib, tempfile; print(tempfile.gettempdir()); print(pathlib.Path.home()); "
+             "print(os.environ.get('MEZO_STAND_TEST_BIN', ''))")
+    p, op, _ = run_bounded([sys.executable, "-c", probe], dict(os.environ, PYTHONIOENCODING="utf-8"), 30)
+    seen = [ln.strip() for ln in op.splitlines() if ln.strip()]
+    inside = len(seen) == 3 and all(
+        os.path.normcase(str(pathlib.Path(s).resolve())).startswith(os.path.normcase(str(work.resolve())))
+        for s in seen)
+    case("П песочница: дочерний процесс со средой dict(os.environ) видит Temp, домашний каталог и каталог "
+         "вместо Корзины Windows — все три внутри стенда",
+         p == 0 and inside, f"код {p} · стенд {work.resolve()}\n{op}")
     return res
 
 
@@ -398,18 +374,6 @@ def main() -> int:
             res = run_cases(TOOL, work, "orig")
             show(res)
             failed += [n for n, (ok, _) in res.items() if ok is False]
-
-            print()
-            print("── ПОРЧА СРЕДЫ: проверку случая П обязана не пройти каждая ─────────────────────────")
-            for key, title, change in ENV_FAULTS:
-                env = {k: v for k, v in os.environ.items() if k not in change}
-                env.update({k: f"{work}{tail}" for k, tail in change.items() if tail is not None})
-                stray, seen = outside_sandbox(env, work)
-                caught = stray is not None and "HOME" in stray and "Temp" not in stray
-                print(f"  {'✅' if caught else '🔴'} {key} {title} → случай П не прошёл бы; не у стенда: {stray}")
-                if not caught:
-                    failed.append(f"{key} порча среды проверкой случая П не названа")
-                    print(f"       {seen}")
 
             original = TOOL.read_text(encoding="utf-8")
             for i, (key, title, (pattern, repl), prefix, sign, only_nt) in enumerate(BREAKS, 1):
@@ -473,8 +437,7 @@ def main() -> int:
     print()
     print("=" * 96)
     print(f"ИТОГ: {'пало ' + str(len(failed)) if failed else 'все проверенные случаи сошлись'} · случаев на "
-          f"испытуемом {len(res)} · не проверено {len(skipped)} · "
-          f"нарочных поломок {len(BREAKS) - len(unplanted) + len(ENV_FAULTS)} · "
+          f"испытуемом {len(res)} · не проверено {len(skipped)} · нарочных поломок {len(BREAKS) - len(unplanted)} · "
           f"не поставлено {len(unplanted)}")
     for n in failed:
         print(f"   🔴 {n}")

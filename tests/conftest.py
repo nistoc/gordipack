@@ -208,6 +208,14 @@ class Circuit:
     def connect(self):
         return sqlite3.connect(str(self.db))
 
+    def connect_for_seed(self):
+        """Соединение для ПОДГОТОВКИ состояния прямым SQL (посев теста). Свежий контур отказывает записи мимо службы: триггеры
+        таблиц зовут функцию, которой у обычного соединения нет. Посеву она даётся с ответом «можно», поэтому отказ в базе
+        остаётся включённым и судится теми же тестами, что и всё остальное. Имя функции берётся из mezo_wall.py пакета."""
+        conn = self.connect()
+        conn.create_function(load_module("mezo_wall").GUARD_FUNCTION, -1, lambda *_: 1)
+        return conn
+
     def query(self, sql, params=()):
         conn = self.connect()
         try:

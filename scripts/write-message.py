@@ -1032,12 +1032,8 @@ def _print_quenched(db_path, msg_id: int, body: str) -> None:
         print(out.rstrip("\n"))
 
 
-def _reader_after_service(db_path, dry: bool):
-    """Соединение для чтений ПОСЛЕ вызова службы — проверок адресатов. Настоящая отправка: обычное соединение, оно
-    видит записанное службой. Холостой прогон: живой файл только на чтение — свою копию в памяти скрипт закрыл до
-    вызова, а писать после него ему нечего. Файл есть: служба только что читала его сама."""
-    if not dry:
-        return sqlite3.connect(str(db_path), timeout=5)
+def _reader(db_path):
+    """Соединение только на чтение для проверок адресатов: записку пишет служба, самому скрипту писать нечего."""
     return sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True, timeout=5)
 
 
@@ -1338,7 +1334,7 @@ def main():
     tags_json = json.dumps(tags_list, ensure_ascii=False)
 
     # ── ПОЛОВИНА 1: SQLite (PRIMARY). Всё, что ниже, её уже не касается.
-    conn = dryrun.connect(str(db_path), args.dry_run, timeout=5)
+    conn = dryrun.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", args.dry_run, uri=True, timeout=5)
     # 🪤 ХОЛОСТОЙ ПРОГОН НЕ ВПРАВЕ ГОВОРИТЬ «ЗАПИСАНА» (карточка #726, проба PROTO 2026-10-18
     # 21:29 UTC): dryrun печатает «НИЧЕГО НЕ ЗАПИСАНО» на выходе, а строки ниже без этой
     # пометки следом печатали «Записка ЗАПИСАНА» и «OK #1» — номер из копии в памяти выглядел
@@ -1515,7 +1511,7 @@ def main():
     #    После вызова холостому прогону нужны только чтения — их он берёт из живого файла.
     conn.close()
     _answer = _write_by_service(_request)
-    conn = _reader_after_service(db_path, bool(args.dry_run))
+    conn = _reader(db_path)
     msg_id = _answer.get("id")
 
     if _answer.get("resolves") == "missing":

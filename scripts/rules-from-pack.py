@@ -247,6 +247,9 @@ def _conn_mezo_dir(conn):
 
 
 INSTALLED_COMMIT_KEY = "template_commit"   # commit пакета, с которого поставлены инструменты контура
+# Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
+# ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
+MANIFEST_KEYS = ("pack_rules_base", "pack_rules_skipped")
 COMMIT_RE = re.compile(r"[0-9a-f]{7,64}")
 VERSION_NOT_CHECKED = "не сверена с установленной версией инструментов"
 
@@ -776,6 +779,8 @@ def load_meta_map(conn, key: str) -> dict:
 
 
 def save_meta_map(conn, key: str, mapping: dict) -> None:
+    if key not in MANIFEST_KEYS:
+        raise KeyError(f"ключ {key} не объявлен в MANIFEST_KEYS этой программы")
     payload = json.dumps(mapping, ensure_ascii=False, sort_keys=True)
     conn.execute(
         "INSERT INTO meta(key, value) VALUES (?, ?) "
