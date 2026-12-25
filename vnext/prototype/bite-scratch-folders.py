@@ -110,6 +110,25 @@ own-scratch-folders) приёмка сама снимает с копии до �
   ㊳ правило снято (status = revoked) → код 2, снятое названо со статусом, дерево не тронуто
   ㊴ свод не читается (нет таблицы rules) → код 2 «прочитать не удалось», дерево не тронуто
 
+  КОРОТКАЯ РАСКЛАДКА <корень>\s\<12 цифр>\scratchpad — номера чата в пути нет (случаи и ожидания
+  поломок записаны до первого прогона).
+  ㊵ папки чата нет, а в каталоге s — только похожее (11, 13 знаков, буква, нет scratchpad) → прежние
+     слова «папки нет — убирать нечего», ключ --folder не назван (замер и --brief)
+  ㊶ рядом две короткие папки, без ключа → их число, где чат видит свой путь и готовая команда с
+     --folder, слов «убирать нечего» нет, код 0 (замер и --brief); встречный: у роли есть папка по
+     номеру чата → о коротких ни слова
+  ㊷ --folder меряет названную папку и только её; тот же путь с хвостовой косой, с «/», в другом
+     регистре и коротким именем Windows — та же папка; команда уборки в --brief повторяет ключ
+  ㊸ --folder с --apply → «убрать» уехала в подменную корзину, свежая оставлена, соседняя короткая
+     папка не тронута
+  ㊹ отказ кодом 2 словами: путь вне корня (и через «..» из корня наружу), папка по номеру чата,
+     подпапка короткой, папки нет, пустой ключ; с --contour — код 2; --brief — та же причина в одной
+     строке, код 0; дерево не тронуто
+  ㊺ ссылка на месте каталога s, каталога из 12 цифр или scratchpad → код 2, цель цела, в счёт
+     коротких папок ссылка не идёт; ссылка, которой Python не узнал, — тоже отказ: и наружу корня, и к соседу внутри
+  ㊻ папка по номеру чата и --folder → мерены обе, итог — «СУММА по 2 папкам чата» (замер и --brief)
+  ㊼ --contour называет число коротких папок и не меряет их; встречный: нет их — строки нет
+
 НАРОЧНЫЕ ПОЛОМКИ (--break <имя>) — словарь BREAKS, ожидаемые провалы каждой записаны ДО
 прогона в BREAK_FAILS; прогон с --break печатает ожидание до случаев и сверяет с фактом
 после. Строка ИТОГ считает покрытие случаев поломками из того же словаря.
@@ -123,6 +142,8 @@ own-scratch-folders) приёмка сама снимает с копии до �
     позвать --apply на настоящем корне, а это запрещено;
   · «отказ: нет доступа» — сделать папку недоступной без правки прав Windows нельзя,
     а права в опытах не трогаем;
+  · чужая короткая папка, названная ключом --folder: по пути её от своей не отличить, инструмент верит
+    названному пути и говорит об этом строкой;
   · подпапка, ставшая отказом между замером и уборкой (одна уборка — один процесс, вклиниться
     между ними снаружи нельзя без гонки);
   · «переименование, НЕ shutil.move» в подменной корзине: с пробным переименованием любое
@@ -424,6 +445,51 @@ BREAKS = {
         '        return None, f"таблица rules не читается: {e}"',
         '        return True, f"таблица rules не читается: {e}"',
         "свод не прочитался — считается, что правила есть"),
+    # ── короткая раскладка: номера чата в пути нет ──
+    "short-layout-unrecognized": (
+        'SHORT_NAME_RE = re.compile(r"[0-9]{12}")',
+        'SHORT_NAME_RE = re.compile(r"[0-9]{99}")',
+        "короткая раскладка не узнаётся"),
+    "short-silent": (
+        "    if not count:",
+        "    if True:",
+        "короткие папки рядом лежат, а в ответе снова «убирать нечего»"),
+    "short-lookalikes-counted": (
+        "             if not link and SHORT_NAME_RE.fullmatch(name)]",
+        "             if not link]",
+        "короткой папкой считается любой каталог внутри s, а не только имя из 12 цифр"),
+    "foreign-path-accepted": (
+        "    tail = below_root(path, root)",
+        "    root, tail = path.parents[2], path.parts[-3:]",
+        "ключ --folder принимает папку вне корня черновых папок"),
+    "named-link-accepted": (
+        "        if is_link_path(part):",
+        "        if False:",
+        "ссылка в пути, названном ключом --folder, не замечается"),
+    "named-escape-unchecked": (
+        "    if os.path.normcase(real) != os.path.normcase(named):",
+        "    if False:",
+        "куда названная папка ведёт на деле, не сверяется"),
+    "named-escape-inside-root": (
+        "    if os.path.normcase(real) != os.path.normcase(named):",
+        "    if not real.is_relative_to(root.resolve()):",
+        "неузнанная ссылка в соседнюю папку того же корня проходит: сверяется «внутри корня», а не «ровно эта папка»"),
+    "named-dropped": (
+        "    return [*found, folder], skipped, None",
+        "    return found, skipped, None",
+        "названная папка в замер и уборку не входит"),
+    "named-only": (
+        "    return [*found, folder], skipped, None",
+        "    return [folder], skipped, None",
+        "с ключом --folder папка по номеру чата перестаёт меряться"),
+    "hint-drops-folder": (
+        "--role {role}{folder_arg(found)}",
+        "--role {role}",
+        "команда уборки в --brief не повторяет --folder: следующий вызов папку не увидит"),
+    "contour-short-silent": (
+        "    if short_count:",
+        "    if False:",
+        "сводка контура молчит о коротких папках"),
 }
 
 # В какой файл копии ложится поломка: по умолчанию — в копию инструмента; поломки общего кода
@@ -444,7 +510,7 @@ BREAK_FAILS = {
     "card-ref-unread": "③",
     "ref-live-forms": "③",
     "open-cards-narrow": "③",
-    "fresh-not-kept": "④⑦㊱",
+    "fresh-not-kept": "④⑦㊱㊸",
     "fresh-15min": "④",
     "mtime-top-only": "④",
     "dirent-mtime": "④",
@@ -454,7 +520,7 @@ BREAK_FAILS = {
     "utf16-ignored": "⑤",
     "apply-without-word": "⑥㊲㊳㊴",
     "owner-word-no-time": "⑥",
-    "trash-skipped": "⑤⑦⑧⑭⑲㉖㊱",
+    "trash-skipped": "⑤⑦⑧⑭⑲㉖㊱㊸",
     "foreign-role": "⑧⑬",
     "unknown-chat-proceeds": "⑧",
     "copy-by-name": "①②⑨⑰",
@@ -469,7 +535,7 @@ BREAK_FAILS = {
     "env-stop-continues": "⑮",
     "busy-not-probed": "⑮",
     "hardlinks-twice": "⑯",
-    "small-size-in-gb": "⑯㉕",
+    "small-size-in-gb": "⑯㉕㊻",
     "root-copies-dropped": "⑰",
     "folder-unchecked": "⑱",
     "links-followed": "⑲",
@@ -484,7 +550,7 @@ BREAK_FAILS = {
     # «old-layout-only» — поломка из критерия карточки: роняет «только новую» (㉔) и «обе»
     # (㉕); ㉖ — то же дерево «обе», только с переносом, поэтому падает вместе с ними.
     "old-layout-only": "㉔㉕㉖",
-    "measure-first-only": "㉕㉖",
+    "measure-first-only": "㉕㉖㊻",
     "contour-new-layout-blind": "㉗",
     "unknown-layout-silent": "㉘㉙",
     "link-top-followed": "㉙",
@@ -510,6 +576,20 @@ BREAK_FAILS = {
     "rules-any-one": "㊲",
     "rules-status-ignored": "㊳",
     "rules-none-as-true": "㊴",
+    # 📋 Короткая раскладка — записано ДО первого прогона случаев ㊵–㊼. Прежние записи дополнены тем же ходом:
+    # «fresh-not-kept» и «trash-skipped» + ㊸, «small-size-in-gb» и «measure-first-only» + ㊻.
+    # «short-layout-unrecognized» не роняет только ㊵: там коротких папок и нет.
+    "short-layout-unrecognized": "㊶㊷㊸㊹㊺㊻㊼",
+    "short-silent": "㊶",
+    "short-lookalikes-counted": "㊵",
+    "foreign-path-accepted": "㊹",
+    "named-link-accepted": "㊺",
+    "named-escape-unchecked": "㊺",
+    "named-escape-inside-root": "㊺",
+    "named-dropped": "㊷㊸㊻",
+    "named-only": "㊻",
+    "hint-drops-folder": "㊷",
+    "contour-short-silent": "㊼",
 }
 
 
@@ -807,6 +887,12 @@ def main() -> int:
         hex_a = (token + "0123456789abcdef")[:16]
         hex_b = (token + "fedcba9876543210")[:16]
         tid_stranger = f"{token}bb-1111-4222-8333-000000000009"     # в базе такого чата нет
+
+        # короткая раскладка: имя каталога — 12 цифр, чей он, по имени не узнать
+        num_own, num_near, num_third = "120000000001", "120000000002", "120000000003"
+
+        def short(tag, number=num_own):
+            return root(tag) / "s" / number / "scratchpad"
 
         def temp(tag):
             return SANDBOX / f"e{tag}"
@@ -1604,6 +1690,190 @@ def main() -> int:
              code == 2 and said39 and before == after,
              f"код {code} (ждём 2) · «прочитать не удалось» с причиной: {said39} · отпечаток: "
              f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊵ коротких папок нет, есть только похожее ──
+        for name in ("12345678901", "1234567890123", "12345678901a"):
+            (root(40) / "s" / name / "scratchpad").mkdir(parents=True)
+        (root(40) / "s" / num_own).mkdir()
+        code, out, _t = run_tool(tool, stand, root(40), trash(40), "--role", role)
+        c_b, o_b, _t = run_tool(tool, stand, root(40), trash(40), "--role", role, "--brief")
+        old_words = ("(роль — --role): папки нет" in out and "   папки нет — убирать нечего (чат ещё ничего" in out)
+        old_brief = f"черновая папка {role}: папки нет (искал по номеру чата" in o_b and "— убирать нечего" in o_b
+        quiet = "--folder" not in out and "--folder" not in o_b
+        case("㊵ папки чата нет, в каталоге s только похожее на короткую раскладку → прежние слова «папки нет — "
+             "убирать нечего», ключ --folder не назван (замер и строка --brief)",
+             code == 0 and c_b == 0 and old_words and old_brief and quiet,
+             f"коды {code}/{c_b} · прежние слова замера: {old_words} · строки --brief: {old_brief} · --folder не "
+             f"назван: {quiet}")
+
+        # ── ㊶ короткие рядом есть, ключа нет ──
+        folder(short(41), n("a41"))
+        folder(short(41, num_near), n("b41"))
+        folder(scratch(41, tid_other), n("o41"))
+        before = fingerprint(root(41))
+        code, out, _t = run_tool(tool, stand, root(41), trash(41), "--role", role)
+        c_b, o_b, _t = run_tool(tool, stand, root(41), trash(41), "--role", role, "--brief")
+        c_c, o_c, _t = run_tool(tool, stand, root(41), trash(41), "--role", other)
+        c_d, o_d, _t = run_tool(tool, stand, root(41), trash(41), "--role", other, "--brief")
+        after = fingerprint(root(41))
+        told = [all(x in text for x in ("scratchpad): 2 — номера чата в их пути нет", "«Scratchpad directory»",
+                                        f'--role {role} --folder "')) for text in (out, o_b)]
+        no_empty = "убирать нечего" not in out and "убирать нечего" not in o_b
+        noise = any("--folder" in text or "коротк" in text for text in (o_c, o_d))
+        case("㊶ папки по номеру чата нет, рядом две короткие → число, где чат видит свой путь и команда с --folder, "
+             "слов «убирать нечего» нет, код 0 (замер и строка --brief); встречный: папка по номеру чата есть → о "
+             "коротких ни слова",
+             code == 0 and c_b == 0 and len(lines_of(o_b)) == 1 and all(told) and no_empty
+             and c_c == 0 and c_d == 0 and bool(sub_line(o_c, n("o41"))) and not noise and before == after,
+             f"коды {code}/{c_b} · число, путь и команда в замере и --brief: {told} · «убирать нечего» нет: "
+             f"{no_empty} · строк --brief: {len(lines_of(o_b))} · встречный: коды {c_c}/{c_d}, лишних слов: {noise} · "
+             f"отпечаток: {'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊷ --folder меряет названную папку, как бы путь ни был записан ──
+        folder(short(42), n("w42"), size=3 * MIB)
+        folder(short(42, num_near), n("x42"), size=2 * MIB)
+        plain = str(short(42))
+        spelled = {"как в инструкциях": plain, "«/» и хвостовая": short(42).as_posix() + "/"}
+        if os.name == "nt":
+            spelled["хвостовая «\\»"] = plain + "\\"
+            spelled["другой регистр"] = plain.upper()
+            spelled["TEMP как задан"] = str(sandbox / short(42).relative_to(SANDBOX))
+        bad42 = []
+        for how, spelling in spelled.items():
+            code, out, _t = run_tool(tool, stand, root(42), trash(42), "--role", role, "--folder", spelling)
+            if code != 0 or not sub_line(out, n("w42")) or sub_line(out, n("x42")):
+                bad42.append(how)
+            if how == "как в инструкциях":
+                named = f"📂 короткая раскладка: {short(42)}" in out and "чья она, по пути не узнать" in out
+        c_b, o_b, _t = run_tool(tool, stand, root(42), trash(42), "--role", role, "--brief", "--folder", plain,
+                                extra=tiny)
+        ok_b = c_b == 0 and "короткая раскладка" in o_b and "пора убрать:" in o_b
+        hint = f'--role {role} --folder "{short(42).as_posix()}"' in o_b
+        case("㊷ --folder меряет названную папку, соседнюю короткую — нет; путь с хвостовой косой, с «/», в другом "
+             "регистре и коротким именем Windows — та же папка; команда уборки в --brief повторяет --folder",
+             not bad42 and named and ok_b and hint,
+             f"записей пути {len(spelled)}, не приняты: {bad42 or 'нет'} · названа своей раскладкой, сказано сверить "
+             f"путь: {named} · строка --brief: код {c_b}, {ok_b} · команда с --folder: {hint}")
+
+        # ── ㊸ --folder с --apply ──
+        rm43 = folder(short(43), n("rm43"))
+        keep43 = folder(short(43), n("keep43"), seconds_ago=600)
+        folder(short(43, num_near), n("near43"))
+        before = fingerprint(short(43, num_near))
+        code, out, _t = run_tool(tool, stand, root(43), trash(43), "--role", role, "--apply", "--owner-word", word,
+                                 "--folder", str(short(43)), role=role)
+        after = fingerprint(short(43, num_near))
+        moved = (trash(43) / n("rm43")).is_dir() and not rm43.exists()
+        case("㊸ --folder с --apply → «убрать» уехала в подменную корзину, свежая оставлена, соседняя короткая папка "
+             "не тронута",
+             code == 0 and moved and keep43.is_dir() and before == after,
+             f"код {code} · «убрать» в подменной корзине: {moved} · свежая на месте: {keep43.is_dir()} · отпечаток "
+             f"соседней: {'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊹ отказы ключу --folder ──
+        out44 = SANDBOX / f"o44-{token}"
+        folder(out44 / "s" / num_own / "scratchpad", n("v44"))       # та же раскладка, но не под корнем
+        folder(scratch(44, tid_other), n("i44"))
+        folder(short(44, num_near), n("k44"))
+        beyond = "вне корня черновых папок"
+        shape = "не папка короткой раскладки"
+        wants = (("вне корня", str(out44 / "s" / num_own / "scratchpad"), beyond),
+                 ("«..» из корня наружу", os.path.join(root(44), "s", "..", "..", out44.name, "s", num_own,
+                                                       "scratchpad"), beyond),
+                 ("папка по номеру чата", str(scratch(44, tid_other)), shape),
+                 ("подпапка короткой", str(short(44, num_near) / n("k44")), shape),
+                 ("папки нет", str(short(44)), "названной папки нет"),
+                 ("пустой ключ", "", "ключ --folder пуст"))
+        before = fingerprint(root(44)) + fingerprint(out44)
+        got44 = {}
+        for what, named_path, words in wants:
+            code, out, _t = run_tool(tool, stand, root(44), trash(44), "--role", role, "--apply", "--owner-word", word,
+                                     "--folder", named_path, role=role)
+            got44[what] = (code, words in out and "Ничего не тронуто" in out)
+        c_m, o_m, _t = run_tool(tool, stand, root(44), trash(44), "--role", role, "--folder", wants[2][1])
+        c_b, o_b, _t = run_tool(tool, stand, root(44), trash(44), "--role", role, "--brief", "--folder", wants[0][1])
+        c_c, o_c, _t = run_tool(tool, stand, root(44), trash(44), "--contour", "--folder", str(short(44, num_near)))
+        after = fingerprint(root(44)) + fingerprint(out44)
+        bad44 = {k: v for k, v in got44.items() if v != (2, True)}
+        ok_m = c_m == 2 and "находит сам — без этого ключа" in o_m
+        ok_b = c_b == 0 and len(lines_of(o_b)) == 1 and beyond in o_b and "замер не сделан" in o_b
+        ok_c = c_c == 2 and "--folder с --contour не сочетается" in o_c
+        case("㊹ --folder: путь вне корня (и через «..»), папка по номеру чата, подпапка короткой, папки нет, пустой "
+             "ключ → код 2 словами, и без --apply тоже; с --contour → код 2; строка --brief — та же причина, код 0; "
+             "дерево не тронуто",
+             not bad44 and ok_m and ok_b and ok_c and before == after,
+             f"отказов {len(got44)}, не так: {bad44 or 'нет'} · без --apply: код {c_m}, {ok_m} · --brief: код {c_b}, "
+             f"{ok_b} · --contour: код {c_c}, {ok_c} · отпечаток: "
+             f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊺ ссылка в названном пути ──
+        junction_ok = True
+        far45 = SANDBOX / f"o45-{token}"
+        try:
+            folder(short(45, num_near), n("near45"))
+            folder(far45, n("far45"))
+            make_junction(short(45, num_near).parent, short(45).parent)     # ведёт в соседнюю, внутри корня
+            make_junction(far45, short(45, num_third))
+            make_junction(root(45) / "s", root(451) / "s")
+        except (OSError, ImportError, AttributeError) as e:
+            junction_ok = False
+            unmeasured("㊺ ссылка в пути, названном --folder → код 2",
+                       f"ссылку-junction создать не вышло ({e}) — случай не подделывается")
+        if junction_ok:
+            before = fingerprint(short(45, num_near)) + fingerprint(far45)
+            got45 = {}
+            for what, tag, number in (("каталог из 12 цифр", 45, num_own), ("scratchpad", 45, num_third),
+                                      ("каталог s", 451, num_near)):
+                code, out, _t = run_tool(tool, stand, root(tag), trash(45), "--role", role, "--apply", "--owner-word",
+                                         word, "--folder", str(short(tag, number)), role=role)
+                got45[what] = (code, "ссылка на другое место" in out)
+            counted = mod.short_folders(root(45)) == [short(45, num_near)] and mod.short_folders(root(451)) == []
+            # ссылка, которой Python не узнал: первая сверка молчит, отказать обязана вторая — по месту на деле
+            knows_links, mod.is_link_path = mod.is_link_path, lambda _p: False
+            try:
+                blind = {what: mod.named_folder(root(45), str(short(45, number)))
+                         for what, number in (("наружу корня", num_third), ("к соседу внутри корня", num_own))}
+            finally:
+                mod.is_link_path = knows_links
+            passed45 = [what for what, (seen, why) in blind.items() if seen is not None or "на деле ведёт в другое место" not in why]
+            after = fingerprint(short(45, num_near)) + fingerprint(far45)
+            bad45 = {k: v for k, v in got45.items() if v != (2, True)}
+            case("㊺ в пути, названном --folder, ссылка (каталог s, каталог из 12 цифр, scratchpad) → код 2, цель "
+                 "цела, в счёт коротких папок ссылка не идёт; ссылка, которой Python не узнал, — наружу и к соседу — тоже отказ",
+                 not bad45 and counted and not passed45 and before == after,
+                 f"отказов {len(got45)}, не так: {bad45 or 'нет'} · в счёт не идут: {counted} · неузнанные ссылки, "
+                 f"которые прошли: {passed45 or 'нет'} · отпечаток целей: "
+                 f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
+
+        # ── ㊻ папка по номеру чата и названная ──
+        folder(scratch(46), n("o46"), size=MIB)
+        folder(short(46), n("w46"), size=3 * MIB)
+        folder(short(46, num_near), n("x46"), size=7 * MIB)
+        code, out, _t = run_tool(tool, stand, root(46), trash(46), "--role", role, "--folder", str(short(46)))
+        c_b, o_b, _t = run_tool(tool, stand, root(46), trash(46), "--role", role, "--brief", "--folder",
+                                str(short(46)))
+        both = (f"📂 прежняя раскладка: {scratch(46)}" in out and f"📂 короткая раскладка: {short(46)}" in out)
+        parts = "── прежняя раскладка: 1.0 МБ ·" in out and "── короткая раскладка: 3.0 МБ ·" in out
+        total = "ИТОГ: всего 4.0 МБ" in out and "итог — СУММА по 2 папкам чата" in out
+        ok_b = c_b == 0 and "≈4.0 МБ" in o_b and "СУММА по 2 папкам чата" in o_b
+        case("㊻ папка по номеру чата и --folder → мерены обе, каждая названа своей раскладкой, итог — «СУММА по 2 "
+             "папкам чата» (замер и строка --brief); соседняя короткая не засчитана",
+             code == 0 and both and parts and total and ok_b and not sub_line(out, n("x46")),
+             f"код {code} · обе названы: {both} · 1.0 и 3.0 МБ: {parts} · итог 4.0 МБ и «СУММА»: {total} · строка "
+             f"--brief: код {c_b}, {ok_b}")
+
+        # ── ㊼ --contour ──
+        folder(scratch(47), n("l47"))
+        folder(short(47), n("s47"))
+        folder(short(47, num_near), n("t47"))
+        code, out, _t = run_tool(tool, stand, root(47), trash(47), "--contour")
+        c_n, o_n, _t = run_tool(tool, stand, root(11), trash(11), "--contour")
+        named = "scratchpad): 2 — не мерены" in out
+        apart = "ИТОГ: папок 1 " in out and num_own not in out
+        case("㊼ --contour называет число коротких папок и не меряет их; встречный: коротких нет — строки нет",
+             code == 0 and named and apart and c_n == 0 and "короткой раскладки" not in o_n,
+             f"код {code} · число названо: {named} · в итог не вошли: {apart} · встречный: код {c_n}, строки нет: "
+             f"{'короткой раскладки' not in o_n}")
 
         # ═══ ИТОГ: счёт случаев и покрытие поломками — из словаря, а не числом в тексте ═══
         covered = set().union(*(set(v) for v in BREAK_FAILS.values()))
