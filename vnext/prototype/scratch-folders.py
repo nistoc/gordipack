@@ -17,9 +17,10 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
 строка итога.
 
 ЧТО ТАКОЕ ЧЕРНОВАЯ ПАПКА РОЛИ. Папка scratchpad живого чата роли под корнем %TEMP%\claude.
-  Приложение раскладывало её двумя способами, и у одного номера чата бывают ОБЕ папки:
+  Приложение раскладывало её тремя способами, и у одного чата бывает несколько папок:
     прежняя раскладка   %TEMP%\claude\<каталог контура>\<номер чата>\scratchpad
     новая раскладка     %TEMP%\claude\<16 шестнадцатеричных знаков>\<номер чата>\scratchpad
+    короткая раскладка  %TEMP%\claude\s\<12 цифр>\scratchpad
   · <каталог контура> — путь контейнера, где КАЖДЫЙ знак, кроме латинских букв и цифр,
     заменён на «-»: <КОНТУР> → C--guts--atlas. Так называло каталоги само приложение
     (сверено чтением %TEMP%\claude 2026-10-02 ~23:30 UTC).
@@ -31,18 +32,28 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
     ВЫЯСНЕНО — и инструменту оно не нужно: папка ищется по НОМЕРУ ЧАТА в каталоге прежней
     раскладки и в каждом каталоге из 16 знаков. Нашлось несколько — меряются ВСЕ, каждая
     названа своей строкой с путём, итог роли — СУММА, и об этом сказано в выводе.
+  · короткая раскладка — у чатов, начатых с 2026-12-07. Номера чата в пути нет, и чья это папка, по
+    имени не узнать: сам инструмент её не меряет, а только считает такие папки. Путь своей папки
+    чат видит в своих инструкциях, строка «Scratchpad directory», и называет его ключом --folder.
   · номер чата (transcript_id) — из role_sessions базы контура (одна строка на роль). Обязан
     иметь вид номера чата (8-4-4-4-12 шестнадцатеричных знаков), а папка — лежать ВНУТРИ
     своего каталога первого уровня, и ни каталог чата, ни scratchpad не могут быть ссылкой:
     иначе отказ кодом 2 (запись «..\x» в базе или ссылка увели бы уборку за пределы корня).
   · папка этого же чата в каталоге с ДРУГИМ именем (раскладка, которой инструмент не знает)
-    или в каталоге-ссылке не меряется и не убирается, но НАЗЫВАЕТСЯ строкой: следующая
-    раскладка не должна снова стать молчащим нулём.
+    или в каталоге-ссылке не меряется и не убирается, но НАЗЫВАЕТСЯ строкой. Так видна только
+    раскладка, в пути которой остался номер чата.
 
 РЕЖИМЫ.
   (по умолчанию)   ЗАМЕР своей папки — ничего не меняет. По каждой подпапке верхнего
                    уровня: место на диске · час последней правки внутри · копии базы
                    координации (сколько и сколько из них старше 7 суток) · решение. Код 0.
+                   Папки по номеру чата нет, а короткие рядом лежат — их число и готовая команда
+                   с --folder вместо «убирать нечего».
+  --folder <ПУТЬ>  папка короткой раскладки, которую чат назвал сам: входит в замер, --apply и --brief
+                   наравне с найденными по номеру чата. Принимается только
+                   <корень>\s\<12 цифр>\scratchpad. Путь вне корня, другая раскладка, папки нет, в
+                   пути ссылка — отказ кодом 2 (у --brief — словами в его строке, код 0). Чья это
+                   папка, проверить нечем: инструмент верит названному пути. С --contour не сочетается.
   --apply [--owner-word "<дословно и час UTC вида 2026-10-03 09:00 UTC>"]
                    подпапки с решением «убрать» — В КОРЗИНУ. Только своя папка, только живая
                    база контура (без --db или --db, равный живой). Без --owner-word — только
@@ -57,9 +68,9 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
                    чаты, которые знает база контура (живые роли и история адресов): чей
                    каталог из 16 знаков, по имени не узнать, и чужие чаты в сводку не идут.
                    Сколько рядом с чатами контура лежит папок чатов, которых база не знает,
-                   названо числом — они не мерены. Только замер; --apply с ним НЕ
-                   поддерживается. Роли не прочитались — код 2 «не проверено», а не «все
-                   чаты закрытые».
+                   названо числом — они не мерены. Папки короткой раскладки тоже только
+                   сосчитаны. Только замер; --apply с ним НЕ поддерживается. Роли не прочитались —
+                   код 2 «не проверено», а не «все чаты закрытые».
   --brief          одна строка для общего прогона проверок. Код 0 ВСЕГДА — это замер, а не
                    провал. Обход только своих папок и не дольше BRIEF_BUDGET_S секунд на все.
 
@@ -151,11 +162,14 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
 ЧЕГО ИНСТРУМЕНТ НЕ ДЕЛАЕТ — названо прямо:
   · не убирает папки прежних и закрытых чатов (--contour их только меряет; папки закрытых
     чатов убирает координатор контура своей рукой по тем же признакам);
+  · не ищет путь черновой папки в записи разговора чата: там встречаются и пути чужих папок, и
+    ошибка увела бы уборку в чужую;
   · не трогает файлы в корне своей папки — только подпапки верхнего уровня;
   · не очищает корзину и не пишет в базу контура (база открывается mode=ro).
   · стенды приёмок в корне %TEMP% (bite-* — карточка #657) не его предмет.
 
     python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO
+    python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO --folder "<путь из строки «Scratchpad directory»>"
     python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO --brief
     python <КОНТУР>/vnext-tools/scratch-folders.py --contour
     MEZO_ROLE=PROTO python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO --apply
@@ -210,6 +224,9 @@ UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 HEX16_RE = re.compile(r"[0-9a-f]{16}", re.IGNORECASE)   # имя каталога новой раскладки
 OLD_LAYOUT = "прежняя раскладка"   # %TEMP%\claude\<каталог контура>\<номер чата>\scratchpad
 NEW_LAYOUT = "новая раскладка"     # %TEMP%\claude\<16 шестнадцатеричных знаков>\<номер чата>\scratchpad
+SHORT_LAYOUT = "короткая раскладка"   # %TEMP%\claude\s\<12 цифр>\scratchpad — номера чата в пути нет
+SHORT_TOP = "s"
+SHORT_NAME_RE = re.compile(r"[0-9]{12}")
 UNKNOWN_LAYOUT = "раскладка инструменту неизвестна"
 LINKED_TOP = "каталог — ссылка на другое место"
 OWNER_WORD_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?\s*UTC")
@@ -553,6 +570,90 @@ def own_folders(root: Path, old_name: str, tid: str):
         found.append(Found(OLD_LAYOUT if is_old else NEW_LAYOUT, top, folder))
     found.sort(key=lambda f: (f.layout != OLD_LAYOUT, f.top.name.lower()))
     return found, skipped, None
+
+
+def short_shape(root: Path) -> str:
+    return str(root / SHORT_TOP / "<12 цифр>" / "scratchpad")
+
+
+def short_folders(root: Path) -> list:
+    """Папки короткой раскладки под корнем → [путь scratchpad]. Только имена, содержимое не читается."""
+    top = root / SHORT_TOP
+    if is_link_path(top):
+        return []
+    named = [path / "scratchpad" for name, path, link in top_level_dirs(top)
+             if not link and SHORT_NAME_RE.fullmatch(name)]
+    return [p for p in named if p.is_dir() and not is_link_path(p)]
+
+
+def short_words(root: Path, role: str) -> list:
+    """Папки по номеру чата нет, а короткие рядом лежат: что сказать, по фразе на строку. [] — коротких нет."""
+    count = len(short_folders(root))
+    if not count:
+        return []
+    return [f"по номеру чата папки нет, но рядом лежит папок короткой раскладки ({short_shape(root)}): {count} — "
+            f"номера чата в их пути нет, и чьи они, не узнать",
+            f"путь своей папки чат видит в своих инструкциях, строка «Scratchpad directory»; назови его: "
+            f"python {SELF.as_posix()} --role {role} --folder \"<путь из этой строки>\""]
+
+
+def below_root(path: Path, root: Path):
+    """Звенья пути ниже корня; None — путь вне корня. Корень сличается с каждым предком, начиная с верхнего:
+    путь, записанный коротким именем Windows (8.3), посимвольно с корнем не совпадает."""
+    for base in (*reversed(path.parents), path):
+        if same_path(base, root):
+            return path.parts[len(base.parts):]
+    return None
+
+
+def named_folder(root: Path, raw: str):
+    """Папка, названная ключом --folder → (Found, None) или (None, причина отказа).
+
+    Дальше идёт путь, собранный от корня заново, а не названный: чужое место в него не попадает.
+    Ссылки ищутся ДО resolve() — после него их не видно, а вести они могут и в соседнюю короткую папку,
+    то есть внутрь того же корня."""
+    if not raw.strip():
+        return None, "ключ --folder пуст — назови путь из строки «Scratchpad directory» своих инструкций"
+    path = Path(os.path.abspath(raw.strip()))
+    tail = below_root(path, root)
+    if tail is None:
+        return None, f"названная папка {path} лежит вне корня черновых папок {root}"
+    if (len(tail) != 3 or os.path.normcase(tail[0]) != SHORT_TOP or not SHORT_NAME_RE.fullmatch(tail[1])
+            or os.path.normcase(tail[2]) != "scratchpad"):
+        return None, (f"{path} — не папка короткой раскладки ({short_shape(root)}), а --folder принимает только её; "
+                      f"папку, в пути которой стоит номер чата, инструмент находит сам — без этого ключа")
+    top = root / SHORT_TOP
+    folder = top / tail[1] / "scratchpad"
+    for part in (top, folder.parent, folder):
+        if is_link_path(part):
+            return None, f"{part} — ссылка на другое место; по ссылке не меряю и не убираю"
+    if not folder.is_dir():
+        return None, f"названной папки нет: {folder}"
+    # Вторая сверка — для ссылки, которой is_link_path не узнал. Сличается ровно эта папка: «внутри корня» пропустило бы
+    # ссылку к соседу. same_path здесь не годится: он прошёл бы по той же ссылке с обеих сторон и ответил «совпало».
+    try:
+        real, named = folder.resolve(), root.resolve() / SHORT_TOP / tail[1] / "scratchpad"
+    except OSError as e:
+        return None, f"куда на деле ведёт {folder}, узнать не вышло ({e}) — не меряю и не убираю"
+    if os.path.normcase(real) != os.path.normcase(named):
+        return None, f"названная папка {folder} на деле ведёт в другое место: {real}"
+    return Found(SHORT_LAYOUT, top, folder), None
+
+
+def chat_folders(root: Path, old_name: str, tid: str, named):
+    """own_folders и папка, названная ключом --folder (named — путь или None). Ответ — как у own_folders."""
+    found, skipped, why = own_folders(root, old_name, tid)
+    if found is None or named is None:
+        return found, skipped, why
+    folder, why = named_folder(root, named)
+    if folder is None:
+        return None, None, why
+    return [*found, folder], skipped, None
+
+
+def folder_arg(found) -> str:
+    """Ключ --folder для печатаемой команды: без него следующий вызов короткую папку не увидит."""
+    return "".join(f" --folder \"{f.folder.as_posix()}\"" for f in found if f.layout == SHORT_LAYOUT)
 
 
 def searched_words(root: Path, old_name: str) -> str:
@@ -1117,13 +1218,13 @@ def brief_line(args) -> str:
     if not tid:
         return f"ℹ️ черновая папка {role}: {why} — замер не сделан"
     root, old_name = scratch_root(), contour_dir_name(container_path())
-    found, skipped, why = own_folders(root, old_name, tid)
+    found, skipped, why = chat_folders(root, old_name, tid, args.folder)
     if found is None:
         return f"ℹ️ черновая папка {role}: {why} — замер не сделан"
     unmeasured = skipped_words(skipped)
     if not found:
-        return (f"ℹ️ черновая папка {role}: папки нет ({searched_words(root, old_name)}) — "
-                f"убирать нечего" + (f" · {unmeasured}" if unmeasured else ""))
+        words = short_words(root, role) or [f"папки нет ({searched_words(root, old_name)}) — убирать нечего"]
+        return f"ℹ️ черновая папка {role}: " + " · ".join(words + ([unmeasured] if unmeasured else []))
     now = time.time()
     # время обхода делится между папками: каждой — равная доля ОСТАТКА, так что вторая не
     # остаётся без замера оттого, что первая велика, а недобранное первой достаётся второй
@@ -1156,7 +1257,7 @@ def brief_line(args) -> str:
     if scan.truncated:
         parts.append(f"замер оборван через {BRIEF_BUDGET_S:.0f} с — папка велика")
     if alarm or scan.truncated or unmeasured:
-        parts.append(f"разбор и уборка: python {SELF.as_posix()} --role {role}")
+        parts.append(f"разбор и уборка: python {SELF.as_posix()} --role {role}{folder_arg(found)}")
     mark = "⚠️" if alarm else "ℹ️"
     return mark + " " + " · ".join(parts)
 
@@ -1252,6 +1353,10 @@ def run_contour(args) -> int:
     if new_tops:
         print(f"   в каталогах новой раскладки рядом с чатами контура лежит папок чатов, которых "
               f"база не знает: {strangers} — не мерены: чьи они, по имени каталога не узнать")
+    short_count = len(short_folders(root))
+    if short_count:
+        print(f"   рядом лежит папок короткой раскладки ({short_shape(root)}): {short_count} — не мерены: номера "
+              f"чата в их пути нет, и чьи они, не узнать")
     print(f"ИТОГ: папок {len(rows)} · всего ≈{gb(disk_size(live + closed))} · у живых чатов ролей "
           f"≈{gb(disk_size(live))} · у закрытых чатов ≈{gb(disk_size(closed))} · копий базы старше "
           f"{OLD_COPY_DAYS} суток: {old_total} · пустых папок не перечислено: {empty} · замер "
@@ -1306,16 +1411,17 @@ def run_folder(args) -> int:
     texts, ref_errors, sources = load_reference_texts(db)
 
     root, old_name = scratch_root(), contour_dir_name(container_path())
-    found, skipped, why = own_folders(root, old_name, tid)
+    found, skipped, why = chat_folders(root, old_name, tid, args.folder)
     if found is None:
         print(f"⛔ черновая папка роли {role}: {why}. Ничего не тронуто.")
         return 2
+    unnamed = [] if found else short_words(root, role)
     if len(found) == 1:
         head = str(found[0].folder)
     elif found:
         head = f"папок {len(found)} — меряю каждую, итог — СУММА"
     else:
-        head = "папки нет"
+        head = "по номеру чата не найдена" if unnamed else "папки нет"
     print(f"🗂 черновая папка роли {role} (роль — {source}): {head}")
     print(f"   номер живого чата (transcript_id из role_sessions): {tid}")
     if not root.is_dir():
@@ -1324,11 +1430,15 @@ def run_folder(args) -> int:
         return 2
     for f in found:
         print(f"   📂 {f.layout}: {f.folder}")
+    if any(f.layout == SHORT_LAYOUT for f in found):
+        print("   короткую папку назвал ключ --folder: чья она, по пути не узнать — сверь путь со строкой "
+              "«Scratchpad directory» своих инструкций")
     if skipped:
         print(f"ℹ️ {skipped_words(skipped)}")
     if not found:
         print(f"   {searched_words(root, old_name)}")
-        print("   папки нет — убирать нечего (чат ещё ничего не клал в черновую папку)")
+        for line in unnamed or ["папки нет — убирать нечего (чат ещё ничего не клал в черновую папку)"]:
+            print(f"   {line}")
         return 0
     if ref_errors:
         print("⚠️ ссылки не прочитаны: " + " · ".join(ref_errors))
@@ -1527,6 +1637,9 @@ def main() -> int:
     ap.add_argument("--owner-word", help="дословно и час UTC (вида 2026-10-03 09:00 UTC) слова "
                                          "владельца в своём чате; нужен там, где свод контура правил "
                                          "уборки не несёт, а дан — печатается основанием уборки")
+    ap.add_argument("--folder", metavar="ПУТЬ",
+                    help="своя черновая папка, в пути которой нет номера чата (<корень>/s/<12 цифр>/scratchpad): "
+                         "путь стоит в инструкциях чата, строка «Scratchpad directory»; с замером, --apply и --brief")
     ap.add_argument("--contour", action="store_true",
                     help="сводка по всем черновым папкам контура (для COORD), только замер")
     ap.add_argument("--brief", action="store_true",
@@ -1537,6 +1650,10 @@ def main() -> int:
         print("⛔ --apply с --contour не поддерживается: папки закрытых чатов убирает координатор "
               "контура своей рукой по тем же признакам; этот ключ пока только показывает. "
               "Ничего не тронуто.")
+        return 2
+    if args.contour and args.folder is not None:
+        print("⛔ --folder с --contour не сочетается: ключ называет одну папку своего чата, а сводка — о папках "
+              "всего контура. Ничего не тронуто.")
         return 2
     if args.brief and (args.apply or args.contour):
         print("⛔ --brief — только замер своей папки; с --apply и --contour не сочетается")
