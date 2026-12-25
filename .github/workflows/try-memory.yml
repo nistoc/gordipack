@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
+        os: ["ubuntu-latest"]
+        shard: [{"n": 1, "calls": "bite-memory-write.py --break;bite-improve-events.py --break;bite-direction-focus.py;bite-memory-read.py --break"}, {"n": 2, "calls": "bite-feed-read-nokey.py;bite-brief-views.py;bite-phoenix-confirm.py;bite-dry-run.py"}, {"n": 3, "calls": "bite-launcher-forms.py;bite-off-pool.py;bite-phoenix-empty.py;bite-wall-guard.py"}, {"n": 4, "calls": "bite-tool-brevity.py;bite-interview-gates.py;bite-archive-move-look.py"}]
     defaults:
       run:
         shell: bash

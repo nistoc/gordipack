@@ -354,6 +354,13 @@ jobs:
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-read-session.py --break
 
+      # Память ролей читает служба: счётчик открытий базы в каждом процессе Python не находит ни одного у команд памяти, без
+      # службы у каждой код 69 и причина, отметку показанной подсказки пишет служба. С --break — одиннадцать нарочных
+      # поломок, все заменами в копиях программ: сборка не нужна.
+      - name: Приёмка чтения памяти через службу (bite-memory-read.py)
+        if: matrix.part == 4
+        run: python pack/vnext/prototype/bite-memory-read.py --break
+
       # Возврат к прежней версии: update-tools.py --back. Учебный пакет из трёх версий и контур приёмка строит сама, служба
       # у них учебная: ни dotnet, ни контура не нужно; поломки — замены в копии установщика.
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
@@ -607,6 +614,10 @@ jobs:
       # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
       - name: Приёмка чтения базы через службу (bite-read-session.py)
         run: python vnext/prototype/bite-read-session.py
+
+      # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
+      - name: Приёмка чтения памяти через службу (bite-memory-read.py)
+        run: python vnext/prototype/bite-memory-read.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js
