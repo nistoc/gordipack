@@ -12,7 +12,8 @@ namespace GordiWall;
 ///
 /// РАЗГОВОР. По одному документу JSON в строке: строка вопроса на стандартный ввод — строка ответа на стандартный вывод,
 /// строго по очереди. Ввод закрыт — служба выходит с кодом 0: программа кончилась или упала, процесс за ней не остаётся.
-///   первая строка: {"protocol": 1, "program": "имя", "role": "РОЛЬ"} → {"protocol": 1, "sqlite": "версия"}
+///   первая строка: {"protocol": 1, "program": "имя", "role": "РОЛЬ"} → {"protocol": 1, "sqlite": "версия"}; служба понимает
+///   и прежние версии разговора: при обновлении она меняется первой, а программы — следом
 ///   {"op": "open", "db": "полный путь", "busy_ms": 5000}             → {"conn": 1}
 ///   {"op": "query", "conn": 1, "sql": "…", "params": […] или {…}}     → {"cols": [имена] или null, "rows": [[…]], "cursor": 7 или null, "tx": false}
 ///   {"op": "more", "cursor": 7}                                       → {"rows": [[…]], "cursor": 7 или null, "tx": false}
@@ -53,7 +54,7 @@ internal static class ReadSession
         private readonly Dictionary<long, (long Conn, SqliteStatement Statement)> _cursors = [];
         private long _lastNumber;
 
-        /// <summary>Первая строка: версии разговора совпали — true. Иначе программа и служба из разных выпусков, дальше говорить не о чем.</summary>
+        /// <summary>Первая строка: программа не новее службы — true. Иначе она спросит то, чего служба не знает: дальше говорить не о чем.</summary>
         public bool Greet(string line)
         {
             var ok = false;
@@ -61,10 +62,10 @@ internal static class ReadSession
             {
                 using var doc = JsonDocument.Parse(line);
                 var asked = doc.RootElement.GetProperty("protocol").GetInt32();
-                ok = asked == ProtocolVersion;
+                ok = asked <= ProtocolVersion;
                 w.WriteNumber("protocol", ProtocolVersion);
                 if (ok) w.WriteString("sqlite", SqliteNative.Version());
-                else WriteError(w, "internal", $"программа говорит по версии {asked}, служба — по версии {ProtocolVersion}: они из разных выпусков");
+                else WriteError(w, "internal", $"программа говорит по версии {asked}, служба — по версии {ProtocolVersion}: служба старше этой программы");
             });
             return ok;
         }

@@ -16,7 +16,7 @@
   ⑦ службы нет: код 69, причина в потоке ошибок, ветка «except sqlite3.Error» отказа не ловит
   ⑧ quiet=True: исключение то же, в поток ошибок — ни знака
   ⑨ служба без режима чтения (старше программы): код 69 со словами про обновление
-  ⑩ служба и программа говорят по разным версиям разговора: код 69
+  ⑩ программа говорит по более новой версии разговора, чем служба: код 69; служба новее — чтение работает
   ⑪ служба умерла посреди чтения: код 69, а не пустой ответ
   ⑫ row_factory = sqlite3.Row: доступ по имени и по номеру, как у прежних программ
 
@@ -324,13 +324,17 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
             refused("⑧", "службы нет, quiet=True: в поток ошибок ни знака", lost, "quiet", "", silent=True)
     for number, name, old, new, words in (
             ("⑨", "служба не знает режима чтения: код 69 со словами про обновление", '[str(exe), "read"]', '[str(exe), "read-earlier"]', "старше этой программы"),
-            ("⑩", "версии разговора разошлись: код 69", "\nPROTOCOL = 1 ", "\nPROTOCOL = 99 ", "из разных выпусков")):
+            ("⑩", "программа новее службы: код 69", "\nPROTOCOL = 1 ", "\nPROTOCOL = 99 ", "служба старше этой программы")):
         if not wanted(number):
             continue
         if text.count(old) != 1:
             case(number, name, False, f"место замены в клиенте найдено {text.count(old)} раз: случай не поставлен")
             continue
         refused(number, name, layout(root / f"client-{ord(number)}", text.replace(old, new), exe), "swallow", words)
+    if wanted("⑩"):
+        done = ask(layout(root / "client-older", text.replace("\nPROTOCOL = 1 ", "\nPROTOCOL = 0 "), exe), db, "names")
+        case("⑩", "служба новее программы: чтение работает", done.returncode == 0 and done.stdout.strip() == "[]",
+             f"код {done.returncode} · {(done.stderr or done.stdout).strip()[-500:]}")
     if wanted("⑪"):
         refused("⑪", "служба умерла посреди чтения: код 69, а не пустой ответ", probe, "killed", "замолчала")
     if wanted("⑫"):
@@ -349,6 +353,7 @@ CLIENT_BREAKS = (
 SERVICE_BREAKS = (
     ("ответ кончается на первой порции", "ReadSession.cs", "                    more = true;\n", "                    more = rows < 0;\n", "①"),
     ("дробное отдаётся целым", "SqliteStatement.cs", "ReadNative.sqlite3_column_double(_stmt, column)", "SqliteNative.sqlite3_column_int64(_stmt, column)", "①"),
+    ("служба не понимает прежних программ", "ReadSession.cs", "asked <= ProtocolVersion", "asked == ProtocolVersion", "⑩"),
     ("база открыта и на запись", "Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)", "Open(path, OpenReadWrite | (OpenReadOnlyFlag & 0), busyMs)", "③"),
 )
 
