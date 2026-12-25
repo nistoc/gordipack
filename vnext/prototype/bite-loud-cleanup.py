@@ -10,7 +10,7 @@ r"""bite-loud-cleanup.py — приёмка карточки #817: уборка 
 вердикт приёмки при этом не меняет.
 
 ЧТО ИСПЫТЫВАЕТСЯ. Файл mezo_stand.py, лежащий рядом с этой приёмкой, — в ДОЧЕРНЕМ процессе и на КОПИИ: каждый
-вариант (целый помощник и шесть нарочных поломок) кладётся в свой каталог стенда вместе с подставным скриптом.
+вариант (целый помощник и семь нарочных поломок) кладётся в свой каталог стенда вместе с подставным скриптом.
 Скрипт печатает, какой файл помощника он подключил; не копия — случай не засчитывается. Живой контур и живая база
 не читаются и не пишутся, вся работа идёт внутри стенда приёмки.
 
@@ -37,6 +37,8 @@ r"""bite-loud-cleanup.py — приёмка карточки #817: уборка 
      секунды — сборка мусора тут не поможет; первая попытка удаления срывается, уборка повторяет — True, каталога
      нет, строки нет, и уборка заняла не меньше половины паузы между попытками (заняла меньше — первой попытке
      никто не мешал, и случаю было не на что смотреть)
+  У11 пояснение провала У10 называет то, что было: скрипт не дошёл до уборки · каталог не убран, и за сколько
+     секунд · «первой попытке никто не мешал» — только когда каталог убран
 НАРОЧНЫЕ ПОЛОМКИ (в КОПИИ mezo_stand.py на стенде; образец обязан найтись ровно один раз)
   ЛУ1 уборка снова молчит об остатке (строка убрана)                       → У1
   ЛУ2 строка печатается и тогда, когда каталог убран                       → У2, У3, У6, У9, У10
@@ -44,8 +46,10 @@ r"""bite-loud-cleanup.py — приёмка карточки #817: уборка 
   ЛУ4 метка «только чтение» перед удалением не снимается                   → У3
   ЛУ5 сборки мусора перед удалением нет                                    → У9
   ЛУ6 повторов нет: попытка удаления одна                                  → У10
+  ЛУ7 повторы идут подряд, без паузы                                       → У10
+  У ЛУ6 и ЛУ7 судится и пояснение: оно обязано сказать «каталог не убран», а не «никто не мешал».
 ГРАНИЦА. Открытый файл мешает удалению только на Windows. На другой системе случаи У1, У5, У9, У10 и поломки ЛУ1,
-ЛУ3–ЛУ6 ставить не на чем: они печатаются «не поставлен», исход приёмки — «принята, часть не проверена», код 2;
+ЛУ3–ЛУ7 ставить не на чем: они печатаются «не поставлен», исход приёмки — «принята, часть не проверена», код 2;
 поломка ЛУ2 там судится по тем своим случаям, которые поставлены.
 Случай У10 зависит от времени. Чужой процесс держит файл ПОЛОВИНУ окна повторов целого помощника (окно — число
 попыток без одной, умноженное на паузу; при 4 попытках и паузе 0,15 с это 0,45 с, файл держится 0,225 с): запас
@@ -187,7 +191,12 @@ BREAKS = {
     "ЛУ6": ("повторов нет: попытка удаления одна", {"У10"}, True,
             [("        for attempt in range(_REMOVE_ATTEMPTS):\n",
               "        for attempt in range(1):                          # ПОЛОМКА ЛУ6: одна попытка\n")]),
+    "ЛУ7": ("повторы идут подряд, без паузы", {"У10"}, True,
+            [("                time.sleep(_REMOVE_PAUSE_S)\n",
+              "                pass                                      # ПОЛОМКА ЛУ7: паузы нет\n")]),
 }
+NOT_REMOVED, NOBODY = "каталог не убран за", "первой попытке никто не мешал"
+NOTE_JUDGED = {"ЛУ6", "ЛУ7"}             # под ними каталог остаётся: пояснение У10 обязано сказать это
 TITLES = {
     "У1": "занятый файл ⇒ сообщение есть: одна строка с путём, числом файлов и байт и причиной",
     "У2": "свободный каталог ⇒ ни сообщения, ни каталога (встречный к У1)",
@@ -200,7 +209,7 @@ TITLES = {
     "У10": "повтор попытки: файл, который чужой процесс отпускает через долю секунды, каталог не держит",
 }
 ORDER = ["У1", "У2", "У3", "У4", "У5", "У6", "У7"]
-ORDER_AFTER_CLASS = ["У9", "У10"]        # печатаются после У8: номера случаев идут по порядку
+ORDER_AFTER_CLASS = ["У9", "У10"]        # печатаются после У8: номера случаев идут по порядку, У11 — за ними
 
 
 def in_order(names) -> list:
@@ -217,6 +226,35 @@ def took_of(out: str):
             except ValueError:
                 return None
     return None
+
+
+def late_note(took, left: bool) -> str:
+    """Пояснение провала У10 по тому, что видно: сколько заняла уборка (None — строки времени нет) и остался ли каталог."""
+    if took is None:
+        return "подставной скрипт до уборки не дошёл: строки времени уборки в его выводе нет\n"
+    if left:
+        why = ("повторов не было или они шли без паузы" if took < RETRY_WINDOW_S else
+               "повторы прошли все, а файл ещё занят: машина стояла дольше запаса, повтори прогон")
+        return f"{NOT_REMOVED} {took} с: {why}\n"
+    if took < PAUSE_S / 2:
+        return (f"уборка заняла {took} с — меньше половины паузы ({PAUSE_S / 2:g} с): {NOBODY}, "
+                f"чужой процесс отпустил файл раньше; повтори прогон\n")
+    return ""
+
+
+def note_case():
+    """У11 — на готовых числах: провалить У10 всеми способами прогоном нельзя."""
+    quick, full = PAUSE_S / 10, RETRY_WINDOW_S + PAUSE_S
+    not_reached, no_pause, still_held = "до уборки не дошёл", "без паузы", "файл ещё занят"
+    wrong = []
+    for took, left, want in ((None, True, [not_reached]), (None, False, [not_reached]),
+                             (quick, True, [NOT_REMOVED, no_pause]), (full, True, [NOT_REMOVED, still_held]),
+                             (quick, False, [NOBODY]), (PAUSE_S, False, [])):
+        note = late_note(took, left)
+        if [word for word in (not_reached, NOT_REMOVED, no_pause, still_held, NOBODY) if word in note] != want:
+            wrong.append(f"время {took}, каталог {'остался' if left else 'убран'}: «{note.strip()}»")
+    case("У11 пояснение провала У10 называет то, что было: скрипт не дошёл · каталог не убран · никто не мешал",
+         not wrong, "\n".join(wrong))
 
 
 def case(name, verdict, detail=""):
@@ -405,10 +443,8 @@ def judge_all(variant: pathlib.Path) -> dict:
         refused_first = took is not None and took >= PAUSE_S / 2
         ok = (own and code == 0 and "CHILD=HELD" in out and "RET=True" in out and "EXISTS=False" in out
               and MARK not in out and "Traceback" not in out and not d.exists() and refused_first)
-        note = "" if refused_first else (
-            f"уборка заняла {took} с — меньше половины паузы ({PAUSE_S / 2:g} с): первой попытке никто не мешал, "
-            f"чужой процесс отпустил файл раньше; повтори прогон\n")
-        res["У10"] = (ok, (not_copy + "\n" if not own else "") + note + f"код {code}\n" + tail_of(out))
+        res["У10"] = (ok, (not_copy + "\n" if not own else "") + late_note(took, d.exists()) + f"код {code}\n"
+                      + tail_of(out))
     return res
 
 
@@ -539,6 +575,7 @@ def main() -> int:
     for name in ORDER_AFTER_CLASS:
         verdict, detail = base[name]
         case(f"{name} {TITLES[name]}", verdict, detail)
+    note_case()
 
     for tag, (what, targets, windows_only, pairs) in BREAKS.items():
         title = f"{tag} ПОЛОМКА «{what}» валит ровно {', '.join(in_order(targets))}"
@@ -558,10 +595,13 @@ def main() -> int:
         fell = {n for n, (verdict, _d) in got.items() if verdict is False}
         # случай, который на этой системе не поставлен, упасть не может: ждём только поставленные
         want = targets & {n for n, (verdict, _d) in got.items() if verdict is not None}
-        case(title, fell == want, f"упали: {in_order(fell) or 'ни один'} · ждали: {in_order(want)}\n"
-             + "\n".join(f"{n}: {got[n][1]}" for n in in_order(fell ^ want) if n in got))
+        said = got["У10"][1]
+        honest = tag not in NOTE_JUDGED or (NOT_REMOVED in said and NOBODY not in said)
+        case(title, fell == want and honest, f"упали: {in_order(fell) or 'ни один'} · ждали: {in_order(want)}\n"
+             + "\n".join(f"{n}: {got[n][1]}" for n in in_order(fell ^ want) if n in got)
+             + ("" if honest else f"пояснение У10 не говорит «{NOT_REMOVED}» или говорит «{NOBODY}»: {said}"))
 
-    total = len(ORDER) + 1 + len(ORDER_AFTER_CLASS) + len(BREAKS)
+    total = len(ORDER) + 1 + len(ORDER_AFTER_CLASS) + 1 + len(BREAKS)      # единицы — У8 и У11
     print()
     if FAIL:
         print(f"🔴 ИТОГ: прошло {OK} из {total} · не прошло {FAIL} · не поставлено {SKIP}")

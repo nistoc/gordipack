@@ -75,6 +75,10 @@ as it is, so a typo shows up in the output instead of silently becoming an empty
 
 **The prompt is never substituted.** The human's text does not belong in a command line.
 
+A ready sample is in `examples/`: `turn-status.json` and the source it calls, `unread-notes.py`.
+Replace `<КОНТУР>` in the sample with the directory that holds `.mezosync`, and put the source
+where the sample points.
+
 The configuration names a command to run, so treat the file as a script you execute rather
 than as data. `TURN_STATUS_DISABLE=1` switches everything off.
 
