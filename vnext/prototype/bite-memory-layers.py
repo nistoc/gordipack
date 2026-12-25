@@ -237,8 +237,12 @@ COUNTER = itertools.count(1)
 
 def lay_tree(tree):
     """Разложить испытуемое деревом пакета в каталог на стенде: scripts и рядом vnext/prototype с
-    инструментами памяти. Вернёт (scripts, инструменты памяти) копии."""
+    инструментами памяти. Память пишет служба: дерево получает адрес той же службы, что у испытуемого места;
+    её нет — отказ мерить, код 2. Вернёт (scripts, инструменты памяти) копии."""
     shutil.copytree(SCRIPTS, tree / "scripts", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    why = mezo_stand.give_service(SCRIPTS, tree / "scripts")
+    if why:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: память ролей пишет служба, а копии инструментов её не дать — {why}")
     for name in ("memory-records.py", "memory-archive.py", "guard-phoenix-volume.py"):
         mezo_stand.copy_tool(MEMORY_TOOLS / name, tree / "vnext" / "prototype")
     return tree / "scripts", tree / "vnext" / "prototype"

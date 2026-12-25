@@ -298,6 +298,13 @@ jobs:
       - name: Приёмка чьего хода и нового на карточках (bite-card-turn.py)
         run: python pack/vnext/prototype/bite-card-turn.py
 
+      # Память ролей пишет служба: тело memory-write (сохранение, отметка взгляда, перенос в архив, записи раздела) одной
+      # транзакцией, с отказом, если раздел изменился, пока клиент готовил запись. Базу строит сама, программы зовёт из
+      # копий scripts; поломки службы вложены в одну её копию (одна сборка) и включаются переменной среды. Без службы —
+      # отказ, код 2.
+      - name: Приёмка записи памяти через службу (bite-memory-write.py)
+        run: python pack/vnext/prototype/bite-memory-write.py
+
       # Час слова владельца: check-owner-word-hour.py отличает час ответа от часа вопроса, write-message.py с часом
       # вопроса записку не пишет. Записи чатов — свои, в домашней папке случая; базу строит сама, программы зовёт из
       # копий; поломки — замена в копии, служба под ними не меняется. Без службы — отказ, код 2.
@@ -455,8 +462,9 @@ jobs:
   windows:
     name: Windows (pytest, hooks, turn-status)
     runs-on: windows-latest
-    # 35 минут: тесты ставят службу GordiWall в свои контуры
-    timeout-minutes: 35
+    # Тесты ставят службу GordiWall в свои контуры. Предел поднят с 35 до 45 минут 25.12: задание шло 11–12 минут,
+    # приёмка записи памяти на Windows — ещё 13 (замер 24.12: 779 с).
+    timeout-minutes: 45
     env:
       # Вывод pytest и скриптов — по-русски; без этого лог Windows-раннера печатает \uXXXX.
       PYTHONUTF8: "1"
@@ -506,6 +514,10 @@ jobs:
       # подставной dotnet здесь — файл .cmd; на Linux ни то, ни другое не проверяется.
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
         run: python vnext/prototype/bite-wall-memory-check.py
+
+      # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
+      - name: Приёмка записи памяти через службу (bite-memory-write.py)
+        run: python vnext/prototype/bite-memory-write.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

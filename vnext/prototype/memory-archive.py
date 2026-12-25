@@ -17,16 +17,15 @@ r"""ГОРЯЧАЯ ПАМЯТЬ И АРХИВ: унести из раздела 
 остальные сами». Чужую можно ПОКАЗАТЬ (--preview), но не перенести: у переноса чужой
 памяти нет способа узнать, что в ней важно её владельцу.
 
-ПОТЕРЬ НОЛЬ ПО ПОСТРОЕНИЮ: перенос — это INSERT в архив и только ПОТОМ укорачивание
-горячего тела, обе правки в ОДНОЙ транзакции, и прежнее тело раздела целиком остаётся
-в истории разделов. Ни один путь этого инструмента не удаляет текст.
+ПОТЕРЬ НОЛЬ ПО ПОСТРОЕНИЮ: перенос — это строки в архив и укорачивание горячего тела ОДНОЙ
+транзакцией, и прежнее тело раздела целиком остаётся в истории разделов. Ни один путь этого
+инструмента не удаляет текст. Пишет служба контура (тело memory-write); здесь — разметка,
+проверка суммы знаков и печать. Раздел изменён другим вызовом, пока шёл этот, — отказ.
 
-🎯 КАРТОЧКА #627: перенос ТЕМ ЖЕ ВЫЗОВОМ пересобирает слой записей (`phoenix_records`,
-инструмент memory-records.py) раздела, из которого унесли куски — тем же приёмом, каким
-это уже делает save-phoenix.py после сохранения тела (карточка #525, часть А, пункт 2).
-До этой правки перенос трогал только phoenix/phoenix_archive/phoenix_history, а записи
-оставались от ПРЕЖНЕГО (более длинного) тела до следующего сохранения памяти — и поиск
-по памяти (find-phoenix.py) находил в «живой памяти» то, что уже унесено в архив.
+🎯 КАРТОЧКА #627: перенос ТЕМ ЖЕ ВЫЗОВОМ сводит записи раздела (`phoenix_records`) с
+укороченным текстом. Иначе записи оставались бы от ПРЕЖНЕГО (более длинного) тела до
+следующего сохранения памяти — и поиск по памяти (find-phoenix.py) находил бы в «живой
+памяти» то, что уже унесено в архив. Сбой записей переноса не отменяет: он назван строкой.
 
 Зовут так:
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --section state --preview
@@ -37,17 +36,14 @@ r"""ГОРЯЧАЯ ПАМЯТЬ И АРХИВ: унести из раздела 
 from __future__ import annotations
 
 import argparse
-import contextlib      # #627: захват вывода memory-records.py при пересборке после переноса
 import datetime
-import importlib.util  # #627: memory-records.py грузится тем же приёмом, что и save-phoenix.py
-import io              # #627: буфер для contextlib.redirect_stdout
 import os
 import pathlib
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import mezo_memory  # noqa: E402 — запись памяти у службы контура: вызов и разбор её ответа
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
 
 # Прежние имена предметов записи: лежат в поле phoenix_records.subject, пока раздел не сохранили
@@ -480,149 +476,10 @@ def show(conn, role, section):
 показать = show
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# 🎯 КАРТОЧКА #627 — ПЕРЕСБОРКА СЛОЯ ЗАПИСЕЙ ПОСЛЕ ПЕРЕНОСА В АРХИВ.
-#
-# ОБРАЗЕЦ: save-phoenix.py::rebuild_records() (карточка #525, часть А, пункт 2) —
-# тот же приём переносится сюда почти дословно, только для действия «перенос» вместо
-# «сохранение тела». ЗАЧЕМ: слой `phoenix_records` — ПРОИЗВОДНОЕ от тела раздела
-# phoenix, а не второй источник правды. move_to_archive() укорачивает тело раздела
-# (переносит куски в phoenix_archive), и записи, разобранные из ПРЕЖНЕГО (более
-# длинного) тела, начинают нести унесённый текст как «живой» — до следующего
-# save-phoenix.py. find-phoenix.py ищет по phoenix_records и находит в «живой памяти»
-# то, что уже унесено в архив — ровно та путаница, против которой у find-phoenix.py
-# есть отдельный исход «в живой памяти нет, в архиве есть» (код 4).
-#
-# ПОЧЕМУ ОТКАЗ ЗДЕСЬ НЕ ОТМЕНЯЕТ ПЕРЕНОС: к моменту вызова перенос УЖЕ ЗАПИСАН и
-# закоммичен (строка «✅ ПЕРЕНЕСЕНО» уже напечатана) — это состоявшийся факт. Слой
-# записей — вторичная выборка того же текста, полезная, но не обязательная для того,
-# чтобы память была цела. Отказавший слой — это ДОЛГ (пересобрать рукой), а не повод
-# откатывать уже состоявшийся перенос: отката тут и нет технически (перенос — отдельная
-# закоммиченная транзакция), а откатывать её задним числом опаснее, чем оставить долг.
-#
-# ПОЧЕМУ ЛОВИТСЯ И SystemExit: обе функции memory-records.py, rebuild() и parse(),
-# на ВСЕХ отказных ветках зовут именно sys.exit(текст), а не возвращают код ошибки, —
-# это подняло бы SystemExit наружу. Поймай здесь только Exception — и sys.exit() внутри
-# вызванной функции прошёл бы МИМО этого try, прервал бы весь процесс memory-archive.py
-# ПОСЛЕ того, как тот уже напечатал «✅ ПЕРЕНЕСЕНО» и объявил об успехе, — роль увидела
-# бы трассировку вместо честного предупреждения и решила бы, что перенос сломан целиком,
-# хотя сломан лишь вторичный слой.
-#
-# 🔑 КОД ВЫХОДА --move: отказ пересборки НЕ меняет код возврата memory-archive.py —
-# main() не смотрит на исход этой функции вовсе, она зовётся ради побочного эффекта
-# и печати, тем же приёмом, что и save-phoenix.py (там rebuild_records() тоже не влияет
-# на код выхода). Перенос — состоявшееся действие, и оно не обязано провалиться из-за
-# долга вторичного слоя.
-# ═══════════════════════════════════════════════════════════════════════════════
-
-_RECORDS_NUMBERS_RE = re.compile(
-    r"НОМЕРА СОХРАНЕНЫ у (\d+) записей · новых (\d+) · удалено (\d+)")
-_RECORDS_LOST_RE = re.compile(r"ПОЛЯ ПОТЕРЯНЫ у (\d+) записей")
-_RECORDS_FIRST_RE = re.compile(r"→ (\d+) записей")
-_RECORDS_ORPHAN_RE = re.compile(r"^\s*🔸 (.+)$")
-
-
-def _one_line(e):
-    """Текст исключения ОДНОЙ строкой: sys.exit(текст) из memory-records.py часто несёт
-    многострочное объяснение (пустые строки, отступы «👉») — оно годится в лог целиком,
-    но не в одну строку предупреждения. Переносы схлопываются в пробелы."""
-    return " ".join(str(e).split())
-
-
-def _records_summary_line(text, first_parse):
-    """Собрать ОДНУ строку-итог из захваченного вывода mr.rebuild()/mr.parse() —
-    те печатают много (сама пересборка, номера, отчёт об осиротевших полях), а здесь
-    нужна одна строка рядом с «✅ ПЕРЕНЕСЕНО», не полный отчёт при каждом переносе.
-    → строка или None, если ожидаемый узор в тексте не нашёлся (тогда зовущий код
-    печатает полный текст — см. full_needed ниже, молчания тут нет)."""
-    if first_parse:
-        m = _RECORDS_FIRST_RE.search(text)
-        if not m:
-            return None
-        return f"🧩 записи раздела: разобрано {m.group(1)} записей (первый разбор)"
-    m = _RECORDS_NUMBERS_RE.search(text)
-    if not m:
-        return None
-    n, k, d = m.group(1), m.group(2), m.group(3)
-    mj = _RECORDS_LOST_RE.search(text)
-    j = mj.group(1) if mj else "0"
-    lines = [f"🧩 записи раздела: сохранили номер {n} · новых {k} · удалено {d} · "
-              f"осиротевших полей {j}"]
-    if mj and int(j) > 0:
-        for line in text.splitlines():
-            mm = _RECORDS_ORPHAN_RE.match(line)
-            if mm:
-                lines.append(f"   🔸 {mm.group(1)}")
-    return "\n".join(lines)
-
-
-def _rebuild_records_after_move(db_path, role, section, actor):
-    """Пересобрать слой `phoenix_records` раздела role/section ПОСЛЕ того, как перенос
-    в архив уже записан и закоммичен (карточка #627). См. пояснение блоком выше файла
-    функции. Открывает СВОЁ соединение к db_path (то же, что использовал move_to_archive()
-    для переноса, — то соединение к этому моменту уже отработало свою транзакцию).
-    Отказ печатает громкое предупреждение и НЕ бросает исключение наружу: caller
-    (move_to_archive()) не смотрит на исход этой функции вообще, она вызывается ради
-    побочного эффекта и печати.
-    """
-    tool = pathlib.Path(__file__).with_name("memory-records.py")
-    if not tool.exists():
-        print(f"⚠️ ЗАПИСИ РАЗДЕЛА НЕ ПЕРЕСОБРАНЫ: файла нет: {tool} — перенос УЖЕ ЗАПИСАН, "
-              f"это не отменяется. Пересобери рукой (когда файл появится): "
-              f"python {tool.as_posix()} --role {role} --section {section} --rebuild")
-        return
-
-    conn2 = None
-    buffer = io.StringIO()
-    first_parse = False
-    outcome = None
-    try:
-        # Тот же приём, каким memory-records.py сама грузит memory-archive.py: importlib.
-        spec = importlib.util.spec_from_file_location("memory_records_after_move", tool)
-        mr = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mr)
-
-        conn2 = sqlite3.connect(str(db_path))
-        if not mr.has_table(conn2):
-            print("ℹ️ слой записей памяти не заведён (шаг схемы 20260904-phoenix-records)"
-                  " — пересборка пропущена")
-            return
-
-        prior_count = conn2.execute(
-            "SELECT COUNT(*) FROM phoenix_records WHERE role=? AND section=?",
-            (role, section)).fetchone()[0]
-        first_parse = (prior_count == 0)
-        with contextlib.redirect_stdout(buffer):
-            if prior_count:
-                outcome = mr.rebuild(conn2, role, section, actor)
-            else:
-                mr.parse(conn2, role, section, actor)
-    except (Exception, SystemExit) as e:
-        print(f"⚠️ ЗАПИСИ РАЗДЕЛА НЕ ПЕРЕСОБРАНЫ: {_one_line(e)} — перенос УЖЕ ЗАПИСАН, "
-              f"это не отменяется. Пересобери рукой: python {tool.as_posix()} "
-              f"--role {role} --section {section} --rebuild")
-        return
-    finally:
-        if conn2 is not None:
-            conn2.close()
-
-    text = buffer.getvalue()
-    summary = _records_summary_line(text, first_parse)
-    if summary:
-        print(summary)
-    # Полный захваченный текст — когда сборка НЕ сходится (итог=1 у rebuild(), либо
-    # «РАСХОЖДЕНИЕ» в тексте parse()) или по явному слову MEZO_VERBOSE_RECORDS=1.
-    # Под этими условиями молчания нет: строка-итог одна ВСЕГДА, кроме случая, когда
-    # узор в тексте не нашёлся вовсе, — тогда полный текст печатается взамен неё.
-    full_needed = ((outcome not in (None, 0)) or ("РАСХОЖДЕНИЕ" in text)
-                    or summary is None
-                    or os.environ.get("MEZO_VERBOSE_RECORDS") == "1")
-    if full_needed:
-        print(text)
-
-
 def move_to_archive(conn, db_path, role, section, numbers, actor):
-    body, saved = read_section(conn, role, section)
+    # Что прочитано, запоминается ДО самого текста: запись между двумя чтениями кончится отказом службы
+    _, seen = mezo_memory.read_section(conn, role, section)
+    body, _ = read_section(conn, role, section)
     chunks, method = blocks(body)
     bad = [n for n in numbers if not (1 <= n <= len(chunks))]
     if bad:
@@ -648,63 +505,33 @@ def move_to_archive(conn, db_path, role, section, numbers, actor):
                  "Это отказ по построению: память не место для «почти сошлось».")
     print("  ✅ сумма сошлась: горячее + унесённое = прежнее тело, знак в знак")
 
-    conn.execute("BEGIN")
-    # 🕐 ОДНА МЕТКА ВРЕМЕНИ НА ДЕЙСТВИЕ (возврат COORD, карточка #605, вариант «б»).
-    # Это ОДНО действие («штатный перенос») пишет ВРЕМЯ в ТРИ места: moved_at КАЖДОГО
-    # унесённого блока в phoenix_archive, saved_at раздела в phoenix и saved_at строки
-    # phoenix_history. До этой правки каждое место звало СВОЙ datetime('now') СВОЕЙ
-    # отдельной командой SQL (phoenix_archive — DEFAULT схемы, остальные — inline) —
-    # а SQLite держит 'now' одинаковым только ВНУТРИ одной команды, не между отдельными
-    # командами одной транзакции: секунда между ними МОГЛА перещёлкнуть. read-phoenix.py
-    # (archive_move_look) сравнивает эти поля СТРОКАМИ — расхождение читалось бы им как
-    # разрыв цепочки переносов. ⇒ время берётся у ИСТОЧНИКА (самой базы, той же
-    # транзакцией) ОДИН раз и подставляется ПАРАМЕТРОМ во все три места.
-    move_time = conn.execute("SELECT datetime('now')").fetchone()[0]
-    for i in taken:
-        chunk = chunks[i - 1]
-        conn.execute(
-            "INSERT INTO phoenix_archive (role, section, topic, body, body_chars, "
-            "moved_at, moved_by, origin_saved_at) VALUES (?,?,?,?,?,?,?,?)",
-            (role, section, chunk["тема"], chunk["тело"], chunk["знаков"], move_time, actor, saved))
-    conn.execute("UPDATE phoenix SET body=?, saved_at=? "
-                 "WHERE role=? AND section=?", (new_body, move_time, role, section))
-    # 🩸 ЗАПИСЬ В ИСТОРИЮ РАЗДЕЛОВ — ОБЯЗАТЕЛЬНА, И ВОТ ЧЕМ ЭТО ОПЛАЧЕНО.
-    # Первая редакция меняла горячее тело напрямую и историю не трогала. Общий прогон
-    # тем же часом покраснел: «память: правка мимо инструмента, расхождений 1» — и был
-    # прав. Прежнее тело уцелело (его положило последнее обычное сохранение), но НОВОЕ
-    # в историю не попало, то есть след правки оборвался ровно на ней.
-    # ⚡ КЛАСС: ИНСТРУМЕНТ, ПИШУЩИЙ В ОБЩЕЕ ХРАНИЛИЩЕ МИМО ШТАТНОГО ПУТИ, ЛОМАЕТ НЕ СВОЮ
-    # РАБОТУ, А ЧУЖУЮ ПРОВЕРКУ — и краснеет она у ВСЕХ ролей каждый прогон, указывая
-    # не на автора. Свой обход стои́т дороже своей же ошибки.
-    #
-    # ⚠️ ЭТИ ДВЕ СТРОКИ (SQL-текст INSERT) — ЯКОРЬ ПОЛОМКИ ③д ПРИЁМКИ
-    # bite-archive-move-look.py (ARCHIVE_HISTORY_BLOCK): приёмка ищет их БУКВАЛЬНО
-    # в тексте ЭТОГО файла, чтобы подложить нарочную порчу «второй источник времени».
-    # Меняя структуру ЭТОГО вызова — не меняй эти две строки SQL-литерала: сместится
-    # якорь, и поломка ③д начнёт биться мимо (карточка #627, ловушка ②).
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='phoenix_history'").fetchone():
-        conn.execute(
-            "INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, "
-            "actor, reason, prev_chars) VALUES (?,?,?,?,?,?,?,?)",
-            (role, section, new_body, len(new_body), move_time, actor,
-             f"archive-move: унесено {len(taken)} кусков, {moved_chars} знаков", len(body)))
-    else:
+    # Дальше пишет служба, одной транзакцией и ОДНИМ часом: куски в phoenix_archive, укороченный текст
+    # раздела, версия в историю и записи раздела. Час один нарочно (возврат COORD, карточка #605):
+    # read-phoenix.py (archive_move_look) узнаёт перенос по равенству часов архива, раздела и истории.
+    tool = pathlib.Path(__file__).with_name("memory-records.py")
+    part, why = mezo_memory.records_part(tool, new_body)
+    conn.close()
+    base = pathlib.Path(db_path).as_posix()
+    answer = mezo_memory.write(__file__, {
+        "cmd": "archive-move", "db": str(db_path), "dry_run": False, "role": role, "actor": actor,
+        "section": section, "seen": seen, "body": new_body,
+        "reason": f"archive-move: унесено {len(taken)} кусков, {moved_chars} знаков", "records": part,
+        "moved": [{"topic": chunks[i - 1]["тема"], "body": chunks[i - 1]["тело"]} for i in taken],
+    }, f"python {pathlib.Path(__file__).resolve().as_posix()} --db {base} --role {role} --list")
+    if answer["version"] is None:
         print("⚠️ ИСТОРИИ РАЗДЕЛОВ В ЭТОЙ БАЗЕ НЕТ — перенос НЕобратим штатным путём. "
               "Это сказано вслух, а не пропущено молча.")
-    conn.commit()
-    archive_totals = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(body_chars),0) FROM phoenix_archive "
-        "WHERE role=? AND section=?", (role, section)).fetchone()
-    print(f"✅ ПЕРЕНЕСЕНО. В архиве этого раздела: {archive_totals[0]} кусков, "
-          f"{archive_totals[1]} знаков")
-    print("⚠️ Прежнее тело раздела ЦЕЛИКОМ осталось в истории разделов — "
-          "перенос обратим: save-phoenix --history / --restore <номер>")
-    # 🎯 КАРТОЧКА #627, ПУНКТ 1: слой `phoenix_records` пересобирается ТЕМ ЖЕ ВЫЗОВОМ,
-    # СРАЗУ после того, как перенос напечатал «✅ ПЕРЕНЕСЕНО» и закоммитился — а не ждёт
-    # следующего save-phoenix.py. Строка о записях — ПОСЛЕ «✅ ПЕРЕНЕСЕНО» (это отдельный,
-    # вторичный шаг над уже состоявшимся переносом, а не условие его успеха). См. разбор
-    # над _rebuild_records_after_move() — тот же приём, что и в save-phoenix.py.
-    _rebuild_records_after_move(db_path, role, section, actor)
+    print(f"✅ ПЕРЕНЕСЕНО. В архиве этого раздела: {answer['archive_pieces']} кусков, "
+          f"{answer['archive_chars']} знаков")
+    if answer["version"] is not None:
+        print("⚠️ Прежнее тело раздела ЦЕЛИКОМ осталось в истории разделов — "
+              "перенос обратим: save-phoenix --history / --restore <номер>")
+    # 🎯 КАРТОЧКА #627, ПУНКТ 1: строка о записях — ПОСЛЕ «✅ ПЕРЕНЕСЕНО»: это выборка того же текста,
+    # и её сбой состоявшегося переноса не отменяет.
+    for line in mezo_memory.records_lines(answer["records"], why,
+                                          f"python {tool.as_posix()} --db {base} --role {role} "
+                                          f"--section {section} --rebuild", dry=False):
+        print(line)
 
 
 def find_in_archive(conn, role, word):
@@ -791,7 +618,7 @@ def main() -> int:
     a = ap.parse_args()
 
     db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
-    conn = sqlite3.connect(str(db))
+    conn = mezo_memory.open_to_read(db)
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='phoenix_archive'"
                         ).fetchone():
         # путь шага — ОТ РАСПОЛОЖЕНИЯ ЭТОГО СКРИПТА (как у memory-records.py), а не от

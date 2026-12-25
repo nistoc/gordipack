@@ -1,0 +1,272 @@
+"""mezo_memory.py — общая часть инструментов, которые пишут память ролей.
+
+Память роли (разделы, их версии, архив, записи с полями) пишет служба контура: тело memory-write,
+vnext/service/GordiWall/MemoryWriteBody*.cs. Инструментов, которые её об этом просят, три:
+  save-phoenix.py ..... сохранить раздел, отметить взгляд;
+  memory-archive.py ... перенести куски раздела в архив;
+  memory-records.py ... разобрать раздел на записи, дописать, снять или перенести запись.
+Каждый читает, судит и печатает сам, а здесь лежит то, что у них одинаково:
+  · open_to_read, read_section ... прочитать раздел и запомнить, ЧТО прочитано: служба сверит это
+    перед записью и откажет, если раздел тем временем изменил кто-то другой;
+  · write ........................ позвать службу и разобрать исход;
+  · records_part, records_lines .. куски раздела для записей и строки об итоге.
+
+⚖️ ТРИ ИСХОДА ВЫЗОВА, И ОНИ НЕ СЛИВАЮТСЯ:
+  записано .......... код 0 и ответ, сошедшийся с запросом: печатаем по его фактам;
+  не записано ....... служба отказала или откатила всё (её строка и её код: 1, 64, 70) либо её нет (69);
+  исход неизвестен .. служба начала работу, а ответ не разобран: память МОГЛА измениться. Код 7 —
+                      свой, чтобы его не прочли ни как «записано», ни как «не записано».
+
+⚠️ Файл лежит в пакете дважды — в scripts/ и в vnext/prototype/, байт в байт: инструменты памяти
+живут в обоих каталогах. Правишь один — правь оба (сверяет vnext/tools/guard-pack-pairs.py).
+"""
+
+import hashlib
+import importlib.util
+import json
+import pathlib
+import sqlite3
+import sys
+
+NO_SERVICE_CODE = 69
+UNKNOWN_OUTCOME_CODE = 7
+
+# Служба печатает эти две строки сама; у save-phoenix.py они уже напечатаны, вторая пара лишняя
+DRY_LINES = ("⟨ХОЛОСТОЙ ПРОГОН⟩ база НЕ изменится", "⟨ХОЛОСТОЙ ПРОГОН ЗАВЕРШЁН⟩")
+
+# Начало строки отказа службы у каждой подкоманды: по нему код 70 читается как «не записано»
+LOST = {
+    "save": "память роли НЕ записана",
+    "look": "отметка взгляда НЕ записана",
+    "archive-move": "перенос в архив НЕ записан",
+    "records": "записи раздела НЕ записаны",
+    "record-fields": "поля записи НЕ дописаны",
+    "record-revoke": "запись НЕ помечена снятой",
+    "record-layer": "слой записей НЕ изменён",
+}
+
+
+# ───────────────────────────── чтение ─────────────────────────────
+
+def open_to_read(db):
+    """Открыть базу только на чтение. Файла нет — отказ словами, а не пустая новая база."""
+    try:
+        return sqlite3.connect(f"file:{pathlib.Path(db).as_posix()}?mode=ro", uri=True, timeout=5)
+    except sqlite3.OperationalError:
+        sys.exit(f"ERR: БД не найдена: {db}")
+
+
+def text_sha(text):
+    """Отпечаток текста: sha256 по UTF-8, как у службы. None — текста нет."""
+    return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_section(conn, role, section):
+    """→ (текст раздела или None, ключ seen для службы).
+
+    Номер версии читается ДО текста: запись, пришедшая между двумя запросами, даст текст новее номера,
+    и служба откажет. В обратном порядке прежний текст ушёл бы с новым номером."""
+    version = None
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history'").fetchone():
+        version = conn.execute("SELECT MAX(id) FROM phoenix_history WHERE role=? AND section=?",
+                               (role, section)).fetchone()[0]
+    row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?", (role, section)).fetchone()
+    body = row[0] if row else None
+    return body, {"body_sha256": text_sha(body), "version_id": version}
+
+
+# ───────────────────────────── записи раздела ─────────────────────────────
+
+def one_line(e):
+    """Текст исключения одной строкой: у отказов memory-records.py он многострочный."""
+    return " ".join(str(e).split())
+
+
+def records_part(tool, body):
+    """→ (ключ records для службы, None) либо (None, почему куски не собраны).
+
+    Режет текст и угадывает предмет с часом memory-records.py — единственное место этих правил. Его отказ
+    сохранению не помеха: записи — выборка того же текста, их пересобирают и рукой."""
+    if not tool.exists():
+        return None, f"файла нет: {tool}"
+    try:
+        spec = importlib.util.spec_from_file_location("memory_records", tool)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.request_part(body), None
+    except (Exception, SystemExit) as e:  # noqa: BLE001 — sys.exit внутри модуля вызова не роняет
+        return None, one_line(e) or type(e).__name__
+
+
+def lost_fields(removed):
+    """Удалённые записи, с которыми пропали поля, проставленные рукой: текст изменился, а перенести поля на
+    новый текст значило бы утверждать непроверенное; либо одинаковых кусков стало меньше, а поля у них были
+    разные. Осталась запись с тем же текстом и теми же полями (twin_kept) — потери нет."""
+    return [r for r in removed
+            if (r["source"] or r["expiry_cond"] or r["alive"] != "active" or r["layer"] not in (None, "hot"))
+            and not r["twin_kept"]]
+
+
+def lost_line(record):
+    """Первая строка записи — и слой, если запись была унесена из живого."""
+    text = (record["body"] or "").strip()
+    layer = "" if record["layer"] in (None, "hot") else f"  [слой был: {record['layer']}]"
+    return f"🔸 «{text.splitlines()[0][:70] if text else ''}»{layer}"
+
+
+def records_lines(records, reason, command, dry, only_changes=False):
+    """Строки об итоге сведения записей: одна строка-итог, под ней — записи, потерявшие поля.
+
+    reason — почему клиент не прислал куски; command — чем пересобрать рукой; only_changes — молчать, если
+    записи и так шли вровень с текстом (вызов, не менявший текста)."""
+    tail = ("холостой прогон — живая база не тронута" if dry
+            else f"запись раздела состоялась, пересобери рукой: {command}")
+    if records["state"] == "skipped":
+        return [f"⚠️ записи раздела НЕ ПЕРЕСОБРАНЫ: {reason} — {tail}"] if reason else []
+    if records["state"] == "failed":
+        return [f"⚠️ записи раздела НЕ ПЕРЕСОБРАНЫ: {one_line(records['reason'])} — {tail}"]
+    if records["state"] == "no-table":
+        return [] if only_changes else [
+            "ℹ️ слой записей памяти не заведён (шаг схемы 20260904-phoenix-records) — пересборка пропущена"]
+    if only_changes and not records["added"] and not records["removed"]:
+        return []
+    if not records["before"]:
+        return [f"🧩 записи раздела: разобрано {records['total']} записей (первый разбор)"]
+    lost = lost_fields(records["removed"])
+    return [f"🧩 записи раздела: сохранили номер {records['kept']} · новых {records['added']} · "
+            f"удалено {len(records['removed'])} · осиротевших полей {len(lost)}"] \
+        + [f"   {lost_line(r)}" for r in lost]
+
+
+# ───────────────────────────── ответ службы ─────────────────────────────
+
+def _count(value, least=0):
+    return type(value) is int and value >= least
+
+
+def _count_or_none(value, least=0):
+    return value is None or _count(value, least)
+
+
+def _hour(value):
+    return isinstance(value, str) and value != ""
+
+
+def _lines(value):
+    return isinstance(value, list) and all(isinstance(line, str) for line in value)
+
+
+def _records_ok(records, part):
+    """Итог записей: состояние из перечня, а счёт сходится с присланными кусками."""
+    if not isinstance(records, dict):
+        return False
+    state = records.get("state")
+    if part is None:
+        return state == "skipped"
+    if state == "failed":
+        return isinstance(records.get("reason"), str)
+    if state != "done":
+        return state == "no-table"
+    kept, added, removed = records.get("kept"), records.get("added"), records.get("removed")
+    return (_count(kept) and _count(added) and isinstance(removed, list) and _count(records.get("before"))
+            and records.get("total") == len(part["pieces"]) == kept + added
+            and records["before"] == kept + len(removed)
+            and all(isinstance(r, dict) and _count(r.get("id"), 1) and isinstance(r.get("body"), str)
+                    and type(r.get("twin_kept")) is bool
+                    and {"subject", "source", "expiry_cond", "alive", "layer"} <= r.keys() for r in removed))
+
+
+def _stored_ok(stored):
+    return stored is None or (isinstance(stored, dict) and _count(stored.get("chars"))
+                              and isinstance(stored.get("sha256"), str))
+
+
+def _answer_ok(answer, request):
+    """Каждый факт, по которому печатает инструмент, назван и допустим; холостой ли прогон — как просили."""
+    if not isinstance(answer, dict) or answer.get("dry_run") is not request["dry_run"]:
+        return False
+    cmd, part = request["cmd"], request.get("records")
+    if cmd == "records":
+        return answer.get("state") == "done" and _records_ok(answer, part)
+    if cmd == "record-layer":
+        return answer.get("changed") == len(request["ids"]) and _hour(answer.get("at"))
+    if cmd in ("record-fields", "record-revoke"):
+        changed, owner = answer.get("changed"), answer.get("owner", "")
+        return type(changed) is int and changed in (0, 1) and (owner is None or (isinstance(owner, str) and owner != ""))
+    if not _records_ok(answer.get("records"), part):
+        return False
+    if cmd == "archive-move":
+        return (_hour(answer.get("saved_at")) and _count_or_none(answer.get("version", 0), 1)
+                and _count(answer.get("archive_pieces"), len(request["moved"]))
+                and _count(answer.get("archive_chars")) and _stored_ok(answer.get("stored", 0)))
+    if not (type(answer.get("looked")) is bool and _lines(answer.get("touch")) and _lines(answer.get("mark"))):
+        return False
+    if cmd == "look":
+        return _hour(answer.get("at"))
+    return (_hour(answer.get("saved_at")) and _count_or_none(answer.get("version", 0), 1)
+            and _count_or_none(answer.get("archived", "")) and _stored_ok(answer.get("stored", 0)))
+
+
+def _parsed(out, request):
+    """Ответ — ровно одна строка JSON, сошедшаяся с запросом; иначе None. Делим только по «\\n»: внутри строк
+    JSON он всегда записан двумя знаками, а прочие разделители строк в тексте памяти встречаются."""
+    lines = [line for line in out.replace("\r\n", "\n").split("\n") if line]
+    if len(lines) != 1:
+        return None
+    try:
+        answer = json.loads(lines[0])
+    except ValueError:
+        return None
+    return answer if _answer_ok(answer, request) else None
+
+
+def write(script_file, request, look):
+    """Позвать службу → разобранный ответ. Не записано или исход неизвестен — слова в поток ошибок и выход с кодом.
+
+    look — чем посмотреть, что лежит в базе: печатается при неизвестном исходе."""
+    lost = LOST[request["cmd"]]
+    dry = request["dry_run"]
+    try:
+        import mezo_wall
+    except ImportError as e:
+        code, out, err = (NO_SERVICE_CODE, "",
+                          f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
+                          f"его кладёт обновление контура: update-tools.py --apply\n")
+    else:
+        code, out, err = mezo_wall.call_body(script_file, "memory-write", request)
+    said = [line for line in err.splitlines() if not (dry and line.startswith(DRY_LINES))]
+    sys.stdout.flush()
+
+    if code == 0:
+        answer = _parsed(out, request)
+        if answer is not None:
+            for line in said:
+                print(line, file=sys.stderr)
+            return answer
+    elif code == NO_SERVICE_CODE:
+        for line in said:
+            print(line, file=sys.stderr)
+        print(f"⛔ {lost}; скажи владельцу живым словом и остановись: память ролей пишет служба контура, а она не "
+              f"нашлась или не запустилась.", file=sys.stderr)
+        print("   👉 Канал НЕ изобретай. Служба ставится ДО инструментов: сначала её собирают и проверяют, потом "
+              "обновляют скрипты (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
+        sys.exit(NO_SERVICE_CODE)
+    elif code in (1, 64) or (code == 70 and said and said[0].startswith(lost)):
+        # Служба отказала до записи или откатила всё: из этого вызова в базе ничего нет
+        for i, line in enumerate(said):
+            print(f"⛔ {line}" if i == 0 and line.startswith(lost) else line, file=sys.stderr)
+        if code == 64:
+            print(f"⛔ {lost}: служба не приняла запрос. Если служба старше этого инструмента — сначала собери и "
+                  f"проверь службу его выпуска (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
+        sys.exit(code)
+
+    # Служба запускалась, а ответ не разобран — запись могла состояться
+    if dry:
+        print("⛔ исход неизвестен — холостой прогон: живая база не менялась, но ответ службы не разобран; настоящая "
+              "запись с той же службой дала бы тот же сбой.", file=sys.stderr)
+    else:
+        print(f"⛔ исход неизвестен: память могла измениться, а ответ службы не разобран. Прежде чем повторять, "
+              f"посмотри, что лежит в базе: {look}", file=sys.stderr)
+    print(f"   служба: код {code}; ответ: "
+          f"{' · '.join(x for x in (out.strip()[:300], ' '.join(said)[:300]) if x) or 'пусто'}", file=sys.stderr)
+    sys.exit(UNKNOWN_OUTCOME_CODE)

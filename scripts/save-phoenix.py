@@ -1,25 +1,28 @@
 """
 save-phoenix.py — CLI для агента: сохранить phoenix-память в mezosync.db.
 
+Скрипт читает раздел, судит новый текст и печатает; ПИШЕТ служба контура (тело memory-write) одной транзакцией:
+текст, версию, журнал, отметку прочитанного и записи раздела. Раздел изменён другим вызовом, пока шёл этот, —
+отказ: из двух одновременных сохранений второе больше не затирает первое. Служба не нашлась — код 69; исход
+неизвестен (служба начала работу, а ответ не разобран) — код 7.
+
 Использование:
     python <КОНТУР>/.mezosync/scripts/save-phoenix.py --role COORD --section state --body "текст памяти"
     python <КОНТУР>/.mezosync/scripts/save-phoenix.py --role COORD --section state --file phoenix-state.md
 """
 
 import argparse
-import contextlib      # #525: захват вывода memory-records.py при автопересборке записей
 import difflib         # #616: похожесть «исчезнувшей» строки на строки нового тела
 import importlib.util
-import io              # #525: буфер для contextlib.redirect_stdout
-import os              # #525: MEZO_VERBOSE_RECORDS
+import os
 import re
 import sqlite3
 import dryrun          # холостой прогон (13.08)
 import sys
-import time            # #656: предел ожидания занятой базы при копии для предпросмотра
 from collections import Counter
 from pathlib import Path
 
+import mezo_memory     # запись памяти — у службы контура; здесь вызов и разбор её ответа
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
 # карточка #466, пункт ①: снимок отметки прочитанного вместе с разделом state и проверка нового
@@ -30,15 +33,22 @@ except Exception:  # noqa: BLE001
     read_mark = None
 
 
-def read_mark_call(name, *args, **kwargs):
-    """→ строки модуля read_mark; сбой — одна строка, сохранение идёт дальше."""
+def read_mark_request(conn, touch, snapshot):
+    """→ ключи запроса к службе об отметке прочитанного: чей это чат и какими командами подсказать роли, вернуть ли
+    отметку, если чат новый (touch), и как назвать снимок отметки (snapshot; None — снимка не делать).
+    Сам отметку скрипт не двигает: её пишет служба той же рукой, что и память. Без модуля read_mark — ничего из этого."""
+    nothing = {"chat": None, "reader_script": None, "db_option": None, "dbq": None, "touch": False, "snapshot": None}
     if read_mark is None:
-        return []
+        return nothing
     try:
-        return getattr(read_mark, name)(*args, **kwargs)
-    except Exception as e:  # noqa: BLE001
-        return [f"⚠️ отметка прочитанного: шаг «{name}» НЕ выполнился ({e}) — память сохраняется "
-                f"без него"]
+        return {"chat": os.environ.get(read_mark.CHAT_ENV),
+                "reader_script": (read_mark.HERE / "read-messages.py").as_posix(),
+                "db_option": read_mark._db_option(conn),
+                "dbq": (read_mark.HERE / "db-q.py").as_posix(),
+                "touch": touch, "snapshot": snapshot}
+    except Exception as e:  # noqa: BLE001 — отказ модуля сохранения не роняет
+        print(f"⚠️ отметка прочитанного: команды подсказок НЕ собраны ({e}) — память сохраняется без неё")
+        return nothing
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -807,6 +817,15 @@ def returned_old_version(conn, role, section, body, prev_body, restoring, has_hi
     return same[-1] if same else None
 
 
+def restore_mark_line(restoring, reader):
+    """Возврат версии снимка отметки прочитанного не двигает: роль вернула прежний текст, а не перечитала ленту.
+    Снимает снимок с запроса и возвращает строку об этом (пусто — снимка и не было)."""
+    if not restoring or reader["snapshot"] is None:
+        return []
+    reader["snapshot"] = None
+    return ["↩ снимок отметки прочитанного не сдвинут: это возврат версии (--restore)"]
+
+
 def old_version_refusal(role, section, version):
     """Строки отказа ② — номер и час возвращаемой версии и что делать, если возврат задуман."""
     vid, actor, saved_at, _ = version
@@ -1026,11 +1045,14 @@ def main():
     if body is not None and args.body:
         body = body.replace("\r\n", "\n").replace("\r", "\n")
 
-    try:  # mode=rw: connect НЕ создаёт пустую БД-фантом при опечатке пути (П1 16.07)
-        conn = dryrun.connect(f"file:{args.db}?mode=rw", args.dry_run,
-                              uri=True, timeout=5)
-    except sqlite3.OperationalError:
-        sys.exit(f"ERR: БД не найдена: {args.db}")
+    # Скрипт базу только читает. Холостой прогон — на копии в памяти, с громкой подписью в начале и на выходе.
+    if args.dry_run:
+        try:
+            conn = dryrun.connect(f"file:{args.db}?mode=ro", True, uri=True, timeout=5)
+        except sqlite3.OperationalError:
+            sys.exit(f"ERR: БД не найдена: {args.db}")
+    else:
+        conn = mezo_memory.open_to_read(args.db)
     # ── 🩸 ЗАЩИТА ПАМЯТИ РОЛИ. Правка @PROTO в шаблоне gordipack (17:02 UTC), перенесена
     # в живой инструмент моей рукой — граница зон: шаблон его, `.mezosync/scripts` мои.
     # Случай @RCC 07.08 16:56 UTC дословно: правил секцию скриптом, тот упал ПОСЛЕ открытия
@@ -1043,9 +1065,8 @@ def main():
     # ⚖️ Порога «не меньше 200 знаков», как предлагал @RCC, здесь НЕТ намеренно: секция
     # launcher — законно ОДНА СТРОКА, и такой порог убил бы её. Поэтому два правила разных
     # сортов: пустота запрещена ВСЕГДА, а обвал в разы — только против ПРЕЖНЕГО размера.
-    prev = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
-                        (role, args.section)).fetchone()
-    prev_body = prev[0] if prev else None
+    # seen — что прочитано: служба сверит это под замком перед записью
+    prev_body, seen = mezo_memory.read_section(conn, role, args.section)
     was = len(prev_body) if prev_body is not None else 0
 
     has_confirmed_col = "confirmed_at" in {r[1] for r in conn.execute("PRAGMA table_info(phoenix)")}
@@ -1071,6 +1092,8 @@ def main():
         rows = conn.execute(
             "SELECT id, saved_at, body_chars, actor, reason, body FROM phoenix_history "
             "WHERE role=? AND section=? ORDER BY id DESC", (role, args.section)).fetchall()
+        in_archive = [v[0] for v in section_versions(conn, role, args.section)
+                      if v[0] not in {r[0] for r in rows}]
         conn.close()
         if not rows:
             sys.exit(f"⛔ У секции {role}/{args.section} версий НЕТ.\n"
@@ -1081,32 +1104,50 @@ def main():
             head = next((l.strip() for l in b.splitlines() if l.strip()), "")[:64]
             print(f"  {'→' if i == 0 else ' '} id={vid:<5} {ts}  {ch:>6} знаков  "
                   f"{act:<9} {why:<20} {head}")
+        if in_archive:
+            print(f"  … и ещё {len(in_archive)} версий в архиве истории (id от {min(in_archive)} до "
+                  f"{max(in_archive)}): вернуть любую — --restore <id>")
         print("\n  → новейшая обязана совпадать с текущим телом секции. Если не совпала —")
         print("    текст правили мимо инструмента, и это стоит разобрать, а не сгладить.")
         return
 
-    # 🎯 КАРТОЧКА #466: новый чат роли, впервые пишущий память, возвращает отметку прочитанного
-    # ДО записи — иначе снимок ниже лёг бы на НЕ возвращённую отметку, и окно прежнего чата
-    # пропало бы навсегда. Только своей рукой и не вхолостую.
-    if actor == role and not args.dry_run:
-        for line in read_mark_call("first_touch", conn, role, "save-phoenix"):
+    def ask_service(cmd, text, reader, **keys):
+        """Собрать запрос, закрыть своё соединение и позвать службу. text — текст раздела после вызова: по нему
+        режутся записи. → (ответ, строки о записях раздела)."""
+        tool = vnext_tool("memory-records.py")
+        part, reason = mezo_memory.records_part(tool, text)
+        where = f" --role {role} --section {args.section}{reader['db_option'] or ''}"
+        request = {"cmd": cmd, "db": str(Path(args.db)), "dry_run": args.dry_run, "role": role, "actor": actor,
+                   "section": args.section, "seen": seen, "records": part, **reader, **keys}
+        conn.close()
+        answer = mezo_memory.write(__file__, request, f"python {Path(__file__).resolve().as_posix()}{where} --history")
+        # Новый чат роли: отметку прочитанного служба вернула ДО записи памяти — об этом говорим первым
+        for line in answer["touch"]:
             print(line)
+        return answer, mezo_memory.records_lines(answer["records"], reason,
+                                                 f"python {tool.as_posix()}{where} --rebuild", args.dry_run,
+                                                 only_changes=cmd == "look")
+
+    # 🎯 КАРТОЧКА #466: снимок отметки прочитанного — только с разделом state и не вхолостую; новый чат роли,
+    # впервые пишущий память своей рукой, возвращает отметку (возврат делает служба перед записью).
+    def reader_keys(how):
+        return read_mark_request(conn, touch=actor == role and not args.dry_run,
+                                 snapshot=how if args.section == "state" and not args.dry_run else None)
 
     if args.restore:
-        row = conn.execute(
-            "SELECT body, body_chars, saved_at FROM phoenix_history "
-            "WHERE id=? AND role=? AND section=?",
-            (args.restore, role, args.section)).fetchone()
-        if not row:
+        # Версия ищется и в истории, и в её архиве: сохранение уносит туда всё сверх последних KEEP_VERSIONS
+        found = next((v for v in section_versions(conn, role, args.section)
+                      if str(v[0]) == args.restore.strip()), None)
+        if not found:
             conn.close()
             sys.exit(f"⛔ ОТКАЗ: версии id={args.restore} у {role}/{args.section} нет.\n"
                      f"   Номер берётся из --history. Чужую версию вернуть нельзя: "
                      f"проверяются и роль, и секция.")
-        body = row[0]
+        body = found[3]
         # ⚖️ Возврат ПОДРАЗУМЕВАЕТ разрешение на сокращение: он сознателен по построению,
         # а возвращаемое тело само лежит в истории и никуда из неё не денется.
         args.allow_shrink = True
-        print(f"↩ ВОЗВРАТ версии id={args.restore} ({row[1]} знаков, записана {row[2]} UTC)")
+        print(f"↩ ВОЗВРАТ версии id={args.restore} ({len(body)} знаков, записана {found[2]} UTC)")
 
     # 🎯 КАРТОЧКА #705: до любой записи, и в холостом прогоне тоже — он показывает то же, что запись.
     if args.expect_version is not None:
@@ -1151,22 +1192,14 @@ def main():
             conn.close()
             sys.exit("⛔ ОТКАЗ: в этой базе нет колонки confirmed_at — отметке негде лечь.\n"
                      "   Прогони migrations/20260808-phoenix-confirmed-at.py и повтори.")
-        conn.execute("UPDATE phoenix SET confirmed_at = datetime('now') "
-                     "WHERE role=? AND section=?", (role, args.section))
-        conn.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
-                     "VALUES (?, 'confirm_phoenix', ?, ?)",
-                     (actor, f"phoenix.{role}.{args.section}",
-                      f"взгляд без правки ({was} знаков, тело не тронуто)"
-                      + (f" [чужая секция: смотрел {actor}]" if actor != role else "")))
-        # Карточка #466, решение ① плана 03.10: своя отметка взгляда двигает снимок, как запись.
-        mark_lines = (read_mark_call("remember", conn, role, actor, "confirm")
-                      if args.section == "state" and not args.dry_run else [])
-        conn.commit()
-        conn.close()
+        answer, record_lines = ask_service(
+            "look", prev_body, reader_keys("confirm"), how="confirm",
+            audit_diff=f"взгляд без правки ({was} знаков, тело не тронуто)"
+                       + (f" [чужая секция: смотрел {actor}]" if actor != role else ""))
         print(f"👁 phoenix/{role}/{args.section} — ВЗГЛЯД ОТМЕЧЕН ({was} знаков, тело не тронуто).")
         print("  Возраст ТЕКСТА не сдвинут — сдвинут возраст ВЗГЛЯДА: это разные факты.")
         print("  Отметка ПОГАСНЕТ сама при следующей записи тела — сбрасывать её командой не нужно.")
-        for line in mark_lines:
+        for line in answer["mark"] + record_lines:
             print(line)
         # Задача #478: и здесь тоже. Отметка взгляда — это МОМЕНТ, когда роль смотрит
         # на раздел; промолчать о его раздутости именно здесь значило бы промолчать
@@ -1244,24 +1277,17 @@ def main():
     if prev_body is not None and body == prev_body:
         # Текст не изменился ⇒ возраст ТЕКСТА остаётся прежним. Но роль на него СМОТРЕЛА
         # и подтвердила — это второй, отдельный факт, и он свежий.
-        if has_confirmed:
-            conn.execute("UPDATE phoenix SET confirmed_at = datetime('now') "
-                         "WHERE role=? AND section=?", (role, args.section))
-        # Карточка #466: пересохранение того же текста двигает снимок; возврат версии (--restore),
-        # пришедший сюда с телом, равным нынешнему, — нет (решение ④ первого круга).
-        mark_lines = []
-        if args.section == "state" and not args.dry_run:
-            mark_lines = (["↩ снимок отметки прочитанного не сдвинут: это возврат версии (--restore)"]
-                          if args.restore else
-                          read_mark_call("remember", conn, role, actor, "same-body"))
-        conn.commit()
-        conn.close()
+        # Карточка #466: пересохранение того же текста двигает снимок отметки прочитанного; возврат версии
+        # (--restore), пришедший сюда с телом, равным нынешнему, — нет (решение ④ первого круга).
+        reader = reader_keys("same-body")
+        restored = restore_mark_line(args.restore, reader)
+        answer, record_lines = ask_service("look", body, reader, how="same-body", audit_diff=None)
         print(f"= phoenix/{role}/{args.section} — СОДЕРЖИМОЕ НЕ ИЗМЕНИЛОСЬ ({now} знаков).")
         print("  Возраст ТЕКСТА не сдвинут: иначе пересохранение вслепую выглядело бы свежестью.")
         print("  Возраст ВЗГЛЯДА обновлён: роль текст перечитала и подтвердила."
               if has_confirmed else
               "  ⚠️ колонки confirmed_at нет — прогони migrations/20260808-phoenix-confirmed-at.py")
-        for line in mark_lines:
+        for line in restored + answer["mark"] + record_lines:
             print(line)
         # Долг по объёму говорится и здесь: раздел не изменился, но остался раздутым,
         # а роль перечитала его именно сейчас — это лучший момент сказать (задача #478).
@@ -1286,98 +1312,15 @@ def main():
             f"чтения, не проверены. В следующий раз — --read --out <файл> (номер и тело одним вызовом), "
             f"правь этот файл и пиши с --expect-version <id из того же вызова>.")
 
-    # 🕐 ОДНА МЕТКА ВРЕМЕНИ НА ДЕЙСТВИЕ (возврат COORD, карточка #605, вариант «б»).
-    # ЗАЧЕМ. Ниже это ОДНО действие («настоящее сохранение») пишет ВРЕМЯ в ТРИ места:
-    # phoenix.saved_at, phoenix.confirmed_at (если колонка есть) и phoenix_history.saved_at.
-    # До этой правки каждое место звало СВОЙ datetime('now') СВОЕЙ отдельной командой SQL
-    # (conn.execute()) — а SQLite держит 'now' одинаковым только ВНУТРИ ОДНОЙ команды,
-    # не между отдельными командами одной транзакции. Секунда между командами МОГЛА
-    # перещёлкнуть — редко, но не гипотетически: read-phoenix.py (archive_move_look)
-    # сравнивает эти самые поля СТРОКАМИ, и расхождение в секунду читалось бы им как
-    # «текст правили мимо инструмента». ⇒ время берётся у ИСТОЧНИКА (самой базы, той же
-    # транзакцией) ОДИН раз и подставляется ПАРАМЕТРОМ во все три места — тем же
-    # приёмом, каким это чинит memory-archive.py (возврат COORD того же дня).
-    action_time = conn.execute("SELECT datetime('now')").fetchone()[0]
-
-    if has_confirmed:
-        # ⚖️ ЗАПИСЬ ТЕЛА СТАВИТ ОБЕ ДАТЫ — это МЕРА ③ ВАРИАНТА А, слово владельца
-        # 2026-08-08 16:19 UTC, и у неё есть своя приёмка (bite-phoenix-confirmed,
-        # случаи ①②). Смысл: автор, записавший текст, на него СМОТРЕЛ — взгляд был.
-        # 🪤 16.08 я едва не отменил эту меру молча: чиня карточку #160, поставил здесь
-        # confirmed_at = NULL, не проверив, нет ли по этому полю УЖЕ принятого решения.
-        # Поймала общая приёмка (bite-all), а не я сам. Класс записан вслух: правя поле,
-        # спроси сперва, чьё решение в нём живёт, — иначе починка одной карточки
-        # отменяет чужую меру, и обе стороны выглядят добросовестными.
-        # ⇒ Три состояния различает ПОКАЗ памяти, а не гашение: confirmed == saved — «текст
-        # только записан, после правки не перечитан»; confirmed > saved — «перечитан
-        # и признан верным»; confirmed < saved — правка мимо инструмента.
-        conn.execute("""
-            INSERT INTO phoenix (role, section, body, saved_at, confirmed_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(role, section) DO UPDATE SET body = excluded.body,
-                saved_at = excluded.saved_at, confirmed_at = excluded.confirmed_at
-        """, (role, args.section, body, action_time, action_time))
-    else:
-        conn.execute("""
-            INSERT INTO phoenix (role, section, body, saved_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(role, section) DO UPDATE SET body = excluded.body,
-                saved_at = excluded.saved_at
-        """, (role, args.section, body, action_time))
-
-    if has_history:
-        conn.execute("""
-            INSERT INTO phoenix_history
-                (role, section, body, body_chars, saved_at, actor, reason, prev_chars)
-            VALUES (?,?,?,?,?,?,?,?)
-        """, (role, args.section, body, now, action_time, actor,
-              # КАРТОЧКА #763: согласие на старый файл оставляет СЛЕД в истории. Без следа
-              # потом не отличить «роль согласилась сознательно» от «проверка не сработала»,
-              # а это ровно тот вопрос, который задают, когда раздел снова откатился.
-              ("restore %s" % args.restore) if args.restore
-              else ("save" + (" --allow-shrink" if args.allow_shrink else "")
-                    + (" --allow-older-file" if args.allow_older_file else "")),
-              was if prev_body is not None else None))
-        # ЧИСТКА ЗДЕСЬ, А НЕ ОТДЕЛЬНЫМ ИНСТРУМЕНТОМ. Урок messages_history: чистка, которую
-        # надо не забыть позвать, не делается вовсе — та таблица лежит разовым срезом с июля.
-        # Правило: последние KEEP_VERSIONS версий ПЛЮС самая длинная среди сохранённых.
-        # ⚖️ «Плюс самая длинная» — потому что окно по свежести ПРОГОРАЕТ: замер 23.08 даёт
-        # до 15 сохранений одной секции за сутки, и десяток поспешных правок вытеснил бы
-        # именно то тело, ради которого история и заводится.
-        # 🔴 2026-09-05 (карточка #538 шаг ②, слово владельца 06:02 UTC «неразрушительно»):
-        #    здесь стоял DELETE — чистка была УДАЛЕНИЕМ. Из 2270 сохранений в истории осталась
-        #    441 версия, прочие исчезли молча, и регламент сжатия («история версий не удаляется,
-        #    лишнее — в архивную таблицу») был ложью в тот самый миг, когда его писали. Теперь
-        #    лишние версии ПЕРЕНОСЯТСЯ в phoenix_history_archive под своим же номером, той же
-        #    транзакцией; без архивной таблицы чистка НЕ делается вовсе и говорит об этом —
-        #    молчаливого удаления не остаётся ни на одном пути.
-        overflow_where = """ role=? AND section=?
-               AND id NOT IN (SELECT id FROM phoenix_history
-                               WHERE role=? AND section=? ORDER BY id DESC LIMIT ?)
-               AND id <> (SELECT id FROM phoenix_history
-                           WHERE role=? AND section=? ORDER BY body_chars DESC, id DESC LIMIT 1)"""
-        key_params = (role, args.section, role, args.section, KEEP_VERSIONS, role, args.section)
-        has_archive = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history_archive'"
-        ).fetchone() is not None
-        if has_archive:
-            conn.execute("""
-                INSERT INTO phoenix_history_archive
-                    (id, role, section, body, body_chars, saved_at, actor, reason, prev_chars,
-                     moved_by, rule)
-                SELECT id, role, section, body, body_chars, saved_at, actor, reason, prev_chars,
-                       ?, ?
-                  FROM phoenix_history WHERE""" + overflow_where,
-                (actor, "save-phoenix: сверх %d последних и самой длинной" % KEEP_VERSIONS) + key_params)
-            conn.execute("DELETE FROM phoenix_history WHERE" + overflow_where, key_params)
-        else:
-            print("⚠️ ИСТОРИЯ НЕ ЧИСТИТСЯ: архивной таблицы phoenix_history_archive нет — версии "
-                  "остаются в истории целиком (ничего не удалено). Прогони "
-                  "migrations/20260905-phoenix-history-archive.py", file=sys.stderr)
-    else:
-        print("⚠️ ИСТОРИИ НЕТ: таблицы phoenix_history в этой базе нет — прежнее тело "
-              "НЕ СОХРАНЕНО,\n   и эта потеря необратима. "
-              "Прогони migrations/20260823-phoenix-history.py", file=sys.stderr)
+    # Дальше пишет служба, одной транзакцией и одним часом: текст раздела (и его возраст, и возраст взгляда —
+    # записавший текст на него смотрел: мера ③ варианта А, слово владельца 2026-08-08 16:19 UTC), версию
+    # в историю, лишние версии — в архив истории под их же номерами (последние KEEP_VERSIONS и самая длинная
+    # остаются), журнал, снимок отметки прочитанного и записи раздела.
+    # КАРТОЧКА #763: согласие на старый файл оставляет СЛЕД в истории. Без следа потом не отличить «роль
+    # согласилась сознательно» от «проверка не сработала» — а спрашивают об этом, когда раздел снова откатился.
+    reason = (f"restore {args.restore.strip()}" if args.restore
+              else "save" + (" --allow-shrink" if args.allow_shrink else "")
+                   + (" --allow-older-file" if args.allow_older_file else ""))
 
     # В actor_role — ИСПОЛНИТЕЛЬ; чья секция — уже в target. Прежде оба поля несли роль,
     # и вопрос «кто это сделал» получал уверенный неверный ответ (карточка #164).
@@ -1394,41 +1337,42 @@ def main():
                  + ("" if has_history else " [БЕЗ ИСТОРИИ: таблицы phoenix_history нет]")
                  + (f" [чужая секция: правил {actor}]" if actor != role else "")
                  + foreign_note)
-    conn.execute("""
-        INSERT INTO audit_log (actor_role, action, target, diff_md)
-        VALUES (?, 'save_phoenix', ?, ?)
-    """, (actor, f"phoenix.{role}.{args.section}", diff_note))
 
-    # 🎯 КАРТОЧКА #466: снимок отметки прочитанного — ТОЙ ЖЕ транзакцией и ТЕМ ЖЕ часом, что тело
-    # раздела state: порядок «сохранила → прочитала» решает база, часы сравнивать не нужно.
-    mark_lines = []
-    if args.section == "state" and not args.dry_run:
-        mark_lines = (["↩ снимок отметки прочитанного не сдвинут: это возврат версии (--restore)"]
-                      if args.restore else
-                      read_mark_call("remember", conn, role, actor, "save", at=action_time))
+    # 🎯 КАРТОЧКА #702: второй раздел (state или plan) читается ДО вызова службы — пока соединение открыто.
+    shift_lines = shift_end_lines(conn, role, args.section, body)
+    reader = reader_keys("save")
+    restored = restore_mark_line(args.restore, reader)
+    answer, record_lines = ask_service(
+        "save", body, reader, body=body, reason=reason, audit_diff=diff_note, keep_versions=KEEP_VERSIONS,
+        archive_rule=f"save-phoenix: сверх {KEEP_VERSIONS} последних и самой длинной")
 
-    conn.commit()
-    # 🎯 КАРТОЧКА #792, ПУНКТ ①: тело читается из базы ЗАНОВО и сличается с поданным знак в знак.
-    # Прежде судили «непусто и разбирается» — а оно у старого тела безупречно.
-    # В холостом прогоне то же соединение видит свою незакоммиченную запись — сличение идёт и там.
-    stored_row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
-                              (role, args.section)).fetchone()
-    mismatch = stored_body_mismatch(stored_row[0] if stored_row else None, body, role, args.section)
+    if answer["version"] is None:
+        print("⚠️ ИСТОРИИ НЕТ: таблицы phoenix_history в этой базе нет — прежнее тело "
+              "НЕ СОХРАНЕНО,\n   и эта потеря необратима. "
+              "Прогони migrations/20260823-phoenix-history.py", file=sys.stderr)
+    elif answer["archived"] is None:
+        print("⚠️ ИСТОРИЯ НЕ ЧИСТИТСЯ: архивной таблицы phoenix_history_archive нет — версии "
+              "остаются в истории целиком (ничего не удалено). Прогони "
+              "migrations/20260905-phoenix-history-archive.py", file=sys.stderr)
+
+    # 🎯 КАРТОЧКА #792, ПУНКТ ①: тело читается из базы ЗАНОВО, своим новым соединением, и сличается с поданным
+    # знак в знак. Прежде судили «непусто и разбирается» — а оно у старого тела безупречно. В холостом прогоне
+    # записанное видела только служба: сличаем по отпечатку из её ответа.
+    if args.dry_run:
+        stored = answer["stored"]
+        mismatch = (None if stored and stored["sha256"] == body_fingerprint(body) else
+                    [f"⛔ СЛИЧЕНИЕ ПОСЛЕ ЗАПИСИ НЕ СОШЛОСЬ: настоящая запись положила бы в {role}/{args.section} "
+                     f"не то тело, которое подано ({len(body)} знаков против "
+                     f"{stored['chars'] if stored else 'ни одного'})."])
+    else:
+        check = mezo_memory.open_to_read(args.db)
+        stored_row = check.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
+                                   (role, args.section)).fetchone()
+        check.close()
+        mismatch = stored_body_mismatch(stored_row[0] if stored_row else None, body, role, args.section)
     if mismatch:
-        conn.close()
         print("\n".join(mismatch), file=sys.stderr)
         sys.exit(6)
-    # 🎯 КАРТОЧКА #702: второй раздел (state или plan) читается ДО закрытия соединения.
-    shift_lines = shift_end_lines(conn, role, args.section, body)
-    # 🎯 КАРТОЧКА #656: в холостом прогоне копия для предпросмотра записей снимается ДО
-    # закрытия — новое тело видит только это соединение, закрытие его отбросит.
-    preview = None
-    if args.dry_run:
-        try:
-            preview = records_preview_copy(conn, args.db, role, args.section)
-        except (Exception, SystemExit) as e:
-            preview = _one_line(e)
-    conn.close()
     # 🎯 Размер печатается ДВУМЯ числами, «было → стало». Прежняя строка «OK … (0 chars)»
     # читалась глазом как подтверждение: ноль стоял в той же строке, что и «OK», и не
     # спорил с ним. Два числа спорят сами: 10489 → 0 не прочитаешь как успех.
@@ -1445,16 +1389,12 @@ def main():
         print(line)
     for line in shift_lines:       # карточка #702 — блок «КОНЕЦ СМЕНЫ», если он есть в state
         print(line)
-    for line in mark_lines:        # карточка #466 — снимок отметки прочитанного
+    for line in restored + answer["mark"]:   # карточка #466 — снимок отметки прочитанного
         print(line)
-    # 🎯 КАРТОЧКА #525, ЧАСТЬ А, ПУНКТ 2: тело ТОЛЬКО ЧТО записано и закоммичено (строки
-    # выше) — слой `phoenix_records` обязан пересобраться СРАЗУ, а не ждать, пока роль
-    # вспомнит позвать memory-records.py руками. До этой правки слой не звался ОТСЮДА
-    # вовсе и отставал у всех 7 ролей реестра: записи помнили вчерашнее тело, а «--собрать»
-    # молчаливо расходился с живым текстом. Строка о записях — ПОСЛЕ «OK» (это отдельный,
-    # вторичный шаг над уже сохранённым телом, а не условие его сохранения).
-    # ⚡ КАРТОЧКА #656: в холостом прогоне — на копии в памяти, живая база не открывается.
-    rebuild_records(args.db, role, args.section, actor, dry=args.dry_run, preview=preview)
+    # 🎯 КАРТОЧКА #525, ЧАСТЬ А, ПУНКТ 2: записи раздела — выборка того же текста — служба свела с ним той же
+    # транзакцией. Их сбой сохранения не отменяет: он назван строкой, а пересобрать записи можно и рукой.
+    for line in record_lines:
+        print(line)
     # ⚖️ Строка о пороге стои́т ПОСЛЕ «OK», а не вместо него: запись прошла, и об этом
     # сказано первым словом. И она САМА говорит, что не является отказом, — иначе роль
     # прочтёт красное как запрет и начнёт резать формулировки: этой ошибкой (@ING 31.08,
@@ -1466,227 +1406,6 @@ def main():
     # работе строка тихая (0 блоков, 0–9 % строк), шумом она не станет.
     for line in rep:
         print(line)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# 🎯 КАРТОЧКА #525, ЧАСТЬ А, ПУНКТ 2 — АВТОПЕРЕСБОРКА СЛОЯ ЗАПИСЕЙ ПАМЯТИ.
-#
-# ЗАЧЕМ: слой `phoenix_records` (инструмент <КОНТУР>/vnext-tools/memory-records.py)
-# — ПРОИЗВОДНОЕ от тела раздела phoenix, а не второй источник правды. Единственный
-# источник правды — тело (то, что сохраняет ЭТОТ файл). До этой правки save-phoenix.py
-# слой не звал вовсе: роль сохраняла память, тело менялось, а записи оставались от
-# прежнего — «--собрать» честно кричал расхождением у ВСЕХ 7 ролей реестра, и слой
-# был мёртв ровно с того дня, когда его завели. Лечится не памятью и не дисциплиной
-# («не забудь позвать»), а тем, что пересборка происходит ТЕМ ЖЕ ходом, что и запись
-# тела — тогда «забыть» физически негде.
-#
-# ПОЧЕМУ ОТКАЗ ЗДЕСЬ НЕ РОНЯЕТ СОХРАНЕНИЕ: к моменту вызова тело УЖЕ записано,
-# закоммичено и подтверждено строкой «OK» — это состоявшийся факт. Слой записей —
-# вторичная выборка того же текста, полезная, но не обязательная для того, чтобы
-# память была цела. Отказавший слой — это ДОЛГ (пересобрать рукой), а не повод
-# откатывать уже успешную запись памяти: откат состоявшегося сохранения ИЗ-ЗА
-# поломки вторичного слоя обменял бы маленькую беду на большую.
-#
-# ПОЧЕМУ ЛОВИТСЯ И SystemExit: обе функции memory-records.py, `пересобрать()` и
-# `разобрать()`, на ВСЕХ отказных ветках зовут именно `sys.exit(текст)`, а не
-# возвращают код ошибки, — это подняло бы SystemExit наружу. Поймай здесь только
-# `Exception` — и `sys.exit()` внутри вызванной функции прошёл бы МИМО этого try,
-# прервал бы весь процесс save-phoenix.py ПОСЛЕ того, как тот уже напечатал «OK»
-# и объявил об успехе, — роль увидела бы трассировку вместо честного предупреждения
-# и решила бы, что сохранение памяти сломано целиком, хотя сломан лишь вторичный слой.
-# ═══════════════════════════════════════════════════════════════════════════════
-
-_RECORDS_NUMBERS_RE = re.compile(
-    r"НОМЕРА СОХРАНЕНЫ у (\d+) записей · новых (\d+) · удалено (\d+)")
-_RECORDS_LOST_RE = re.compile(r"ПОЛЯ ПОТЕРЯНЫ у (\d+) записей")
-_RECORDS_FIRST_RE = re.compile(r"→ (\d+) записей")
-_RECORDS_ORPHAN_RE = re.compile(r"^\s*🔸 (.+)$")
-
-
-def _one_line(e):
-    """Текст исключения ОДНОЙ строкой: sys.exit(текст) из memory-records.py часто несёт
-    многострочное объяснение (пустые строки, отступы «👉») — оно годится в лог целиком,
-    но не в одну строку предупреждения. Переносы схлопываются в пробелы."""
-    return " ".join(str(e).split())
-
-
-def _records_summary_line(text, first_parse):
-    """Собрать ОДНУ строку-итог из захваченного вывода mr.пересобрать()/mr.разобрать() —
-    те печатают много (сама пересборка, номера, отчёт об осиротевших полях), а здесь
-    нужна одна строка рядом с «OK», не полный отчёт при каждом сохранении.
-    → строка или None, если ожидаемый узор в тексте не нашёлся (тогда зовущий код
-    печатает полный текст — см. full_needed ниже, молчания тут нет)."""
-    if first_parse:
-        m = _RECORDS_FIRST_RE.search(text)
-        if not m:
-            return None
-        return f"🧩 записи раздела: разобрано {m.group(1)} записей (первый разбор)"
-    m = _RECORDS_NUMBERS_RE.search(text)
-    if not m:
-        return None
-    n, k, d = m.group(1), m.group(2), m.group(3)
-    mj = _RECORDS_LOST_RE.search(text)
-    j = mj.group(1) if mj else "0"
-    lines = [f"🧩 записи раздела: сохранили номер {n} · новых {k} · удалено {d} · "
-              f"осиротевших полей {j}"]
-    if mj and int(j) > 0:
-        for line in text.splitlines():
-            mm = _RECORDS_ORPHAN_RE.match(line)
-            if mm:
-                lines.append(f"   🔸 {mm.group(1)}")
-    return "\n".join(lines)
-
-
-def rebuild_records(db_path, role, section, actor, dry=False, preview=None):
-    """Пересобрать слой `phoenix_records` раздела role/section ПОСЛЕ того, как тело
-    сохранено (карточка #525, часть А, пункт 2). См. пояснение блоком выше файла функции.
-
-    Открывает СВОЁ соединение к db_path (то же, что использовал main() для тела) —
-    соединение main() к этому моменту уже закрыто. Отказ печатает предупреждение и
-    НЕ меняет код возврата save-phoenix.py: caller (main()) не смотрит на исход этой
-    функции вообще, она вызывается ради побочного эффекта и печати.
-
-    ⚡ dry=True (карточка #656): пересборка идёт на `preview` — копии базы в памяти от
-    records_preview_copy(); живая база не открывается ВОВСЕ. Не удалось снять копию —
-    `preview` несёт причину строкой: предупреждение и выход, никогда не шаг к живой базе.
-    Строка-итог та же, что у настоящего прогона: она описывает НОВОЕ тело.
-    """
-    if dry and not isinstance(preview, sqlite3.Connection):
-        print(f"⚠️ записи раздела: предпросмотр НЕ собран: {preview} — {DRY_TAIL}")
-        return
-    # ⚖️ ПУТЬ ВЫЧИСЛЯЕТСЯ, А НЕ ВПИСАН ЛИТЕРАЛОМ МАШИНЫ — тем же приёмом, каким
-    # volume_limit() находит guard-phoenix-volume.py: три уровня вверх от расположения
-    # ЭТОГО файла. Дополнение к карточке #525 (слово COORD 2026-09-07): соседняя подсказка
-    # в say_volume_threshold() несла именно эту болезнь литералом «<КОНТУР>/...» — здесь
-    # та же ловушка не заводится вовсе, «пересобери рукой» ниже зовёт {файл}, а не второй,
-    # переписанный вручную путь.
-    file = vnext_tool("memory-records.py")
-    if not file.exists() and dry:
-        preview.close()
-        print(f"⚠️ записи раздела: предпросмотр НЕ собран: файла нет: {file} — {DRY_TAIL}")
-        return
-    if not file.exists():
-        print(f"⚠️ записи раздела НЕ пересобраны: файла нет: {file} — сохранение прошло, "
-              f"пересобери рукой (когда файл появится): python {file.as_posix()} "
-              f"--role {role} --section {section} --пересобрать")
-        return
-
-    conn2 = preview if dry else None
-    buffer = io.StringIO()
-    first_parse = False
-    outcome = None
-    try:
-        # Тот же приём, каким memory-records.py сама грузит memory-archive.py (:54–57):
-        # importlib.util.spec_from_file_location → module_from_spec → loader.exec_module.
-        spec = importlib.util.spec_from_file_location("memory_records", file)
-        mr = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mr)
-
-        if conn2 is None:
-            conn2 = sqlite3.connect(str(db_path))
-        if not mr.has_table(conn2):
-            print("ℹ️ слой записей памяти не заведён (шаг схемы 20260904-phoenix-records)"
-                  " — пересборка пропущена")
-            return
-
-        prior_count = conn2.execute(
-            "SELECT COUNT(*) FROM phoenix_records WHERE role=? AND section=?",
-            (role, section)).fetchone()[0]
-        first_parse = (prior_count == 0)
-        with contextlib.redirect_stdout(buffer):
-            if prior_count:
-                outcome = mr.rebuild(conn2, role, section, actor)
-            else:
-                mr.parse(conn2, role, section, actor)
-    except (Exception, SystemExit) as e:
-        if dry:
-            print(f"⚠️ записи раздела: предпросмотр НЕ собран: {_one_line(e)} — {DRY_TAIL}")
-            return
-        print(f"⚠️ записи раздела НЕ пересобраны: {_one_line(e)} — сохранение прошло, "
-              f"пересобери рукой: python {file.as_posix()} "
-              f"--role {role} --section {section} --пересобрать")
-        return
-    finally:
-        if conn2 is not None:
-            conn2.close()
-
-    text = buffer.getvalue()
-    summary = _records_summary_line(text, first_parse)
-    if summary:
-        print(summary)
-    # Полный захваченный текст — когда сборка НЕ сходится (итог=1 у пересобрать(), либо
-    # «РАСХОЖДЕНИЕ» в тексте разобрать()) или по явному слову MEZO_VERBOSE_RECORDS=1.
-    # Под этими условиями молчания нет: строка-итог одна ВСЕГДА, кроме случая, когда
-    # узор в тексте не нашёлся вовсе, — тогда полный текст печатается взамен неё.
-    full_needed = ((outcome not in (None, 0)) or ("РАСХОЖДЕНИЕ" in text)
-                    or summary is None
-                    or os.environ.get("MEZO_VERBOSE_RECORDS") == "1")
-    if full_needed:
-        print(text)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# ⚡ КАРТОЧКА #656 — ПРЕДПРОСМОТР ЗАПИСЕЙ В ХОЛОСТОМ ПРОГОНЕ.
-#
-# БЕДА (находка ING, записка #5349, 2026-09-24): тело писалось на холостом соединении
-# (commit() пустой, на закрытии откат), а следом rebuild_records() открывала СВОЁ обычное
-# соединение, и memory-records.py делала НАСТОЯЩИЙ commit. ⇒ холостой прогон ПИСАЛ
-# phoenix_records живой базы по ПРЕЖНЕМУ телу, печатал «новых 0» (шесть пар из шести)
-# и объявлял «НИЧЕГО НЕ ЗАПИСАНО».
-# Класс: второе соединение внутри пишущего инструмента не наследует холостой режим первого.
-#
-# ПОЧЕМУ КОПИЯ В ПАМЯТИ, А НЕ ТО ЖЕ ХОЛОСТОЕ СОЕДИНЕНИЕ (как предлагала карточка):
-# пересборка сама открывает транзакцию командой BEGIN (memory-records.py rebuild() и
-# parse()), а на холостом соединении транзакция уже открыта записью тела — SQLite отвечает
-# «cannot start a transaction within a transaction» (проба 2026-09-25 14:44 UTC), и
-# предпросмотр не состоялся бы вовсе. И второе: пустой commit() холостого соединения
-# обходят «with conn:» и executescript — они сохраняют по-настоящему (проба 14:40 UTC).
-# Копии всё равно: что бы ни делала пересборка, всё остаётся в памяти и пропадает с ней.
-# Цена: копия живой базы (74,8 МБ) в память — 0,09 с (замер 2026-09-25 14:44 UTC).
-# ═══════════════════════════════════════════════════════════════════════════════
-
-DRY_TAIL = "холостой прогон — живая база не тронута"
-PREVIEW_BUSY_SECONDS = 10    # дольше ждать занятую базу не стоит: предпросмотр — не сохранение
-
-
-def records_preview_copy(dry_conn, db_path, role, section):
-    """Копия базы В ПАМЯТИ, где тело раздела role/section уже новое, — для предпросмотра
-    пересборки записей в холостом прогоне (карточка #656).
-
-    Источник копии открывается ТОЛЬКО НА ЧТЕНИЕ (mode=ro) и видит прежнее, закоммиченное
-    тело; новая строка phoenix переносится из холостого соединения — его незакоммиченную
-    запись видит только оно само. Копия с самого холостого соединения не годится: у него
-    открыта запись, и копирование ждёт блокировку без конца (проба 2026-09-25 14:42 UTC).
-    → соединение с копией (одноразовое: закрывает rebuild_records). Отказ — исключением.
-    """
-    cursor = dry_conn.execute("SELECT * FROM phoenix WHERE role=? AND section=?",
-                              (role, section))
-    names = [d[0] for d in cursor.description]
-    row = cursor.fetchone()
-    if row is None:
-        raise RuntimeError(f"в холостом соединении нет раздела {role}/{section}")
-    started = time.monotonic()
-
-    def give_up_when_busy(status, remaining, total):
-        # Копирование повторяет попытку на занятой базе без конца — предпросмотр столько не ждёт.
-        if time.monotonic() - started > PREVIEW_BUSY_SECONDS:
-            raise TimeoutError(f"база занята дольше {PREVIEW_BUSY_SECONDS} с")
-
-    source = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
-    copy = sqlite3.connect(":memory:")
-    try:
-        source.backup(copy, progress=give_up_when_busy)
-    except BaseException:
-        copy.close()
-        raise
-    finally:
-        source.close()
-    setters = ", ".join(f"{n} = excluded.{n}" for n in names if n not in ("role", "section"))
-    copy.execute(f"INSERT INTO phoenix ({', '.join(names)}) "
-                 f"VALUES ({', '.join('?' for _ in names)}) "
-                 f"ON CONFLICT(role, section) DO UPDATE SET {setters}", row)
-    copy.commit()
-    return copy
 
 
 if __name__ == "__main__":
