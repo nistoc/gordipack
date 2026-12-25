@@ -45,7 +45,7 @@ for tag in ("первая", "вторая"):
     if done.returncode: sys.exit("память не посажена: " + done.stdout[-800:] + done.stderr[-800:])
 PLAIN = (("read-phoenix.py", ("--role", "CORE")), ("read-phoenix.py", ("--role", "CORE", "--section", "state")), ("read-phoenix.py", ("--list",)),
          ("save-phoenix.py", ("--role", "CORE", "--section", "state", "--read")), ("save-phoenix.py", ("--role", "CORE", "--section", "state", "--history")),
-         ("lease.py", ("status",)), ("backlog.py", ("list",)), ("role-brief.py", ("--role", "CORE")))
+         ("lease.py", ("status",)), ("backlog.py", ("list", "--role", "CORE")), ("role-brief.py", ("--role", "CORE")))
 import re
 def clean(done, side):
     said = [x.replace(str(sides[side]), "<скрипты>").replace(sides[side].as_posix(), "<скрипты>") for x in (done.stdout, done.stderr)]
