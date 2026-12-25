@@ -266,6 +266,15 @@ def never_updated_by_this_installer(w: World) -> None:
            команда="--rev <commit>" in out, файлы_целы=c.files() == files)
 
 
+def plain_plan(w: World) -> None:
+    c = w.ready.at_second.copy("plain-plan")
+    c.set_meta("template_recorded_at", OLD_HOUR)
+    files = c.files()
+    code, out = c.run("--rev", w.third)
+    w.case("план без --back ничего не пишет", код=code == 0, брать_есть_что=bool(lines_with(out, "newcomer.py", "появится")),
+           файлы=c.files() == files, час=c.meta("template_recorded_at") == OLD_HOUR, версия=c.meta("template_commit") == w.second)
+
+
 def there_and_back(w: World) -> None:
     c, record = w.ready.copy("record"), w.record
     w.case("запись", прежняя=record.get("commit") == w.second, сменившая=record.get("replaced_by") == w.third,
@@ -400,6 +409,7 @@ def with_rev(w: World) -> None:
 # раздел → его случаи: по ним поломка узнаёт, какие разделы гнать
 SECTIONS = {
     never_updated_by_this_installer: {"нет записи"},
+    plain_plan: {"план без --back ничего не пишет"},
     there_and_back: {"запись", "час двигает --apply", "план ничего не пишет", "что остаётся", "шаг схемы назван", "назад",
                      "программа новой версии не зовётся", "снова вперёд"},
     same_version_again: {"повтор той же версии", "--record-only пишет час"},
@@ -436,6 +446,8 @@ BREAKS = {
                                       {"запись не об этой версии"}),
     "час не записан": ([('meta_updates.append(("template_recorded_at", now))', "pass")],
                        {"час двигает --apply", "повтор той же версии"}),
+    "план без --back ставит": ([("        if not a.apply:", "        if a.back and not a.apply:")],
+                               {"план без --back ничего не пишет"}),
     "оставшиеся файлы не названы": ([("        for rel in left_behind:", "        for rel in []:")], {"что остаётся"}),
     "шаги схемы не названы": ([("        if steps_ahead:", "        if False:")], {"шаг схемы назван"}),
     "отказ записи не замечен": ([("        if refusing:", "        if False:")],
