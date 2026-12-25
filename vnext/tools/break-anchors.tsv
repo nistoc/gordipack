@@ -220,6 +220,7 @@ check	bite-send-ban-pause.py	файл=vnext/prototype/sieve-role-memory.py
 check	bite-session-store-choice.py	мимо=quiet
 # не-прочитано: main — пары из BREAKS[имя поломки][0] (индекс не номером; образцы — записи BREAKS, они читаются)
 check	bite-set-rule-revoke.py	файл=scripts/set-rule.py	не-прочитано=1
+check	bite-shared-read.py	файл=scripts/lease.py,scripts/mezo_paths.py,scripts/mezo_read.py,scripts/rule_status.py,scripts/backlog_view.py,scripts/machine_layer.py	мимо=breaks	поля=BREAKS:3,4,2
 check	bite-shift-end.py	файл=vnext/prototype/guard-shift-end.py
 # мимо: BREAK_FAILS — словарь «поломка → случаи»
 # мимо: BREAK_ALIASES — словарь «прежнее имя поломки → имя»
