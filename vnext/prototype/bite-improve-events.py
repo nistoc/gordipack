@@ -31,8 +31,9 @@ update-tools.py — и текста отказа git внутри его отк�
 службы вызов тела feed-write подставное тело передаёт настоящей (переменная IMPROVE_FEED_EXE), а запрос improve, как
 прежде, пишет в журнал. Без службы ⑦ read-messages и поломка read-messages-no-record — «НЕ ИЗМЕРЕНО». Так же ⑦
 save-phoenix: сверку версии делает сам скрипт, но первое сохранение раздела, без которого сверять не с чем, пишет
-служба (тело memory-write). ⑧ сличает
-read-messages.py с эталоном без службы, как прежде: у обоих код 69 и одна строка. Ожидания случаев не менялись.
+служба (тело memory-write). И так же все случаи db-q.py (⑦ ⑨ ⑫ ⑭ ⑮ ⑯): строки ей отдаёт служба в режиме чтения
+(gordi-wall read), и подставная служба чтение передаёт настоящей. ⑧ сличает
+db-q.py и read-messages.py с эталоном без службы: у обоих код 69 и одна строка. Ожидания случаев не менялись.
 
 Случаи (строка итога на каждый; у ⑦ — по строке на программу, всего 17):
   ① шаг схемы: применяется (три таблицы, указатель, строка журнала схемы); повтор отвечает «уже сведено», код 0,
@@ -49,7 +50,8 @@ read-messages.py с эталоном без службы, как прежде: �
      программой, кодом, текстом, видом failure и источником tool, без ключа подтверждения, текста SQL и тела раздела;
      настоящая служба оставляет в базе РОВНО одно событие с теми же классом, программой и кодом (в живой базе
      контейнера — ни одного); код выхода и оба потока программы равны эталону. База — копия, MEZO_IMPROVE_TEST=1
-     (у lease ещё MEZO_LEASE_TEST=1: объявление иначе действует только в живой базе)
+     (у lease ещё MEZO_LEASE_TEST=1: объявление иначе действует только в живой базе; читает его служба, поэтому
+     место отказа lease судится только при настоящей службе)
   ⑧ службы нет: у пяти программ код и оба потока равны эталону байт в байт, событий ноль; помощник напрямую —
      молчит и отвечает «не записано» сразу; подставная служба висит 30 с — помощник молча отвечает «не записано»
      через предел 10 с (окно приёмки 9–20 с)
@@ -198,6 +200,16 @@ print("подставная служба: шум в поток вывода", fl
 print("подставная служба: шум в поток ошибок", file=sys.stderr, flush=True)
 time.sleep(float(os.environ.get("IMPROVE_FAKE_SLEEP", "0")))
 sys.exit(int(os.environ.get("IMPROVE_FAKE_CODE", "0")))
+'''
+
+FAKE_READ = '''# -*- coding: utf-8 -*-
+"""Режим чтения у подставной службы приёмки bite-improve-events.py: разговор целиком ведёт настоящая (IMPROVE_FEED_EXE)."""
+import os
+import subprocess
+import sys
+
+feed = os.environ.get("IMPROVE_FEED_EXE")
+sys.exit(subprocess.run([feed, "read"]).returncode if feed else 69)
 '''
 
 DRIVER = '''# -*- coding: utf-8 -*-
@@ -404,17 +416,24 @@ def normalized(text: str, marks) -> str:
     испытуемый различались бы только местом и секундами. Текст отказа git внутри отказа update-tools.py — меткой:
     программа обрезает его на 400 знаках посреди пути каталога случая, а на Windows длина пути меняет и сам ответ
     git. Свои строки программы (первая строка отказа и «Это НЕ …») сличаются как есть; печать помощника, будь она,
-    стоит до отказа, а не внутри."""
+    стоит до отказа, а не внутри. Путь заменяется только целиком и за один проход: на Linux каталог двумя выше
+    scripts — просто /tmp, и замена по кускам нашла бы его внутри пути <каталог случая>/tmp/…"""
     text = GIT_REFUSAL.sub(r"\1<ОТКАЗ GIT>\2", text)
-    forms = []
+    forms = {}
     for path, mark in marks:
-        for p in {path, path.resolve()}:
-            for s in {str(p), p.as_posix()}:
-                forms.append((s, mark))
-    for s, mark in sorted(forms, key=lambda x: -len(x[0])):
-        text = text.replace(s, mark)
+        for p in (path, path.resolve()):
+            forms.setdefault(str(p), mark)
+            forms.setdefault(p.as_posix(), mark)
+    whole = "|".join(re.escape(s) for s in sorted(forms, key=len, reverse=True))
+    text = re.sub(rf"(?<!\w)(?:{whole})(?!\w)", lambda m: forms[m[0]], text)
     text = re.sub(r"gordi-src-[A-Za-z0-9_]+", "gordi-src-<…>", text)
     return re.sub(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?", "<ЧАС>", text)
+
+
+def places(scripts: Path, container: Path) -> list:
+    """Каталоги прогона и их метки. Каталог двумя выше scripts — тоже: в нём refs_check.py ищет проверку ссылок и
+    называет место, где не нашёл. Без службы write-message.py доходит до неё и под чужим объявлением."""
+    return [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>"), (scripts.parent.parent, "<ДВУМЯ ВЫШЕ SCRIPTS>")]
 
 
 def first_difference(a: str, b: str) -> str:
@@ -484,12 +503,12 @@ class Program:
     actor: str
     text: object              # строка или функция от каталога случая
     env: dict
-    feed: bool = False        # без тела feed-write или memory-write службы до отказа не дойти: ⑦ — только при ней
+    feed: bool = False        # без настоящей службы (тело feed-write, memory-write или чтение) до отказа не дойти: ⑦ — только при ней
 
 
 PROGRAMS = [
     Program("⑦ db-q", "db-q.py", "db-q.py", seed_none, ["SELECT abs()"], [], "tool:db-q:sql-error",
-            "db-q.py", 1, "tool:db-q.py", "wrong number of arguments to function abs()", {}),
+            "db-q.py", 1, "tool:db-q.py", "wrong number of arguments to function abs()", {}, feed=True),
     Program("⑦ read-messages", "read-messages.py", "read-messages.py", seed_roles,
             ["--role", "ALPHA", "--ack", "zzzz-yyyy"], [], "tool:read-messages:ack-refused", "read-messages.py", 1,
             "ALPHA",
@@ -497,7 +516,7 @@ PROGRAMS = [
             {}, feed=True),
     Program("⑦ lease", "lease.py", "write-message.py", seed_lease, ["--role", "ALPHA", "--body", "проба записки"], [],
             "tool:lease:foreign-announcement", "write-message.py", 3, "ALPHA",
-            "инструмент write-message.py закрыт объявлением #1 роли BETA", {"MEZO_LEASE_TEST": "1"}),
+            "инструмент write-message.py закрыт объявлением #1 роли BETA", {"MEZO_LEASE_TEST": "1"}, feed=True),
     Program("⑦ update-tools", "update-tools.py", "update-tools.py", seed_source, [], [],
             "tool:update-tools:fetch-failed", "update-tools.py", 1, "tool:update-tools.py",
             lambda c: f"⛔ НЕ ЗАБРАЛОСЬ из {c / 'no-such-source'}:", {}),
@@ -513,7 +532,7 @@ PROGRAM_BY_KEY = {p.key: p for p in PROGRAMS}
 def db_q_variant(key: str, sql: str, text: str) -> Program:
     """Программа ⑦ db-q с другим запросом; ключ свой — по нему хранится эталон."""
     p = PROGRAM_BY_KEY["⑦ db-q"]
-    return Program(key, p.file, p.run, p.seed, [sql], [], p.class_key, p.tool, p.code, p.actor, text, {})
+    return Program(key, p.file, p.run, p.seed, [sql], [], p.class_key, p.tool, p.code, p.actor, text, {}, p.feed)
 
 
 # ⑭ отказ назвал настоящие имена — события нет: (метка части, программа, слова подсказки в stderr)
@@ -540,6 +559,8 @@ class Stand:
         self.real_why = real_why
         self.body = root / "body"
         self.body.write_text(FAKE_BODY, encoding="utf-8")
+        self.read = root / "read"
+        self.read.write_text(FAKE_READ, encoding="utf-8")
         self.driver = root / "driver.py"
         self.driver.write_text(DRIVER, encoding="utf-8")
         self.probe = root / "probe.py"
@@ -657,6 +678,7 @@ class Run:
         seed(db, container)
         if body:
             shutil.copyfile(self.stand.body, container / "body")
+            shutil.copyfile(self.stand.read, container / "read")
         return container, db, live
 
     def call_program(self, kind: str, prog: Program, *, dry: bool = False, tag: str = "",
@@ -684,7 +706,7 @@ class Run:
         if key not in self.stand.ref_cache:
             kind = "ref-feed" if feed else "ref"
             r, _db, _live, _req, scripts, container = Run.call_program(self, kind, prog, tag="reference")
-            marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
+            marks = places(scripts, container)
             self.stand.ref_cache[key] = (r.code, normalized(r.out, marks), normalized(r.err, marks))
         return self.stand.ref_cache[key]
 
@@ -911,7 +933,7 @@ def program_text(prog: Program, container: Path) -> str:
 def part_program_fake(run: Run, prog: Program) -> tuple:
     ref = run.reference(prog, feed=prog.feed)
     r, db, _live, reqs, scripts, container = run.call_program("fake", prog)
-    marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
+    marks = places(scripts, container)
     same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
     text = program_text(prog, container)
     problems = []
@@ -941,7 +963,7 @@ def part_program_fake(run: Run, prog: Program) -> tuple:
 def part_program_real(run: Run, prog: Program) -> tuple:
     ref = run.reference(prog, feed=prog.feed)
     r, db, live, _reqs, scripts, container = run.call_program("real", prog)
-    marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
+    marks = places(scripts, container)
     same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
     rows = events_of(db)
     in_live = read_rows(live, "SELECT COUNT(*) FROM improve_events")[0][0]
@@ -955,9 +977,9 @@ def part_program_real(run: Run, prog: Program) -> tuple:
 
 def part_hinted(run: Run, kind: str, prog: Program, said: str) -> tuple:
     """⑭ отказ, назвавший настоящие имена: подсказка напечатана, код и потоки — как у эталона, события нет."""
-    ref = run.reference(prog)
+    ref = run.reference(prog, feed=prog.feed)
     r, db, live, reqs, scripts, container = run.call_program(kind, prog)
-    marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
+    marks = places(scripts, container)
     same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
     shown = said in r.err
     if kind == "fake":
@@ -974,7 +996,7 @@ def part_no_service_programs(run: Run) -> tuple:
     for prog in PROGRAMS:
         ref = run.reference(prog)
         r, db, _live, _reqs, scripts, container = run.call_program("bare", prog)
-        marks = [(scripts, "<SCRIPTS>"), (container, "<CONTAINER>")]
+        marks = places(scripts, container)
         same, why = same_as_reference(ref, (r.code, normalized(r.out, marks), normalized(r.err, marks)))
         events = read_rows(db, "SELECT COUNT(*) FROM improve_events")[0][0]
         good = same and events == 0
@@ -1018,7 +1040,7 @@ def part_not_live_program(run: Run) -> tuple:
     scripts = run.scripts("fake")
     container, db, _live = run.container("not-live-db-q", seed=prog.seed)
     log = container / "fake-log.jsonl"
-    env = case_env(container, container=container, IMPROVE_FAKE_LOG=log)
+    env = case_env(container, container=container, IMPROVE_FAKE_LOG=log, IMPROVE_FEED_EXE=run.stand.real_exe)
     r = run_py(scripts / prog.run, [*prog.args, "--db", db], env=env, cwd=container)
     reqs = requests_in(log)
     return r.code == 1 and not reqs, f"без MEZO_IMPROVE_TEST: код {r.code}, запросов {len(reqs)}"
@@ -1092,8 +1114,7 @@ def part_masked_requests(run: Run) -> tuple:
     prog = PROGRAM_BY_KEY["⑦ db-q"]
     notes, ok = [], True
     for sql, want, fragments in QUOTING:
-        variant = Program(prog.key, prog.file, prog.run, prog.seed, [sql], [], prog.class_key, prog.tool, prog.code,
-                          prog.actor, want, {})
+        variant = db_q_variant(prog.key, sql, want)
         r, _db, _live, reqs, _s, _c = run.call_program("fake", variant, tag="quote")
         texts = [q["request"].get("text") for q in reqs]
         good = r.code == 1 and all(t == want for t in texts) and not any(f in (t or "") for t in texts
@@ -1130,7 +1151,7 @@ def part_guard_planted(run: Run) -> tuple:
     for rel, (verb, table, tail) in [*PLANTS.items(), PLANT_FOREIGN]:
         (tree / rel).write_text(PLANT_TEMPLATE.format(verb=verb, table=table, tail=tail), encoding="utf-8")
     r = run_py(GUARD_WRITERS, ["--root", tree], env=case_env(where, container=None), cwd=where)
-    found = [ln for ln in r.out.splitlines() if "вне перечня" in ln]
+    found = [ln for ln in r.out.splitlines() if "в перечне его нет" in ln]
     named = {rel for rel in PLANTS if any(rel in ln for ln in found)}
     foreign = any(PLANT_FOREIGN[0] in ln for ln in r.out.splitlines())
     ok = r.code == 1 and named == set(PLANTS) and not foreign
@@ -1178,24 +1199,24 @@ def _parts() -> list:
         Part("⑧", "пять программ", frozenset({HELPER, *FIVE}), False, part_no_service_programs),
         Part("⑧", "помощник без службы", frozenset({HELPER}), False, part_no_service_helper),
         Part("⑧", "зависшая служба", frozenset({HELPER}), False, part_hang),
-        Part("⑨", "db-q на копии", frozenset({HELPER, "db-q.py"}), False, part_not_live_program),
+        Part("⑨", "db-q на копии", frozenset({HELPER, "db-q.py"}), True, part_not_live_program),
         Part("⑨", "помощник", frozenset({HELPER}), False, part_live_rules),
         Part("⑩", "формы пути", frozenset({HELPER}), False, part_live_forms),
-        Part("⑪", "программы", frozenset({HELPER, "save-phoenix.py", "lease.py"}), False, part_dry_programs),
+        Part("⑪", "программы", frozenset({HELPER, "save-phoenix.py", "lease.py"}), True, part_dry_programs),
         Part("⑪", "помощник", frozenset({HELPER}), False, part_dry_helper),
-        Part("⑫", "запросы", frozenset({HELPER, "db-q.py"}), False, part_masked_requests),
+        Part("⑫", "запросы", frozenset({HELPER, "db-q.py"}), True, part_masked_requests),
         Part("⑫", "функция", frozenset({"db-q.py"}), False, part_masked_function),
         Part("⑬", "подложенное дерево", frozenset(), False, part_guard_planted),
         Part("⑬", "пакет", frozenset(), False, part_guard_pack),
         Part("⑬", "bite-wall-writers", frozenset(), False, part_bite_writers),
     ]
     for label, prog, said in HINTED:
-        parts.append(Part("⑭", f"{label}, подставная служба", frozenset({HELPER, prog.file}), False,
+        parts.append(Part("⑭", f"{label}, подставная служба", frozenset({HELPER, prog.file}), prog.feed,
                           lambda run, p=prog, w=said: part_hinted(run, "fake", p, w)))
         parts.append(Part("⑭", f"{label}, настоящая служба", frozenset({HELPER, prog.file, s}), True,
                           lambda run, p=prog, w=said: part_hinted(run, "real", p, w)))
     for prog in UNHINTED:
-        parts.append(Part(prog.key, "подставная служба", frozenset({HELPER, prog.file}), False,
+        parts.append(Part(prog.key, "подставная служба", frozenset({HELPER, prog.file}), prog.feed,
                           lambda run, p=prog: part_program_fake(run, p)))
         parts.append(Part(prog.key, "настоящая служба", frozenset({HELPER, prog.file, s}), True,
                           lambda run, p=prog: part_program_real(run, p)))

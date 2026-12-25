@@ -47,13 +47,27 @@ migrations/20261005-local-paths-file.py.
 """
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import quote
 import json
 import os
 import sqlite3
 import sys
 
 DB_NAME = "mezosync.db"
+
+
+# ═══ ЧТЕНИЕ БАЗЫ — ЧЕРЕЗ СЛУЖБУ ═══
+# Чтение не состоялось: клиента службы рядом с этим файлом нет (ImportError) либо служба не нашлась или не ответила
+# (mezo_read.NoService — наследник SystemExit). Для зовущего это один исход, и ловит он его явно.
+_NO_SERVICE = (ImportError, SystemExit)
+
+
+def _connect_read(db, timeout: float = 5.0):
+    """Соединение чтения через службу; причину отказа не печатает — её называет зовущий.
+
+    Клиент подключается здесь, а не в начале файла: он сам зовёт этот файл (поиск службы спрашивает container_root), а
+    грузят файл и там, где клиента рядом нет, — стенд, одиночная копия, установщик."""
+    import mezo_read
+    return mezo_read.connect(db, __file__, timeout=timeout, quiet=True)
 
 
 # ═══ ПУСТОЙ ФАЙЛ БАЗЫ — НЕ БАЗА (починка (б), этап Э4 карточки #678, 2026-10-06) ═════════════════
@@ -247,29 +261,32 @@ def _разбор_нужды(script_file) -> bool:
     Обход соседей транзитивный, как neighbours_of в mezo_stand.py: у нас read-messages.py
     тянет backlog_view.py, а тот ещё четверых, и просить каталог группы может любой из них.
     Ошибок НЕ ловит — их ловит обёртка; здесь только работа.
+
+    Клиент чтения (mezo_read) в обход не входит: он спрашивает каталог группы только затем,
+    чтобы найти службу, и без каталога ищет дальше, а не отказывает. Второго замка там нет.
     """
     import ast
-    инструмент = Path(script_file).resolve()
-    свой = Path(__file__).resolve().stem   # сам этот файл — ПОСТАВЩИК имён, не потребитель:
-    имена = _заразные_имена(инструмент.parent)   # иначе ответ был бы «нужен» всегда и всем
-    рядом = {p.stem: p for p in инструмент.parent.glob("*.py")}
-    очередь = [инструмент]
-    видели = {инструмент.stem, свой}
-    while очередь:
-        дерево = ast.parse(очередь.pop().read_text(encoding="utf-8"))
-        if _просит_ли(дерево, имена):
+    tool = Path(script_file).resolve()
+    own = Path(__file__).resolve().stem    # сам этот файл — ПОСТАВЩИК имён, не потребитель:
+    names = _заразные_имена(tool.parent)   # иначе ответ был бы «нужен» всегда и всем
+    beside = {p.stem: p for p in tool.parent.glob("*.py")}
+    queue = [tool]
+    seen = {tool.stem, own, "mezo_read"}
+    while queue:
+        tree = ast.parse(queue.pop().read_text(encoding="utf-8"))
+        if _просит_ли(tree, names):
             return True
-        for узел in ast.walk(дерево):
-            if isinstance(узел, ast.Import):
-                корни = [a.name.split(".")[0] for a in узел.names]
-            elif isinstance(узел, ast.ImportFrom) and узел.level == 0 and узел.module:
-                корни = [узел.module.split(".")[0]]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                roots = [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                roots = [node.module.split(".")[0]]
             else:
                 continue
-            for корень in корни:
-                if корень in рядом and корень not in видели:
-                    видели.add(корень)
-                    очередь.append(рядом[корень])
+            for root in roots:
+                if root in beside and root not in seen:
+                    seen.add(root)
+                    queue.append(beside[root])
     return False
 
 
@@ -516,10 +533,14 @@ def _legacy_hint(key: str, candidates: list):
     """Если прежний источник ещё несёт ключ — готовая команда шага переноса, иначе None.
 
     Значение из прежнего источника НЕ возвращается и не используется: только факт и команда.
-    Любая беда чтения — None: подсказка не вправе уронить того, кто её просит.
+    Любая беда чтения — None: подсказка не вправе уронить того, кто её просит. Службы нет — так и
+    сказано: ключ может лежать в базе, а спросить её нечем.
+    ⛔ База спрашивается только о ключах _LEGACY_META_KEYS, и «container» среди них быть не может: его
+    просит сам поиск службы (mezo_wall.locate → container_root → local_path), и чтение позвало бы себя.
     """
     where = None
     db = None
+    unread = False
     try:
         for c in candidates:
             if _is_db_file(c.parent.parent / DB_NAME):
@@ -533,24 +554,28 @@ def _legacy_hint(key: str, candidates: list):
                         where = f"строка {key}= в файле {old.as_posix()}"
                         break
         if where is None and key in _LEGACY_META_KEYS and db is not None:
-            uri = "file:" + quote(db.as_posix(), safe="/:") + "?mode=ro"
-            con = sqlite3.connect(uri, uri=True, timeout=2)
+            con = _connect_read(db, timeout=2)
             try:
                 row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             finally:
                 con.close()
             if row and row[0]:
                 where = f"запись {key} в таблице meta базы {db.as_posix()}"
+    except _NO_SERVICE:
+        unread = True
     except Exception:  # noqa: BLE001 — подсказка не вправе ронять вызывающего
         return None
-    if where is None:
+    if where is None and not unread:
         return None
     step_dir = (db.parent / "scripts" / "migrations") if db is not None \
         else Path(__file__).resolve().parent / "migrations"
     cmd = (f"python {(step_dir / LOCAL_PATHS_STEP).as_posix()}"
-           + (f" --db {db.as_posix()}" if db is not None else "") + " --apply")
+           + (f" --db {db.as_posix()}" if db is not None else ""))
+    if unread:
+        return (f"не проверено, несёт ли «{key}» прежний источник — таблица meta базы {db.as_posix()}: "
+                f"служба контура не ответила. Покажет шаг переноса: {cmd}")
     return (f"прежний источник ещё несёт «{key}»: {where} — он больше не читается. "
-            f"Перенести в файл путей: {cmd}  (без --apply шаг только показывает)")
+            f"Перенести в файл путей: {cmd} --apply  (без --apply шаг только показывает)")
 
 
 def local_path(key: str, script_file=None, mezo_dir=None) -> LocalPath:
@@ -838,20 +863,17 @@ def live_db_for_check(script_file=None, what: str = "проверка") -> Path:
 def is_zero_day(db) -> bool:
     """Нулевой день контура: во ВСЕЙ ленте записок (messages_all) нет ни одной записки.
 
-    db — путь к базе либо уже открытое соединение sqlite3 (читается только запросом SELECT).
-    True — только когда лента проверена и пуста. Нет ленты, нет базы, ошибка чтения — False."""
-    own = None
+    db — путь к базе либо уже открытое соединение: sqlite3 или чтение через службу (только SELECT).
+    True — только когда лента проверена и пуста. Нет ленты, базы или службы, ошибка чтения — False."""
     try:
-        if isinstance(db, sqlite3.Connection):
-            con = db
-        else:
-            own = con = sqlite3.connect(f"file:{Path(db).resolve().as_posix()}?mode=ro", uri=True)
-        return con.execute("SELECT COUNT(*) FROM messages_all").fetchone()[0] == 0
-    except (sqlite3.Error, OSError, ValueError, TypeError):
+        con = db if hasattr(db, "execute") else _connect_read(Path(db).resolve())
+        try:
+            return con.execute("SELECT COUNT(*) FROM messages_all").fetchone()[0] == 0
+        finally:
+            if con is not db:
+                con.close()
+    except (sqlite3.Error, OSError, ValueError, TypeError, *_NO_SERVICE):
         return False
-    finally:
-        if own is not None:
-            own.close()
 
 
 def template_root(script_file=None) -> Path:
@@ -1014,7 +1036,7 @@ class CoordinatorLookup(NamedTuple):
 
     name  — имя в ВЕРХНЕМ регистре, когда названа РОВНО ОДНА живая роль; иначе None;
     found — отсортированные имена ВСЕХ найденных (пусто · одно · несколько);
-    error — класс исключения, если таблицу ролей прочитать не удалось; иначе None.
+    error — почему таблицу ролей прочитать не удалось: класс исключения либо «служба контура не ответила»; иначе None.
     """
     name: str | None
     found: list
@@ -1028,8 +1050,8 @@ def _alive_roles(con):
 def find_coordinator(source) -> CoordinatorLookup:
     """Кто в этом контуре назван координатором — ИЗ ДАННЫХ (roles.lifecycle_reason живых ролей).
 
-    source — соединение sqlite3 ИЛИ путь к базе. Путь открывается ТОЛЬКО на чтение
-    (URI mode=ro): поиск не вправе ни записать в базу, ни создать пустую базу по опечатке
+    source — соединение (sqlite3 или чтение через службу) ИЛИ путь к базе. Путь открывает служба,
+    только на чтение: поиск не вправе ни записать в базу, ни создать пустую базу по опечатке
     пути. Соединение вызывающего не закрывается и не меняется.
 
     Исходы (name · found · error):
@@ -1041,15 +1063,16 @@ def find_coordinator(source) -> CoordinatorLookup:
     словами, а не упасть трассировкой там, где ждал имя.
     """
     try:
-        if isinstance(source, sqlite3.Connection):
+        if hasattr(source, "execute"):  # соединение sqlite3 либо чтение через службу (mezo_read)
             rows = _alive_roles(source)
         else:
-            uri = "file:" + quote(Path(source).as_posix(), safe="/:") + "?mode=ro"
-            con = sqlite3.connect(uri, uri=True, timeout=3)
+            con = _connect_read(Path(source), timeout=3)
             try:
                 rows = _alive_roles(con)
             finally:
                 con.close()
+    except _NO_SERVICE:
+        return CoordinatorLookup(None, [], "служба контура не ответила")
     except Exception as e:  # noqa: BLE001 — сбой чтения называется классом, а не роняет вызывающего
         return CoordinatorLookup(None, [], e.__class__.__name__)
     found = sorted(role.upper() for role, reason in rows

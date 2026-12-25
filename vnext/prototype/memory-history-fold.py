@@ -43,6 +43,10 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
+try:
+    import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
+except ImportError:                   # рядом нет mezo_wall.py — отказа записи там нет вовсе
+    mezo_wall = None
 
 ПОРОГ_СУТОК = 7
 ПРАВИЛО = "regl-538-②: старше 7 сут, не последняя перед пересозданием, не последняя вообще"
@@ -113,6 +117,8 @@ def main() -> int:
         print(f"⛔ базы нет: {db}", file=sys.stderr); return 2
 
     conn = sqlite3.connect(str(db))
+    if mezo_wall is not None:
+        mezo_wall.register_writer(conn)
     есть = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "phoenix_history_archive" not in есть or "role_rebirths" not in есть:
         print("⛔ шаг схемы не сведён: нет phoenix_history_archive / role_rebirths — прогони "
