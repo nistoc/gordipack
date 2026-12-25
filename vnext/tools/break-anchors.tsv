@@ -272,6 +272,7 @@ check	bite-viewer-readonly-routes.py	файл=vnext/prototype/check-viewer-reado
 check	bite-wake-brief.py	файл=scripts/read-messages.py
 check	bite-wall-memory-check.py	файл=scripts/mezo_wall.py
 check	bite-wall-install.py	файл=scripts/update-tools.py,main#1@scripts/mezo_wall.py,main#3@scripts/guard-wall.py,READY_BREAKS@scripts/mezo_wall.py,URL_BREAKS@scripts/mezo_wall.py
+check	bite-wall-readers.py
 # файл: main#1 — случай ④ правит копию настоящего scripts/remove-rows.py в образце дерева, main#2 — случай ⑬ копию scripts/update-tools.py
 # поля: main — литерал поломок П1–П3 «имя, якорь, замена, …»: образец на месте 2, замена на месте 3
 check	bite-wall-writers.py	файл=main#1@scripts/remove-rows.py,main#2@scripts/update-tools.py,main[1]@vnext/tools/guard-wall-writers.py,main[2]@vnext/tools/guard-wall-writers.py,main[3]@vnext/tools/guard-wall-writers.py,main[4]@vnext/tools/guard-wall-writers.py,main[5]@vnext/tools/guard-wall-writers.py,main[6]@vnext/tools/guard-wall-writers.py,main[7]@vnext/tools/guard-wall-writers.py,main[8]@vnext/tools/guard-wall-writers.py,main[9]@vnext/tools/guard-wall-writers.py	поля=main:2,3
