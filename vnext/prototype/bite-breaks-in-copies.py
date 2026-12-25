@@ -132,7 +132,7 @@ def judge_comparison(stand: Path) -> None:
 
 def judge_helper(stand: Path) -> None:
     """④ Помощник broken_copy — на своём инструменте в своём подставном контуре."""
-    home = stand / "home"
+    home = stand.resolve() / "home"      # Temp бывает задан коротким именем Windows, а инструмент печатает полный путь
     tools = home / ".mezosync" / "scripts"
     tools.mkdir(parents=True)
     (home / ".mezosync" / "mezosync.db").write_bytes(b"base")
