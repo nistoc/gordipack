@@ -268,6 +268,9 @@
 #                проверяются после записи (копии базы у холостого прогона больше нет, поломки названы заново).
 #                bite-feed-read-ack.py 0 44 0 → 0 45 0 — службы нет: отказ приходит уже при чтении, и у случая ⑰ своя
 #                поломка no-service-other-code.
+#                выпуск 25.12, служебные отметки пишет служба: добавлена bite-house-marks.py (своя: база из empty_db, роли,
+#                записку, правила и соседний контур сеет сама). «Было» 0 63 0 — 15 случаев, почти у каждого несколько строк, и
+#                строка итога; 20 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -312,6 +315,7 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
+bite-house-marks.py                      Г1     own  0 63 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0

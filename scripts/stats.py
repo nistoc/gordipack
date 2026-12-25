@@ -9,6 +9,7 @@ stats.py — снимок статистики mezosync.db для COORD (пер�
 
 Ничего не мутирует в messages/rules/phoenix. С --record добавляет строку в
 служебную таблицу stats_log (создаётся при первом вызове) — чтобы видеть динамику.
+Базу читает и пишет служба контура (mezo_read.py, отметка stats); службы нет — код 69 и причина.
 """
 
 import argparse
@@ -18,6 +19,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import mezo_read
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
 
@@ -50,13 +52,11 @@ def main():
         print(f"ERR: БД не найдена: {db_path}", file=sys.stderr)
         sys.exit(1)
 
-    conn = sqlite3.connect(str(db_path), timeout=5)
-    conn.execute("PRAGMA busy_timeout=5000")
-
+    conn = mezo_read.connect(db_path, __file__)
     s = collect(conn, args.since_min)
 
     if args.record:
-        _record(conn, s)
+        conn.mark("stats", snapshot=json.dumps(s, ensure_ascii=False))
 
     conn.close()
 
@@ -135,19 +135,6 @@ def collect(conn, since_min):
         "dwerr": {"open": dwerr_open, "total": dwerr_total},
         "cursors": cursors,
     }
-
-
-def _record(conn, s):
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS stats_log (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            captured_at TEXT NOT NULL DEFAULT (datetime('now')),
-            snapshot_json TEXT NOT NULL
-        )
-    """)
-    conn.execute("INSERT INTO stats_log (snapshot_json) VALUES (?)",
-                 (json.dumps(s, ensure_ascii=False),))
-    conn.commit()
 
 
 def _print_human(s, since_min):

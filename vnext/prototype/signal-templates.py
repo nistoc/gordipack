@@ -55,6 +55,9 @@
 ⚖️ ЧЕГО ИНСТРУМЕНТ НЕ ДЕЛАЕТ: не решает, стоит ли слать; не шлёт повторно; не заменяет
 эскалацию владельцу (правило ack-deadline: при молчании дольше срока идут к владельцу,
 а не шлют второй сигнал).
+
+Базу читает и пишет служба контура (mezo_read.py): запись адреса — отметка session-address, прежняя строка уходит в историю той
+же транзакцией. Службы нет — код 69 и причина.
 """
 from __future__ import annotations
 
@@ -73,6 +76,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402
 import mezo_sessions  # noqa: E402 — сверка адреса/session_id с хранилищем сессий приложения (карточка #649)
 
 # ⏰ Сколько адрес считается годным. Он умирает вместе с чатом, а строка о нём переживает чат
@@ -152,7 +156,7 @@ def open_db(path: str | None):
     db = path or str(mezo_paths.live_db(__file__))
     if not os.path.isfile(db):
         sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: базы нет: {db}")
-    return sqlite3.connect(db), db
+    return mezo_read.connect(db, __file__), db
 
 
 def get_address(conn, role: str):
@@ -722,14 +726,13 @@ def main() -> int:
         actor = os.environ.get("MEZO_ROLE", "").upper() or role
         # ⚖️ has_transcript_id — есть ли у ЭТОЙ базы шаг 20260924-role-sessions-transcript-id.py.
         # Копия без него по-прежнему обязана писать адрес/session_id как раньше — новый столбец
-        # только ДОБАВЛЯЕТСЯ к записи, его отсутствие не вправе остановить старый путь.
-        has_transcript_id = True
+        # только ДОБАВЛЯЕТСЯ к записи, его отсутствие не вправе остановить старый путь. Пишущая
+        # служба смотрит на столбец сама.
         try:
             previous = conn.execute(
                 "SELECT address, session_id, noted_at, noted_by, source, note, transcript_id "
                 "FROM role_sessions WHERE role = ?", (role,)).fetchone()
         except sqlite3.OperationalError:
-            has_transcript_id = False
             try:
                 previous = conn.execute(
                     "SELECT address, session_id, noted_at, noted_by, source, note "
@@ -836,42 +839,10 @@ def main() -> int:
                         return 2
         # ═══ конец сверки ═══════════════════════════════════════════════════════════════
 
-        conn.execute("BEGIN")
-        # ⚡ ПЕРЕЗАПИСЬ ПЕЧАТАЕТ, ЧТО БЫЛО — читая прежнюю строку В ТОЙ ЖЕ транзакции, что и
-        # запись новой, и откладывая её в role_sessions_history: адрес умирает вместе с чатом,
-        # и молчаливая перезапись стёрла бы единственный след того, каким он был.
-        if previous is not None:
-            if has_transcript_id:
-                conn.execute(
-                    "INSERT INTO role_sessions_history (role, address, session_id, noted_at, "
-                    "noted_by, source, note, transcript_id, superseded_by) "
-                    "VALUES (?,?,?,?,?,?,?,?,?)",
-                    (role, previous[0], previous[1], previous[2], previous[3], previous[4],
-                     previous[5], previous[6], actor))
-            else:
-                conn.execute(
-                    "INSERT INTO role_sessions_history (role, address, session_id, noted_at, "
-                    "noted_by, source, note, superseded_by) VALUES (?,?,?,?,?,?,?,?)",
-                    (role, previous[0], previous[1], previous[2], previous[3], previous[4],
-                     previous[5], actor))
-        if has_transcript_id:
-            conn.execute(
-                "INSERT INTO role_sessions (role, address, session_id, noted_at, noted_by, "
-                "source, transcript_id) VALUES (?, ?, ?, datetime('now'), ?, ?, ?) "
-                "ON CONFLICT(role) DO UPDATE SET address = excluded.address, "
-                "session_id = excluded.session_id, noted_at = datetime('now'), "
-                "noted_by = excluded.noted_by, source = excluded.source, "
-                "transcript_id = excluded.transcript_id",
-                (role, new_address, new_sid, actor, a.source, new_tid))
-        else:
-            conn.execute(
-                "INSERT INTO role_sessions (role, address, session_id, noted_at, noted_by, source) "
-                "VALUES (?, ?, ?, datetime('now'), ?, ?) "
-                "ON CONFLICT(role) DO UPDATE SET address = excluded.address, "
-                "session_id = excluded.session_id, noted_at = datetime('now'), "
-                "noted_by = excluded.noted_by, source = excluded.source",
-                (role, new_address, new_sid, actor, a.source))
-        conn.commit()
+        # Прежнюю строку служба откладывает в role_sessions_history той же транзакцией, что пишет новую: адрес умирает
+        # вместе с чатом, и молчаливая перезапись стёрла бы единственный след того, каким он был.
+        conn.mark("session-address", role=role, address=new_address, session=new_sid, actor=actor, source=a.source,
+                  transcript=new_tid)
         if previous is not None:
             before_text = f"session_id {previous[1]}" if previous[1] else previous[0]
             print(f"🔁 ПЕРЕЗАПИСАН: было {before_text} · {previous[2]} UTC · путь {previous[4]} · "

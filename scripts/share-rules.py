@@ -18,7 +18,11 @@
     намеренно: чужой свод — не наша зона, и перенос без запроса это не порядок, а захват;
   · без --apply ничего не пишется: печатается план и разница версий;
   · ⛔ правила, снятые у нас, НЕ переносятся: соседу нельзя отдавать то, чем мы сами
-    не пользуемся. Он получит их как приказ, а у нас на них надгробие.
+    не пользуемся. Он получит их как приказ, а у нас они сняты.
+
+Базу соседа читает ЕГО служба, а свою — наша (mezo_read.py): чужой файл базы программа не открывает. Службы у соседа нет
+или она старше чтения — отказ словами, код 69. Одно исключение — запись по приглашению (--apply --invited): она идёт прямо в
+базу соседа, потому что все названные правила обязаны лечь одной транзакцией, а команды службы на это нет.
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402
 
 NEWLINE = chr(10)
 
@@ -55,6 +60,17 @@ def neighbour(conn, name: str) -> pathlib.Path:
     return p
 
 
+def open_theirs(their_db: pathlib.Path, name: str):
+    """База соседа — через службу соседа: её ищем от его каталога инструментов, как ищут его собственные программы."""
+    try:
+        return mezo_read.connect(their_db, their_db.parent / "scripts" / "set-rule.py", quiet=True)
+    except mezo_read.NoService as e:
+        print(f"⛔ служба контура «{name}» базу не прочла: {e}\n"
+              f"   Мимо его службы чужую базу не читаем. Попроси соседа обновить контур (update-tools.py --apply) "
+              f"и повтори.", file=sys.stderr)
+        raise
+
+
 def retarget(body: str, donor_root: pathlib.Path, their_root: pathlib.Path) -> str:
     a, b = str(donor_root), str(their_root)
     for x, y in ((a, b), (a.replace("\\", "/"), b.replace("\\", "/")),
@@ -79,11 +95,11 @@ def main() -> int:
     a = ap.parse_args()
 
     db = a.db or mezo_paths.live_db()
-    ours = sqlite3.connect(str(db))
+    ours = mezo_read.connect(db, __file__)
     donor = ours.execute("SELECT value FROM meta WHERE key='group_name'").fetchone()
     donor = donor[0] if donor else "неизвестный контур"
     their_db = neighbour(ours, a.to)
-    theirs = sqlite3.connect(str(their_db))
+    theirs = open_theirs(their_db, a.to)
 
     donor_root = mezo_paths.container_root(__file__)
     their_root = their_db.parent.parent
@@ -92,6 +108,7 @@ def main() -> int:
         "SELECT rule_key, body, locked_by FROM rules "
         "WHERE status IS NULL OR status != 'revoked'")}
     hers = {r[0]: r[1] for r in theirs.execute("SELECT rule_key, body FROM rules")}
+    theirs.close()
 
     # ⚖️ Расписку о переносе при сличении СНИМАЕМ: иначе уже отданное правило вечно числится
     # «разошедшимся» — только потому, что мы сами приписали ему сверху три строки. Замер бы
@@ -172,12 +189,12 @@ def main() -> int:
         print(f"   Положи каталог в исходящую папку и скажи запиской — сосед применит сам.")
         print(f"   Прямая правка его базы возможна ТОЛЬКО по его просьбе: --invited '<чем попросили>'")
         ours.close()
-        theirs.close()
         return 1 if refused else 0
 
     print(f"⚠️ ПРЯМАЯ ПРАВКА ЧУЖОЙ БАЗЫ по просьбе: {a.invited}")
     print("   Условия договора: снимок ДО правки · расписка в исходящей тем же ходом ·",
           "ничего сверх названного.")
+    theirs = sqlite3.connect(str(their_db))
     try:
         for k, body, locked, _ in plan:
             theirs.execute(
