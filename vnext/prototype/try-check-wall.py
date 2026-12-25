@@ -42,7 +42,9 @@ def fill(made):
         tool(scripts, "backlog.py", "--db", db, "add", "--role", "PROTO", "--actor", "PROTO", "--title", f"Проба {n + 1}",
              "--body-file", body, "--done-when-file", done_when)
     con = sqlite3.connect(db)
-    con.create_function("gordi_wall_writes_only", 0, lambda: 1)      # слово владельца команда берёт из журнала чата, здесь его нет
+    con.execute("PRAGMA trusted_schema=ON")      # слово владельца команда берёт из журнала чата, здесь его нет: сеем прямо
+    for count in (0, 1):                         # прежний отказ зовёт функцию без аргумента, новый — с именем таблицы
+        con.create_function("gordi_wall_writes_only", count, lambda *table: 1)
     con.execute("INSERT INTO owner_words (said_at, chat, text_verbatim, source_file, source_line, verified_by, heard_by, noted_at) VALUES "
                 "('2026-12-25 07:00:00', 'проба', 'слово владельца для пробы', 'проба.jsonl', 1, 'проба', 'PROTO', '2026-12-25 07:00:00')")
     con.execute("UPDATE meta SET value = 'abcdef012345' WHERE key = 'template_commit'")      # пакет контура — не commit сборки службы
