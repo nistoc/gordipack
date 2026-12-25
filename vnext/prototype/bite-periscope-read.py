@@ -6,7 +6,7 @@
 (gordi-wall read), а Перископ задаёт ей вопросы: src/Gordi.Periscope.Api/Data/WallSession.cs. Приёмка собирает его из
 исходников, кладёт на стенд базу и службу рядом с ней, запускает и спрашивает, как спрашивало бы окно.
 
-ЧТО СУДИТСЯ — на стенде; живая база даёт только схему:
+ЧТО СУДИТСЯ — на стенде; базу приёмка строит из схемы пакета, контур не нужен:
   ① каждый адрес GET из ApiEndpoints.cs отвечает 200 и своими данными, в том числе ответы длиннее одной порции службы
   ② значения доходят как есть: кириллица, пустые, дробные; в поиске «%», «_» и «\\» — обычные знаки
   ③ файл базы открывает служба, только на чтение: в сборке нет библиотек SQLite, а readOnly — замер: служба, открывшая
@@ -47,6 +47,8 @@ import mezo_wall     # noqa: E402
 
 PROJECT = Path(os.environ.get("PERISCOPE_PROJECT") or mezo_paths.template_root() / "src" / "Gordi.Periscope.Api")
 ALIVE = PROJECT.parents[1] / "periscope-alive.py"
+# База строится из схемы того же пакета, откуда взят Перископ: контура рядом может не быть (задание Windows в CI)
+SCHEMA = max((PROJECT.parents[1] / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]), default=None)
 CARDS, MOVED = 700, 610          # больше порции службы (500 строк): и карточек, и событий
 LONG_NOTE = 1_200_000            # знаков в одной записке — больше порции по знакам (1 000 000)
 HANG = "stand-hang"              # на запросе с этим словом подставная служба молчит
@@ -67,7 +69,9 @@ SERVICE_EDITS = (
 
 # ══ СТЕНД: две базы контура, файл «не база», база вне контура, служба рядом с базой ══
 def seed(db: Path) -> None:
-    mezo_stand.empty_db(mezo_paths.live_db(), db)
+    con = sqlite3.connect(db)
+    con.executescript(SCHEMA.read_text(encoding="utf-8"))
+    con.close()
     mezo_stand.seed_roles(db, ["COORD", "STAND"])
     con = sqlite3.connect(db)
     con.executemany("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
