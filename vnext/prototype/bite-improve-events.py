@@ -416,15 +416,16 @@ def normalized(text: str, marks) -> str:
     испытуемый различались бы только местом и секундами. Текст отказа git внутри отказа update-tools.py — меткой:
     программа обрезает его на 400 знаках посреди пути каталога случая, а на Windows длина пути меняет и сам ответ
     git. Свои строки программы (первая строка отказа и «Это НЕ …») сличаются как есть; печать помощника, будь она,
-    стоит до отказа, а не внутри."""
+    стоит до отказа, а не внутри. Путь заменяется только целиком и за один проход: на Linux каталог двумя выше
+    scripts — просто /tmp, и замена по кускам нашла бы его внутри пути <каталог случая>/tmp/…"""
     text = GIT_REFUSAL.sub(r"\1<ОТКАЗ GIT>\2", text)
-    forms = []
+    forms = {}
     for path, mark in marks:
-        for p in {path, path.resolve()}:
-            for s in {str(p), p.as_posix()}:
-                forms.append((s, mark))
-    for s, mark in sorted(forms, key=lambda x: -len(x[0])):
-        text = text.replace(s, mark)
+        for p in (path, path.resolve()):
+            forms.setdefault(str(p), mark)
+            forms.setdefault(p.as_posix(), mark)
+    whole = "|".join(re.escape(s) for s in sorted(forms, key=len, reverse=True))
+    text = re.sub(rf"(?<!\w)(?:{whole})(?!\w)", lambda m: forms[m[0]], text)
     text = re.sub(r"gordi-src-[A-Za-z0-9_]+", "gordi-src-<…>", text)
     return re.sub(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?", "<ЧАС>", text)
 

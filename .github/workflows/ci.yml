@@ -632,12 +632,23 @@ jobs:
       - name: Приёмка Перископа через службу (bite-periscope-read.py)
         run: python vnext/prototype/bite-periscope-read.py
 
+      # Двум приёмкам ниже нужен контур: из него они берут испытуемые программы и схему базы. Стоит он вне клона, чтобы
+      # приёмки выше остались без контура — на голом клоне они и проверяются.
+      - name: Свежий контур из пакета (init-group.py)
+        run: >-
+          python scripts/init-group.py --name ci --path "${{ runner.temp }}/contour/.mezosync"
+          --domain data-platform --roles coord core stud taxo
+
       # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
       - name: Приёмка чтения памяти через службу (bite-memory-read.py)
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-memory-read.py
 
       # Та же приёмка, что в задании python: пути, запуск и остановка процесса службы в Windows другие.
       - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-shared-read.py
 
       - name: Проверки расширения turn-status
