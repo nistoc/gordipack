@@ -8,7 +8,8 @@ namespace GordiWall;
 
 /// <summary>
 /// Режим «read»: программа-клиент (scripts/mezo_read.py) держит службу запущенной и спрашивает у неё строки базы.
-/// Файл базы открывает служба, только на чтение; программа знает путь, но сама его не открывает.
+/// Файл базы открывает служба, только на чтение; программа знает путь, но сама его не открывает. Пишет режим одно — отметки
+/// из перечня Marks: чтение оставляет их за собой (подсказка показана, роль ждёт инструмент).
 ///
 /// РАЗГОВОР. По одному документу JSON в строке: строка вопроса на стандартный ввод — строка ответа на стандартный вывод,
 /// строго по очереди. Ввод закрыт — служба выходит с кодом 0: программа кончилась или упала, процесс за ней не остаётся.
@@ -17,6 +18,7 @@ namespace GordiWall;
 ///   {"op": "open", "db": "полный путь", "busy_ms": 5000}             → {"conn": 1}
 ///   {"op": "query", "conn": 1, "sql": "…", "params": […] или {…}}     → {"cols": [имена] или null, "rows": [[…]], "cursor": 7 или null, "tx": false}
 ///   {"op": "more", "cursor": 7}                                       → {"rows": [[…]], "cursor": 7 или null, "tx": false}
+///   {"op": "mark", "conn": 1, "mark": "hint", "values": {…}}         → {"marked": "hint"}
 ///   {"op": "close", "conn": 1}                                        → {"closed": 1}
 /// В любом вопросе могут стоять "free": [номера] — недочитанные ответы и "leave": [номера] — соединения, которые программе
 /// больше не нужны.
@@ -33,6 +35,17 @@ internal static class ReadSession
 
     /// <summary>Порция ответа: не больше стольких строк и стольких знаков (одна строка длиннее предела идёт порцией сама по себе).</summary>
     private const int BatchRows = 500, BatchChars = 1_000_000;
+
+    /// <summary>Отметки, которые чтение оставляет за собой: имя → запрос. Другой записи у режима нет.</summary>
+    private static readonly Dictionary<string, string> Marks = new()
+    {
+        // общая подсказка показана роли целиком (mezo_hints.py)
+        ["hint"] = "INSERT OR REPLACE INTO hint_seen (role, hint_key, content_hash, shown_at) "
+                 + "VALUES (:role, :key, :hash, strftime('%Y-%m-%dT%H:%M:%S', 'now'))",
+        // роли отказано чужим объявлением о правке, она ждёт инструмент (lease.py); первый отказ ценнее следующих: он несёт час
+        ["lease-wait"] = "INSERT INTO tool_lease_waits (lease_id, role, tool) SELECT :lease, :role, :tool WHERE NOT EXISTS "
+                       + "(SELECT 1 FROM tool_lease_waits WHERE lease_id = :lease AND tool = :tool AND role IS :role)",
+    };
 
     private static readonly JsonWriterOptions JsonOut = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, SkipValidation = true };
 
@@ -51,6 +64,7 @@ internal static class ReadSession
     {
         private readonly ArrayBufferWriter<byte> _buffer = new(1 << 16);
         private readonly Dictionary<long, SqliteDb> _connections = [];
+        private readonly Dictionary<long, string> _paths = [];
         private readonly Dictionary<long, (long Conn, SqliteStatement Statement)> _cursors = [];
         private long _lastNumber;
 
@@ -95,6 +109,9 @@ internal static class ReadSession
                     Batch(w, held.Conn, held.Statement, cursor);
                     break;
                 }
+                case "mark":
+                    w.WriteString("marked", Mark(q));
+                    break;
                 case "close":
                 {
                     var conn = q.GetProperty("conn").GetInt64();
@@ -157,7 +174,21 @@ internal static class ReadSession
             var db = SqliteDb.OpenReadOnly(q.GetProperty("db").GetString()!, q.GetProperty("busy_ms").GetInt32());
             db.RegisterTextFunction(CaseFold.SqlName, CaseFold.Apply);
             _connections[++_lastNumber] = db;
+            _paths[_lastNumber] = q.GetProperty("db").GetString()!;
             w.WriteNumber("conn", _lastNumber);
+        }
+
+        /// <summary>Записать отметку отдельным коротким соединением: соединение чтения писать не может и не должно.</summary>
+        private string Mark(JsonElement q)
+        {
+            var name = q.GetProperty("mark").GetString()!;
+            if (!Marks.TryGetValue(name, out var sql)) throw new InvalidOperationException($"отметки «{name}» служба не знает");
+            if (!_paths.TryGetValue(q.GetProperty("conn").GetInt64(), out var path)) throw new InvalidOperationException("соединения с таким номером служба не держит");
+            using var db = SqliteDb.OpenExisting(path);
+            using var statement = SqliteStatement.Prepare(db, sql)!;
+            Bind(statement, q.GetProperty("values"));
+            while (statement.Step()) { }
+            return name;
         }
 
         private void Query(Utf8JsonWriter w, JsonElement q)
@@ -306,6 +337,7 @@ internal static class ReadSession
         private void Close(long conn)
         {
             foreach (var cursor in _cursors.Where(c => c.Value.Conn == conn).Select(c => c.Key).ToList()) Free(cursor);
+            _paths.Remove(conn);
             if (_connections.Remove(conn, out var db)) db.Dispose();
         }
 

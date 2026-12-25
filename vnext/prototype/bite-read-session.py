@@ -19,6 +19,7 @@
   ⑩ программа говорит по более новой версии разговора, чем служба: код 69; служба новее — чтение работает
   ⑪ служба умерла посреди чтения: код 69, а не пустой ответ
   ⑫ row_factory = sqlite3.Row: доступ по имени и по номеру, как у прежних программ
+  ⑬ отметки о чтении: названные две пишутся, повтор ожидания строки не добавляет, чужая отметка — отказ
 
 ЗОВУТ ТАК:
     python bite-read-session.py             случаи
@@ -195,6 +196,26 @@ elif part == "names":
     except IndexError:
         pass
     result = [name for name, ok in checks.items() if not ok]
+elif part == "marks":
+    connection = mezo_read.connect(db, __file__, quiet=True)
+    for fingerprint in ("а1", "б2"):
+        connection.mark("hint", role="СТЕНД", key="порядок", hash=fingerprint)
+    for role in ("СТЕНД", "СТЕНД", None, None):
+        connection.mark("lease-wait", lease=7, role=role, tool="probe.py")
+    result = []
+    hints = connection.execute("SELECT role, hint_key, content_hash, abs(julianday('now') - julianday(shown_at)) < 0.01, "
+                               "length(shown_at), substr(shown_at, 11, 1) FROM hint_seen WHERE hint_key = 'порядок'").fetchall()
+    if hints != [("СТЕНД", "порядок", "б2", 1, 19, "T")]:
+        result.append(f"подсказка: {hints}")
+    waits = connection.execute("SELECT lease_id, role, tool FROM tool_lease_waits WHERE lease_id = 7 ORDER BY id").fetchall()
+    if waits != [(7, "СТЕНД", "probe.py"), (7, None, "probe.py")]:
+        result.append(f"ожидание: {waits}")
+    try:
+        connection.mark("DELETE FROM messages")
+        result.append("чужая отметка принята")
+    except mezo_read.NoService as e:
+        if "не знает" not in e.text:
+            result.append(f"чужая отметка: {e.text}")
 elif part in ("swallow", "quiet", "killed"):
     quiet = part == "quiet"
     try:
@@ -339,6 +360,8 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         refused("⑪", "служба умерла посреди чтения: код 69, а не пустой ответ", probe, "killed", "замолчала")
     if wanted("⑫"):
         listed("⑫", "строка с доступом по имени и номеру", "names")
+    if wanted("⑬"):
+        listed("⑬", "отметки о чтении: подсказка и ожидание записаны по одному разу, чужая отметка — отказ", "marks")
     return failed
 
 
@@ -353,6 +376,7 @@ CLIENT_BREAKS = (
 SERVICE_BREAKS = (
     ("ответ кончается на первой порции", "ReadSession.cs", "                    more = true;\n", "                    more = rows < 0;\n", "①"),
     ("дробное отдаётся целым", "SqliteStatement.cs", "ReadNative.sqlite3_column_double(_stmt, column)", "SqliteNative.sqlite3_column_int64(_stmt, column)", "①"),
+    ("ожидание пишется при каждом отказе", "ReadSession.cs", " AND role IS :role)", " AND role IS :role AND 0)", "⑬"),
     ("служба не понимает прежних программ", "ReadSession.cs", "asked <= ProtocolVersion", "asked == ProtocolVersion", "⑩"),
     ("база открыта и на запись", "Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)", "Open(path, OpenReadWrite | (OpenReadOnlyFlag & 0), busyMs)", "③"),
 )
