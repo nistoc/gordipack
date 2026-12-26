@@ -289,9 +289,9 @@ SCRIPT_BREAKS = {
         BRIEF, "              file=sys.stderr)\n        raise\n",
         "              file=sys.stderr)\n        sys.exit(0)  # нарочная поломка bite-improve-guard.py\n", {"⑪"}),
     "brief-drops-db": (
-        BRIEF, "        out.extend(counted_by_service(\"improve\", {\"cmd\": \"brief\", \"db\": str(db_path)}))\n",
-        "        out.extend(counted_by_service(\"improve\", {\"cmd\": \"brief\", \"db\": os.path.join(  # нарочная поломка\n"
-        "            os.environ[\"MEZO_CONTAINER\"], \".mezosync\", \"mezosync.db\")}))\n", {"⑫"}),
+        BRIEF, "{\"cmd\": \"brief\", \"db\": str(db_path)}",
+        "{\"cmd\": \"brief\", \"db\": os.path.join(  # нарочная поломка\n"
+        "            os.environ[\"MEZO_CONTAINER\"], \".mezosync\", \"mezosync.db\")}", {"⑫"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(SCRIPT_BREAKS)
 

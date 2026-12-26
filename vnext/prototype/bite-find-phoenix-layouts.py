@@ -49,7 +49,6 @@ find-phoenix.py грузит их importlib'ом по вычисленному �
 from __future__ import annotations
 
 import pathlib
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -109,8 +108,8 @@ def build_stand(label: str, layout: str) -> pathlib.Path:
     # только `import X`/`from X import Y`, не importlib.
     mezo_stand.copy_tool(FIND, scripts_dir)
     # read-phoenix.py find-phoenix.py грузит importlib'ом (HERE / "read-phoenix.py") —
-    # copy_tool такую связь не находит, кладём рукой.
-    shutil.copy2(READ, scripts_dir / "read-phoenix.py")
+    # copy_tool такую связь не находит, зовём его отдельно: у read-phoenix.py свои import-соседи (mezo_memory).
+    mezo_stand.copy_tool(READ, scripts_dir)
 
     companions_dir = (stand / "vnext-tools") if layout == "atlas" else scripts_dir
     companions_dir.mkdir(parents=True, exist_ok=True)
@@ -140,7 +139,7 @@ def make_broken_finder(src_scripts_dir: pathlib.Path) -> pathlib.Path:
     # видит; без него модуль падал бы НА ЭТОЙ строке ВСЕГДА, в обеих раскладках, и поломка
     # ③ проверяла бы не то, что задумано (случай ④ не различал бы «раскладка пакета» —
     # найдено прогоном сразу после первой редакции).
-    shutil.copy2(READ, broken_dir / "read-phoenix.py")
+    mezo_stand.copy_tool(READ, broken_dir)
     original = broken_tool.read_text(encoding="utf-8")
     ANCHOR = (
         "def _vnext_tool(name):\n"

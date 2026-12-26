@@ -77,7 +77,7 @@ check	bite-export-source.py
 # мимо: __init__ — подменяет читателя строк в копиях программ (одна строка import), не нарочная поломка
 # мимо: normal — убирает из ответов пути стенда и часы прогона перед сличением
 check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
-check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
+check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/backlog_view.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-feed-named.py	файл=scripts/role-prompts.py,scripts/mezo_paths.py,scripts/backlog.py,vnext/service/GordiWall/ReadQueries.Cards.cs,vnext/service/GordiWall/ReadQueries.Feed.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
@@ -128,6 +128,7 @@ check	bite-loud-cleanup.py	файл=vnext/prototype/mezo_stand.py	мимо=main
 check	bite-machine-paths.py	файл=vnext/prototype/guard-machine-paths.py	мимо=main
 check	bite-md-phase.py	файл=scripts/read-phoenix.py
 check	bite-measure-rhythm.py	файл=vnext/prototype/measure-rhythm.py
+check	bite-memory-archive-lines.py	файл=vnext/prototype/memory-archive.py	поля=BREAKS:3,4
 check	bite-memory-archive-nodate.py	файл=vnext/prototype/memory-archive.py,SELF_BREAKS@vnext/prototype/bite-memory-archive-nodate.py	поля=SELF_BREAKS:2,3
 # мимо: STALE_ARCHIVE_BREAK, SEED_OFF_BREAK — имена двух поломок стенда (ключи --break), не реестры
 # без-образца: stale-archive (архив роли на копии не чищен), seed-off (посев недостающего выключен) — поломки стенда, не текста; держит их прогон приёмки с --break
@@ -302,6 +303,8 @@ none	bite-gordi-door.py	мимо=_strip_noise	замены по шаблону �
 # мимо: main — замена «перевод строки → ⏎» правит вывод испытуемого для печати
 none	bite-memory-lag.py	мимо=main	единственная замена правит вывод испытуемого для печати в одну строку; текст испытуемого не правится
 none	bite-phoenix-confirm.py	единственная поломка (⑩) правит копию службы, её образец читается сам; текст save-phoenix.py не правится
+# мимо: main — правит текст правила, посаженный в базу стенда, не копию файла
+none	bite-phoenix-volume.py	мимо=main	замена вырезает число цели из текста правила — входные данные испытуемого; пропажу образца называет случай ⑧; поломка ⑦ дописывает строку в копию
 # мимо: _without_substitutions, _without_format_args, _without_target_name — замены по шаблону нормализуют строки при разборе
 # мимо: main — замены правят собственный список образцов приёмки в памяти
 none	bite-plain-words.py	мимо=_without_substitutions,_without_format_args,_without_target_name,main	замены правят собственный список образцов приёмки в памяти и нормализуют строки при разборе; образец main#2 совпадает со строкой measure-old-words.py, но прогон этот файл не правит
@@ -344,6 +347,7 @@ ci	bite-improve-close.py	поломки службы вкладываются ц
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-memory-lost.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2

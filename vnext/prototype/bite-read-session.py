@@ -9,8 +9,9 @@
 ЧТО СУДИТСЯ — на стенде, живая база не открывается на запись:
   ① ответы: на каждом запросе перечня строки, виды значений и описание столбцов равны ответу sqlite3 на той же базе
   ② отказы базы: тот же класс исключения и те же слова, строки до отказа доходят
-  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился; копию базы запросом не
-     снять (VACUUM INTO), и запрет этот вопросом не снимается (PRAGMA query_only=OFF)
+  ③ запись не проходит: база открыта только на чтение — спрошено у самого SQLite; отказ теми же словами, что у sqlite3 с
+     mode=ro, файл базы не изменился; копию базы запросом не снять (VACUUM INTO), и запрет этот вопросом не снимается
+     (PRAGMA query_only=OFF)
   ④ брошенный недочитанный ответ не держит базу: после следующего вопроса другой пишет и сворачивает журнал WAL
   ⑤ чужая запись видна следующему же запросу
   ⑥ на программу один процесс службы; программа кончилась — его нет, упала — тоже нет
@@ -203,8 +204,19 @@ elif part == "failures":
                 said.append(f"{type(e).__name__}: {e}")
         if said[0] != said[1]:
             result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
+elif part == "opened":
+    # запрет записи (query_only) прячет, как открыт файл: отказ одинаков. План «BEGIN IMMEDIATE» это показывает: SQLite просит
+    # запись (1) у базы, открытой на запись, и чтение (0) у открытой на чтение. Файл не трогается, чужие соединения не мешают
+    def asks_write(connection):
+        plan = connection.execute("EXPLAIN BEGIN IMMEDIATE").fetchall()
+        return [row[3] for row in plan if row[1] == "Transaction" and row[2] == 0]
+    result = [f"{name}: {got}, ждали {want}" for name, got, want in (
+        ("служба", asks_write(mezo_read.connect(db, __file__)), [0]),
+        ("признак на открытой только на чтение", asks_write(direct()), [0]),
+        ("признак на открытой и на запись", asks_write(sqlite3.connect(":memory:")), [1])) if got != want]
 elif part == "write":
-    # режим журнала меняется и под запретом записи: его держит только открытие на чтение — судит файл базы (следующий случай)
+    # режим журнала меняется и под запретом записи: его держит только открытие на чтение. Ответ не судится: пока базу держит
+    # ещё одно соединение, смена получает «database is locked» при любом открытии. Судят случай «opened» и файл базы
     now = direct().execute("PRAGMA journal_mode").fetchone()[0]
     outcome(mezo_read.connect(db, __file__), f"PRAGMA journal_mode={'DELETE' if now == 'wal' else 'WAL'}", ())
     result = []
@@ -361,7 +373,7 @@ def seed_memory(con: sqlite3.Connection) -> None:
                        "saved_at": hour, "actor": "СТЕНД", "reason": "save", **extra}
             con.execute(f"INSERT INTO {table} ({', '.join(version)}) VALUES ({', '.join('?' * len(version))})", tuple(version.values()))
     con.executemany("INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) VALUES (?, ?, ?, ?, 6, ?, 'СТЕНД')",
-                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour)])
+                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour), (*place, "⟨без адреса⟩ шишки", "шишки\n", hour)])
     con.executemany("INSERT INTO phoenix_records (role, section, subject, body, body_chars, ord, origin_chars, created_by) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, 'СТЕНД')",
                     [(*place, subject, text, len(text), i, len(body)) for i, (subject, text) in enumerate(
@@ -476,6 +488,7 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         listed("②", "отказы базы — того же класса и теми же словами, строки до отказа доходят", "failures")
     if wanted("③"):
         before = digest(db)
+        listed("③", "база открыта только на чтение: так её видит сам SQLite", "opened")
         listed("③", "запись отвергнута теми же словами, что при открытии только на чтение", "write")
         case("③", "файл базы после попыток записи не изменился", digest(db) == before)
         listed("③", "копию базы запросом не снять, и запрет вопросом не снимается", "copy")
