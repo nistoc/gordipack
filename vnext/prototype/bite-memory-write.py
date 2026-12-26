@@ -285,7 +285,7 @@ CLIENT_BREAKS = {
     "versions-kept-silently": (
         "save-phoenix.py", "    elif answer[\"archived\"] is None:\n", "    elif False:\n", {"⑱"}),
     "archive-of-versions-forgotten": (
-        "save-phoenix.py", "        tables.append(\"phoenix_history_archive\")\n", "        pass\n", {"⑮"}),
+        "save-phoenix.py", "    if \"history-archive\" in mezo_memory.parts(conn):\n", "    if False:\n", {"⑮"}),
     "failure-line-not-passed-on": (
         "write-message.py", "splitlines():\n            print(f\"  {line}\")\n",
         "splitlines():\n            if \"НЕ ПЕРЕСОБРАНЫ\" not in line:\n                print(f\"  {line}\")\n", {"㉒"}),

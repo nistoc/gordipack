@@ -136,8 +136,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
         last = conn.execute(
             "SELECT id, timestamp FROM messages_all WHERE writer_role=? ORDER BY id DESC LIMIT 1",
             (role,)).fetchone()
-        newest_sec = conn.execute("SELECT MAX(saved_at) FROM phoenix WHERE role=?",
-                                  (role,)).fetchone()[0]
+        newest_sec = max((row[2] for row in conn.named("memory-sections", role=role, texts=False)), default=None)
         if last:
             line = f"📝 ПОСЛЕДНЯЯ СВОЯ ЗАПИСКА: #{last[0]} от {last[1][:16]} UTC"
             if newest_sec and last[1] > newest_sec:
@@ -156,15 +155,13 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # переписано (тот же замер: после самого нового раздела у COORD 16 записок, после state — 40).
     # Источник — messages_all: записка, унесённая в архив по возрасту, своей быть не перестаёт.
     try:
-        mark = conn.execute(
-            "SELECT COALESCE(confirmed_at, saved_at) FROM phoenix WHERE role=? AND section='state'",
-            (role,)).fetchone()
+        seen = {section: confirmed or saved for _role, section, saved, confirmed, _chars, _body
+                in conn.named("memory-sections", role=role, texts=False)}
         mark_name = "state"
-        if not mark:
-            mark = conn.execute("SELECT MAX(COALESCE(confirmed_at, saved_at)) FROM phoenix "
-                                "WHERE role=?", (role,)).fetchone()
+        since = seen.get("state")
+        if since is None:
+            since = max(seen.values(), default=None)
             mark_name = "самый новый раздел — раздела state нет"
-        since = mark[0] if mark else None
         own = conn.execute(
             "SELECT id, timestamp, body_md FROM messages_all WHERE writer_role=? AND timestamp > ? "
             "ORDER BY id", (role, since)).fetchall() if since else []
@@ -183,8 +180,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
 
     # ── СВОД: что изменилось после сохранения памяти ────────────────────────
     try:
-        oldest = conn.execute("SELECT MIN(saved_at) FROM phoenix WHERE role=?",
-                              (role,)).fetchone()[0]
+        oldest = min((row[2] for row in conn.named("memory-sections", role=role, texts=False)), default=None)
         if oldest:
             # ⚰️ Карточка #517: СНЯТОЕ ПРАВИЛО ПОМЕЧАЕТСЯ ЗДЕСЬ ЖЕ. Найдено TAXO
             # (записка #4619) замером памятей девяти ролей: у ВСЕХ девяти в этой строке
