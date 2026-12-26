@@ -60,6 +60,7 @@ SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
 SCRIPTS = PACK / "scripts" if SCHEMAS else mezo_target.scripts_root()
 EXAMPLE = PACK / "plugins" / "turn-status" / "examples" / "unread-notes.py"
 SECOND = ("role-card.py", "hook-unread-digest.py", "watch-feed.py")      # живут в каталоге vnext-tools контура
+MEMORY = ("guard-phoenix-volume.py", "memory-records.py", "memory-archive.py")      # их зовёт запись памяти роли, оттуда же
 OWN = ("role-brief.py", "role-prompts.py", "gordi-issue.py", "new-bridge-letter.py", "read-messages.py", "write-message.py",
        "dryrun.py", "unread-notes.py", *SECOND)
 NO_SERVICE = 69
@@ -156,7 +157,7 @@ class Stand:
         self.bridge = root / "bridges" / "stand-onto"
         self.bridge.mkdir(parents=True)
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("__pycache__", "bite-*", ORIGIN + "*"))
-        for name in SECOND:
+        for name in (*SECOND, *MEMORY):
             mezo_stand.copy_tool(tool(name), self.second)
         (self.second / "watch_probe.py").write_text(WATCH, encoding="utf-8", newline="\n")
         (self.second / "verdict_probe.py").write_text(VERDICT, encoding="utf-8", newline="\n")
