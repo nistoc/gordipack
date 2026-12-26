@@ -120,11 +120,11 @@ def build_contour(box, pack):
 
 
 def place_tools(dest, mp_text, with_lease=True):
-    """Каталог инструментов: mezo_paths.py с данным текстом и (по желанию) lease.py с соседями рядом."""
+    """Каталог инструментов: mezo_paths.py с данным текстом и (по желанию) lease.py рядом."""
     dest.mkdir(parents=True, exist_ok=True)
-    if with_lease:
-        mezo_stand.copy_tool(SCRIPTS / "lease.py", dest)
     (dest / "mezo_paths.py").write_bytes(mp_text.encode("utf-8"))
+    if with_lease:
+        shutil.copy(SCRIPTS / "lease.py", dest / "lease.py")
     return dest
 
 
@@ -179,8 +179,9 @@ def phantom_cases(base, mp_text):
 def main():
     box = mezo_stand.new("root-advice-")
     sirota = box / "нет-корня"
-    # lease.py с соседями и адресом службы: показ объявлений (status) читает базу через неё
-    mezo_stand.copy_tool(SCRIPTS / "lease.py", sirota)
+    sirota.mkdir()
+    for f in ("mezo_paths.py", "lease.py"):
+        shutil.copy(SCRIPTS / f, sirota / f)
 
     # ① БЕЗ СОВЕТОВ — отказ, и он ГРОМКИЙ
     out, code = run(sirota, [])
