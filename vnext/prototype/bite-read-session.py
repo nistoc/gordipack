@@ -153,7 +153,8 @@ elif part == "failures":
             result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
 elif part == "write":
     # режим журнала меняется и под запретом записи: его держит только открытие на чтение — судит файл базы (следующий случай)
-    outcome(mezo_read.connect(db, __file__), "PRAGMA journal_mode=DELETE", ())
+    now = direct().execute("PRAGMA journal_mode").fetchone()[0]
+    outcome(mezo_read.connect(db, __file__), f"PRAGMA journal_mode={'DELETE' if now == 'wal' else 'WAL'}", ())
     result = []
     for name, sql in (("UPDATE", "UPDATE messages SET body_md = 'испорчено'"), ("CREATE", "CREATE TABLE чужая (a)"),
                       ("DELETE", "DELETE FROM probe_values")):
