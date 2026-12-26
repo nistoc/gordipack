@@ -1,5 +1,4 @@
 using Gordi.Periscope.Api.Model;
-using Microsoft.Data.Sqlite;
 
 namespace Gordi.Periscope.Api.Data;
 
@@ -53,7 +52,7 @@ public static class MezosyncReader
 
     // ── обзор ────────────────────────────────────────────────────────────────
 
-    public static OverviewDto ReadOverview(SqliteConnection c, SchemaCapabilities s)
+    public static OverviewDto ReadOverview(WallConnection c, SchemaCapabilities s)
     {
         var groupName = s.Has("meta")
             ? ScalarString(c, "SELECT value FROM meta WHERE key = 'group_name'")
@@ -95,7 +94,7 @@ public static class MezosyncReader
             BuiltAtUtc: DateTimeOffset.UtcNow);
     }
 
-    private static SchemaVersionDto ReadSchemaVersion(SqliteConnection c, SchemaCapabilities s)
+    private static SchemaVersionDto ReadSchemaVersion(WallConnection c, SchemaCapabilities s)
     {
         var declared = s.Has("meta")
             ? ScalarString(c, "SELECT value FROM meta WHERE key = 'schema_version'")
@@ -139,7 +138,7 @@ public static class MezosyncReader
 
     // ── задачи ───────────────────────────────────────────────────────────────
 
-    public static IReadOnlyList<TaskDto> ReadTasks(SqliteConnection c, SchemaCapabilities s)
+    public static IReadOnlyList<TaskDto> ReadTasks(WallConnection c, SchemaCapabilities s)
     {
         if (!s.Has("backlog")) return [];
 
@@ -186,7 +185,7 @@ public static class MezosyncReader
     /// а не проваливаться в «без набора».
     /// Таблицы tracks может не быть вовсе — тогда пусто, и витрина говорит об этом словом.
     /// </summary>
-    public static IReadOnlyList<TrackDeclarationDto> ReadTrackDeclarations(SqliteConnection c, SchemaCapabilities s)
+    public static IReadOnlyList<TrackDeclarationDto> ReadTrackDeclarations(WallConnection c, SchemaCapabilities s)
     {
         if (!s.Has("tracks")) return [];
 
@@ -214,7 +213,7 @@ public static class MezosyncReader
     ///    а не пересортировывать по `at` — строки одной секунды иначе могут поменяться
     ///    местами и исказить «статус на начало/конец дня».
     /// </summary>
-    public static TaskHistoryDto ReadTaskHistory(SqliteConnection c, SchemaCapabilities s)
+    public static TaskHistoryDto ReadTaskHistory(WallConnection c, SchemaCapabilities s)
     {
         // Записки читаем ДО карточек: лента от backlog не зависит, и база без карточек,
         // но с лентой обязана дать линию записок, а не общий отказ.
@@ -289,7 +288,7 @@ public static class MezosyncReader
     /// такой счёт не включает перенесённое и меньше настоящего.
     /// </summary>
     private static (bool, string?, IReadOnlyList<TaskHistoryNoteDayDto>) ReadNoteDays(
-        SqliteConnection c, SchemaCapabilities s)
+        WallConnection c, SchemaCapabilities s)
     {
         var source = s.Has("messages_all") ? "messages_all" : (s.Has("messages") ? "messages" : null);
         if (source is null)
@@ -322,7 +321,7 @@ public static class MezosyncReader
     // Причины устаревания одним запросом на весь список: последний status_change → dropped
     // с непустой запиской побеждает (ORDER BY id — поздние перезаписывают ранние в словаре).
     // Тот же отбор, что у CLI-списка: NULL/пустое тело причиной не считается.
-    private static Dictionary<long, string> ReadDroppedReasons(SqliteConnection c, SchemaCapabilities s)
+    private static Dictionary<long, string> ReadDroppedReasons(WallConnection c, SchemaCapabilities s)
     {
         var reasons = new Dictionary<long, string>();
         if (!s.Has("backlog_events")) return reasons;
@@ -338,7 +337,7 @@ public static class MezosyncReader
         return reasons;
     }
 
-    public static TaskDetailDto? ReadTask(SqliteConnection c, SchemaCapabilities s, long id)
+    public static TaskDetailDto? ReadTask(WallConnection c, SchemaCapabilities s, long id)
     {
         if (!s.Has("backlog")) return null;
 
@@ -432,7 +431,7 @@ public static class MezosyncReader
     public static string FeedObject(SchemaCapabilities s) =>
         s.Has("messages_all") ? "messages_all" : "messages";
 
-    public static MessagePageDto ReadMessages(SqliteConnection c, SchemaCapabilities s, MessageQuery q)
+    public static MessagePageDto ReadMessages(WallConnection c, SchemaCapabilities s, MessageQuery q)
     {
         var obj = FeedObject(s);
         if (!s.Has(obj)) return new MessagePageDto([], q.Limit, q.Offset, 0, obj);
@@ -490,7 +489,7 @@ public static class MezosyncReader
         return new MessagePageDto(items, q.Limit, q.Offset, total, obj);
     }
 
-    public static MessageDto? ReadMessage(SqliteConnection c, SchemaCapabilities s, long id)
+    public static MessageDto? ReadMessage(WallConnection c, SchemaCapabilities s, long id)
     {
         var obj = FeedObject(s);
         if (!s.Has(obj)) return null;
@@ -503,7 +502,7 @@ public static class MezosyncReader
         return r.Read() ? MapMessage(r, m, includeBody: true) : null;
     }
 
-    private static MessageDto MapMessage(SqliteDataReader r, Dictionary<string, int> m, bool includeBody)
+    private static MessageDto MapMessage(WallReader r, Dictionary<string, int> m, bool includeBody)
     {
         var body = Row.Str(r, m, "body_md") ?? "";
         return new MessageDto(
@@ -519,7 +518,7 @@ public static class MezosyncReader
             BodyMd: includeBody ? body : null);
     }
 
-    public static IReadOnlyList<string> DistinctWriters(SqliteConnection c, SchemaCapabilities s)
+    public static IReadOnlyList<string> DistinctWriters(WallConnection c, SchemaCapabilities s)
     {
         var obj = FeedObject(s);
         if (!s.Has(obj)) return [];
@@ -533,7 +532,7 @@ public static class MezosyncReader
 
     // ── роли ─────────────────────────────────────────────────────────────────
 
-    public static RolesDto ReadRoles(SqliteConnection c, SchemaCapabilities s)
+    public static RolesDto ReadRoles(WallConnection c, SchemaCapabilities s)
     {
         var missing = new List<string>();
         var acc = new Dictionary<string, RoleAcc>(StringComparer.OrdinalIgnoreCase);
@@ -684,7 +683,7 @@ public static class MezosyncReader
         new(@"^\s*(?:⛔\s*)?(ОТОЗВАНО|ОТМЕНЕНО|ОТМЕНЁНО)\b",
             System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    public static IReadOnlyList<RuleDto> ReadRules(SqliteConnection c, SchemaCapabilities s)
+    public static IReadOnlyList<RuleDto> ReadRules(WallConnection c, SchemaCapabilities s)
     {
         if (!s.Has("rules")) return [];
 
@@ -743,7 +742,7 @@ public static class MezosyncReader
 
     // ── пул (П③ нового порядка, 28.08) ──────────────────────────────────────
 
-    public static PoolsDto ReadPools(SqliteConnection c, SchemaCapabilities s)
+    public static PoolsDto ReadPools(WallConnection c, SchemaCapabilities s)
     {
         // Пустой список БЕЗ причины читался бы как «пулов нет» и тогда, когда таблицы
         // нет вовсе, — тот же класс, что у критерия приёмки в обзоре.
@@ -791,7 +790,7 @@ public static class MezosyncReader
         return new PoolsDto(pools, note);
     }
 
-    private static PoolDto FillPool(SqliteConnection c, SchemaCapabilities s, PoolDto pool, bool hasVerdicts)
+    private static PoolDto FillPool(WallConnection c, SchemaCapabilities s, PoolDto pool, bool hasVerdicts)
     {
         var criterionSupported = s.HasColumn("backlog", "done_when");
         var cards = new List<PoolCardDto>();
@@ -855,7 +854,7 @@ public static class MezosyncReader
     /// не закрыта, объявление не снято, и ПОСЛЕ срока от роли на карточке ни события.
     /// </summary>
     private static (IReadOnlyList<PoolClaimDto> live, IReadOnlyList<PoolClaimDto> overdue)
-        ReadClaims(SqliteConnection c, SchemaCapabilities s, long[] cardIds)
+        ReadClaims(WallConnection c, SchemaCapabilities s, long[] cardIds)
     {
         if (!s.Has("backlog_events") || cardIds.Length == 0) return ([], []);
         var live = new List<PoolClaimDto>();
@@ -924,12 +923,12 @@ public static class MezosyncReader
 
     // ── мелочь ───────────────────────────────────────────────────────────────
 
-    private static Measure CountOf(SqliteConnection c, SchemaCapabilities s, string table) =>
+    private static Measure CountOf(WallConnection c, SchemaCapabilities s, string table) =>
         s.Has(table)
             ? new Measure(ScalarLong(c, $"SELECT COUNT(*) FROM \"{table}\""), true)
             : Measure.Unsupported($"нет объекта {table}");
 
-    private static long? ScalarLong(SqliteConnection c, string sql)
+    private static long? ScalarLong(WallConnection c, string sql)
     {
         using var cmd = c.CreateCommand();
         cmd.CommandText = sql;
@@ -937,7 +936,7 @@ public static class MezosyncReader
         return v is null or DBNull ? null : Convert.ToInt64(v);
     }
 
-    private static string? ScalarString(SqliteConnection c, string sql)
+    private static string? ScalarString(WallConnection c, string sql)
     {
         using var cmd = c.CreateCommand();
         cmd.CommandText = sql;

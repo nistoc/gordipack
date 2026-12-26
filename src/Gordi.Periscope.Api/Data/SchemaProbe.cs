@@ -1,5 +1,3 @@
-using Microsoft.Data.Sqlite;
-
 namespace Gordi.Periscope.Api.Data;
 
 /// <summary>
@@ -54,7 +52,7 @@ public sealed class SchemaCapabilities
     public IReadOnlyList<string> ColumnsOf(string table) =>
         _columns.TryGetValue(table, out var cols) ? cols.OrderBy(x => x).ToArray() : [];
 
-    public static SchemaCapabilities Probe(SqliteConnection c)
+    public static SchemaCapabilities Probe(WallConnection c)
     {
         var objects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var columns = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);

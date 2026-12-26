@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 
 namespace Gordi.Periscope.Api.Data;
 
@@ -18,7 +17,7 @@ namespace Gordi.Periscope.Api.Data;
 /// </summary>
 public static class Row
 {
-    public static Dictionary<string, int> Map(SqliteDataReader r)
+    public static Dictionary<string, int> Map(WallReader r)
     {
         var map = new Dictionary<string, int>(r.FieldCount, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < r.FieldCount; i++)
@@ -26,25 +25,25 @@ public static class Row
         return map;
     }
 
-    public static string? Str(SqliteDataReader r, Dictionary<string, int> m, string name)
+    public static string? Str(WallReader r, Dictionary<string, int> m, string name)
     {
         if (!m.TryGetValue(name, out var i) || r.IsDBNull(i)) return null;
         var v = r.GetValue(i);
         return v as string ?? Convert.ToString(v, CultureInfo.InvariantCulture);
     }
 
-    public static long? Num(SqliteDataReader r, Dictionary<string, int> m, string name)
+    public static long? Num(WallReader r, Dictionary<string, int> m, string name)
     {
         if (!m.TryGetValue(name, out var i) || r.IsDBNull(i)) return null;
         try { return Convert.ToInt64(r.GetValue(i), CultureInfo.InvariantCulture); }
         catch { return null; }
     }
 
-    public static bool? Bool(SqliteDataReader r, Dictionary<string, int> m, string name)
+    public static bool? Bool(WallReader r, Dictionary<string, int> m, string name)
         => Num(r, m, name) is { } n ? n != 0 : null;
 
     /// <summary>Теги лежат строкой JSON-массива. Кривой JSON — не повод падать.</summary>
-    public static string[] Tags(SqliteDataReader r, Dictionary<string, int> m, string name)
+    public static string[] Tags(WallReader r, Dictionary<string, int> m, string name)
     {
         var raw = Str(r, m, name);
         if (string.IsNullOrWhiteSpace(raw)) return [];
