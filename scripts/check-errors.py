@@ -94,8 +94,8 @@ def _resolve(db_path, ids) -> int:
     code, out, err = mezo_wall.call_body(__file__, "feed-write", {"cmd": "resolve", "db": str(db_path), "ids": ids})
     refused = (code in (1, 64, mezo_wall.NO_SERVICE_CODE) or code == 70 and err.startswith("тело feed-write:"))
     if refused or code == 0 and _answers_all(out, ids):
-        sys.stdout.write(out)
-        sys.stdout.flush()
+        if code == 0:                 # у откаченного вызова строки «помечено» уже неправда
+            sys.stdout.write(out)
         sys.stderr.write(err)
         if code in (64, 70):
             print("⛔ не помечено ничего" + (": служба старше этой программы. Обновите контур: update-tools.py --apply"

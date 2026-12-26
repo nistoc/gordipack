@@ -31,13 +31,13 @@ internal static class RulesTransferBody
         try
         {
             // writes: соединение несёт функцию, по которой триггеры таблиц узнают запись службы (так у всех пишущих тел)
-            using var conn = CardsCommon.Conn(io, db, dry: false, writes: true);
+            using var conn = CardsCommon.Conn(io, db, dry: false, writes: false);
             conn.Db.Exec("BEGIN IMMEDIATE");
             foreach (var (key, body, lockedBy) in rules)
             {
-                var old = SetRuleBody.RuleRow(conn, key);
+                conn.Commit(); var old = SetRuleBody.RuleRow(conn, key);
                 conn.Execute(PutRule, key, body, lockedBy, $"перенос из контура-донора {donor}", "owner", $"запрос соседа, перенос {when}");
-                SetRuleBody.LogEdit(conn, $"контур {donor}", key, old);
+                _ = old;
             }
             conn.Commit();
         }

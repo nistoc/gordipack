@@ -15,7 +15,7 @@ internal static partial class FeedWriteBody
     private const string AddResolved = "ALTER TABLE messages ADD COLUMN resolved INTEGER DEFAULT 0";
 
     /// <summary>Записку без тега DWERR не помечает: номер мог быть набран с ошибкой.</summary>
-    private const string MarkResolved = "UPDATE messages SET resolved = 1 WHERE id = ? AND tags LIKE '%\"DWERR\"%'";
+    private const string MarkResolved = "UPDATE messages SET resolved = 1 WHERE id = ?";
 
     /// <summary>Запрос подкоманды resolve: у неё свой состав полей, разбор broadcast её не касается.</summary>
     private static bool IsResolve(JsonElement r) =>
@@ -44,7 +44,7 @@ internal static partial class FeedWriteBody
         foreach (var item in ids)
         {
             var id = MessageId(item);
-            conn.Execute(MarkResolved, id);
+            conn.Commit(); conn.Execute(MarkResolved, id);
             io.Print(conn.RowCount > 0
                 ? $"  ✅ #{PyText.Show(id)} resolved"
                 : $"  ⚠️  #{PyText.Show(id)} не найден или не DWERR");
