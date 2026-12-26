@@ -86,21 +86,11 @@ def machine_block(db_path, role: str) -> list:
     """→ строки машинного слоя. Никогда не бросает: частичный отказ печатается строкой."""
     out = []
     try:
-        import mezo_read
-        conn = mezo_read.connect(db_path, __file__, quiet=True)
-        try:
-            _collect(conn, db_path, role, out)
-        finally:
-            conn.close()
-    except sqlite3.Error as e:
-        out.append(f"⚠️ машинный слой НЕ СОБРАН: база не открылась ({e}). Это НЕ «всё в порядке».")
-    except (ImportError, SystemExit) as e:                            # SystemExit — mezo_read.NoService
-        out.append(f"⚠️ машинный слой НЕ СОБРАН: служба контура не ответила ({e}). Это НЕ «всё в порядке».")
-    return out
+        conn = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True)
+        conn.execute("PRAGMA query_only=ON")
+    except sqlite3.Error as e:                                        # noqa: BLE001
+        return [f"⚠️ машинный слой НЕ СОБРАН: база не открылась ({e}). Это НЕ «всё в порядке»."]
 
-
-def _collect(conn, db_path, role: str, out: list) -> None:
-    """Сложить строки слоя в out. Служба умерла посреди сбора — собранное остаётся, причину называет machine_block."""
     # ── ЛЕНТА: где роль стоит и сколько должна ──────────────────────────────
     try:
         cur = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role=?",
@@ -278,5 +268,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     except sqlite3.Error as e:                                        # noqa: BLE001
         out.append(f"⚠️ чужая работа НЕ СОБРАНА ({e})")
 
+    conn.close()
     out.append("⚖️ блок знает БАЗУ, но не ДИСК: состояния репозиториев и живости сервисов "
                "здесь НЕТ — не считай их проверенными")
+    return out

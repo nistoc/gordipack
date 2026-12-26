@@ -120,7 +120,7 @@ def serve(db_path):
     env = dict(os.environ, ASPNETCORE_ENVIRONMENT="Development")
     proc = subprocess.Popen(
         ["dotnet", "run", "--no-build", "--project", str(PROJECT), "--",
-         "--db", str(db_path), "--wall", str(WALL), "--port", str(port), "--refresh", "3"],
+         "--db", str(db_path), "--port", str(port), "--refresh", "3"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
         errors="replace", env=env)
     body = None
@@ -228,13 +228,6 @@ con.close()
 
 print(f"замеры по стенду A: задач {TOTAL} · без набора {UNTRACKED} · наборов в таблице {len(DECLARED)} · "
       f"крупнейший {BIG_TRACK} ({BY_TRACK[BIG_TRACK]}) · сирота {ORPHAN} · пустой заявленный {EMPTY_DECLARED}")
-
-# ── служба контура открывает базу для Перископа: рядом с копией её нет, поэтому называем сами ───
-try:
-    WALL = mezo_wall.locate(__file__)
-except mezo_wall.WallError as e:
-    print(f"[FAIL] базу Перископу открывает служба контура, а её нет — приёмка НЕ ЗАПУСТИЛАСЬ: {e}")
-    sys.exit(mezo_stand.finish(2))
 
 # ── память перед сборкой: замер в этом процессе, пороги — из среды запустившего ───
 # Отказ замера — третий исход, как у несобравшейся службы ниже: сборка не начата, dotnet не запускался.
