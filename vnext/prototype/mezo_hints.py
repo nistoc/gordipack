@@ -176,6 +176,19 @@ def итог(text: str) -> None:
     print(text)
 
 
+def clip(text, limit: int, whole: str | None = None) -> str:
+    """Текст не длиннее limit — как есть; длиннее — оборван так, что обрыв виден. Без whole в конце стоит «…»
+    (заголовку этого довольно); с whole — число оставшихся знаков и команда, которая покажет текст целиком.
+    Молчащая обрезка опасна: роль читала первые 90 знаков права и не знала, что ниже стоят его границы."""
+    text = str(text or "")
+    if len(text) <= limit:
+        return text
+    if whole is None:
+        return text[:limit - 1].rstrip() + "…"
+    head = text[:limit].rstrip()
+    return f"{head} … ещё {len(text) - len(head)} знаков: {whole}"
+
+
 def забыть(conn, role: str, key: str | None = None) -> int:
     """Удалить отметки роли — ОДНУ (по `key`) или ВСЕ (`key=None`). Возвращает число
     удалённых строк. Для приёмки и ручной проверки: без этого способа «подсказка

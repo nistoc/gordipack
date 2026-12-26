@@ -139,10 +139,6 @@ SERVICE_BREAKS = {
     "column-required": ([swap('.Any(c => c[1] is "broadcast") ? "broadcast" : "0";\n',
                               '.Any(c => c[1] is "broadcast") || BiteBroken("column-required") ? "broadcast" : "0";\n')],
                         {"⑨", "⑬"}),
-    # то же в именованном запросе, которым --ack читает записки
-    "notes-column-required": ([("ReadQueries.Feed.cs", "tags, {Broadcast} AS broadcast, substr(",
-                                f'tags, {{(Environment.GetEnvironmentVariable("{stand_kit.SWITCH_ENV}") == '
-                                '"notes-column-required" ? "broadcast" : Broadcast)} AS broadcast, substr(')], {"⑨"}),
     # ключ фиксируется до того, как собран вывод
     "key-before-text": ([swap("        var (first, second) = Halves(token);\n",
                               "        var (first, second) = Halves(token);\n"
@@ -201,6 +197,9 @@ CLIENT_BREAKS = {
         'kinds[mid] = "to" if "to" in mine else "cc"\n', 'kinds[mid] = "to" if "to" in mine else "other"\n', {"⑨"}),
     "client-nobody-as-head": (
         'kinds[mid] = "other" if mid in names else "none"\n', 'kinds[mid] = "other"\n', {"⑨"}),
+    "client-column-required": (
+        '    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")\n',
+        "    return NOTE_COLUMNS\n", {"⑨"}),
     "own-named-as-head": (
         '(kinds or {}).items() if kind == "other"]\n', '(kinds or {}).items() if kind in ("other", "own")]\n', {"⑨"}),
     "heads-not-sent": (

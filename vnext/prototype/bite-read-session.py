@@ -9,8 +9,9 @@
 ЧТО СУДИТСЯ — на стенде, живая база не открывается на запись:
   ① ответы: на каждом запросе перечня строки, виды значений и описание столбцов равны ответу sqlite3 на той же базе
   ② отказы базы: тот же класс исключения и те же слова, строки до отказа доходят
-  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился; копию базы запросом не
-     снять (VACUUM INTO), и запрет этот вопросом не снимается (PRAGMA query_only=OFF)
+  ③ запись не проходит: база открыта только на чтение — спрошено у самого SQLite; отказ теми же словами, что у sqlite3 с
+     mode=ro, файл базы не изменился; копию базы запросом не снять (VACUUM INTO), и запрет этот вопросом не снимается
+     (PRAGMA query_only=OFF)
   ④ брошенный недочитанный ответ не держит базу: после следующего вопроса другой пишет и сворачивает журнал WAL
   ⑤ чужая запись видна следующему же запросу
   ⑥ на программу один процесс службы; программа кончилась — его нет, упала — тоже нет
@@ -21,7 +22,7 @@
   ⑪ служба умерла посреди чтения: код 69, а не пустой ответ
   ⑫ row_factory = sqlite3.Row: доступ по имени и по номеру, как у прежних программ
   ⑬ отметки о чтении: названные две пишутся, повтор ожидания строки не добавляет, чужая отметка — отказ
-  ⑭ именованный запрос: каждый из ReadQueries*.cs исполнен, и ответ равен ответу на тот же текст SQL
+  ⑭ именованный запрос: каждый из ReadQueries.cs исполнен, и ответ равен ответу на тот же текст SQL
   ⑮ именованный запрос: значения не хватает или оно лишнее — ошибка вызова; имени служба не знает — код 69, а не пустой ответ
   ⑯ служба без именованных запросов (старше программы): код 69 со словами про обновление
 
@@ -59,9 +60,7 @@ NO_SERVICE = 69
 # Значения для случая ⑭ по их именам: у каждого именованного запроса исполняется набор из этой таблицы. Каждый обязан
 # вернуть хоть одну строку, иначе равенство ответов ничего не доказывает
 SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since": "2000", "until": "3000", "layer": "hot",
-           "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
-           "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
-           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "open": 1, "card": None, "tag": "заявка #1"}
+           "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-
@@ -164,7 +163,7 @@ elif part == "named":
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "queries.json"), encoding="utf-8") as listed:
         queries = json.load(listed)
     if not queries:
-        result.append("в ReadQueries*.cs не прочтено ни одного запроса")
+        result.append("в ReadQueries.cs не прочтено ни одного запроса")
     for name, sql, values in queries:
         for _ in range(3):                           # нынешний час в ответе мог смениться между двумя вызовами
             a, b = connection.named(name, **values), connection.execute(sql, values)
@@ -203,8 +202,19 @@ elif part == "failures":
                 said.append(f"{type(e).__name__}: {e}")
         if said[0] != said[1]:
             result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
+elif part == "opened":
+    # запрет записи (query_only) прячет, как открыт файл: отказ одинаков. План «BEGIN IMMEDIATE» это показывает: SQLite просит
+    # запись (1) у базы, открытой на запись, и чтение (0) у открытой на чтение. Файл не трогается, чужие соединения не мешают
+    def asks_write(connection):
+        plan = connection.execute("EXPLAIN BEGIN IMMEDIATE").fetchall()
+        return [row[3] for row in plan if row[1] == "Transaction" and row[2] == 0]
+    result = [f"{name}: {got}, ждали {want}" for name, got, want in (
+        ("служба", asks_write(mezo_read.connect(db, __file__)), [0]),
+        ("признак на открытой только на чтение", asks_write(direct()), [0]),
+        ("признак на открытой и на запись", asks_write(sqlite3.connect(":memory:")), [1])) if got != want]
 elif part == "write":
-    # режим журнала меняется и под запретом записи: его держит только открытие на чтение — судит файл базы (следующий случай)
+    # режим журнала меняется и под запретом записи: его держит только открытие на чтение. Ответ не судится: пока базу держит
+    # ещё одно соединение, смена получает «database is locked» при любом открытии. Судят случай «opened» и файл базы
     now = direct().execute("PRAGMA journal_mode").fetchone()[0]
     outcome(mezo_read.connect(db, __file__), f"PRAGMA journal_mode={'DELETE' if now == 'wal' else 'WAL'}", ())
     result = []
@@ -343,7 +353,6 @@ def seed(db: Path) -> None:
     con.executemany("INSERT INTO probe_fts (t) VALUES (?)",
                     [("Карточка о чтении базы",), ("записка без нужного слова",), ("ещё одна КАРТОЧКА, она длиннее прочих",)])
     seed_memory(con)
-    seed_feed(con)
     con.commit()
     con.close()
 
@@ -361,7 +370,7 @@ def seed_memory(con: sqlite3.Connection) -> None:
                        "saved_at": hour, "actor": "СТЕНД", "reason": "save", **extra}
             con.execute(f"INSERT INTO {table} ({', '.join(version)}) VALUES ({', '.join('?' * len(version))})", tuple(version.values()))
     con.executemany("INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) VALUES (?, ?, ?, ?, 6, ?, 'СТЕНД')",
-                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour)])
+                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour), (*place, "⟨без адреса⟩ шишки", "шишки\n", hour)])
     con.executemany("INSERT INTO phoenix_records (role, section, subject, body, body_chars, ord, origin_chars, created_by) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, 'СТЕНД')",
                     [(*place, subject, text, len(text), i, len(body)) for i, (subject, text) in enumerate(
@@ -369,48 +378,12 @@ def seed_memory(con: sqlite3.Connection) -> None:
     con.executemany("INSERT INTO phoenix_read_marks (role, at, read_mark, how) VALUES ('СТЕНД', ?, ?, 'save')", [(hour, 3), (hour, 5)])
 
 
-def seed_feed(con: sqlite3.Connection) -> None:
-    """Лента и карточки: записки живые, в архиве и в давней истории, адресаты, выдача, отметки, карточка в каждом состоянии,
-    объявления о взятии и пулы. Ответы на этих строках записаны поимённо в bite-feed-named.py."""
-    me, other = "СТЕНД", "ДРУГАЯ"
-    con.execute("CREATE TABLE IF NOT EXISTS chat_seen (role TEXT, chat_id TEXT, first_at TEXT, cursor_before INTEGER, "
-                "cursor_after INTEGER, mark_id INTEGER, source TEXT)")          # шаг схемы, которого в ней может не быть
-    con.executemany("INSERT INTO messages (id, writer_role, timestamp, body_md, tags, priority, broadcast) VALUES (?, ?, ?, ?, ?, ?, ?)", [
-        (101, me, "2026-01-01 10:00:00", "первая", '["DWERR"]', "normal", 0),
-        (102, other, "2026-01-02 10:00:00", "@СТЕНД, посмотри", "[]", "high", 0),
-        (103, other, "2026-01-02 11:00:00", "без имени в тексте", "[]", "critical", 0),
-        (104, other, "2026-01-03 10:00:00", "объявление " + "ё" * 300, "[]", "normal", 1)])
-    con.execute("INSERT INTO messages (id, writer_role, body_md) VALUES (105, 'ТРЕТЬЯ', 'написана сейчас')")
-    con.execute("INSERT INTO messages_archive (id, writer_role, timestamp, body_md, tags, resolved, moved_by, rule) "
-                "VALUES (51, ?, '2025-12-01 10:00:00', 'унесена в архив', '[\"DWERR\"]', 1, ?, 'проба')", (me, me))
-    con.execute("INSERT INTO messages_history (id, writer_role, timestamp, body_md) VALUES (11, ?, '2025-07-01 10:00:00', 'давняя')", (me,))
-    con.executemany("INSERT INTO message_addressee (message_id, role, kind) VALUES (?, ?, ?)",
-                    [(103, me, "to"), (103, "third", "cc"), (104, me, "cc")])
-    con.executemany("INSERT INTO read_cursors (reader_role, last_read_id, updated_at) VALUES (?, ?, '2026-01-02 12:00:00')", [(me, 101), (other, 104)])
-    con.executemany("INSERT INTO read_batches (token, role, last_id, shown_max) VALUES (?, ?, ?, ?)", [("ключ", me, 104, 103), ("старый", me, 102, None)])
-    con.execute("INSERT INTO chat_seen (role, chat_id, first_at, source) VALUES (?, 'чат', '2026-01-02 12:00:00', 'проба')", (me,))
-    con.executemany("INSERT INTO tracks (track_id, title, status, skills, owner_decision, updated_at) VALUES (?, ?, ?, ?, ?, '2026-01-01 10:00:00')",
-                    [("ПУЛ-Б", "идущий", "active", "разбор", None), ("ПУЛ-А", "отложенный", "paused", None, "позже")])
-    states = ("open", "in_progress", "blocked", "awaiting_word", "in_review", "done", "failed", "dropped", "frozen", "rejected", "closed")
-    con.executemany("INSERT INTO backlog (id, role, title, body_md, status, tags, parent_track, reviewer, created_at, updated_at) "
-                    "VALUES (?, ?, ?, 'текст', ?, ?, ?, ?, '2026-01-01 10:00:00', '2026-01-02 10:00:00')",
-                    [(i, other if state == "blocked" else me, f"карточка {state}", state, '["заявка #1"]' if i == 1 else "[]",
-                      "ПУЛ-Б" if i < 3 else None, other if state == "in_review" else None) for i, state in enumerate(states, 1)])
-    con.executemany("INSERT INTO backlog_events (backlog_id, at, actor_role, event_type, to_status, body_md) VALUES (?, ?, ?, ?, ?, ?)", [
-        (4, "2026-01-02 09:00:00", me, "status", "awaiting_word", ""),
-        (1, "2026-01-02 09:00:00", me, "claim", None, "до 2026-01-02 10:00:00 UTC · чиню"),
-        (1, "2026-01-02 11:00:00", me, "comment", None, "готово наполовину"),
-        (2, "2026-01-02 09:00:00", other, "claim", None, "до 2026-01-02 10:00:00 UTC · смотрю"),
-        (2, "2026-01-02 09:30:00", other, "claim_release", None, "")])
-    con.execute("INSERT INTO backlog_events (backlog_id, actor_role, event_type, body_md) VALUES (3, ?, 'claim', 'до вечера')", (other,))
-
-
 def named_queries() -> list[tuple[str, str, dict]]:
     """Именованные запросы службы: имя, текст SQL и значения для пробы. Исходников службы рядом нет (установленный контур) — пусто."""
     service = mezo_wall.tree_service_dir(Path(__file__).resolve().parent)
     if service is None:
         return []
-    source = "\n".join(part.read_text(encoding="utf-8") for part in sorted((service / "GordiWall").glob("ReadQueries*.cs")))
+    source = (service / "GordiWall" / "ReadQueries.cs").read_text(encoding="utf-8")
     pieces = dict(re.findall(r'const string (\w+) =\s*"(.*)";', source))
     queries = []
     for name, long, short in re.findall(r'\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', source, re.S):
@@ -476,6 +449,7 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         listed("②", "отказы базы — того же класса и теми же словами, строки до отказа доходят", "failures")
     if wanted("③"):
         before = digest(db)
+        listed("③", "база открыта только на чтение: так её видит сам SQLite", "opened")
         listed("③", "запись отвергнута теми же словами, что при открытии только на чтение", "write")
         case("③", "файл базы после попыток записи не изменился", digest(db) == before)
         listed("③", "копию базы запросом не снять, и запрет вопросом не снимается", "copy")

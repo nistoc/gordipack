@@ -1,10 +1,17 @@
 # -*- coding: utf-8 -*-
 # PLANTS: phoenix
-"""ПРИЁМКА сторожа объёма памяти (guard-phoenix-volume.py, заход 4 ⑨).
+"""ПРИЁМКА сведения об объёме памяти (guard-phoenix-volume.py) и совета, что с большим разделом делать.
 
 Порог назван ЧИСЛОМ здесь же: 20 000 знаков на раздел. Судим по ПОДСАЖЕННОМУ
-разделу в песочной базе, не по живому жиру: живой замер меняется чужими руками.
+разделу в базе стенда, а не по живому: живой замер меняется чужими руками.
+
+Объём — сведение, а не провал: измеренная память — всегда код 0, большой раздел назван строкой «ℹ️» с командой
+переноса в архив. Случаи ①, ⑤ и 786-код прежде ждали обратного — кода 1 и совета сохранить с ключом, который разрешает
+потерю, — и держали на месте совет резать память ради числа. ⑦ следит, чтобы его не вернула ни одна программа, а ⑧ —
+чтобы в правиле пакета стояло число цели на роль: без числа сумма по роли не судится, и заметить это некому.
 """
+import ast
+import re
 import sqlite3
 import subprocess
 import sys
@@ -15,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 GUARD = HERE / "guard-phoenix-volume.py"
 sys.path.insert(0, str(HERE))
 import mezo_stand  # noqa: E402 — среда запуска проверки (карточка #613)
+import mezo_target  # noqa: E402 — где лежат скрипты, которые судит ⑦
 LIMIT = 20_000
 
 CASES, OK = 0, True
@@ -73,16 +81,42 @@ def run(db):
     return (r.stdout or "") + (r.stderr or ""), r.returncode
 
 
+LOSS_KEY = "--allow-shrink"      # ключ save-phoenix.py, который разрешает сохранить раздел с потерей текста
+LOSS_KEY_OWNER = "save-phoenix.py"
+
+
+def programs() -> dict:
+    """Рабочие программы пакета или контура: имя → исходник. Приёмки не в счёт."""
+    folders = (HERE, mezo_target.script(LOSS_KEY_OWNER).parent)
+    return {p.name: p.read_text(encoding="utf-8") for folder in folders for p in sorted(folder.glob("*.py"))
+            if not p.name.startswith("bite-")}
+
+
+def loss_key_places(sources: dict) -> list:
+    """Где строка программы (не описание функции и не комментарий) называет ключ потери: [«файл:строка», …]."""
+    places = []
+    for name, source in sources.items():
+        if LOSS_KEY not in source:
+            continue
+        tree = ast.parse(source)
+        about = {id(node.body[0].value) for node in ast.walk(tree)
+                 if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef))
+                 and node.body and isinstance(node.body[0], ast.Expr)}
+        places += [f"{name}:{node.lineno}" for node in ast.walk(tree)
+                   if isinstance(node, ast.Constant) and isinstance(node.value, str) and LOSS_KEY in node.value
+                   and id(node) not in about]
+    return places
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="bite-pvol-")
 
     db = stand(tmp, "fat", [("ZZFAT", "state", LIMIT + 5000), ("ZZOK", "state", 900)])
     out, code = run(db)
-    case("① раздел толще порога (20000) → ошибка ПОИМЁННО (роль · раздел · размер)",
-         code == 1 and "ZZFAT" in out and "state" in out and str(LIMIT + 5000) in out)
-    case("② встречный: тонкий раздел соседа НЕ обвинён",
-         "ZZOK" not in out.split("🔴")[-1] if "🔴" in out else False,
-         "долг поимённый, не облавой")
+    case("① раздел толще порога (20000) → строка сведения ПОИМЁННО (роль · раздел · размер), код 0",
+         code == 0 and f"ℹ️ [ZZFAT · state] {LIMIT + 5000} знаков" in out and "🔴" not in out, f"код {code}")
+    case("② встречный: тонкий раздел соседа НЕ назван", "ZZFAT" in out and "ZZOK" not in out,
+         "сведение поимённое, не про всех")
 
     db = stand(tmp, "thin", [("ZZAA", "state", 900), ("ZZBB", "plan", 1500)])
     out, code = run(db)
@@ -97,10 +131,11 @@ def main() -> int:
 
     db = stand(tmp, "hint", [("ZZFAT", "state", LIMIT + 1)])
     out, code = run(db)
-    case("⑤ ошибка несёт ПУТЬ СЖАТИЯ, не «сотри»: allow-shrink + phoenix_history",
-         "allow-shrink" in out and "phoenix_history" in out,
-         "вынесенное не теряется — прежнее тело кладёт в историю сам save-phoenix "
-         "(его механизм, его приёмка)")
+    tool = (HERE / "memory-archive.py").as_posix()
+    case("⑤ строка несёт готовую команду переноса в архив и НЕ советует сохранить с потерей",
+         f"{tool} --role ZZFAT --section state --preview" in out.replace('"', "") and Path(tool).is_file()
+         and "--move" in out and "allow-shrink" not in out,
+         "перенос не теряет ни знака; резать слова ради числа роль не должна по подсказке программы")
 
     out, code = run(Path(tmp) / "нет-такой.db")
     case("⑥ базы нет → «НЕ ПРОВЕРЕНО» кодом 2, а не «чисто»", code == 2)
@@ -154,10 +189,35 @@ def main() -> int:
 
     db = stand(tmp, "fatrole", [("ZZFAT", "state", LIMIT + 5000), ("ZZFAT", "plan", 5000)], rule=RULE_28)
     out, code = run(db)
-    case("786-код класс исхода не строже: раздутый раздел + сумма по роли → код 1, как у раздутого раздела; "
-         "ошибка — по разделу поимённо",
-         code == 1 and "🔴 [ZZFAT · state]" in out,
-         "строка суммы — ℹ️ (цель правила, не запрет): общий прогон проваливается ровно как и прежде")
+    case("786-код большой раздел + сумма по роли выше порога → обе строки — сведение, код 0",
+         code == 0 and "ℹ️ [ZZFAT · state]" in out and "ℹ️ [ZZFAT] сумма по роли 30000" in out and "🔴" not in out,
+         "число правила — цель, а не запрет: общий прогон из-за объёма не проваливается")
+
+    # ── ⑦ СОВЕТА РЕЗАТЬ НЕТ НИ У ОДНОЙ ПРОГРАММЫ ──
+    sources = programs()
+    places = loss_key_places(sources)
+    strangers = [p for p in places if not p.startswith(LOSS_KEY_OWNER + ":")]
+    case(f"⑦ ключ, разрешающий потерю, называют только строки {LOSS_KEY_OWNER}", places and not strangers,
+         f"программ {len(sources)}, строк с ключом {len(places)}"
+         + (f", чужие: {', '.join(strangers)}" if strangers else ""))
+    advice = ('print("💡 раздел велик — сожми его и сохраняй с --allow-shrink")\n')
+    broken = dict(sources, **{"role-prompts.py": sources["role-prompts.py"] + "\n\n" + advice})
+    caught = [p for p in loss_key_places(broken) if p not in places]
+    case("⑦-поломка прежний совет, возвращённый в копию role-prompts.py, найден",
+         len(caught) == 1 and caught[0].startswith("role-prompts.py:"), f"найдено: {caught}")
+
+    # ── ⑧ ЧИСЛО РОЛИ В ПРАВИЛЕ ПАКЕТА: действует последнее определение ключа ──
+    seed = HERE.parent.parent / "rules" / "universal.sql"
+    if seed.is_file():
+        bodies = re.findall(r"\('memory-hot-and-archive',\s*'((?:[^']|'')*)'", seed.read_text(encoding="utf-8"))
+        rule = bodies[-1].replace("''", "'") if bodies else ""
+        out, code = run(stand(tmp, "packrule", sections_mid, rule=rule))
+        case("⑧ число цели на роль находится в правиле пакета", code == 0 and "порог роли из правила" in out and "28000" in out,
+             f"определений ключа {len(bodies)}")
+        out, _code = run(stand(tmp, "packrule-nonum", sections_mid, rule=rule.replace("около 28 000", "около семи разделов")))
+        case("⑧-поломка число вырезано из правила — проверка говорит, что сумму не судит", third in out)
+    else:
+        print("⚪ ⑧ НЕ ПРОВЕРЕНО: текста правил пакета рядом нет")
 
     print()
     print(f"{'✅ ПРОВЕРКА ОБЪЁМА ПРИНЯТА' if OK else '🔴 НЕ ПРИНЯТА'} — случаев {CASES}")

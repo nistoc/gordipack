@@ -59,7 +59,7 @@ ROLE = "PROTO"
 EMPTY_ROLE = "ALONE"         # роль, у которой записей нет вовсе
 RENAMED_ROLE = "RENAMED"     # роль, у которой предмет одной записи назван прежним именем
 OLD_NAME, NEW_NAME = "надгробие", "пометка о снятии"
-# Регистр сворачивает служба (fold в ReadQueries.Memory.cs; его поломка — в bite-memory-read.py, она собирает службу). Здесь копия
+# Регистр сворачивает служба (fold в ReadQueries.cs; его поломка — в bite-memory-read.py, она собирает службу). Здесь копия
 # инструмента пересматривает ответ прежней меркой lower(): латиницу сворачивает, кириллицу — нет
 ANCHOR = "happened_at=on_date or None, revoked=revoked, undecided=no_condition)"
 BROKEN = ANCHOR + """

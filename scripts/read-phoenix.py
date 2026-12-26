@@ -31,6 +31,7 @@ from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import mezo_paths                   # #157: и путь сборщика диска тоже выводится
+import mezo_memory                  # где лежит инструмент архива памяти
 import mezo_read                    # чтение базы — через службу
 import mezo_hints                   # #586: общая подсказка печатается роли один раз, дальше — строка-ссылка
 
@@ -212,7 +213,7 @@ def md_phase(conn):
         return "unknown", f"признака meta.{MD_PHASE_KEY} в базе нет"
     if str(value).strip() in {"1", "2", "3", "4"}:
         return int(str(value).strip()), ""
-    return "unknown", f"meta.{MD_PHASE_KEY} = «{str(value).strip()[:20]}» не понято: ждут 1, 2, 3 или 4"
+    return "unknown", f"meta.{MD_PHASE_KEY} = «{mezo_hints.clip(str(value).strip(), 20)}» не понято: ждут 1, 2, 3 или 4"
 
 
 def phase_parts(conn) -> dict:
@@ -441,6 +442,32 @@ def archive_move_look(conn, role, section, body, saved, confirmed):
     return None                             # confirmed < S_real — прежнее 🔴 дословно
 
 
+def print_archive(db, role):
+    """Блок об архиве памяти: роль при пробуждении читает только разделы, и без этих строк не знает, что часть её знания
+    лежит в архиве, а дела, выпавшие при переписывании, ждут адреса. Собирается при каждом чтении, нигде не хранится."""
+    print(f"\n{'─' * 79}\n## §4⅝ АРХИВ ПАМЯТИ   [собран этим вызовом, нигде не хранится]\n")
+    try:
+        conn = mezo_read.connect(db, __file__, quiet=True)
+        if ("archive",) not in conn.named("memory-parts").fetchall():
+            print("   архива памяти в этой базе нет")
+            return
+        pieces = conn.named("memory-archive", role=role, texts=False).fetchall()
+        if not pieces:
+            print("   архив пуст: из памяти роли ничего не унесено")
+            return
+        tool = f"python {mezo_memory.tool_path('memory-archive.py').as_posix()} --role {role}"
+        print(f"   кусков {len(pieces)}, знаков {sum(p[3] for p in pieces)}; весь список: {tool} --list")
+        print("   последние темы:")
+        for number, section, topic, _chars, when, _text in reversed(pieces[-3:]):
+            print(f"      #{number} · {section} · {when} UTC · {topic[:90]}")
+        lost = conn.named("memory-archive-lost", role=role, texts=False).fetchall()
+        if lost:
+            print(f"   🔸 БЕЗ АДРЕСА: кусков {len(lost)}, строк {sum(p[6] for p in lost)} — исчезли из разделов при "
+                  f"сохранении, куда ушло дело, не названо.\n      Прочитай и назови: {tool} --without-address")
+    except (sqlite3.Error, SystemExit) as e:                          # SystemExit — mezo_read.NoService
+        print(f"   ⚠️ архив памяти показан НЕ ВЕСЬ или не показан вовсе ({e}). Это НЕ «архив пуст».")
+
+
 def main():
     ap = argparse.ArgumentParser()
     # R15a: --db не обязателен, резолвится от расположения СКРИПТА (не от CWD).
@@ -510,7 +537,7 @@ def main():
             # печатаем их и здесь. Слой диска не зовём: его сборщик — компонент
             # контура-донора, у нового контура его нет, и это сказано строкой.
             if s == "state":
-                lines = reminder_block(args.db, role)
+                lines = reminder_block(args.db, role, top=None)
                 print(f"\n{'─' * 79}\n## §4½ ОТКРЫТЫЕ КАРТОЧКИ   [живой запрос к базе — "
                       f"работает и БЕЗ сохранённой памяти]\n")
                 if lines:
@@ -518,6 +545,7 @@ def main():
                 else:
                     print(f"   у роли {role} открытых карточек нет "
                           f"(проверено запросом, а не молчанием сохранённой памяти)")
+                print_archive(args.db, role)
                 print(f"\n{'─' * 79}\n## §4¾ МАШИННЫЙ СЛОЙ   [собран этим вызовом, "
                       f"сохранённая память для него не нужна]\n")
                 print("\n".join(machine_block(args.db, role)))
@@ -563,7 +591,7 @@ def main():
         # выдать свежее за сохранённое (и наоборот) — ровно тот класс, за который контур
         # платит вторые сутки. Дата сохранения памяти стоит выше, у §4, и остаётся честной.
         if s == "state":
-            lines = reminder_block(args.db, role)
+            lines = reminder_block(args.db, role, top=None)
             print(f"\n{'─' * 79}\n## §4½ ОТКРЫТЫЕ КАРТОЧКИ   [живой запрос к базе, НЕ из сохранённого текста]\n")
             if lines:
                 print("\n".join(lines))
@@ -571,6 +599,7 @@ def main():
             else:
                 print(f"   у роли {role} открытых карточек нет "
                       f"(проверено запросом, а не молчанием сохранённой памяти)")
+            print_archive(args.db, role)
 
             # ── §4¾ МАШИННЫЙ СЛОЙ — СОБИРАЕТСЯ, А НЕ ХРАНИТСЯ ──────────────
             # Продолжение той же мысли, что §4½, на остальные производные факты:

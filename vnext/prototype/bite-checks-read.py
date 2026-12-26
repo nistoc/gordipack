@@ -69,7 +69,7 @@ CHECKS = (
     ("guard-memory-section-refs.py", (*DB, "--soft"), 0, "ALPHA: найден 0 · в архиве 0 · без адресата 2"),
     ("guard-phoenix-time.py", (*DB, "--since-hours", "24"), 1, "ALPHA/plan"),
     ("guard-phoenix-time.py", (*DB, "--selftest"), 0, "ГАРД ЧУВСТВИТЕЛЕН"),
-    ("guard-phoenix-volume.py", DB, 1, "[ALPHA · state]"),
+    ("guard-phoenix-volume.py", DB, 0, "ℹ️ [ALPHA · state]"),
     ("guard-printed-forms.py", (*DB, "--no-run", "--scripts", "{root}/small", "--artifacts", "{root}/small", "--canon", "{root}/CLAUDE.md",
                                 "--tasks-dir", "{root}/small"), 1, "rule-one"),
     ("guard-printed-names.py", ("--dir", "{root}/small"), 1, "такого имени в базе НЕТ"),

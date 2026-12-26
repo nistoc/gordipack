@@ -278,6 +278,14 @@
 #                выпуск 26.12, последние записи мимо службы: bite-house-marks.py 0 63 0 → 0 81 0 — случаи ⑯–㉒ о пометке
 #                check-errors.py --resolve и о правилах, которые share-rules.py кладёт в базу соседа, по строке прибавили ⑬, ⑭
 #                и ⑮; нарочных поломок стало 30.
+#                выпуск 26.12, перенос памяти вместо вырезания: добавлена bite-memory-archive-lines.py (своя: базу строит из
+#                схемы источника и сеет сама). «Было» 0 14 0 — 8 случаев, у ③–⑦ по строке на отказ; 8 нарочных поломок —
+#                только с ключом --break, он стоит в шаге CI. bite-feed-commands-read.py 0 21 0 → 0 24 0 — случаи ㉑ (право
+#                целиком, обрыв виден), ㉒ (все открытые карточки при пробуждении) и ㉓ (совет один — перенос в архив).
+#                bite-checks-read.py: проверка объёма отвечает на большой раздел кодом 0, а не 1, число знаков прежнее.
+#                выпуск 26.12, исчезнувшее из памяти роли: добавлена bite-memory-lost.py (своя: базу строит устройством
+#                bite-memory-write.py). «Было» 0 39 0 — 14 случаев, 24 нарочные поломки (7 службы, 17 клиентов) и строка
+#                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -310,7 +318,7 @@ bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
 bite-exports-read.py                     Г1     own  0 74 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
-bite-feed-commands-read.py               Г1     own  0 21 0
+bite-feed-commands-read.py               Г1     own  0 24 0
 bite-feed-note.py                        Г1     own  0 36 0
 bite-feed-narrow-view.py                 Г1     own  0 60 0
 bite-feed-read-ack.py                    Г1     own  0 45 0
@@ -338,7 +346,9 @@ bite-local-dir.py                        Г1     done  0 67 0
 bite-local-paths.py                      Г1     own  0 63 0
 bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
+bite-memory-archive-lines.py             Г1     own  0 14 0
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
+bite-memory-lost.py                      Г1     own  0 39 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
@@ -360,7 +370,7 @@ bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
-bite-read-session.py                     Г1     own  0 21 0
+bite-read-session.py                     Г1     own  0 22 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
 bite-recycle-bin-checks.py               Г1     own   0 21 0
 bite-review-queue.py                     Г1     own  0 7 0

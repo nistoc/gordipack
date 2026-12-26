@@ -103,16 +103,20 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     """Сложить строки слоя в out. Служба умерла посреди сбора — собранное остаётся, причину называет machine_block."""
     # ── ЛЕНТА: где роль стоит и сколько должна ──────────────────────────────
     try:
-        cur = conn.named("feed-marks", role=role).fetchone()
-        head = conn.named("feed-last", not_by=None).fetchone()[0]
+        cur = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role=?",
+                           (role,)).fetchone()
+        head = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
         if cur is None:
             out.append("⚠️ отметки прочитанного у роли НЕТ — она не заведена, сообщи координатору")
         else:
-            notes = [(r[0], r[1], r[7]) for r in conn.named("feed-notes", after=cur[1], upto=None, texts=1)]
-            n, kb = len(notes), sum(len(b) for _mid, _w, b in notes) // 1024
-            out.append(f"📬 ЛЕНТА: отметка #{cur[1]} · голова #{head} · долг {n} записок ({kb} КБ)")
+            n, kb = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(length(body_md)), 0) / 1024 "
+                "FROM messages WHERE id > ?", (cur[0],)).fetchone()
+            out.append(f"📬 ЛЕНТА: отметка #{cur[0]} · голова #{head} · долг {n} записок ({kb} КБ)")
             out.extend(_read_mark_forecast(conn, role))
-            personal = [(mid, w) for mid, w, b in notes if w != role and _addressed_personally(b, role)]
+            personal = [(mid, w) for mid, w, b in conn.execute(
+                "SELECT id, writer_role, body_md FROM messages WHERE id > ? AND writer_role <> ?",
+                (cur[0], role)) if _addressed_personally(b, role)]
             if personal:
                 tail = " ".join(f"#{m}[{w}]" for m, w in personal[-8:])
                 out.append(f"   🎯 обращались ЛИЧНО (не «в копию»): {len(personal)} → {tail}")
@@ -129,7 +133,9 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # потеряв «ОНА НОВЕЕ…», пока строкой ниже стоит правда. Положение в ленте (📬) выше остаётся
     # по messages: там предмет и есть лента.
     try:
-        last = conn.named("feed-last-own", role=role).fetchone()
+        last = conn.execute(
+            "SELECT id, timestamp FROM messages_all WHERE writer_role=? ORDER BY id DESC LIMIT 1",
+            (role,)).fetchone()
         newest_sec = max((row[2] for row in conn.named("memory-sections", role=role, texts=False)), default=None)
         if last:
             line = f"📝 ПОСЛЕДНЯЯ СВОЯ ЗАПИСКА: #{last[0]} от {last[1][:16]} UTC"
@@ -156,7 +162,9 @@ def _collect(conn, db_path, role: str, out: list) -> None:
         if since is None:
             since = max(seen.values(), default=None)
             mark_name = "самый новый раздел — раздела state нет"
-        own = conn.named("feed-own", role=role, since=since).fetchall() if since else []
+        own = conn.execute(
+            "SELECT id, timestamp, body_md FROM messages_all WHERE writer_role=? AND timestamp > ? "
+            "ORDER BY id", (role, since)).fetchall() if since else []
         if own:
             lead = "   " if last else "📝 "
             out.append(f"{lead}после записи памяти ({mark_name}, {since[:16]} UTC) твоих записок "
@@ -205,8 +213,10 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # 08.08 у PROTO в слепке стояли номера, часть которых уже закрыта чужой рукой.
     # ⚖️ Хранимая копия списка не может быть свежее списка. Значит её место — не в памяти.
     try:
-        rows = [(r[0], r[3], r[2], r[5]) for r in conn.named("card-list", role=role, open=0, texts=0)]
-        rows.sort(key=lambda r: (r[1] != "in_review", r[0]))
+        rows = conn.execute(
+            "SELECT id, status, title, done_when FROM backlog "
+            "WHERE role=? AND status NOT IN ('done','rejected','closed','dropped') "
+            "ORDER BY CASE status WHEN 'in_review' THEN 0 ELSE 1 END, id", (role,)).fetchall()
         if rows:
             no_crit = [r[0] for r in rows if not (r[3] or "").strip()]
             out.append(f"📋 ТВОИ ОТКРЫТЫЕ КАРТОЧКИ: {len(rows)} "
@@ -231,13 +241,22 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # ⇒ Объявленная работа показывается КАЖДОМУ при пробуждении, и это единственное место,
     # куда роль смотрит раньше, чем начинает свою.
     try:
+        claims = conn.execute(
+            "SELECT e.backlog_id, e.actor_role, e.body_md, e.at, b.title FROM backlog_events e"
+            " JOIN backlog b ON b.id = e.backlog_id"
+            " WHERE e.event_type = 'claim' AND e.at > datetime('now', '-24 hours')"
+            " ORDER BY e.at DESC").fetchall()
         live_claims = []
-        for bid, title, who, body, _at, last_event in conn.named("card-claims-day").fetchall():
+        for bid, who, body, at, title in claims:
             # 🪤 СРАВНИВАТЬ ЧАСОМ НЕЛЬЗЯ: объявление и его снятие ложатся в ОДНУ секунду,
             # если роль передумала сразу, и «снятие позже объявления» тогда не выполняется.
             # Поймано приёмкой на первом же прогоне: снятая работа осталась на чужом экране.
-            # ⇒ Берём ПОСЛЕДНЕЕ событие по номеру записи: он растёт всегда (last_event).
-            released = last_event == "claim_release"
+            # ⇒ Берём ПОСЛЕДНЕЕ событие по номеру записи: он растёт всегда.
+            released = conn.execute(
+                "SELECT event_type FROM backlog_events WHERE backlog_id=?"
+                " AND event_type IN ('claim','claim_release')"
+                " ORDER BY id DESC LIMIT 1", (bid,)).fetchone()
+            released = bool(released) and released[0] == "claim_release"
             deadline = body.split(" UTC")[0].replace("до ", "") if body.startswith("до ") else None
             expired = bool(deadline) and conn.execute("SELECT ? < datetime('now')", (deadline,)).fetchone()[0]
             if released or expired:

@@ -209,9 +209,9 @@ def _known_roles(conn) -> set:
     """Имена ролей контура: реестр ролей и авторы ленты. Без этого «UTC» и «AIA»
     из шапки письма читались бы как адресаты."""
     names = set()
-    for read in (lambda: conn.execute("SELECT role FROM roles"), lambda: conn.named("feed-writers")):
+    for sql in ("SELECT role FROM roles", "SELECT DISTINCT writer_role FROM messages"):
         try:
-            names.update((r[0] or "").upper() for r in read())
+            names.update((r[0] or "").upper() for r in conn.execute(sql))
         except sqlite3.OperationalError:
             pass
     names.discard("")
@@ -315,7 +315,8 @@ def next_sleep(db_path, role: str, prev_sec: int = None, silent: bool = False) -
     conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=silent)
     row = _saved(conn, role)
     # Новизну считаем по ЧУЖИМ запискам: своя свежая записка — не повод будить себя чаще.
-    head = conn.named("feed-last", not_by=role).fetchone()[0] or 0
+    head = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE writer_role <> ?",
+                        (role,)).fetchone()[0]
     bridge_head, bridge_outcome = _foreign_bridge_head(conn, db_path)
 
     if row is None:
@@ -328,7 +329,9 @@ def next_sleep(db_path, role: str, prev_sec: int = None, silent: bool = False) -
         prev_sleep, prev_streak, seen, seen_bridge = row
         if prev_sec:                      # совместимость с формой владельца «прислать прошлое»
             prev_sleep = int(prev_sec)
-        new_count = conn.named("feed-unread", role=role, after=seen).fetchone()[0]
+        new_count = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE id > ? AND writer_role <> ?",
+            (seen, role)).fetchone()[0]
         # ⚖️ Мост участвует в признаке тишины НАРАВНЕ с лентой: письмо соседа — такая же
         # новость, как записка коллеги, и молчать на неё до 50 минут нельзя.
         bridge_new = 1 if (bridge_outcome == "прочитано"
@@ -369,8 +372,12 @@ def next_sleep(db_path, role: str, prev_sec: int = None, silent: bool = False) -
         from backlog import active_pool_tracks, live_and_overdue, pool_open_ids
         pools = active_pool_tracks(conn)
         if pools and sleep > POOL_MAX_SEC:
-            conn.row_factory = sqlite3.Row
-            if any(card["parent_track"] in pools for card in conn.named("card-list", role=role, open=1, texts=0)):
+            ph = ",".join("?" * len(pools))
+            mine = conn.execute(
+                f"SELECT 1 FROM backlog WHERE role=? AND parent_track IN ({ph}) "
+                f"AND status IN ('open','in_progress','blocked','awaiting_word','in_review') "
+                f"LIMIT 1", (role, *pools)).fetchone()
+            if mine:
                 live_leases, _ = live_and_overdue(conn, pool_open_ids(conn, pools))
                 if live_leases:
                     sleep = POOL_MAX_SEC
@@ -431,11 +438,14 @@ def news(db_path, role: str, silent: bool = False) -> dict:
         raise ValueError("роль не названа: счёт нового ведётся ПО РОЛИ")
     conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=silent)
     row = _saved(conn, role)
-    head = conn.named("feed-last", not_by=role).fetchone()[0] or 0
+    head = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE writer_role <> ?",
+                        (role,)).fetchone()[0]
     bridge_head, bridge_outcome = _foreign_bridge_head(conn, db_path)
     first = row is None
     seen, seen_bridge = (0, None) if first else row[2:]
-    new_count = 0 if first else conn.named("feed-unread", role=role, after=seen).fetchone()[0]
+    new_count = 0 if first else conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE id > ? AND writer_role <> ?",
+        (seen, role)).fetchone()[0]
     bridge_new = (not first and bridge_outcome == "прочитано"
                   and bridge_head > (seen_bridge or 0))
     # Письма по именам собираются ДО сдвига отметки: после него они уже «виденные».

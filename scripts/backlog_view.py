@@ -16,13 +16,19 @@ backlog_view.py — ОДНО место, откуда берётся ответ 
 list --role <та же роль>`, а разошлись бы они молча — при первой же правке предиката
 в одном месте из трёх. Константы поэтому импортируются ИЗ backlog.py, а не повторяются.
 
-Зовут: read-messages.py (хвост батча) · read-phoenix.py (§4½) — оба через try/except:
+Зовут: read-messages.py (хвост батча, пять первых и число остальных) · read-phoenix.py (§4½, список
+целиком: память читают один раз при пробуждении, и дело, которого там нет, роль сочтёт несуществующим) —
+оба через try/except:
 отсутствие сводки не вправе отказывать сильнее, чем сама сводка (норма @TAXO 13:18 UTC).
 """
+
+from pathlib import Path
 
 from backlog import (OPEN_STATUSES, PRIORITY_ORDER,      # ЕДИНСТВЕННЫЙ источник предиката
                      active_pool_tracks, pool_sort_key,  # и порядка «пул первым» (шаг 0, 27.08)
                      live_and_overdue, pool_open_ids)    # и просрочки объявлений (П②, 27.08)
+
+SCRIPTS_DIR = Path(__file__).resolve().parent.as_posix()
 
 PRIO_MARK = {"critical": "‼️", "high": "⬆️", "normal": " ·", "low": "⬇️"}
 STATUS_ICON = {"open": "○", "in_progress": "◐", "blocked": "⛔", "in_review": "👀",
@@ -44,7 +50,12 @@ def open_cards(conn, role):
     уже стоило фантома «синк умер 2 часа назад».
     """
     roles = [role.upper(), "SHARED"]
-    rows = [r[:8] for r in conn.named("card-list", role=None, open=1, texts=0) if r[1] in roles]
+    params = roles + list(OPEN_STATUSES)
+    rows = conn.execute(
+        "SELECT id, role, title, status, priority, done_when, "
+        "       CAST(julianday('now') - julianday(created_at) AS INTEGER), parent_track "
+        f"FROM backlog WHERE role IN ({','.join('?' * len(roles))}) "
+        f"AND status IN ({','.join('?' * len(OPEN_STATUSES))})", params).fetchall()
     # Порядок — ИМПОРТИРОВАННЫМ ключом backlog.py (пул первым, дальше срочность и номер):
     # критерий #112 ② требует, чтобы этот список совпадал с `backlog.py list` — своя копия
     # сортировки разошлась бы с ним молча. parent_track стоит ПОСЛЕДНИМ полем: ключ так ждёт.
@@ -54,14 +65,17 @@ def open_cards(conn, role):
 def reminder_lines(conn, role, top=5):
     """Строки напоминания. Пустой список = у роли ничего не открыто (и тогда МОЛЧИМ).
 
-    ⚠️ Печатается НЕ весь список, а сводка + `top` самых срочных. Довод замерный:
-    у @CORE открытых 23, у @PROTO 12 — полный список в КАЖДОМ синке роль научится
-    пролистывать, и список умрёт ровно так же, как умирает вечно-красная проверка.
+    ⚠️ При чтении ленты печатается НЕ весь список, а сводка + `top` самых срочных. Довод замерный:
+    у @CORE открытых 23, у @PROTO 12 — полный список в КАЖДОМ чтении ленты роль научится
+    пролистывать, и он умрёт так же, как умирает проверка, которая не проходит никогда.
     Полная форма названа последней строкой — одной командой, которую видно тут же.
+    top=None — весь список: так его печатает сохранённая память при пробуждении.
     """
     rows = open_cards(conn, role)
     if not rows:
         return []
+    # Здесь, а не вверху файла: mezo_hints тянет клиента службы, а без него сводка обязана сказать причину, не уронив чтение
+    from mezo_hints import clip
     no_crit = sum(1 for r in rows if not (r[5] or "").strip())
     oldest = max(r[6] or 0 for r in rows)
     # ═══ ПУЛ — ПЕРВОЙ СТРОКОЙ ШАПКИ (шаг 0 нового порядка, 27.08). Карточки пула уже
@@ -84,14 +98,15 @@ def reminder_lines(conn, role, top=5):
         _, overdue = live_and_overdue(conn, pool_open_ids(conn, pools))
         for bid, actor, _u, note, hours in overdue[:3]:
             out.append(f"   ⏰ {actor} молчит над карточкой #{bid} — шаг истёк {hours} ч "
-                       f"({note[:50]})")
+                       f"({clip(note, 50, f'python {SCRIPTS_DIR}/backlog.py show {bid}')})")
         if len(overdue) > 3:
             out.append(f"   ⏰ … и ещё {len(overdue) - 3} просроченных объявления пула")
+    top = len(rows) if top is None else top
     for bid, _r, title, status, prio, done_when, age, track in rows[:top]:
         mark = "  " if (done_when or "").strip() else " ✎"
         pool_mark = "🎯" if (pools and track in pools) else ""
         out.append(f"   {pool_mark}#{bid} {STATUS_ICON.get(status, '?')} {PRIO_MARK.get(prio, ' ·')}{mark} "
-                   f"{(age or 0):>3}дн  {title[:72]}")
+                   f"{(age or 0):>3}дн  {clip(title, 72)}")
     if len(rows) > top:
         # ═══ СВЁРНУТОЕ НАЗЫВАЕТ СОСТАВ, А НЕ ТОЛЬКО ЧИСЛО (карточка #237, 20.08 06:39 UTC) ═══
         # 🪤 Повод — замер @TAXO (записка #3673): «обрезка „…и ещё 5" молчит о том, ЧТО спрятано».

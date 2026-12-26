@@ -8,15 +8,17 @@ namespace GordiWall;
 
 /// <summary>
 /// Тело «memory-write»: вся запись памяти ролей. Клиенты — scripts/save-phoenix.py (сохранение раздела и отметка взгляда),
-/// vnext/prototype/memory-archive.py (перенос кусков раздела в архив) и vnext/prototype/memory-records.py (записи раздела).
+/// vnext/prototype/memory-archive.py (перенос кусков раздела в архив, адрес кускам) и vnext/prototype/memory-records.py
+/// (записи раздела).
 /// Клиент читает раздел, судит новый текст, режет его на записи и печатает; служба пишет — одной транзакцией.
 ///
 /// Главное отличие от прежнего порядка: клиент присылает, ЧТО он прочитал (отпечаток текста раздела и номер его последней
 /// версии), а служба сверяет это под замком BEGIN IMMEDIATE. Раздел изменён, пока шёл вызов, — отказ кодом 1, и чужая
 /// запись цела. Прежде из двух одновременных сохранений второе молча затирало первое.
 ///
-/// Подкоманды: save — текст раздела; look — раздел перечитан, текст прежний; archive-move — перенос кусков в архив;
-/// records — записи раздела заново; record-fields, record-revoke, record-layer — поля отдельных записей.
+/// Подкоманды: save — текст раздела (и строки, которых в нём не стало, — в архив); look — раздел перечитан, текст прежний;
+/// archive-move — перенос кусков в архив; archive-address — куда ушло дело из куска без адреса; records — записи раздела
+/// заново; record-fields, record-revoke, record-layer — поля отдельных записей.
 /// Ответ — ровно одна строка JSON в стандартный вывод (поля — у каждой подкоманды), печатает по нему клиент.
 ///
 /// Коды: 0 — записано; 1 — не записано, причина строкой (базы нет, раздел изменён другим вызовом, память чужая); 64 —
@@ -27,7 +29,7 @@ namespace GordiWall;
 internal static partial class MemoryWriteBody
 {
     private static readonly string[] Commands =
-        ["save", "look", "archive-move", "records", "record-fields", "record-revoke", "record-layer"];
+        ["save", "look", "archive-move", "archive-address", "records", "record-fields", "record-revoke", "record-layer"];
 
     private const string TableRow = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?";
     private const string ColumnRow = "SELECT 1 FROM pragma_table_info(?) WHERE name=?";
@@ -63,6 +65,7 @@ internal static partial class MemoryWriteBody
                 "save" => RunSave(io, who, request),
                 "look" => RunLook(io, who, request),
                 "archive-move" => RunArchiveMove(io, who, request),
+                "archive-address" => RunArchiveAddress(io, who, request),
                 "records" => RunRecords(io, who, request),
                 "record-fields" => RunRecordFields(io, who, request),
                 "record-revoke" => RunRecordRevoke(io, who, request),

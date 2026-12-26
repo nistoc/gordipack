@@ -118,19 +118,32 @@ except Exception:  # noqa: BLE001
 # прежние выпуски клали слово «всем» в поле адресата.
 EVERYONE_TAGS = {"ALL", "CTA"}
 EVERYONE_NAMES = {"ALL", "ВСЕ", "ВСЕМ"}
+NOTE_COLUMNS = "id, writer_role, tags, broadcast"
+
+
+def note_columns(conn):
+    """→ NOTE_COLUMNS для запроса. В базе, рождённой на ранней схеме, колонки broadcast нет, и шага схемы на неё нет:
+    объявления колонкой там не записаны, вместо неё — ноль."""
+    there = any(row[1] == "broadcast" for row in conn.execute("PRAGMA table_info(messages)"))
+    return NOTE_COLUMNS if there else NOTE_COLUMNS.replace("broadcast", "0 AS broadcast")
 
 
 def note_kinds(conn, role, rows):
     """→ {номер: вид}. Виды: own — своя · to — вам · cc — копия · all — всем · none — адресат не назван · other — чужая;
     первый подошедший сверху вниз. Заголовками печатаются own и other, остальные — телами.
-    Поля адресата в базе нет — None: различить нечем, и показано всё телами. rows — строки запроса feed-notes."""
-    if ("addressee",) not in conn.named("feed-parts").fetchall():
-        return None
+    Поля адресата в базе нет — None: различить нечем, и показано всё телами. rows — строки NOTE_COLUMNS."""
     names = {}
-    for mid, _written, kind, who in conn.named("feed-addressees", first=min(r[0] for r in rows), last=max(r[0] for r in rows)):
-        names.setdefault(mid, []).append((who, kind))
+    try:
+        for mid, who, kind in conn.execute(
+                "SELECT message_id, UPPER(role), kind FROM message_addressee WHERE message_id BETWEEN ? AND ? "
+                "ORDER BY message_id, kind DESC, role", (min(r[0] for r in rows), max(r[0] for r in rows))):
+            names.setdefault(mid, []).append((who, kind))
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return None
     kinds = {}
-    for mid, writer, _at, _priority, tags, broadcast, _head, _body in rows:
+    for mid, writer, tags, broadcast in rows:
         mine = {kind for who, kind in names.get(mid, ()) if who == role}
         if (writer or "").upper() == role:
             kinds[mid] = "own"
@@ -148,9 +161,11 @@ def shown_as_heads(conn, role, token):
     """→ номера чужих записок, которые выдача с этим ключом показала заголовком: диапазон — от отметки прочитанного до
     верха показанного. Выдачи или поля адресата нет — пусто: служба запишет весь диапазон прочитанным, как и было."""
     try:
-        batch = conn.named("feed-batch", token=token, role=role).fetchone()
-        mark = conn.named("feed-marks", role=role).fetchone()
-        rows = conn.named("feed-notes", after=mark[1] if mark else 0, upto=batch[0], texts=0).fetchall() if batch else []
+        batch = conn.execute("SELECT COALESCE(shown_max, last_id) FROM read_batches WHERE token = ? AND role = ?",
+                             (token, role)).fetchone()
+        mark = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role = ?", (role,)).fetchone()
+        rows = conn.execute(f"SELECT {note_columns(conn)} FROM messages WHERE id > ? AND id <= ? ORDER BY id",
+                            (mark[0] if mark else 0, batch[0])).fetchall() if batch else []
         kinds = note_kinds(conn, role, rows) if rows else None
     except (sqlite3.Error, ValueError):   # учёт способа не вправе помешать подтверждению; причину отказа назовёт служба
         return []
@@ -175,8 +190,8 @@ def batches_table_gap(conn):
                   в тот момент, когда расхождение возникает. Уборка через 7 суток — при выдаче
                   ключа, у службы.
     """
-    have = {part for (part,) in conn.named("feed-parts")}
-    if "batches" not in have:
+    have = [r[1] for r in conn.execute("PRAGMA table_info(read_batches)")]
+    if not have:
         return "таблицы read_batches нет"
     missing = [name for name in ("shown_max", "acked_at") if name not in have]
     if missing:

@@ -85,23 +85,32 @@ def poll_feed(db: pathlib.Path, role: str, st: dict, service: dict) -> list[str]
         events.append(f"⚠️ наблюдатель {role}: служба чтения умерла после прошлого опроса — заведена новая")
     service["pid"] = con.service_pid
     if "last_seen" not in st:
-        st["last_seen"] = con.named("feed-last", not_by=None).fetchone()[0] or 0
+        st["last_seen"] = con.execute("SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0]
         con.close()
         return events + [f"👁 наблюдатель {role} взведён (пилот): опрос ленты, точка отсчёта — "
                 f"записка #{st['last_seen']}. Событие = указатель; читать штатно: "
                 f"read-messages + ack"]
-    rows = con.named("feed-notes", after=st["last_seen"], upto=None, texts=0).fetchall()
-    to_me = set()                  # записки, где роль записана адресатом; таблицы адресатов может не быть
-    if rows and ("addressee",) in con.named("feed-parts").fetchall():
-        to_me = {mid for mid, name, kind, _upper in con.named("feed-addressees", first=rows[0][0], last=rows[-1][0])
-                 if (name, kind) == (role, "to")}
+    has_field = bool(con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table'"
+        " AND name='message_addressee'").fetchone())
+    if has_field:
+        # «адресовано» = поле (kind='to') ИЛИ @РОЛЬ в шапке — объединение, см. шапку ①.
+        rows = con.execute(
+            "SELECT m.id, m.writer_role, m.priority, SUBSTR(m.body_md,1,200), m.timestamp,"
+            " EXISTS(SELECT 1 FROM message_addressee a WHERE a.message_id = m.id"
+            "        AND a.role = ? AND a.kind = 'to')"
+            " FROM messages m WHERE m.id > ? ORDER BY m.id",
+            (role, st["last_seen"])).fetchall()
+    else:
+        rows = [(*r, 0) for r in con.execute(
+            "SELECT id, writer_role, priority, SUBSTR(body_md,1,200), timestamp"
+            " FROM messages WHERE id > ? ORDER BY id", (st["last_seen"],))]
     con.close()
-    for mid, writer, ts, prio, _tags, _broadcast, header, _body in rows:
+    for mid, writer, prio, header, ts, by_field in rows:
         st["last_seen"] = mid
         if writer == role:
             continue
-        # «адресовано» = поле (kind='to') ИЛИ @РОЛЬ в шапке — объединение, см. шапку ①.
-        addressed = mid in to_me or f"@{role}" in (header or "")
+        addressed = bool(by_field) or f"@{role}" in (header or "")
         # 🩸 high И critical — важности взяты замером по базе (normal·high·critical),
         # первая редакция знала только high: та же щель, что в строке сводки, найденная
         # @OPSSRE (записка #3788). Одно место починки мало — меряй по каталогу.
