@@ -175,13 +175,14 @@ def _card_owner(a, conn):
 
 
 def cmd_poll(a):
-    import mezo_read
+    import sqlite3
     from mezo_paths import resolve_db
     issues = _issues(a)
     if not issues:
         print("✅ открытых process-issues нет — канал пуст (это опрошено, а не предположено)")
         return
-    conn = mezo_read.connect(resolve_db(a.db, __file__), __file__)
+    conn = sqlite3.connect(f"file:{Path(resolve_db(a.db, __file__)).as_posix()}?mode=ro",
+                           uri=True)
     yellow = 0
     for it in issues:
         num, title = it["number"], it["title"]

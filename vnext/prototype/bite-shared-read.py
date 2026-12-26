@@ -338,7 +338,7 @@ BREAKS = (
     ("объявление читает файл базы само", "lease.py", "con = mezo_read.connect(db, script_file, timeout=3, quiet=True)",
      'con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)', "②"),
     ("ожидание не записывается", "lease.py", 'con.mark("lease-wait", lease=lease_id, role=role_name, tool=tool)', "pass", "①"),
-    ("показ объявлений читает файл базы сам", "lease.py", 'if a.cmd == "status":\n        con = mezo_read.connect(db, __file__)\n', 'if a.cmd == "status":\n        con = sqlite3.connect(db)\n', "③"),
+    ("показ объявлений читает файл базы сам", "lease.py", "con = mezo_read.connect(db, __file__)\n", "con = sqlite3.connect(db)\n", "③"),
     ("без службы проверка объявления печатает и отказ службы", "lease.py", "script_file, timeout=3, quiet=True)", "script_file, timeout=3)", "④"),
     ("без службы проверка объявления роняет команду", "lease.py", "    except mezo_read.NoService:\n        return _say", "    except mezo_read.NoService:\n        raise\n        _say", "④"),
     ("без службы проверка объявления молчит", "lease.py", "    except mezo_read.NoService:\n        return _say_unchecked()", "    except mezo_read.NoService:\n        return", "④"),
