@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 LIMIT = 20_000          # знаков на раздел; порог назван ЧИСЛОМ и здесь, и в приёмке
 
@@ -64,7 +65,7 @@ def main() -> int:
     a = ap.parse_args()
     db = Path(a.db) if a.db else mezo_paths.live_db()
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__, check=True)
         rows = con.execute("SELECT role, section, LENGTH(body) AS n FROM phoenix "
                            "ORDER BY n DESC").fetchall()
         rlimit, rwhy = role_limit(con)

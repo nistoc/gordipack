@@ -15,6 +15,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
+import mezo_read                    # чтение базы — через службу
 import rule_status as RS            # отзыв правила — ОДИН признак на контур (карточка #89)
 
 
@@ -31,8 +32,8 @@ def main():
     args = parser.parse_args()
 
     db = resolve_db(args.db, __file__)
-    try:  # mode=rw: connect НЕ создаёт пустую БД-фантом при опечатке пути (П1 16.07)
-        conn = sqlite3.connect(f"file:{db}?mode=rw", uri=True)
+    try:  # опечатка пути — отказ, а не пустая новая база (П1 16.07)
+        conn = mezo_read.connect(db, __file__)
     except sqlite3.OperationalError:
         raise SystemExit(f"ERR: БД не найдена: {db}")
     lines = []

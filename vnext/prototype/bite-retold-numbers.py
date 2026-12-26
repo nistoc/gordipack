@@ -168,9 +168,8 @@ def main() -> int:
                    "правь приёмку. Молча пропустить нельзя: это был бы успех без опыта")
     else:
         previous = d15 / "прежний.py"  # имя ФАЙЛА не трогаем (правило владельца)
+        mezo_stand.copy_tool(pathlib.Path(CHECK), d15)   # соседи и адрес службы: базу проверка читает через службу
         previous.write_text(broken, encoding="utf-8")
-        shutil.copy(pathlib.Path(CHECK).with_name("mezo_paths.py"), d15 / "mezo_paths.py")
-        shutil.copy(pathlib.Path(CHECK).with_name("mention.py"), d15 / "mention.py")
         db15 = os.path.join(tmp, "o.db")
         con = sqlite3.connect(db15)
         con.execute("CREATE TABLE phoenix (role TEXT, section TEXT, saved_at TEXT, body TEXT)")

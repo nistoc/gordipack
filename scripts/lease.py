@@ -12,6 +12,14 @@
   ⛔ НЕ блокирует файл средствами системы: наши инструменты — короткоживущие программы,
      они не держат файл открытым, и замок ОС им нечего защищать.
 
+БАЗУ ЧИТАЕТ И ПИШЕТ СЛУЖБА (mezo_read.py): проверку перед работой и показ — чтением, ожидание, взятие и снятие —
+отметками lease-wait, lease-take, lease-release. Файл базы эта программа не открывает; без службы take, release и status
+отказывают кодом 69.
+  ⛔ СЛУЖБЫ НЕТ — ОБЪЯВЛЕНИЕ НИКОГО НЕ ОСТАНАВЛИВАЕТ, но проверка говорит об этом строкой в stderr «объявления о правке
+     не проверены: служба контура не ответила»: иначе чистка слов или шаг схемы пошли бы поверх чужой правки, не зная
+     о ней. Команде, которой служба нужна, она откажет сама (код 69); обслуживающая работает дальше. Прежде объявление
+     действовало и без службы: проверка открывала файл базы сама.
+
 ТРИ СВОЙСТВА, БЕЗ КОТОРЫХ АРЕНДА ВРЕДНЕЕ ОТСУТСТВИЯ:
   ① ГАСНЕТ САМО. Забытое объявление не имеет права держать контур: вечный запрет учит
      обходить запреты, и первым обойдёт тот, кому нужнее всего.
@@ -33,6 +41,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -117,33 +126,27 @@ def _remember_wait(db, lease_id: int, tool: str, role_name: str | None = None) -
     ⚖️ Почему это лежит здесь, а не в отдельной команде «встань в очередь»: механизм,
     о котором надо ВСПОМНИТЬ, умирает — четыре таких в контуре имеют НОЛЬ вызовов
     на тысячах записей. Здесь роль не делает НИЧЕГО лишнего.
-    ⛔ Не падает при любой беде: таблицы нет (копия старше шага), база занята, прав нет.
+    ⛔ Не падает при любой беде: таблицы нет (копия старше шага), база занята, прав нет, службы нет.
     Отказ в работе инструмента важнее, чем след о нём, и заслонять его нельзя.
+    Пишет служба, она же решает, не лежит ли строка уже: первый отказ ценнее последующих,
+    он несёт ЧАС, с которого роль ждёт.
     Возвращает пустую строку, когда ожидание записано (или уже лежит), иначе — причину:
     по ней отказ говорит «не записано», а не обещает роли то, чего не случилось.
     """
     # Роль названа явно (отказ при взятии знает её из --role) — берём её; иначе прежний путь.
     role_name = role_name or _who_is_calling()
     try:
-        con = sqlite3.connect(db, timeout=2)
-    except sqlite3.Error as e:
-        return f"база не открылась: {e}"
-    try:
-        # Первый отказ ценнее последующих: он несёт ЧАС, с которого роль ждёт.
-        existing = con.execute(
-            "SELECT 1 FROM tool_lease_waits WHERE lease_id=? AND tool=? "
-            "AND ((role IS NULL AND ? IS NULL) OR role = ?)",
-            (lease_id, tool, role_name, role_name)).fetchone()
-        if not existing:
-            con.execute(
-                "INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (?,?,?)",
-                (lease_id, role_name, tool))
-            con.commit()
+        import mezo_read
+        con = mezo_read.connect(db, __file__, timeout=2, quiet=True)
+        try:
+            con.mark("lease-wait", lease=lease_id, role=role_name, tool=tool)
+        finally:
+            con.close()
         return ""
-    except sqlite3.Error as e:
+    except (ImportError, sqlite3.Error) as e:
         return str(e)
-    finally:
-        con.close()
+    except mezo_read.NoService as e:
+        return f"служба не ответила: {e}"
 
 
 def _note_foreign_refusal(db, script_file, tool: str, lease_id, role) -> None:
@@ -158,6 +161,17 @@ def _note_foreign_refusal(db, script_file, tool: str, lease_id, role) -> None:
                                     program="lease")
     except Exception:  # noqa: BLE001 — запись события не вправе заслонить отказ
         pass
+
+
+_unchecked_said = False
+
+
+def _say_unchecked() -> None:
+    """Службы нет — объявлений не видно. Строка одна на программу, сколько бы раз та ни спросила путь к базе."""
+    global _unchecked_said
+    if not _unchecked_said:
+        print("объявления о правке не проверены: служба контура не ответила", file=sys.stderr)
+    _unchecked_said = True
 
 
 def check(db, script_file, quiet: bool = False, readonly: bool | None = None) -> None:
@@ -194,13 +208,18 @@ def check(db, script_file, quiet: bool = False, readonly: bool | None = None) ->
         except Exception:  # noqa: BLE001 — не смогли назвать живую базу: ведём себя как раньше
             pass
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=3)
+        import mezo_read                         # здесь, а не наверху: модуль грузят и там, где клиента службы рядом нет
+        con = mezo_read.connect(db, script_file, timeout=3, quiet=True)
+        try:
+            live = _live(con, tool)
+        finally:
+            con.close()                          # соединение закрыто, служба ждёт следующего чтения этой же программы
+    except ImportError:
+        return _say_unchecked()                  # клиента службы рядом нет — исход тот же, что без службы
     except sqlite3.Error:
         return                                   # базы нет — об этом скажет сам инструмент
-    try:
-        live = _live(con, tool)
-    finally:
-        con.close()
+    except mezo_read.NoService:
+        return _say_unchecked()                  # см. шапку: объявление никого не останавливает, но не молча
     if not live:
         return
 
@@ -293,9 +312,10 @@ def _cli() -> int:
     a = ap.parse_args()
 
     db = resolve_db(a.db, __file__)
-    con = sqlite3.connect(db, timeout=5)
 
+    import mezo_read                         # см. check(): модуль грузят и там, где клиента службы рядом нет
     if a.cmd == "status":
+        con = mezo_read.connect(db, __file__)
         rows = con.execute(
             "SELECT id, role, tools, reason, taken_at, until_utc, released_at, note "
             "FROM tool_leases ORDER BY id DESC LIMIT 20").fetchall()
@@ -329,30 +349,24 @@ def _cli() -> int:
             sys.exit("ERR: у --alongside нужна причина: почему второе объявление рядом с чужим. "
                      "Пустая причина ничего не объясняет тому, кто держит первое. "
                      "Ничего не записано.")
-        # Проверка и вставка — одной транзакцией: пока мы смотрим чужие объявления, второй
-        # такой же вызов не может вставить своё между нашим чтением и записью.
-        con.isolation_level = None
-        try:
-            con.execute("BEGIN IMMEDIATE")
-        except sqlite3.OperationalError as e:
-            sys.exit(f"ERR: база занята, объявление не взято ({e}). Повтори вызов.")
-        my_names = {w for w in _names(a.tools) if _is_name(w)}
+        # Занятость судит и строку пишет служба, одной транзакцией: второй такой же вызов не вставит своё между
+        # проверкой и записью. Она же возвращает чужие живые объявления на те же имена.
+        my_names = sorted({w for w in _names(a.tools) if _is_name(w)})
         mine_role = a.role.strip().upper()
-        clashes = []                      # (строка чужого объявления, общие имена)
-        for r in con.execute(
-                "SELECT id, role, tools, reason, taken_at, until_utc FROM tool_leases "
-                "WHERE released_at IS NULL AND until_utc > datetime('now') "
-                "ORDER BY id"
-        ).fetchall():
-            if (r[1] or "").strip().upper() == mine_role:
-                continue
-            shared = sorted(my_names & {w for w in _names(r[2]) if _is_name(w)})
-            if shared:
-                clashes.append((r, shared))
-        if clashes and a.alongside is None:
-            con.execute("ROLLBACK")
+        con = mezo_read.connect(db, __file__)
+        try:
+            own, busy = con.mark(
+                "lease-take", role=mine_role, tools=a.tools.strip(), reason=a.reason.strip(), term=f"+{a.minutes} minutes",
+                names=json.dumps(my_names, ensure_ascii=False), note=f"{a.minutes} мин · {a.reason.strip()}",
+                alongside=a.alongside.strip() if a.alongside is not None else None)["results"]
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            sys.exit(f"ERR: база занята, объявление не взято ({e}). Повтори вызов.")
+        finally:
             con.close()
-            # Ожидание пишется ПОСЛЕ отката: иначе второе соединение упрётся в нашу же блокировку.
+        clashes = [(r, r[6].split(", ")) for r in busy]      # (строка чужого объявления, общие имена)
+        if not own:
             not_written = []              # (роль державшего, причина): ожидание записать не удалось
             for r, shared in clashes:
                 for name in shared:
@@ -381,35 +395,13 @@ def _cli() -> int:
                   "   Если второе объявление нужно сознательно — повтори с "
                   "--alongside \"почему рядом\"", file=sys.stderr)
             return 3
-        try:
-            cur = con.execute(
-                "INSERT INTO tool_leases (role, tools, reason, until_utc) "
-                "VALUES (?, ?, ?, datetime('now', ?))",
-                (a.role.upper(), a.tools.strip(), a.reason.strip(), f"+{a.minutes} minutes"))
-            con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
-                        "VALUES (?, 'lease_take', ?, ?)",
-                        (a.role.upper(), a.tools.strip(),
-                         f"{a.minutes} мин · {a.reason.strip()}"))
-            if clashes and a.alongside is not None:
-                who = "; ".join(f"#{r[0]} {r[1]} (общее: {', '.join(shared)})"
-                                for r, shared in clashes)
-                con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
-                            "VALUES (?, 'lease_take_alongside', ?, ?)",
-                            (a.role.upper(), str(cur.lastrowid),
-                             f"рядом с чужими: {who} · причина: {a.alongside.strip()}"))
-            con.execute("COMMIT")
-        except BaseException:
-            if con.in_transaction:
-                con.execute("ROLLBACK")
-            raise
-        row = con.execute("SELECT until_utc FROM tool_leases WHERE id=?",
-                          (cur.lastrowid,)).fetchone()
-        print(f"🔒 ОБЪЯВЛЕНО #{cur.lastrowid} взята ролью {a.role.upper()} до {row[0]} UTC")
+        lease_id, until = own[0]
+        print(f"🔒 ОБЪЯВЛЕНО #{lease_id} взята ролью {a.role.upper()} до {until} UTC")
         print(f"   закрыто: {a.tools.strip()}")
         print(f"   ⚖️ Читающим — предупреждение, пишущим — отказ. Гаснет САМО: "
               f"забыть снять не страшно.")
         print(f"   снять: python {Path(__file__).resolve().as_posix()} release "
-              f"--role {a.role.upper()} --id {cur.lastrowid} --note \"что изменилось\"")
+              f"--role {a.role.upper()} --id {lease_id} --note \"что изменилось\"")
         for r, shared in clashes:
             print(f"   ⚠️ ОБЪЯВЛЕНО РЯДОМ с чужим живым объявлением #{r[0]} роли {r[1]} "
                   f"(общее: {', '.join(shared)}) — скажи этой роли строкой в ленте")
@@ -417,18 +409,18 @@ def _cli() -> int:
             print("   флаг --alongside не понадобился: чужих живых объявлений на эти имена нет")
         marks = [w for w in _names(a.tools) if not _is_name(w)]
         if my_names:
-            print(f"   имена, по которым судится занятость: {' '.join(sorted(my_names))}")
+            print(f"   имена, по которым судится занятость: {' '.join(my_names)}")
         else:
             print("   ⚠️ в --tools нет ни одного имени (слова с латинской буквой или цифрой): "
                   "такое объявление никого не останавливает и ни с кем не сталкивается")
         if marks:
             print(f"   слова-пометки (не сравниваются): {' '.join(marks)}")
-        con.close()
         return 0
 
     # release
     if not a.id:
         sys.exit("ERR: нужен --id (посмотри: lease.py status)")
+    con = mezo_read.connect(db, __file__)
     row = con.execute("SELECT role, released_at FROM tool_leases WHERE id=?", (a.id,)).fetchone()
     if not row:
         sys.exit(f"ERR: объявления #{a.id} нет")
@@ -438,12 +430,8 @@ def _cli() -> int:
         sys.exit(f"⛔ ОТКАЗ: объявление #{a.id} взята ролью {row[0]}, а снять просит {a.role.upper()}.\n"
                  f"   Чужое объявление не снимают молча: договорись запиской. "
                  f"Оно в любом случае истечёт само.")
-    con.execute("UPDATE tool_leases SET released_at = datetime('now'), note = ? WHERE id = ?",
-                (a.note, a.id))
-    con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) "
-                "VALUES (?, 'lease_release', ?, ?)",
-                (a.role.upper(), str(a.id), a.note or "без пометки"))
-    con.commit()
+    if not con.mark("lease-release", lease=a.id, role=a.role.upper(), note=a.note)["changed"]:
+        sys.exit(f"ERR: объявление #{a.id} только что снято другим вызовом")
     # ═══ Карточка #488: СНЯТИЕ НАЗЫВАЕТ ЖДУЩИХ. Взятие расходится само — кто упёрся,
     # тот увидел; снятие не расходится никак. Показываем ЗДЕСЬ, потому что рука снимающего
     # уже на инструменте: ему остаётся одна строка в ленте, и он единственный, кто знает,

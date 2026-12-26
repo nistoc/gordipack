@@ -54,6 +54,10 @@ def build(tmp: pathlib.Path, with_ask: bool, with_answer: bool, with_box: bool,
     # прогон «по клону» испытывал живые скрипты и молчал о клоне (карточка #682, Э7 #681).
     shutil.copytree(mezo_target.scripts_root(), ours / ".mezosync" / "scripts",
                     ignore=shutil.ignore_patterns("__pycache__"))
+    # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
+    lost = mezo_stand.give_service(mezo_target.scripts_root(), ours / ".mezosync" / "scripts")
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     mezo_stand.snapshot_db(live / "mezosync.db", ours / ".mezosync" / "mezosync.db")
     ourbox = ours / "atlas.archs" / ".mezosync" / "bridges" / "atlas-neigh"
     ourbox.mkdir(parents=True)

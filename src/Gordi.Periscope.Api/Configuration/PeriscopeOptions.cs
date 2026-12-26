@@ -3,8 +3,8 @@ namespace Gordi.Periscope.Api.Configuration;
 /// <summary>
 /// Настройки просмотрщика. Читаются из трёх источников, приоритет снизу вверх:
 ///   1. appsettings.json      — секция "Periscope"
-///   2. переменные среды      — GORDI_DB, GORDI_DIR, GORDI_REFRESH_SECONDS, GORDI_PORT
-///   3. аргументы запуска     — --db, --dir, --refresh, --port   (побеждают всё)
+///   2. переменные среды      — GORDI_DB, GORDI_DIR, GORDI_WALL, GORDI_REFRESH_SECONDS, GORDI_PORT
+///   3. аргументы запуска     — --db, --dir, --wall, --refresh, --port   (побеждают всё)
 /// </summary>
 public sealed class PeriscopeOptions
 {
@@ -20,6 +20,12 @@ public sealed class PeriscopeOptions
     /// </summary>
     public string? Directory { get; set; }
 
+    /// <summary>
+    /// Файл службы (gordi-wall), которая открывает базу. Пусто — служба того контура, чья база открыта: её ищут от каталога
+    /// базы вверх (ReadOnlyDb). Нужен для базы вне контура: копии, выгрузки.
+    /// </summary>
+    public string? Wall { get; set; }
+
     /// <summary>Глубина обхода каталога. 0 = только сам каталог.</summary>
     public int ScanDepth { get; set; } = 3;
 
@@ -34,13 +40,6 @@ public sealed class PeriscopeOptions
 
     /// <summary>Потолок размера страницы ленты (защита от ?limit=100000).</summary>
     public int FeedMaxPageSize { get; set; } = 200;
-
-    /// <summary>
-    /// Читать не сам файл, а его свежую копию во временном каталоге.
-    /// По умолчанию ВЫКЛЮЧЕНО. Включать, если прямое открытие живого файла
-    /// невозможно (нет прав на -shm рядом с WAL) или нежелательно.
-    /// </summary>
-    public bool CopyBeforeRead { get; set; }
 
     /// <summary>Разрешённые источники CORS для дев-режима фронтенда.</summary>
     public string[] ClientOrigins { get; set; } =

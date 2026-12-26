@@ -20,7 +20,8 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   подставная ... рядом с копией scripts лежит wall-origin.txt, называющий интерпретатор Python; в каталоге случая —
                  файл «body»: пишет строку ленты по запросу и отвечает мусором вместо JSON (случай ⑩) либо
                  тем, что задано переменной FEED_FAKE_REPLY, — код 70 со строкой отказа и без неё (случай ⑮),
-                 ответ холостого прогона вместе со строкой, записанной в живой файл базы (случай ⑯);
+                 ответ холостого прогона вместе со строкой, записанной в живой файл базы (случай ⑯). Рядом лежит файл
+                 «read»: чтение базы подставная служба передаёт настоящей;
   никакая ...... wall-origin.txt называет файл службы, которого нет: поиск службы отказывает (случай ⑪).
 
 ПОСЕВ. Роли ALPHA (пишет), BETA, GAMMA — живые, с отметкой прочтения; у ALPHA отметка прочтения старая, а своих записок
@@ -54,11 +55,11 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
      записана», а строку ленты она записала — исход неизвестен: код 6, слова «исход неизвестен — посмотри ленту»,
      строка «служба: код 70», записка в базе одна, повтор без --again — код 3. Первая строка — «записка НЕ
      записана: …», строки ленты нет — отказ: код 70, строка службы как есть, записок не прибавилось
-  ⑯  холостой прогон на подставной службе: свою копию базы в памяти скрипт закрывает до вызова службы, а проверки
-     адресатов после вызова читают живой файл. Адресат молчит — предупреждение «не подавал признаков жизни» есть;
-     служба во время вызова записала в живой файл строку от имени адресата — предупреждения нет
+  ⑯  холостой прогон на подставной службе: адресатов скрипт проверяет ПОСЛЕ записи и по живому файлу. Адресат молчит —
+     предупреждение «не подавал признаков жизни» есть; служба во время записи добавила в живой файл строку от имени
+     адресата — предупреждения нет
   ⑰  разбор кода write-message.py, без запуска: в main вызов службы один, и прямо перед ним стоит закрытие
-     соединения без условия — во время вызова службы скрипт не держит ни живой файл, ни копию базы в памяти
+     соединения без условия — во время записи скрипт базу не держит
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названные случаи:
   addressee-kind-swapped ..... служба: адресат «to» пишется как «cc» и наоборот                     → ①
@@ -77,8 +78,8 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   dry-lines-twice ............ write-message.py: строки холостого прогона службы не отсеяны           → ⑫
   self-not-excluded .......... write-message.py: пишущий не исключён из проверки молчащих адресатов   → ⑬
   any-70-refused ............. write-message.py: любой код 70 принят за отказ службы                  → ⑮
-  dry-copy-kept .............. write-message.py: холостой прогон держит свою копию базы и после вызова → ⑯ ⑰
-  dry-copy-held .............. write-message.py: копия закрывается только при настоящей отправке      → ⑰
+  addressees-before-write .... write-message.py: молчащие адресаты посчитаны до записи                → ⑯
+  dry-read-held .............. write-message.py: чтение закрывается только при настоящей отправке     → ⑰
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-feed-broadcast.py: копию исходников с поломками собирает
 mezo_stand.build_broken_service, копии клиента её подставляет mezo_stand.point_client_to. Все поломки службы вложены в
@@ -189,6 +190,9 @@ print('{"id": ')
 sys.exit(0)
 '''
 
+# Чтение базы у подставной службы: вопросы и ответы идут настоящей службе и обратно без изменений
+FAKE_READ = "import subprocess, sys\nsys.exit(subprocess.run([{exe!r}, 'read']).returncode)\n"
+
 # ═══ НАРОЧНЫЕ ПОЛОМКИ ══════════════════════════════════════════════════════════════════════════════════════
 # Правка копии исходников, без которой поломки службы не включить: помощник BiteBroken в FeedWriteBody.Note.cs.
 # Каждая правка — (файл в GordiWall, образец, замена); образец обязан встретиться в файле ровно один раз.
@@ -262,8 +266,8 @@ CLIENT_BREAKS = {
         "    sys.exit(UNKNOWN_OUTCOME_CODE)\n",
         "    sys.exit(1)  # нарочная поломка: исход неизвестен назван отказом\n", {"⑩", "⑮"}),
     "no-service-code-1": (
-        "        sys.exit(NO_SERVICE_CODE)\n",
-        "        sys.exit(1)  # нарочная поломка: службы нет, а код — общий отказ\n", {"⑪"}),
+        "    sys.exit(NO_SERVICE_CODE)\n",
+        "    sys.exit(1)  # нарочная поломка: службы нет, а код — общий отказ\n", {"⑪"}),
     "dry-lines-twice": (
         "                 if not (dry and (line == dryrun.BANNER or line.startswith(DRY_FINISH_HEAD)))]\n",
         "                 if True]  # нарочная поломка: строки холостого прогона службы не отсеяны\n", {"⑫"}),
@@ -273,15 +277,14 @@ CLIENT_BREAKS = {
     "any-70-refused": (
         "    elif code in (1, 64) or (code == 70 and err_lines and err_lines[0].startswith(lost)):\n",
         "    elif code in (1, 64) or code == 70:  # нарочная поломка: любой код 70 принят за отказ службы\n", {"⑮"}),
-    "dry-copy-kept": (
-        "    conn.close()\n    _answer = _write_by_service(_request)\n"
-        "    conn = _reader(db_path)\n",
-        "    if not args.dry_run:  # нарочная поломка: холостой прогон держит свою копию базы и после вызова службы\n"
-        "        conn.close()\n    _answer = _write_by_service(_request)\n"
-        "    if not args.dry_run:\n        conn = _reader(db_path)\n", {"⑯", "⑰"}),
-    "dry-copy-held": (
+    "addressees-before-write": (
         "    conn.close()\n    _answer = _write_by_service(_request)\n",
-        "    if not args.dry_run:  # нарочная поломка: копия базы закрывается только при настоящей отправке\n"
+        "    early = sleeping_addressees(conn, [r for r in _to_names or [] if r != args.role])\n"
+        "    globals()['sleeping_addressees'] = lambda *_: early  # нарочная поломка: адресаты посмотрены до записи\n"
+        "    conn.close()\n    _answer = _write_by_service(_request)\n", {"⑯"}),
+    "dry-read-held": (
+        "    conn.close()\n    _answer = _write_by_service(_request)\n",
+        "    if not args.dry_run:  # нарочная поломка: чтение закрывается только при настоящей отправке\n"
         "        conn.close()\n    _answer = _write_by_service(_request)\n", {"⑰"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
@@ -302,7 +305,7 @@ CASE_NAMES = {
     "⑬": "записка самому себе — пишущий не назван молчащим ни в обычной отправке, ни в холостом прогоне",
     "⑭": "сбой второго шага — код 0, записка легла, причина словами, а не именем типа",
     "⑮": "код 70 без строки отказа службы — исход неизвестен, код 6; со строкой отказа — код 70 как есть",
-    "⑯": "холостой прогон: копия базы закрыта до вызова службы — проверки адресатов после него читают живой файл",
+    "⑯": "холостой прогон: адресаты проверены после записи и по живому файлу",
     "⑰": "разбор кода: перед вызовом службы соединение закрывается без условия",
 }
 
@@ -395,6 +398,8 @@ class Stand:
         self.real_exe = real_exe
         self.body = root / "body"
         self.body.write_text(FAKE_BODY, encoding="utf-8")
+        self.read = root / "read"
+        self.read.write_text(FAKE_READ.format(exe=str(real_exe)), encoding="utf-8")
         self.db = root / "base" / "full.db"
         self.root_id = self.answer_id = 0
 
@@ -506,6 +511,7 @@ class Run:
         db = where / "copy" / "mezosync.db"
         shutil.copyfile(self.stand.db, db)
         shutil.copyfile(self.stand.body, where / "body")
+        shutil.copyfile(self.stand.read, where / "read")
         return where, db
 
     def env(self, where: Path, **extra) -> dict:
@@ -775,10 +781,9 @@ def case_code_70(run: Run) -> tuple:
 SLEEPING_HEAD = "АДРЕСАТ НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ"
 
 
-def case_dry_copy_closed(run: Run) -> tuple:
-    """Холостой прогон не держит свою копию базы во время вызова службы: копия закрыта до вызова, а проверки
-    адресатов после него читают живой файл. Видно это по строке, которую подставная служба пишет в живой файл от
-    имени адресата во время вызова: молчавший до вызова адресат после него не молчит."""
+def case_addressees_after_write(run: Run) -> tuple:
+    """Адресатов холостой прогон проверяет после записи и по живому файлу. Видно это по строке, которую подставная
+    служба пишет в живой файл от имени адресата во время вызова: молчавший до вызова адресат после него не молчит."""
     where, db = run.base("dry-copy")
     con = sqlite3.connect(db)
     con.execute("DELETE FROM read_cursors WHERE reader_role = ?", (PEER,))
@@ -807,10 +812,10 @@ def case_dry_copy_closed(run: Run) -> tuple:
     }, f"коды {r1.code} и {r2.code}, новых строк в живом файле {len(new_rows(db, before))}, строк завершения {finals}")
 
 
-def case_copy_closed_by_code(run: Run) -> tuple:
+def case_read_closed_by_code(run: Run) -> tuple:
     """Разбор кода испытуемого клиента: в main вызов службы один, и прямо перед ним стоит закрытие соединения без
-    условия. Ловит правку «закрывать копию только при настоящей отправке»: поведение при ней прежнее (после вызова
-    читается живой файл), а копий базы во время вызова снова две."""
+    условия. Ловит правку «закрывать чтение только при настоящей отправке»: вывод при ней прежний, а база во время
+    записи открыта ещё и на чтение."""
     source = (run.scripts("garbage") / CLIENT).read_text(encoding="utf-8")
     main = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == "main")
     before = []
@@ -909,7 +914,7 @@ PARTS = [Part("①", True, case_note), Part("②", True, case_resolves_archive),
          Part("⑦", True, case_poll), Part("⑧", True, case_ack), Part("⑨", True, case_one_transaction),
          Part("⑩", False, case_unknown), Part("⑪", False, case_no_service), Part("⑫", True, case_dry),
          Part("⑬", True, case_self), Part("⑭", True, case_status_failure), Part("⑮", False, case_code_70),
-         Part("⑯", False, case_dry_copy_closed), Part("⑰", False, case_copy_closed_by_code)]
+         Part("⑯", False, case_addressees_after_write), Part("⑰", False, case_read_closed_by_code)]
 
 
 def run_part(part: Part, run: Run) -> tuple:

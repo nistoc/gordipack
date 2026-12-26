@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 # ⚰️ Здесь стояло «LIVE = mezo_paths.live_db()» ВЫШЕ импорта mezo_paths: автозамена путей 09.08
 #    (commit 2417f72) поставила вызов раньше импорта, и с тех пор замер не запускался вовсе —
@@ -95,8 +96,7 @@ def zone_pattern(con):
 
 
 def load(last: int, db: Path):
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(db, __file__)
     con.row_factory = sqlite3.Row
     rows = con.execute("SELECT id, role, status, title, body_md, done_when, created_at "
                        "FROM backlog ORDER BY id DESC LIMIT ?", (last,)).fetchall()

@@ -89,6 +89,7 @@ import sys
 from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
+import mezo_read                    # чтение базы — через службу
 import sync_backoff                 # новое с прошлого чтения (и сон, пока правило ритма живо)
 
 # ⚠️ Импорт ОБЁРНУТ намеренно — норма @TAXO (её замер живой эксплуатации 07.08 13:18 UTC):
@@ -707,7 +708,7 @@ def main(wake_half=None):
     # 8 мёртвых lowercase-строк в read_cursors были именно этим).
     role = args.role.upper()
 
-    conn = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True, timeout=5)
+    conn = mezo_read.connect(db_path, __file__, timeout=5)
     gap = batches_table_gap(conn)
     if gap:
         conn.close()

@@ -36,7 +36,7 @@ Claude Code, отвечающих контуру C:\\guts\\.atlas и его по
      .mezosync/scripts внутри ЭТОГО чата (только в командах Bash/PowerShell);
   3) иначе — «не определена».
 
-Только чтение: mezosync.db открывается ИСКЛЮЧИТЕЛЬНО как file:...?mode=ro (uri=True).
+Только чтение: строки mezosync.db отдаёт служба контура (mezo_read.py), сам инструмент базу не открывает.
 В ленту, карточки, базу, память ролей этот инструмент не пишет НИЧЕГО и не зовёт
 ни одного из пишущих инструментов .mezosync/scripts.
 
@@ -52,7 +52,6 @@ import importlib.util
 import io
 import json
 import re
-import sqlite3
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -75,6 +74,7 @@ except Exception:
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mezo_paths  # noqa: E402
+import mezo_read   # noqa: E402 — чтение базы — через службу
 CONTAINER = mezo_paths.container_root(__file__)
 DEFAULT_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 DEFAULT_DB_PATH = mezo_paths.live_db(__file__)
@@ -204,7 +204,7 @@ def forbidden_word_hits(reply_text: str) -> list[str]:
     return hits
 
 
-def fetch_plain_words_rule_body(con: sqlite3.Connection) -> str:
+def fetch_plain_words_rule_body(con: mezo_read.Connection) -> str:
     cur = con.cursor()
     cur.execute(
         "SELECT body FROM rules WHERE rule_key='plain-words' ORDER BY version DESC LIMIT 1"
@@ -432,7 +432,7 @@ def in_window(ts: str, since: dt.datetime, until: dt.datetime) -> bool:
 
 # ═════════════════════════════ роль чата ═══════════════════════════════════════════
 
-def load_role_map(con: sqlite3.Connection) -> dict[str, str]:
+def load_role_map(con: mezo_read.Connection) -> dict[str, str]:
     """transcript_id -> роль, из role_sessions и role_sessions_history (mode=ro)."""
     mapping: dict[str, str] = {}
     cur = con.cursor()
@@ -518,7 +518,7 @@ def run_measurement(
 
     if not db_path.is_file():
         sys.exit(f"⛔ ОТКАЗ МЕРИТЬ: базы mezosync нет по пути — {db_path}")
-    con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    con = mezo_read.connect(db_path, __file__)
     try:
         role_map = load_role_map(con)
         plain_words_body = fetch_plain_words_rule_body(con)

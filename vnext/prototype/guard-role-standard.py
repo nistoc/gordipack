@@ -19,7 +19,7 @@ guard-role-standard.py — «ПЕРЕШЛА ЛИ РОЛЬ НА СТАНДАРТ�
 литерала. Регексп прошёл мимо в тот же час, когда роль эту секцию правила.
 ⇒ **Механическая проверка знает ФОРМУ и слепа к СМЫСЛУ, сказанному иначе.**
 
-READ-ONLY. Живую БД открывает `mode=ro`, скрипты только читает.
+READ-ONLY. Базу читает через службу (mezo_read), скрипты только читает.
 
     python guard-role-standard.py                 # все роли
     python guard-role-standard.py --role PROTO    # одна
@@ -33,6 +33,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 LIVE = mezo_paths.live_db()
 SCRIPTS = mezo_paths.live_scripts()
@@ -947,7 +948,7 @@ def main():
     if not db.exists():
         print(f"⛔ ГАРД НЕ ПОСТАВЛЕН: БД не найдена: {db}")
         return 2
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = mezo_read.connect(db, __file__, check=True)
     mtimes = mechanism_times(con)
     counts = live_counts(con)
     if not mtimes:

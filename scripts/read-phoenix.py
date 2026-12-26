@@ -31,6 +31,8 @@ from pathlib import Path
 
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 import mezo_paths                   # #157: и путь сборщика диска тоже выводится
+import mezo_memory                  # где лежит инструмент архива памяти
+import mezo_read                    # чтение базы — через службу
 import mezo_hints                   # #586: общая подсказка печатается роли один раз, дальше — строка-ссылка
 
 # ⚠️ Обёрнут по норме @TAXO (07.08 13:18 UTC): правка общего инструмента не атомарна.
@@ -307,10 +309,8 @@ def _archived_blocks_window_matches(conn, role, section, history_rows, chain_len
     """
     s_real_saved_at = history_rows[chain_len][2]
     newest_saved_at = history_rows[0][2]
-    archived = conn.execute(
-        "SELECT origin_saved_at FROM phoenix_archive WHERE role=? AND section=? "
-        "AND moved_at >= ? AND moved_at <= ?",
-        (role, section, s_real_saved_at, newest_saved_at)).fetchall()
+    archived = conn.named("memory-archive-origins", role=role, section=section,
+                          since=s_real_saved_at, until=newest_saved_at).fetchall()
     if not archived:
         return False
     allowed_origins = {s_real_saved_at} | {history_rows[j][2] for j in range(1, chain_len)}
@@ -396,15 +396,11 @@ def archive_move_look(conn, role, section, body, saved, confirmed):
     if not confirmed or confirmed >= saved:
         return None                         # эта функция — только для ветки confirmed < saved
 
-    has_history = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history'"
-    ).fetchone()
-    if not has_history:
+    if ("history",) not in conn.named("memory-parts").fetchall():
         return None
 
-    rows = conn.execute(
-        "SELECT body, body_chars, saved_at, reason, prev_chars FROM phoenix_history "
-        "WHERE role=? AND section=? ORDER BY id DESC", (role, section)).fetchall()
+    rows = [(text, chars, at, reason, prev_chars) for _id, at, chars, _actor, reason, prev_chars, text
+            in conn.named("memory-history", role=role, section=section)]
     if not rows:
         return None
 
@@ -446,6 +442,32 @@ def archive_move_look(conn, role, section, body, saved, confirmed):
     return None                             # confirmed < S_real — прежнее 🔴 дословно
 
 
+def print_archive(db, role):
+    """Блок об архиве памяти: роль при пробуждении читает только разделы, и без этих строк не знает, что часть её знания
+    лежит в архиве, а дела, выпавшие при переписывании, ждут адреса. Собирается при каждом чтении, нигде не хранится."""
+    print(f"\n{'─' * 79}\n## §4⅝ АРХИВ ПАМЯТИ   [собран этим вызовом, нигде не хранится]\n")
+    try:
+        conn = mezo_read.connect(db, __file__, quiet=True)
+        if ("archive",) not in conn.named("memory-parts").fetchall():
+            print("   архива памяти в этой базе нет")
+            return
+        pieces = conn.named("memory-archive", role=role, texts=False).fetchall()
+        if not pieces:
+            print("   архив пуст: из памяти роли ничего не унесено")
+            return
+        tool = f"python {mezo_memory.tool_path('memory-archive.py').as_posix()} --role {role}"
+        print(f"   кусков {len(pieces)}, знаков {sum(p[3] for p in pieces)}; весь список: {tool} --list")
+        print("   последние темы:")
+        for number, section, topic, _chars, when, _text in reversed(pieces[-3:]):
+            print(f"      #{number} · {section} · {when} UTC · {topic[:90]}")
+        lost = conn.named("memory-archive-lost", role=role, texts=False).fetchall()
+        if lost:
+            print(f"   🔸 БЕЗ АДРЕСА: кусков {len(lost)}, строк {sum(p[6] for p in lost)} — исчезли из разделов при "
+                  f"сохранении, куда ушло дело, не названо.\n      Прочитай и назови: {tool} --without-address")
+    except (sqlite3.Error, SystemExit) as e:                          # SystemExit — mezo_read.NoService
+        print(f"   ⚠️ архив памяти НЕ ПОКАЗАН ({e}). Это НЕ «архив пуст».")
+
+
 def main():
     ap = argparse.ArgumentParser()
     # R15a: --db не обязателен, резолвится от расположения СКРИПТА (не от CWD).
@@ -460,16 +482,17 @@ def main():
     args = ap.parse_args()
     args.db = str(resolve_db(args.db, __file__))
 
-    try:  # mode=rw: connect НЕ создаёт пустую БД-фантом при опечатке пути (П1 16.07)
-        conn = sqlite3.connect(f"file:{args.db}?mode=rw", uri=True)
+    try:  # опечатка пути — отказ, а не пустая новая база (П1 16.07)
+        conn = mezo_read.connect(args.db, __file__)
     except sqlite3.OperationalError:
         sys.exit(f"ERR: БД не найдена: {args.db}")
 
     if args.list:
         print("Сохранённые памяти ролей в базе:")
-        for role, in conn.execute("SELECT DISTINCT role FROM phoenix ORDER BY role"):
-            secs = {s: (n, t) for s, n, t in conn.execute(
-                "SELECT section, LENGTH(body), saved_at FROM phoenix WHERE role=?", (role,))}
+        saved_sections = {}
+        for role, s, t, _confirmed, n, _body in conn.named("memory-sections", role=None, texts=False):
+            saved_sections.setdefault(role, {})[s] = (n, t)
+        for role, secs in saved_sections.items():
             miss = [s for s in ORDER if s not in secs]
             last = max((t for _, t in secs.values()), default="—")
             print(f"  {role:6} секций {len(secs)}/{len(ORDER)} · посл. сейв {last} UTC")
@@ -485,17 +508,11 @@ def main():
         sys.exit(1)
 
     role = args.role.upper()
-    # confirmed_at — ВОЗРАСТ ВЗГЛЯДА (карточка #160), отдельный факт от возраста текста.
-    # Читается мягко: в базе без этой колонки роль всё равно должна получить свою сохранённую память.
-    _has_conf = "confirmed_at" in {r[1] for r in conn.execute("PRAGMA table_info(phoenix)")}
-    _sql = ("SELECT section, body, saved_at, confirmed_at FROM phoenix WHERE role=?"
-            if _has_conf else
-            "SELECT section, body, saved_at, NULL FROM phoenix WHERE role=?")
-    rows = {s: (b, t, c) for s, b, t, c in conn.execute(_sql, (role,))}
+    # confirmed — ВОЗРАСТ ВЗГЛЯДА (карточка #160), отдельный факт от возраста текста; в базе, где его не ведут, — None
+    rows = {s: (b, t, confirmed) for _role, s, t, confirmed, _chars, b in conn.named("memory-sections", role=role, texts=True)}
     if not rows:
-        print(f"ERR: сохранённой памяти роли {role} в базе нет. Есть: "
-              f"{', '.join(r[0] for r in conn.execute('SELECT DISTINCT role FROM phoenix ORDER BY role'))}",
-              file=sys.stderr)
+        known = dict.fromkeys(r[0] for r in conn.named("memory-sections", role=None, texts=False))
+        print(f"ERR: сохранённой памяти роли {role} в базе нет. Есть: {', '.join(known)}", file=sys.stderr)
         sys.exit(1)
 
     wanted = [args.section] if args.section else ORDER
@@ -528,6 +545,7 @@ def main():
                 else:
                     print(f"   у роли {role} открытых карточек нет "
                           f"(проверено запросом, а не молчанием сохранённой памяти)")
+                print_archive(args.db, role)
                 print(f"\n{'─' * 79}\n## §4¾ МАШИННЫЙ СЛОЙ   [собран этим вызовом, "
                       f"сохранённая память для него не нужна]\n")
                 print("\n".join(machine_block(args.db, role)))
@@ -581,6 +599,7 @@ def main():
             else:
                 print(f"   у роли {role} открытых карточек нет "
                       f"(проверено запросом, а не молчанием сохранённой памяти)")
+            print_archive(args.db, role)
 
             # ── §4¾ МАШИННЫЙ СЛОЙ — СОБИРАЕТСЯ, А НЕ ХРАНИТСЯ ──────────────
             # Продолжение той же мысли, что §4½, на остальные производные факты:

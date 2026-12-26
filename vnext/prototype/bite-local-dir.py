@@ -98,6 +98,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402 — sub_guard() отличает по нему отказ службы от находки
 import mezo_target  # noqa: E402
 import mezo_stand  # noqa: E402
 
@@ -181,8 +182,8 @@ def load_module(path: Path, name: str):
 GUARD_FUNCS = ("check", "sub_guard", "local_checks", "run_local_checks")
 GUARD_CONSTS = ("LOCAL_CHECK_KEYS", "LOCAL_CHECK_PREFIX")
 # Чего у guard-all.py постарше нет — берём, если есть: сверка имени с --skip в самих check()/counted()
-# (карточка #691; глобальные пропуска подставляются пустыми) и перечень знаков, который читает sub_guard().
-GUARD_OPTIONAL = ("_known", "skipped", "UNSEEN_MARKS")
+# (карточка #691; глобальные пропуска подставляются пустыми), перечень знаков, который читает sub_guard(), и исход «не проверено».
+GUARD_OPTIONAL = ("_known", "skipped", "UNSEEN_MARKS", "NOT_CHECKED", "not_checked")
 
 
 def guard_namespace(source_file: Path, db: Path, full: bool = False) -> dict:
@@ -192,7 +193,7 @@ def guard_namespace(source_file: Path, db: Path, full: bool = False) -> dict:
     tree = ast.parse(source)
     ns = {"json": json, "Path": Path, "subprocess": subprocess, "sys": sys, "os": os,
           "mezo_paths": load_module(source_file.parent / "mezo_paths.py", "mezo_paths_under_test"),
-          "DB": db, "FULL": full, "RESULTS": [], "GREENS": [], "SCRIPTS": db.parent / "scripts",
+          "mezo_read": mezo_read, "DB": db, "FULL": full, "RESULTS": [], "GREENS": [], "SCRIPTS": db.parent / "scripts",
           "installed_fingerprints": lambda: {},
           "SKIP": set(), "KNOWN": [], "_SKIP_SAID": set()}
     found = set()
@@ -354,6 +355,12 @@ shutil.copytree(GUARD_ALL.parent, c_root / ".mezosync" / "scripts",
                 ignore=shutil.ignore_patterns("__pycache__"))
 proto_src = Path(__file__).resolve().parent
 shutil.copytree(proto_src, c_root / "vnext-tools", ignore=shutil.ignore_patterns("__pycache__"))
+# адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении;
+# звенья из vnext-tools ищут её от своего каталога
+for folder in (c_root / ".mezosync" / "scripts", c_root / "vnext-tools"):
+    lost = mezo_stand.give_service(GUARD_ALL.parent, folder)
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
 c_db = mezo_stand.empty_db(live_mezo / "mezosync.db", c_root / ".mezosync" / "mezosync.db")
 con = sqlite3.connect(str(c_db))
 con.execute("DELETE FROM cross_links")      # копия не ходит к настоящим соседям

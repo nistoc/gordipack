@@ -33,12 +33,12 @@ init-group.py ...... писал напрямую, версий не клал    
 """
 import argparse
 import pathlib
-import sqlite3
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 
 def main() -> int:
@@ -49,8 +49,7 @@ def main() -> int:
     if not db.exists():
         print(f"⛔ базы нет: {db} — сверять нечем (это НЕ «сошлось»)")
         return 2
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(db, __file__, check=True)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
                        " AND name='phoenix_history'").fetchone():
         # ⛔ Отказ мерить ≠ «чисто»: база до шага схемы историю не ведёт, и говорить

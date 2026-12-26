@@ -111,14 +111,12 @@ def broken_copy(tmp: str, sub: str, anchor: str, replacement: str):
     """Копия проверки с нарочной поломкой в tmp/<sub>; не легла — (None, причина).
     Своя папка на каждую поломку: в общей вторая копия затёрла бы первую."""
     d = os.path.join(tmp, sub)
-    os.makedirs(d, exist_ok=True)
+    mezo_stand.copy_tool(CHECK, d)      # соседи и адрес службы: базу проверка читает через службу
     text = open(CHECK, encoding="utf-8").read()
     if text.count(anchor) != 1:
         return None, f"поломка не легла: якорь найден {text.count(anchor)} раз"
     with open(os.path.join(d, "check-rule-basis.py"), "w", encoding="utf-8") as f:
         f.write(text.replace(anchor, replacement))
-    with open(os.path.join(HERE, "mezo_paths.py"), encoding="utf-8") as src,             open(os.path.join(d, "mezo_paths.py"), "w", encoding="utf-8") as dst:
-        dst.write(src.read())
     return os.path.join(d, "check-rule-basis.py"), ""
 
 

@@ -56,6 +56,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 LIVE_SCRIPTS = mezo_paths.live_scripts()
 
@@ -210,7 +211,7 @@ def roles_from_data(db):
     --cc — координатор (mezo_paths.find_coordinator); --role и --actor — первая годная роль
     не координатор; --to — следующая. Годных нет — None: подставить нечего, отказ словами.
     """
-    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    con = mezo_read.connect(db, __file__, check=True)
     try:
         usable = [r for r, in con.execute(
             "SELECT role FROM roles WHERE lifecycle='alive' "
@@ -272,10 +273,10 @@ def role_absent(out, names):
 # внутренний сбой тела (негодный запрос — код 64 с той же строкой «тело <имя>: …»): по строке судить
 # нельзя, по коду — можно. Строка берётся для причины, где бы в выводе она ни стояла; не нашлась —
 # причиной идёт последняя строка вывода. «Служба не найдена» (69) по-прежнему требует и код, и слова.
-# Числа равны Bodies.InternalErrorCode службы и mezo_wall.NO_SERVICE_CODE. Держу их здесь, а не
-# беру из mezo_wall: копия проверки в стенде несёт с собой только mezo_stand и mezo_paths.
+# Первое число равно Bodies.InternalErrorCode службы, второе — mezo_wall.NO_SERVICE_CODE.
 BODY_FAILURE_CODE = 70
-NO_SERVICE_CODE = 69
+NO_SERVICE_CODE = mezo_read.NO_SERVICE_CODE
+NO_SERVICE_WORDS = ("служба не найдена", mezo_read.NOT_CHECKED.rstrip(" —"))      # отказ программы и отказ проверки
 BODY_LINE = re.compile(r"тело [^\s:]+: .*")
 
 
@@ -292,10 +293,10 @@ def body_failure(code, out):
 
 
 def no_service(code, out):
-    """Строка со словами «служба не найдена» при коде 69 — механизм не работает вовсе; иначе None."""
+    """Строка отказа службы при коде 69 — механизм не работает вовсе; иначе None."""
     if code != NO_SERVICE_CODE:
         return None
-    return next((line.strip() for line in out.splitlines() if "служба не найдена" in line), None)
+    return next((line.strip() for line in out.splitlines() if any(w in line for w in NO_SERVICE_WORDS)), None)
 
 # запускать НЕЛЬЗЯ: последствие необратимо для роли или выходит за копию базы.
 # ⚖️ ЧЕМ УЗНАЁТСЯ ФЛАГ, ПИШУЩИЙ МИМО КОПИИ (карточка #843). Копия базы уводит только запись В БАЗУ: флаг,
@@ -363,7 +364,7 @@ def collect(db):
     перед именем либо строку блока кода, где файл назван С ПУТЁМ. Остальное — упоминание,
     оно считается отдельно и НЕ обвиняется.
     """
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = mezo_read.connect(db, __file__, check=True)
     rows = conn.execute("SELECT role, section, body FROM phoenix").fetchall()
     conn.close()
     texts = [(f"{r}·{s}", b or "") for r, s, b in rows]

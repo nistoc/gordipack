@@ -45,14 +45,14 @@ import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 LIVE = mezo_paths.live_db()
 URGENT = ("high", "critical")
 
 
 def connect(db: Path):
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(db, __file__, check=True)
     con.row_factory = sqlite3.Row
     return con
 

@@ -15,10 +15,10 @@ r"""measure-fact-origin.py — ЗАМЕР к идее 2.1 «замер или п
 выбирается ПОСЛЕ него — «формы сужены замером, а не сочинены» (@COORD, вчера).
 """
 import re
-import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 DB = mezo_paths.live_db()
 
@@ -42,7 +42,7 @@ NOT_CLAIM = re.compile(
 
 
 def main() -> int:
-    conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    conn = mezo_read.connect(DB, __file__)
     rows = conn.execute("SELECT role, section, body FROM phoenix ORDER BY role, section").fetchall()
     if not rows:
         print("⛔ сохранённой памяти ролей нет — мерить нечего (это не «чисто»)")

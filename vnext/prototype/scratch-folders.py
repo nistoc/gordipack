@@ -172,7 +172,8 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
   · не ищет путь черновой папки в записи разговора чата: там встречаются и пути чужих папок, и
     ошибка увела бы уборку в чужую;
   · не трогает файлы в корне своей папки — только подпапки верхнего уровня;
-  · не очищает корзину и не пишет в базу контура (база открывается mode=ro).
+  · не очищает корзину и не пишет в базу контура: читает её служба контура (mezo_read.py). Нет
+    службы — отказ с причиной (код 69), у строки --brief — «замер не сделан».
   · стенды приёмок в корне %TEMP% (bite-* — карточка #657) не его предмет.
 
     python <КОНТУР>/vnext-tools/scratch-folders.py --role PROTO
@@ -200,6 +201,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402
 import mezo_stand  # noqa: E402 — признаки «нужна» и правила уборки контура: общий код со стендами
 
 GB = 1024 ** 3
@@ -490,9 +492,8 @@ def old_root_copies(scan: TreeScan, now: float) -> int:
 
 # ═══ БАЗА КОНТУРА: роли и ссылки ═══════════════════════════════════════════════════════
 
-def open_db(db: Path) -> sqlite3.Connection:
-    uri = "file:" + urllib.parse.quote(Path(db).as_posix(), safe="/:") + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+def open_db(db: Path, quiet: bool = False) -> mezo_read.Connection:
+    return mezo_read.connect(db, __file__, quiet=quiet)
 
 
 def roles_by_transcript(con):
@@ -1225,7 +1226,8 @@ def run_brief(args) -> int:
     try:
         line = brief_line(args)
     except SystemExit as e:
-        text = str(e.code if e.code is not None else "").strip().splitlines()
+        said = e.text if isinstance(e, mezo_read.NoService) else e.code     # отказ службы несёт слова, а код у него — число
+        text = str(said if said is not None else "").strip().splitlines()
         line = f"ℹ️ черновая папка: замер не сделан — {text[0] if text else 'отказ без слов'}"
     except Exception as e:  # noqa: BLE001 — строка общего прогона не вправе падать
         line = f"ℹ️ черновая папка: замер не сделан — {type(e).__name__}: {e}"
@@ -1235,7 +1237,7 @@ def run_brief(args) -> int:
 
 def brief_line(args) -> str:
     db = Path(args.db) if args.db else mezo_paths.live_db(__file__)
-    con = open_db(db)
+    con = open_db(db, quiet=True)           # причину отказа назовёт строка «замер не сделан»
     try:
         role, _src, _env, _sess, err = role_sources(args.role, con)
         if not role:

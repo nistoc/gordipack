@@ -1,15 +1,17 @@
 """mezo_memory.py — общая часть инструментов, которые пишут память ролей.
 
 Память роли (разделы, их версии, архив, записи с полями) пишет служба контура: тело memory-write,
-vnext/service/GordiWall/MemoryWriteBody*.cs. Инструментов, которые её об этом просят, три:
+vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (mezo_read.py). Инструментов, которые её об этом просят, три:
   save-phoenix.py ..... сохранить раздел, отметить взгляд;
   memory-archive.py ... перенести куски раздела в архив;
   memory-records.py ... разобрать раздел на записи, дописать, снять или перенести запись.
 Каждый читает, судит и печатает сам, а здесь лежит то, что у них одинаково:
   · open_to_read, read_section ... прочитать раздел и запомнить, ЧТО прочитано: служба сверит это
     перед записью и откажет, если раздел тем временем изменил кто-то другой;
+  · parts ........................ что из памяти ролей в этой базе заведено;
   · write ........................ позвать службу и разобрать исход;
-  · records_part, records_lines .. куски раздела для записей и строки об итоге.
+  · records_part, records_lines .. куски раздела для записей и строки об итоге;
+  · tool_path .................... где лежит инструмент второго каталога: его команду печатают роли.
 
 ⚖️ ТРИ ИСХОДА ВЫЗОВА, И ОНИ НЕ СЛИВАЮТСЯ:
   записано .......... код 0 и ответ, сошедшийся с запросом: печатаем по его фактам;
@@ -24,9 +26,12 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Инструментов, кото�
 import hashlib
 import importlib.util
 import json
-import pathlib
 import sqlite3
 import sys
+from pathlib import Path
+
+import mezo_read         # чтение памяти — через службу контура
+import mezo_wall         # запись — телом службы memory-write
 
 NO_SERVICE_CODE = 69
 UNKNOWN_OUTCOME_CODE = 7
@@ -39,6 +44,7 @@ LOST = {
     "save": "память роли НЕ записана",
     "look": "отметка взгляда НЕ записана",
     "archive-move": "перенос в архив НЕ записан",
+    "archive-address": "адрес куска архива НЕ назван",
     "records": "записи раздела НЕ записаны",
     "record-fields": "поля записи НЕ дописаны",
     "record-revoke": "запись НЕ помечена снятой",
@@ -46,12 +52,20 @@ LOST = {
 }
 
 
+def tool_path(name):
+    """Путь инструмента второго каталога (vnext-tools) — для печатаемой команды. В контуре, собранном из пакета, он лежит
+    рядом со скриптами, в самом пакете — в vnext/prototype. Не нашёлся — ожидаемое место."""
+    here = Path(__file__).resolve().parent
+    places = [here.parent.parent / "vnext-tools" / name, here / name, here.parent / "vnext" / "prototype" / name]
+    return next((p for p in places if p.exists()), places[0])
+
+
 # ───────────────────────────── чтение ─────────────────────────────
 
 def open_to_read(db):
-    """Открыть базу только на чтение. Файла нет — отказ словами, а не пустая новая база."""
+    """Соединение чтения через службу. Файла базы нет — отказ словами; службы нет — код 69 и причина (mezo_read.NoService)."""
     try:
-        return sqlite3.connect(f"file:{pathlib.Path(db).as_posix()}?mode=ro", uri=True, timeout=5)
+        return mezo_read.connect(db, __file__)
     except sqlite3.OperationalError:
         sys.exit(f"ERR: БД не найдена: {db}")
 
@@ -61,16 +75,21 @@ def text_sha(text):
     return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def parts(conn):
+    """Что из памяти ролей заведено в этой базе: history · history-archive · archive · records · search · confirmed · layer.
+    Шаги схемы у контуров сведены не все, и инструмент обязан сказать, чего нет, а не упасть."""
+    return {part for part, in conn.named("memory-parts")}
+
+
 def read_section(conn, role, section):
     """→ (текст раздела или None, ключ seen для службы).
 
     Номер версии читается ДО текста: запись, пришедшая между двумя запросами, даст текст новее номера,
     и служба откажет. В обратном порядке прежний текст ушёл бы с новым номером."""
     version = None
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history'").fetchone():
-        version = conn.execute("SELECT MAX(id) FROM phoenix_history WHERE role=? AND section=?",
-                               (role, section)).fetchone()[0]
-    row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?", (role, section)).fetchone()
+    if "history" in parts(conn):
+        version = conn.named("memory-last-version", role=role, section=section).fetchone()[0]
+    row = conn.named("memory-section", role=role, section=section).fetchone()
     body = row[0] if row else None
     return body, {"body_sha256": text_sha(body), "version_id": version}
 
@@ -176,6 +195,17 @@ def _records_ok(records, part):
                     and {"subject", "source", "expiry_cond", "alive", "layer"} <= r.keys() for r in removed))
 
 
+def _lost_ok(answer, gone):
+    """Итог исчезнувших строк. Ключа нет вовсе — служба старше инструмента: раздел она записала, а строк в архив не
+    положила. Это не «исход неизвестен», и сказать о нём обязан сам инструмент."""
+    lost = answer.get("lost")
+    if gone is None or "lost" not in answer:
+        return lost is None
+    return isinstance(lost, dict) and (_count(lost.get("id"), 1) if lost.get("state") == "done" else
+                                       isinstance(lost.get("reason"), str) if lost.get("state") == "failed" else
+                                       lost.get("state") == "no-table")
+
+
 def _stored_ok(stored):
     return stored is None or (isinstance(stored, dict) and _count(stored.get("chars"))
                               and isinstance(stored.get("sha256"), str))
@@ -188,7 +218,7 @@ def _answer_ok(answer, request):
     cmd, part = request["cmd"], request.get("records")
     if cmd == "records":
         return answer.get("state") == "done" and _records_ok(answer, part)
-    if cmd == "record-layer":
+    if cmd in ("record-layer", "archive-address"):
         return answer.get("changed") == len(request["ids"]) and _hour(answer.get("at"))
     if cmd in ("record-fields", "record-revoke"):
         changed, owner = answer.get("changed"), answer.get("owner", "")
@@ -204,7 +234,8 @@ def _answer_ok(answer, request):
     if cmd == "look":
         return _hour(answer.get("at"))
     return (_hour(answer.get("saved_at")) and _count_or_none(answer.get("version", 0), 1)
-            and _count_or_none(answer.get("archived", "")) and _stored_ok(answer.get("stored", 0)))
+            and _count_or_none(answer.get("archived", "")) and _stored_ok(answer.get("stored", 0))
+            and _lost_ok(answer, request.get("lost")))
 
 
 def _parsed(out, request):
@@ -226,14 +257,7 @@ def write(script_file, request, look):
     look — чем посмотреть, что лежит в базе: печатается при неизвестном исходе."""
     lost = LOST[request["cmd"]]
     dry = request["dry_run"]
-    try:
-        import mezo_wall
-    except ImportError as e:
-        code, out, err = (NO_SERVICE_CODE, "",
-                          f"служба не найдена или не запустилась: модуль mezo_wall не подключился ({e}); "
-                          f"его кладёт обновление контура: update-tools.py --apply\n")
-    else:
-        code, out, err = mezo_wall.call_body(script_file, "memory-write", request)
+    code, out, err = mezo_wall.call_body(script_file, "memory-write", request)
     said = [line for line in err.splitlines() if not (dry and line.startswith(DRY_LINES))]
     sys.stdout.flush()
 

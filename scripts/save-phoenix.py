@@ -1,8 +1,8 @@
 """
 save-phoenix.py — CLI для агента: сохранить phoenix-память в mezosync.db.
 
-Скрипт читает раздел, судит новый текст и печатает; ПИШЕТ служба контура (тело memory-write) одной транзакцией:
-текст, версию, журнал, отметку прочитанного и записи раздела. Раздел изменён другим вызовом, пока шёл этот, —
+Скрипт судит новый текст и печатает; базу и читает (mezo_read.py), и ПИШЕТ служба контура. Запись — тело memory-write, одной
+транзакцией: текст, версия, журнал, отметка прочитанного и записи раздела. Раздел изменён другим вызовом, пока шёл этот, —
 отказ: из двух одновременных сохранений второе больше не затирает первое. Служба не нашлась — код 69; исход
 неизвестен (служба начала работу, а ответ не разобран) — код 7.
 
@@ -12,17 +12,18 @@ save-phoenix.py — CLI для агента: сохранить phoenix-памя
 """
 
 import argparse
+import atexit
 import difflib         # #616: похожесть «исчезнувшей» строки на строки нового тела
+import functools
 import importlib.util
 import os
 import re
-import sqlite3
 import dryrun          # холостой прогон (13.08)
 import sys
 from collections import Counter
 from pathlib import Path
 
-import mezo_memory     # запись памяти — у службы контура; здесь вызов и разбор её ответа
+import mezo_memory     # чтение и запись памяти — у службы контура; здесь вызов и разбор её ответа
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
 # карточка #466, пункт ①: снимок отметки прочитанного вместе с разделом state и проверка нового
@@ -138,8 +139,7 @@ def shift_end_lines(conn, role, section, body):
         return []
     try:
         other = "plan" if section == "state" else "state"
-        row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
-                           (role, other)).fetchone()
+        row = conn.named("memory-section", role=role, section=other).fetchone()
         other_body = row[0] if row else None
         state_body, plan_body = (body, other_body) if section == "state" else (other_body, body)
         if not state_body or "конец смены" not in state_body.lower():
@@ -357,6 +357,16 @@ def classify_gone_lines(old_l, new_l_list, gone_l):
     return changed, truly_gone, classified
 
 
+@functools.lru_cache(maxsize=1)      # отчёт о пропавшем и архив исчезнувшего судят одну пару текстов: похожесть дорога
+def compare_lines(prev_body, body):
+    """→ (содержательные строки прежнего текста; из них без дословного совпадения в новом; изменённые; пропавшие;
+    считалась ли похожесть)."""
+    old_l, new_l_list = lines_of(prev_body), lines_of(body)
+    new_l = set(new_l_list)
+    gone_l = [l for l in old_l if l not in new_l]
+    return (old_l, gone_l, *classify_gone_lines(old_l, new_l_list, gone_l))
+
+
 def loss_report(prev_body, body, limit=6):
     """→ (доля исчезнувших СТРОК, [строки отчёта]).
 
@@ -381,20 +391,16 @@ def loss_report(prev_body, body, limit=6):
             new_keys[k] -= 1
         else:
             gone_b.append(b)
-    old_l = lines_of(prev_body)
-    new_l_list = lines_of(body)
-    new_l = set(new_l_list)
-    gone_l = [l for l in old_l if l not in new_l]
+    old_l, gone_l, changed_l, truly_gone_l, classified = compare_lines(prev_body, body)
     # ⚖️ `share` ОСТАЁТСЯ прежней меркой — долей строк без ДОСЛОВНОГО совпадения:
     # она кормит порог 0.25 ниже («блоки целы, но...») и возвращается вызывающему
     # БЕЗ изменения смысла. Деление на «изменена»/«пропала» (карточка #616) — это
     # ДОБАВКА к отчёту, не замена этой мерки: правку текста порог 0.25 обязан видеть
     # так же, как видел раньше, иначе граница карточки #389 (смена одной даты в
     # шапке) сдвинулась бы непреднамеренно, вторым, непрошеным ходом.
-    share = len(gone_l) / len(old_l) if old_l else 0.0
-    # ✂ печатает ТОЛЬКО настоящую пропажу; строки, для которых нашлась близкая
+    # ✂ печатает ТОЛЬКО настоящую пропажу (truly_gone_l); строки, для которых нашлась близкая
     # замена в НОВОМ содержимом, — переписаны, а не потеряны (карточка #616, ②).
-    changed_l, truly_gone_l, classified = classify_gone_lines(old_l, new_l_list, gone_l)
+    share = len(gone_l) / len(old_l) if old_l else 0.0
 
     rep = []
     if kind:
@@ -468,6 +474,63 @@ def loss_report(prev_body, body, limit=6):
     return share, rep
 
 
+# ── ИСЧЕЗНУВШЕЕ ЛОЖИТСЯ В АРХИВ САМО ──────────────────────────────────────────────
+# Роль переписывает раздел, и строка с незакрытым делом выпадает. Отчёт выше печатается один раз и нигде не
+# хранится, а новый чат роли читает только раздел. Поэтому строки, которых в памяти роли больше нет, служба той же
+# записью кладёт в архив памяти одним куском без адреса; куда ушло дело, роль называет потом (memory-archive.py --address).
+NO_ADDRESS = "⟨без адреса⟩ "        # этими словами начинается тема куска: по ним его узнают служба и её запросы
+
+
+def gone_lines(conn, role, section, prev_body, body, has_archive):
+    """Строки прежнего текста, которых в памяти роли больше нет: ни в новом тексте, ни в других разделах, ни в архиве.
+    Переписанные (нашлась похожая новая) сюда не входят, ограды и черты — тоже. → строки целиком, в прежнем порядке."""
+    *_, gone, classified = compare_lines(prev_body, body)
+    gone = {l for l in gone if not l.startswith("```") and any(c.isalnum() for c in l)}
+    if not gone:
+        return []
+    for _role, name, *_, text in conn.named("memory-sections", role=role, texts=True):
+        if name != section:
+            gone.difference_update(l.strip() for l in text.splitlines())
+    if has_archive:
+        for *_, text in conn.named("memory-archive", role=role, texts=True):
+            gone.difference_update(l.strip() for l in text.splitlines())
+    if gone and not classified:      # оставшихся меньше — похожесть, не считанная сверх потолка, могла стать по силам
+        gone = set(classify_gone_lines(lines_of(prev_body), lines_of(body), sorted(gone))[1])
+    found = []
+    for line in prev_body.splitlines():
+        if line.strip() in gone:
+            found.append(line)
+            gone.discard(line.strip())      # одинаковые строки — один раз
+    return found
+
+
+def gone_report(gone, lost, role, section, actor, db_option, dry):
+    """Строки для роли об исчезнувшем: сколько, где оно теперь и какой командой назвать, куда ушло дело. lost — ответ
+    службы; None — служба старше этой программы и строк в архив не положила."""
+    if not gone:
+        return []
+    tool = f"python {vnext_tool('memory-archive.py').as_posix()} --role {role}{db_option}"
+    state = lost["state"] if lost else "old"
+    head = f"📦 ИСЧЕЗЛО ИЗ ПАМЯТИ строк: {len(gone)}"
+    if state == "done":
+        head += (" — запись положила бы их в архив одним куском:" if dry else
+                 f" — они в архиве, кусок #{lost['id']}, куда ушло дело, не названо:")
+    else:
+        step = Path(__file__).resolve().parent / "migrations" / "20260904-phoenix-archive.py"
+        why = {"no-table": f"архива памяти в этой базе нет, заведи его: python {step.as_posix()}",
+               "old": "служба контура старше этой программы, обнови контур: update-tools.py --apply"}
+        head = (f"⚠️ {head[2:]}, и в архив они НЕ ЛЕГЛИ: {why.get(state) or mezo_memory.one_line(lost['reason'])}. "
+                f"Прежний текст целиком: python {Path(__file__).resolve().as_posix()} --role {role} --section {section}"
+                f"{db_option} --history")
+    lines = [head] + [f"      · {l.strip()[:100]}" for l in gone[:3]]
+    if len(gone) > 3:
+        lines.append(f"      · … и ещё {len(gone) - 3}")
+    if state == "done" and not dry:
+        lines.append(f"   👉 {'назови адрес' if actor == role else f'адрес называет сама {role}'}: {tool} --actor {role} "
+                     f"--address {lost['id']} --to \"карточка #…\" (или «право #…», «сделано <дата>», «не нужно: <почему>»); "
+                     f"весь текст: {tool} --without-address")
+    return lines
+
 
 # ── 🩸 СЛУЖЕБНЫЕ БЛОКИ ЧИТАЛКИ ПАМЯТИ (карточка #519) ─────────────────────────────
 # Читалка памяти печатает рядом с телом раздела СВОИ блоки: открытые карточки, машинный
@@ -481,7 +544,7 @@ def loss_report(prev_body, body, limit=6):
 # ДЕЙСТВИЙ САМО. Оно есть в памяти У ВСЕХ РОЛЕЙ РЕЕСТРА — и не сработало ни у кого, потому
 # что лежит СПРАВКОЙ, а роль действует порядком «выгрузил → поправил → сохранил».
 # ⇒ лечится не памятью, а этим отказом.
-SERVICE_MARKS = ("§4½", "§4¾", "§4⅞")
+SERVICE_MARKS = ("§4½", "§4⅝", "§4¾", "§4⅞")
 
 
 def service_block(text):
@@ -531,16 +594,14 @@ def content_lines(text):
     return [l for l in lines_of(text) if not TABLE_RULE.fullmatch(l)]
 
 
-def section_versions(conn, role, section):
-    """Все версии раздела — история и её архив — по возрастанию номера: (id, actor, saved_at, body)."""
-    tables = ["phoenix_history"]
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                    "AND name='phoenix_history_archive'").fetchone():
-        tables.append("phoenix_history_archive")
-    union = " UNION ALL ".join(
-        f"SELECT id, actor, saved_at, body FROM {t} WHERE role=? AND section=?" for t in tables)
-    return conn.execute(f"SELECT * FROM ({union}) ORDER BY id",
-                        (role, section) * len(tables)).fetchall()
+def section_versions(conn, role, section, texts=True):
+    """Все версии раздела — история и её архив — по возрастанию номера: (id, actor, saved_at, body).
+    texts=False — вместо текстов None: их у раздела бывают сотни мегабайт, а для номеров они не нужны."""
+    if "history-archive" in mezo_memory.parts(conn):
+        rows = conn.named("memory-history-full", role=role, section=section, texts=texts)
+    else:
+        rows = conn.named("memory-history", role=role, section=section)
+    return [(vid, actor, at, text) for vid, at, _chars, actor, _reason, _prev_chars, text in rows][::-1]
 
 
 def foreign_edit_report(conn, role, section, actor, cur_body, body, dry=False):
@@ -590,7 +651,7 @@ def version_mismatch_text(conn, role, section, expected):
     """Текст события о несошедшейся сверке --expect-version: раздел и два номера версий (названная и новейшая).
     Тело раздела в текст НЕ идёт. Сбой чтения — текст без новейшего номера: событие не вправе заслонить отказ."""
     try:
-        versions = section_versions(conn, role, section)
+        versions = section_versions(conn, role, section, texts=False)
         newest = f"id={versions[-1][0]}" if versions else "версий нет"
     except Exception:  # noqa: BLE001
         newest = "не прочиталась"
@@ -704,12 +765,10 @@ def file_time_question(file_path, conn, role, section, new_body, tolerance=2):
       · она не судит СОДЕРЖИМОЕ: свежий файл со старым текстом внутри пройдёт молча;
       · копия файла без переноса времени (обычный copy) выглядит СВЕЖЕЙ ⇒ вопроса нет.
     """
-    row = conn.execute("SELECT saved_at, body, CAST(strftime('%s', saved_at) AS INTEGER), "
-                       "CAST(strftime('%s', 'now') AS INTEGER) "
-                       "FROM phoenix WHERE role=? AND section=?", (role, section)).fetchone()
-    if row is None or row[2] is None:
+    row = conn.named("memory-section", role=role, section=section).fetchone()
+    if row is None or row[3] is None:
         return None          # раздела в базе ещё нет — откатывать нечего
-    saved_at, prev, saved_epoch, now_epoch = row[0], row[1], int(row[2]), int(row[3])
+    prev, saved_at, _chars, saved_epoch, now_epoch = row
     # 🎯 ТЕЛО ТО ЖЕ — терять нечего. Повторное сохранение того же файла законно и ничего
     # не меняет (ниже оно и кончится словами «содержимое не изменилось»). Спросить здесь
     # значило бы задать вопрос об откате там, где откатывать НЕЧЕГО.
@@ -852,14 +911,10 @@ def read_with_version(conn, role, section, out, has_history):
     ⚖️ Плохой порядок этим становится НЕНУЖНЫМ, а не невозможным: тело из read-phoenix.py и номер
     из --read по-прежнему обходят проверку (граница названа замером CORE, записка #5734)."""
     if has_history:
-        row = conn.execute(
-            "SELECT p.body, h.id, h.actor, h.saved_at, h.body FROM phoenix p "
-            "LEFT JOIN phoenix_history h ON h.id = (SELECT max(id) FROM phoenix_history "
-            "WHERE role = p.role AND section = p.section) "
-            "WHERE p.role = ? AND p.section = ?", (role, section)).fetchone()
+        row = conn.named("memory-section-version", role=role, section=section).fetchone()
     else:
-        row = conn.execute("SELECT body, NULL, NULL, NULL, NULL FROM phoenix "
-                           "WHERE role = ? AND section = ?", (role, section)).fetchone()
+        row = conn.named("memory-section", role=role, section=section).fetchone()
+        row = row and (row[0], None, None, None, None)
     conn.close()
     if row is None:
         sys.exit(f"⛔ Раздела {role}/{section} нет — читать нечего.")
@@ -991,7 +1046,7 @@ def main():
     # Регистр исполнителя — та же нормализация, что у роли (иначе расщепление PROTO/proto).
     actor = args.actor.upper() if args.actor else role
     # Путь к БД — та же нормализация входа, что регистр роли (R15a).
-    # ⚡ КАРТОЧКА #629: --dry-run — вызов ЧИТАЮЩИЙ (ничего не пишет: dryrun.connect откатывает).
+    # ⚡ КАРТОЧКА #629: --dry-run — вызов ЧИТАЮЩИЙ (ничего не пишет: служба откатывает).
     # Прежде readonly не назывался вовсе, и lease.check судил save-phoenix.py по ИМЕНИ файла —
     # оно не похоже на читающее (нет приставки guard-/check-/read-/bite-/...), поэтому ДАЖЕ
     # холостой прогон получал отказ ПИШУЩЕГО (код 3) под чужим объявлением о правке, и
@@ -1045,14 +1100,13 @@ def main():
     if body is not None and args.body:
         body = body.replace("\r\n", "\n").replace("\r", "\n")
 
-    # Скрипт базу только читает. Холостой прогон — на копии в памяти, с громкой подписью в начале и на выходе.
+    # Скрипт базу только читает, а холостую запись откатывает служба: копия базы ему не нужна. От dryrun здесь — громкая
+    # подпись в начале и на выходе.
     if args.dry_run:
-        try:
-            conn = dryrun.connect(f"file:{args.db}?mode=ro", True, uri=True, timeout=5)
-        except sqlite3.OperationalError:
-            sys.exit(f"ERR: БД не найдена: {args.db}")
-    else:
-        conn = mezo_memory.open_to_read(args.db)
+        print(dryrun.BANNER, file=sys.stderr)
+    conn = mezo_memory.open_to_read(args.db)
+    if args.dry_run:
+        atexit.register(dryrun._finish, conn)
     # ── 🩸 ЗАЩИТА ПАМЯТИ РОЛИ. Правка @PROTO в шаблоне gordipack (17:02 UTC), перенесена
     # в живой инструмент моей рукой — граница зон: шаблон его, `.mezosync/scripts` мои.
     # Случай @RCC 07.08 16:56 UTC дословно: правил секцию скриптом, тот упал ПОСЛЕ открытия
@@ -1069,15 +1123,14 @@ def main():
     prev_body, seen = mezo_memory.read_section(conn, role, args.section)
     was = len(prev_body) if prev_body is not None else 0
 
-    has_confirmed_col = "confirmed_at" in {r[1] for r in conn.execute("PRAGMA table_info(phoenix)")}
+    parts = mezo_memory.parts(conn)
+    has_confirmed_col = "confirmed" in parts
 
     # ⚖️ Таблицы истории может не быть: база до миграции, песочница приёмки, свежий контур.
     # Сохранение при этом НЕ запрещается — один шаг схемы не вправе обездвижить память всех
     # ролей, — но отсутствие ГОВОРИТСЯ вслух И ЛОЖИТСЯ В ЖУРНАЛ. Тихая деградация была бы
     # худшим исходом: потеря снова стала бы необратимой, и никто бы об этом не узнал.
-    has_history = bool(conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history'"
-    ).fetchone())
+    has_history = "history" in parts
 
     if args.read:
         read_with_version(conn, role, args.section, args.out, has_history)
@@ -1089,10 +1142,8 @@ def main():
                  "   Прогони migrations/20260823-phoenix-history.py")
 
     if args.history:
-        rows = conn.execute(
-            "SELECT id, saved_at, body_chars, actor, reason, body FROM phoenix_history "
-            "WHERE role=? AND section=? ORDER BY id DESC", (role, args.section)).fetchall()
-        in_archive = [v[0] for v in section_versions(conn, role, args.section)
+        rows = conn.named("memory-history", role=role, section=args.section).fetchall()
+        in_archive = [v[0] for v in section_versions(conn, role, args.section, texts=False)
                       if v[0] not in {r[0] for r in rows}]
         conn.close()
         if not rows:
@@ -1100,7 +1151,7 @@ def main():
                      f"   Это значит «механизм не работал», а НЕ «секцию не правили»: "
                      f"шаг схемы сеет по одной версии каждой живой секции.")
         print(f"ВЕРСИИ {role}/{args.section} — новейшая сверху ({len(rows)} шт.)")
-        for i, (vid, ts, ch, act, why, b) in enumerate(rows):
+        for i, (vid, ts, ch, act, why, _prev_chars, b) in enumerate(rows):
             head = next((l.strip() for l in b.splitlines() if l.strip()), "")[:64]
             print(f"  {'→' if i == 0 else ' '} id={vid:<5} {ts}  {ch:>6} знаков  "
                   f"{act:<9} {why:<20} {head}")
@@ -1340,11 +1391,17 @@ def main():
 
     # 🎯 КАРТОЧКА #702: второй раздел (state или plan) читается ДО вызова службы — пока соединение открыто.
     shift_lines = shift_end_lines(conn, role, args.section, body)
+    # Исчезнувшее ищется тоже сейчас. ⚖️ Сбой поиска сохранения не роняет: он назван строкой.
+    try:
+        gone, gone_trouble = gone_lines(conn, role, args.section, prev_body or "", body, "archive" in parts), []
+    except Exception as e:                    # noqa: BLE001 — причина важнее вида беды
+        gone, gone_trouble = [], [f"⚠️ исчезнувшие строки НЕ СОСЧИТАНЫ и в архив не легли: {e}"]
     reader = reader_keys("save")
     restored = restore_mark_line(args.restore, reader)
     answer, record_lines = ask_service(
         "save", body, reader, body=body, reason=reason, audit_diff=diff_note, keep_versions=KEEP_VERSIONS,
-        archive_rule=f"save-phoenix: сверх {KEEP_VERSIONS} последних и самой длинной")
+        archive_rule=f"save-phoenix: сверх {KEEP_VERSIONS} последних и самой длинной",
+        lost={"topic": NO_ADDRESS + gone[0].strip()[:70], "body": "\n".join(gone)} if gone else None)
 
     if answer["version"] is None:
         print("⚠️ ИСТОРИИ НЕТ: таблицы phoenix_history в этой базе нет — прежнее тело "
@@ -1366,8 +1423,7 @@ def main():
                      f"{stored['chars'] if stored else 'ни одного'})."])
     else:
         check = mezo_memory.open_to_read(args.db)
-        stored_row = check.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
-                                   (role, args.section)).fetchone()
+        stored_row = check.named("memory-section", role=role, section=args.section).fetchone()
         check.close()
         mismatch = stored_body_mismatch(stored_row[0] if stored_row else None, body, role, args.section)
     if mismatch:
@@ -1394,6 +1450,9 @@ def main():
     # 🎯 КАРТОЧКА #525, ЧАСТЬ А, ПУНКТ 2: записи раздела — выборка того же текста — служба свела с ним той же
     # транзакцией. Их сбой сохранения не отменяет: он назван строкой, а пересобрать записи можно и рукой.
     for line in record_lines:
+        print(line)
+    for line in gone_trouble + gone_report(gone, answer.get("lost"), role, args.section, actor, reader["db_option"] or "",
+                                           args.dry_run):
         print(line)
     # ⚖️ Строка о пороге стои́т ПОСЛЕ «OK», а не вместо него: запись прошла, и об этом
     # сказано первым словом. И она САМА говорит, что не является отказом, — иначе роль

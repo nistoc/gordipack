@@ -31,10 +31,10 @@ r"""check-retold-numbers.py — признак «ПЕРЕСКАЗ ИЗМЕРИМ
 """
 import argparse
 import re
-import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 DB = mezo_paths.live_db()
 
@@ -124,7 +124,7 @@ def main() -> int:
     if not db.exists():
         print(f"⛔ базы нет: {db} — сверять нечем (это НЕ «чисто»)")
         return 2
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = mezo_read.connect(db, __file__, check=True)
 
     rows = conn.execute(
         "SELECT role, section, saved_at, body FROM phoenix ORDER BY role, section").fetchall()

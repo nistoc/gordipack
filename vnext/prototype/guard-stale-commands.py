@@ -38,6 +38,7 @@ import subprocess
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 DB = mezo_paths.live_db()
 LIVE_SCRIPTS = mezo_paths.live_scripts()
@@ -115,7 +116,7 @@ def run(role=None, db_path=DB):
     if not Path(db_path).exists():
         print(f"⛔ ОТКАЗ: базы нет — {db_path}")
         return 2
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    con = mezo_read.connect(db_path, __file__, check=True)
     rows = collect(con, role)
     con.close()          # Windows держит файл открытым — самопроверка на временной базе иначе падает
     if not rows:
