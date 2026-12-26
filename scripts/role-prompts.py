@@ -29,6 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mezo_paths import resolve_db, live_scripts, container_root  # noqa: E402
 import mezo_read  # noqa: E402 — чтение базы через службу
+from mezo_hints import clip  # noqa: E402 — обрыв текста, который виден
 
 
 def group_label(conn) -> str:
@@ -64,6 +65,7 @@ SIGNAL_TOOL, SIGNAL_TOOL_FOUND = _link_path("signal-templates.py")
 SIGNAL_NOTE = "" if SIGNAL_TOOL_FOUND else (
     "\n   ⚠️ инструмента реестра адресов в этом контуре НЕТ — возьми signal-templates.py из пакета"
     " (vnext/prototype) и положи рядом со скриптами; до того адрес не записывается")
+ARCHIVE_TOOL, ARCHIVE_TOOL_FOUND = _link_path("memory-archive.py")
 THRESHOLD = 20000
 
 
@@ -256,12 +258,23 @@ def main():
                 "   явно: повтори вызов с --no-prompt-file.")
         mandate_file = "<файла-поручения у роли НЕТ — сказано явно доводом --no-prompt-file>"
 
-    shrink_block = "".join(
-        f"   ⚠️ Раздел {s} раздут: {n} знаков при пороге {THRESHOLD} — СОЖМИ ниже порога\n"
-        f"   (история памяти хранит прежнее целиком), сохраняй с --allow-shrink;\n"
-        f"   приказы и права сверяй ПОИМЁННО, не глазами по объёму.\n"
-        for s, n in bloated) or "   (раздутых разделов нет — сохраняй как есть)\n"
-    tasks_block = "".join(f"   карточка #{i} — {t[:70]}\n" for i, t in cards) \
+    # Совет один — перенос в архив. Прежде здесь стояло «сожми ниже порога, сохраняй с --allow-shrink»:
+    # закрывающийся чат под конец своего окна резал память ради числа, и поправить его было некому.
+    volume_block = "".join(
+        f"   ℹ️ Раздел {s} — {n} знаков при цели до {THRESHOLD}. Унеси отработанные куски в архив:\n"
+        f"      python {ARCHIVE_TOOL} --role {role} --section {s} --preview\n"
+        for s, n in bloated)
+    if volume_block:
+        volume_block += (
+            "   Потом та же команда с --move <номера кусков> вместо --preview. Действующие права, запреты и\n"
+            "   незакрытые обязательства не уноси. Не успеваешь — сохраняй как есть: сохранение проходит при\n"
+            "   любом объёме, а слова ради числа резать нельзя.\n")
+        if not ARCHIVE_TOOL_FOUND:
+            volume_block += ("   ⚠️ memory-archive.py в этом контуре не найден: возьми его из пакета "
+                             "(vnext/prototype) либо сохраняй как есть.\n")
+    else:
+        volume_block = "   (больших разделов нет — сохраняй как есть)\n"
+    tasks_block = "".join(f"   карточка #{i} — {clip(t, 70)}\n" for i, t in cards) \
         or "   (карточек пула на роли нет — первое дело возьми из ленты и стартовой сводки)\n"
 
     # 🪤 КАРТОЧКА #604 ④ (возврат OPSSRE): здесь раньше стояло ЕЩЁ одно предупреждение —
@@ -303,7 +316,7 @@ def main():
 1. Сохрани память — все разделы свежими. Сначала перечитай СВОЮ последнюю записку
    в ленте (память отстаёт от неё), затем обнови отставшие разделы:
    python {S}/save-phoenix.py --role {role} --section <раздел> --file <файл>
-{shrink_block}2. Прощальная записка в ленту: что сделано, что открыто, где след:
+{volume_block}2. Прощальная записка в ленту: что сделано, что открыто, где след:
    python {S}/write-message.py --role {role} --file <нота.md>
 3. Долг ленты (~{backlog_debt} записок) НЕ разбирай — его примет новый чат.
 После записки — стоп: не бери карточки, не правь файлы.

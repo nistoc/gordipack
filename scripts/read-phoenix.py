@@ -213,7 +213,7 @@ def md_phase(conn):
         return "unknown", f"признака meta.{MD_PHASE_KEY} в базе нет"
     if str(value).strip() in {"1", "2", "3", "4"}:
         return int(str(value).strip()), ""
-    return "unknown", f"meta.{MD_PHASE_KEY} = «{str(value).strip()[:20]}» не понято: ждут 1, 2, 3 или 4"
+    return "unknown", f"meta.{MD_PHASE_KEY} = «{mezo_hints.clip(str(value).strip(), 20)}» не понято: ждут 1, 2, 3 или 4"
 
 
 def phase_parts(conn) -> dict:
@@ -537,7 +537,7 @@ def main():
             # печатаем их и здесь. Слой диска не зовём: его сборщик — компонент
             # контура-донора, у нового контура его нет, и это сказано строкой.
             if s == "state":
-                lines = reminder_block(args.db, role)
+                lines = reminder_block(args.db, role, top=None)
                 print(f"\n{'─' * 79}\n## §4½ ОТКРЫТЫЕ КАРТОЧКИ   [живой запрос к базе — "
                       f"работает и БЕЗ сохранённой памяти]\n")
                 if lines:
@@ -591,7 +591,7 @@ def main():
         # выдать свежее за сохранённое (и наоборот) — ровно тот класс, за который контур
         # платит вторые сутки. Дата сохранения памяти стоит выше, у §4, и остаётся честной.
         if s == "state":
-            lines = reminder_block(args.db, role)
+            lines = reminder_block(args.db, role, top=None)
             print(f"\n{'─' * 79}\n## §4½ ОТКРЫТЫЕ КАРТОЧКИ   [живой запрос к базе, НЕ из сохранённого текста]\n")
             if lines:
                 print("\n".join(lines))

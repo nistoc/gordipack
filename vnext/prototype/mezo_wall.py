@@ -1011,11 +1011,10 @@ def disable_guard(conn) -> None:
 # ПОИМЁННЫЙ ПЕРЕЧЕНЬ писателей мимо службы. Это РЕШЕНИЕ, а не лазейка: каждый из этих файлов пишет МИМО службы и сам
 # регистрирует функцию отказа в своём соединении. Файл → таблицы, которые ему разрешено писать; на любой другой таблице под
 # отказом его функция отвечает 0, и база отказывает.
-# rules-from-pack.py в перечне нет (пишет через set-rule.py), share-rules.py — тоже (в чужую базу с включённым отказом он не
-# пишет, а отдаёт файл). schema_journal.py в перечне нет: журнал схемы пишет свои таблицы, они вне отказа.
+# rules-from-pack.py в перечне нет (пишет через set-rule.py), share-rules.py — тоже (в базу соседа пишет служба соседа).
+# schema_journal.py в перечне нет: журнал схемы пишет свои таблицы, они вне отказа.
 SANCTIONED_WRITERS = {
     "20260904-rule-skill-delivery.py": ("rules",),
-    "check-errors.py": ("messages",),
     "clean-words.py": ("messages", "messages_archive", "messages_history", "backlog", "backlog_events"),
     "fix-relative-invocations.py": ("rules", "phoenix"),
     "memory-history-fold.py": ("phoenix_history", "phoenix_history_archive"),

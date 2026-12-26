@@ -9,7 +9,9 @@
 ЧТО СУДИТСЯ — на стенде, живая база не открывается на запись:
   ① ответы: на каждом запросе перечня строки, виды значений и описание столбцов равны ответу sqlite3 на той же базе
   ② отказы базы: тот же класс исключения и те же слова, строки до отказа доходят
-  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился
+  ③ запись не проходит: база открыта только на чтение — спрошено у самого SQLite; отказ теми же словами, что у sqlite3 с
+     mode=ro, файл базы не изменился; копию базы запросом не снять (VACUUM INTO), и запрет этот вопросом не снимается
+     (PRAGMA query_only=OFF)
   ④ брошенный недочитанный ответ не держит базу: после следующего вопроса другой пишет и сворачивает журнал WAL
   ⑤ чужая запись видна следующему же запросу
   ⑥ на программу один процесс службы; программа кончилась — его нет, упала — тоже нет
@@ -200,13 +202,46 @@ elif part == "failures":
                 said.append(f"{type(e).__name__}: {e}")
         if said[0] != said[1]:
             result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
+elif part == "opened":
+    # запрет записи (query_only) прячет, как открыт файл: отказ одинаков. План «BEGIN IMMEDIATE» это показывает: SQLite просит
+    # запись (1) у базы, открытой на запись, и чтение (0) у открытой на чтение. Файл не трогается, чужие соединения не мешают
+    def asks_write(connection):
+        plan = connection.execute("EXPLAIN BEGIN IMMEDIATE").fetchall()
+        return [row[3] for row in plan if row[1] == "Transaction" and row[2] == 0]
+    result = [f"{name}: {got}, ждали {want}" for name, got, want in (
+        ("служба", asks_write(mezo_read.connect(db, __file__)), [0]),
+        ("признак на открытой только на чтение", asks_write(direct()), [0]),
+        ("признак на открытой и на запись", asks_write(sqlite3.connect(":memory:")), [1])) if got != want]
 elif part == "write":
+    # режим журнала меняется и под запретом записи: его держит только открытие на чтение. Ответ не судится: пока базу держит
+    # ещё одно соединение, смена получает «database is locked» при любом открытии. Судят случай «opened» и файл базы
+    now = direct().execute("PRAGMA journal_mode").fetchone()[0]
+    outcome(mezo_read.connect(db, __file__), f"PRAGMA journal_mode={'DELETE' if now == 'wal' else 'WAL'}", ())
     result = []
     for name, sql in (("UPDATE", "UPDATE messages SET body_md = 'испорчено'"), ("CREATE", "CREATE TABLE чужая (a)"),
                       ("DELETE", "DELETE FROM probe_values")):
         a, b = outcome(mezo_read.connect(db, __file__), sql, ()), outcome(direct(), sql, ())
         if a["failure"] is None or a["failure"] != b["failure"]:
             result.append(f"{name}: служба {a['failure']} · sqlite3 {b['failure']}")
+elif part == "copy":
+    result = []
+    for name, first in (("сразу", "SELECT 1"), ("после попытки снять запрет", "PRAGMA query_only=OFF")):
+        con, target = mezo_read.connect(db, __file__), f"{db}.{len(result)}.{len(name)}.copy"
+        con.execute("SELECT 1").fetchall()
+        con.execute(first).fetchall()
+        said = outcome(con, f"VACUUM INTO '{target}'", ())["failure"]
+        if not said or "attempt to write a readonly database" not in str(said):
+            result.append(f"{name}: {said or 'отказа нет'}")
+        # пустой файл с этим именем SQLite создаёт до отказа — у прежнего mode=ro с query_only было так же
+        if os.path.exists(target) and os.path.getsize(target):
+            result.append(f"{name}: копия базы записана, {os.path.getsize(target)} байт")
+    # программы, открывавшие базу сами, шлют query_only=ON — через службу он обязан проходить; снятие живёт один вопрос
+    con = mezo_read.connect(db, __file__)
+    for sql in ("PRAGMA query_only=ON", "PRAGMA query_only=0"):
+        if said := outcome(con, sql, ())["failure"]:
+            result.append(f"{sql}: {said}")
+    if (held := con.execute("PRAGMA query_only").fetchall()) != [(1,)]:
+        result.append(f"после снятия запрет не вернулся: {held}")
 elif part == "abandoned":
     connection = mezo_read.connect(db, __file__)
     cursor = connection.execute(MANY.replace("FROM c", "FROM c, messages"))
@@ -414,8 +449,10 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         listed("②", "отказы базы — того же класса и теми же словами, строки до отказа доходят", "failures")
     if wanted("③"):
         before = digest(db)
+        listed("③", "база открыта только на чтение: так её видит сам SQLite", "opened")
         listed("③", "запись отвергнута теми же словами, что при открытии только на чтение", "write")
         case("③", "файл базы после попыток записи не изменился", digest(db) == before)
+        listed("③", "копию базы запросом не снять, и запрет вопросом не снимается", "copy")
     if wanted("④"):
         listed("④", "брошенный недочитанный ответ не держит базу", "abandoned")
     if wanted("⑤"):
@@ -496,6 +533,9 @@ SERVICE_BREAKS = (
     ("лишнее значение пропущено молча", "ReadSession.cs", "if (named is not null) RefuseExtra(statement, given, named);", "", "⑮"),
     ("неизвестное имя — пустой ответ", "ReadSession.cs", 'throw new InvalidOperationException($"запроса «{name}» служба не знает");', 'sql = "SELECT 1 AS a WHERE 0 AND :role = :section";', "⑮"),
     ("служба не понимает прежних программ", "ReadSession.cs", "asked <= ProtocolVersion", "asked == ProtocolVersion", "⑩"),
+    ("копию базы можно снять запросом", "ReadSession.cs", "            db.Exec(NoWrites);\n", "", "③"),
+    ("запрет записи ставится только до первого ответа", "ReadSession.cs", "            db.Exec(NoWrites);",
+     "            if (_lastNumber == conn) db.Exec(NoWrites);", "③"),
     ("база открыта и на запись", "Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)", "Open(path, OpenReadWrite | (OpenReadOnlyFlag & 0), busyMs)", "③"),
 )
 

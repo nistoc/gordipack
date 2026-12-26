@@ -30,6 +30,8 @@ r"""ГОРЯЧАЯ ПАМЯТЬ И АРХИВ: унести из раздела 
 Зовут так:
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --section state --preview
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --section state --move 3 7 9
+    python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --section state --move-lines 120-480 --expect-version 512
+    python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --show 77 --out <файл>
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --find "будильник"
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --list
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --without-address
@@ -63,6 +65,7 @@ def current_subject(name):
 
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
 HOT_TARGET_CHARS = 4000        # знаков на раздел — цель карточки #523, не запрет
+TOPIC_CHARS = 70               # знаков в теме куска: темы печатаются списком
 
 # ── ПРИМЕТЫ ПРАВИЛА ПЕРЕНОСА ───────────────────────────────────────────────────────
 # ⚖️ Это ПОДСКАЗКА, а не приговор: приметы ищут слова, а решает смысл. Инструмент
@@ -436,15 +439,48 @@ def read_section(conn, role, section):
     return r[:2]          # текст и час записи
 
 
+def section_version(conn, role, section):
+    """→ (текст раздела | None, номер новейшей версии | None, верен ли номер тексту).
+
+    Номер и текст берутся ОДНИМ запросом: он видит одно состояние базы. Номер неверен тексту, когда раздел
+    правили мимо инструментов, — версии об этом не знают."""
+    if "history" not in mezo_memory.parts(conn):
+        row = conn.named("memory-section", role=role, section=section).fetchone()
+        return (row[0] if row else None), None, False
+    row = conn.named("memory-section-version", role=role, section=section).fetchone()
+    if row is None:
+        return None, None, False
+    return row[0], row[1], row[1] is not None and row[4] == row[0]
+
+
+def line_spans(body, chunks):
+    """Строки каждого куска: [(первая, последняя), …]. Счёт — только по «\n», как в файле и в редакторе: «строки 120–480»
+    отсюда и строки 120–480 файла из save-phoenix.py --read --out — одни и те же."""
+    spans, start = [], 0
+    for chunk in chunks:
+        end = start + len(chunk["тело"])
+        spans.append((body.count("\n", 0, start) + 1, body.count("\n", 0, max(start, end - 1)) + 1))
+        start = end
+    return spans
+
+
 def show(conn, role, section):
     body, saved = read_section(conn, role, section)
+    now, version, version_ok = section_version(conn, role, section)
+    version_ok = version_ok and now == body          # раздел сохранили между двумя чтениями — номер уже не наш
     chunks, method = blocks(body)
+    spans = line_spans(body, chunks)
     print("=" * 84)
     print(f"{role} · {section} — {len(body)} знаков, {len(chunks)} блоков "
           f"(сохранено {saved[:16]} UTC)")
     print(f"РЕЗАНО: {method}")
-    print(f"цель горячей части: {HOT_TARGET_CHARS} знаков ⇒ унести надо "
-          f"{max(0, len(body) - HOT_TARGET_CHARS)}")
+    print(f"цель горячей части: {HOT_TARGET_CHARS} знаков — цель, а не запрет: действующее право, запрет и "
+          f"незакрытое обязательство остаются при любом числе")
+    print(f"версия раздела: {version}" if version_ok else
+          "⚠️ номера версии, верного этому тексту, нет: "
+          + ("истории разделов в базе нет" if version is None else
+             f"новейшая версия {version} другая — раздел правили мимо инструментов")
+          + ". Уносить можно номерами блоков (--move), но не строками (--move-lines)")
     print("=" * 84)
     no_date_count, no_date_chars = 0, 0
     for i, chunk in enumerate(chunks, 1):
@@ -454,7 +490,7 @@ def show(conn, role, section):
             no_date_chars += chunk["знаков"]
         indent = "  " * max(0, chunk["уровень"] - 1)
         print(f"{i:3}. {mark} {chunk['знаков']:>6}б  {indent}{chunk['тема'][:60]}")
-        print(f"          └ {why}")
+        print(f"          └ строки {spans[i - 1][0]}–{spans[i - 1][1]} · {why}")
     print("-" * 84)
     # 🔴 ИТОГ ЧИСЛОМ (карточка #556). Одна строка на блок теряется среди тридцати:
     # роль видит её, кивает и идёт дальше. Число собирает беду в одно место.
@@ -469,6 +505,11 @@ def show(conn, role, section):
         print("-" * 84)
     print("👉 Унести: --move <номера через пробел>. Номера — из ЭТОГО вывода;")
     print("   он пересчитывается после каждого переноса, поэтому уноси за один вызов.")
+    if version_ok:
+        scripts = mezo_paths.live_scripts(__file__).as_posix()
+        print("👉 Блок слипся или нужна его часть — унеси строками. Прочти раздел файлом (строки те же):")
+        print(f"   python {scripts}/save-phoenix.py --role {role} --section {section} --read --out <файл>")
+        print(f"   и назови отрезки: --move-lines 120-480 900-1000 --expect-version {version}")
     print("⚖️ Приметы — подсказка, не приговор. Что горячее, а что нет, говорит правило:")
     # каталог инструментов вычисляется (корень контейнера ищет mezo_paths), а не пишется заглушкой
     print(f"   python {mezo_paths.live_scripts(__file__).as_posix()}/set-rule.py "
@@ -508,7 +549,107 @@ def move_to_archive(conn, db_path, role, section, numbers, actor):
                  "Знаки не сошлись — значит разбор на блоки потерял текст. "
                  "Это отказ по построению: память не место для «почти сошлось».")
     print("  ✅ сумма сошлась: горячее + унесённое = прежнее тело, знак в знак")
+    write_move(conn, db_path, role, section, actor, seen, new_body,
+               [(chunks[i - 1]["тема"], chunks[i - 1]["тело"]) for i in taken])
 
+
+def line_ranges(words):
+    """Отрезки строк из доводов --move-lines по порядку: «120-480» либо одна строка «120»."""
+    ranges = []
+    for word in words:
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", word)
+        if not m:
+            sys.exit(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: «{word}» — не отрезок строк. Пиши так: --move-lines 120-480 900-1000")
+        first, last = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not 1 <= first <= last:
+            sys.exit(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: отрезок {word} — счёт строк с единицы, первая не больше последней.")
+        ranges.append((first, last))
+    ranges.sort()
+    for (_, end), (start, stop) in zip(ranges, ranges[1:]):
+        if start <= end:
+            sys.exit(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: строка {start} названа дважды — отрезки пересекаются.")
+    return ranges
+
+
+def open_fence(lines, first, last):
+    """Чем плоха граница отрезка — либо None. Строка-ограда «```» без пары портит и кусок, и остаток: у одного код
+    без начала, у другого всё после него читается кодом."""
+    fences = [n for n, line in enumerate(lines, 1) if FENCE_RE.match(line)]
+    inside = [n for n in fences if first <= n <= last]
+    if len(inside) % 2 == 0:
+        return None
+    above = [n for n in fences if n < first]
+    if len(above) % 2:                   # отрезок начат внутри кода: его первая ограда закрывает открытую выше
+        return (f"ограда «```» на строке {inside[0]} закрывает открытую выше, на строке {above[-1]}: начни отрезок "
+                f"со строки {above[-1]} либо после строки {inside[0]}")
+    below = next((n for n in fences if n > last), None)
+    return (f"ограда «```» открыта на строке {inside[-1]} и в отрезке не закрыта: закончи отрезок раньше неё"
+            + (f" либо продли до строки {below}, где её пара" if below else "; пары ей до конца раздела нет"))
+
+
+def topic_of(lines) -> str:
+    """Тема куска — первая содержательная строка: не пустая, не ограда, не черта; у заголовка — его текст."""
+    for line in lines:
+        text = line.strip()
+        if not text or FENCE_RE.match(text) or RULE_LINE_RE.match(text):
+            continue
+        m = HEADING_RE.match(text) or RULE_LINE_TEXT_RE.match(text)
+        return (m.group(m.lastindex) if m else text)[:TOPIC_CHARS]
+    return "⟨без первой строки⟩"
+
+
+def move_lines(conn, db_path, role, section, words, expected, actor):
+    """Унести названные строки. Номер версии обязателен: номера строк верны только тому тексту, который роль читала,
+    а у раздела, сохранённого с тех пор, под теми же номерами лежат другие строки."""
+    nothing = "⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО"
+    ranges = line_ranges(words)
+    tool = pathlib.Path(__file__).resolve().as_posix()
+    look = f"👉 Возьми строки и номер заново: python {tool} --role {role} --section {section} --preview"
+    if expected is None:
+        sys.exit(f"{nothing}: не названа версия раздела, по которой считаны строки (--expect-version <номер>).\n   {look}")
+    body, version, version_ok = section_version(conn, role, section)
+    if body is None:
+        read_section(conn, role, section)            # скажет, что раздела нет, и назовёт разделы
+    if version is None:
+        sys.exit(f"{nothing}: у раздела нет ни одной версии — сверить строки не с чем. Уноси номерами блоков: --move.")
+    if version != expected:
+        sys.exit(f"{nothing}: раздел читали в версии {expected}, а сейчас в нём версия {version} — под этими номерами "
+                 f"другие строки.\n   {look}")
+    if not version_ok:
+        sys.exit(f"{nothing}: текст раздела не совпадает с его новейшей версией {version} — его правили мимо "
+                 f"инструментов. Уноси номерами блоков: --move.")
+    lines = re.findall(r"[^\n]*\n|[^\n]+", body)
+    if ranges[-1][1] > len(lines):
+        sys.exit(f"{nothing}: в разделе строк {len(lines)}, а назван отрезок до {ranges[-1][1]}.\n   {look}")
+    for first, last in ranges:
+        trouble = open_fence(lines, first, last)
+        if trouble:
+            sys.exit(f"{nothing}: в отрезке {first}-{last} {trouble}.")
+    pieces, rest, kept = [], [], 0
+    for first, last in ranges:
+        rest += lines[kept:first - 1]
+        pieces.append((topic_of(lines[first - 1:last]), "".join(lines[first - 1:last])))
+        kept = last
+    new_body = "".join(rest + lines[kept:])
+    if not new_body.strip():
+        sys.exit(f"{nothing}: в разделе не осталось бы ни слова. Оставь в нём то, что роль обязана знать при пробуждении.")
+    moved_chars = sum(len(text) for _, text in pieces)
+    print(f"РОЛЬ {role} · РАЗДЕЛ {section} · строки названы рукой, версия {version}")
+    print(f"  горячее: {len(body)} → {len(new_body)} знаков (унесено {moved_chars})")
+    print("  уносим:")
+    for (first, last), (topic, text) in zip(ranges, pieces):
+        print(f"    📦 {len(text):>6}б  строки {first}–{last}  {topic[:64]}")
+    if len(new_body) + moved_chars != len(body):
+        sys.exit(f"⛔ НЕ ЗАПИСАНО: {len(new_body)} + {moved_chars} ≠ {len(body)} — разбор на строки потерял текст.")
+    print("  ✅ сумма сошлась: горячее + унесённое = прежнее тело, знак в знак")
+    seen = {"body_sha256": mezo_memory.text_sha(body), "version_id": version}
+    write_move(conn, db_path, role, section, actor, seen, new_body, pieces)
+    print("👉 Строки сдвинулись, версия новая: перед следующим переносом возьми --preview заново.")
+
+
+def write_move(conn, db_path, role, section, actor, seen, new_body, pieces):
+    """Запись переноса — одна на оба способа (--move и --move-lines). pieces — [(тема, текст), …] по порядку."""
+    moved_chars = sum(len(text) for _, text in pieces)
     # Дальше пишет служба, одной транзакцией и ОДНИМ часом: куски в phoenix_archive, укороченный текст
     # раздела, версия в историю и записи раздела. Час один нарочно (возврат COORD, карточка #605):
     # read-phoenix.py (archive_move_look) узнаёт перенос по равенству часов архива, раздела и истории.
@@ -519,8 +660,8 @@ def move_to_archive(conn, db_path, role, section, numbers, actor):
     answer = mezo_memory.write(__file__, {
         "cmd": "archive-move", "db": str(db_path), "dry_run": False, "role": role, "actor": actor,
         "section": section, "seen": seen, "body": new_body,
-        "reason": f"archive-move: унесено {len(taken)} кусков, {moved_chars} знаков", "records": part,
-        "moved": [{"topic": chunks[i - 1]["тема"], "body": chunks[i - 1]["тело"]} for i in taken],
+        "reason": f"archive-move: унесено {len(pieces)} кусков, {moved_chars} знаков", "records": part,
+        "moved": [{"topic": topic, "body": text} for topic, text in pieces],
     }, f"python {pathlib.Path(__file__).resolve().as_posix()} --db {base} --role {role} --list")
     if answer["version"] is None:
         print("⚠️ ИСТОРИИ РАЗДЕЛОВ В ЭТОЙ БАЗЕ НЕТ — перенос НЕобратим штатным путём. "
@@ -584,6 +725,28 @@ def find_in_archive(conn, role, word):
 найти = find_in_archive
 
 
+def show_piece(conn, role, number, out):
+    """Текст куска дословно, без отступов и рамок: --find печатает его с отступом, и вернуть такой текст в память нельзя."""
+    row = next((r for r in conn.named("memory-archive", role=role, texts=True) if r[0] == number), None)
+    if row is None:
+        sys.exit(f"⛔ В архиве роли {role} куска #{number} нет: номера нет вовсе либо кусок другой роли. Номера своих — "
+                 f"python {pathlib.Path(__file__).resolve().as_posix()} --role {role} --list")
+    _, section, topic, chars, when, body = row
+    about = f"📦 #{number} · {section} · {chars} знаков · унесено {when} UTC · {topic}"
+    if out is None:
+        # Байтами: печать текста на Windows меняет концы строк, и кусок перестал бы быть дословным
+        print(about, file=sys.stderr, flush=True)
+        sys.stdout.buffer.write(body.encode("utf-8"))
+        sys.stdout.flush()
+        return
+    pathlib.Path(out).write_text(body, encoding="utf-8", newline="")
+    print(about)
+    print(f"   записано в {out} дословно. Вернуть в память: возьми раздел файлом (номер версии — там же), вставь кусок "
+          f"и сохрани:")
+    print(f"   python {mezo_paths.live_scripts(__file__).as_posix()}/save-phoenix.py --role {role} --section {section} "
+          f"--read --out <файл>")
+
+
 def list_archive(conn, role):
     rows = sorted(conn.named("memory-archive", role=role, texts=False), key=lambda r: r[1])   # по разделам, внутри — по номеру
     hot_chars = sum(r[4] for r in conn.named("memory-sections", role=role, texts=False))
@@ -602,7 +765,7 @@ def list_archive(conn, role):
             section = s
             print(f"\n── {s} ──")
         print(f"  #{id_:<4} {chars:>6}б  {when} UTC  {topic[:56]}")
-    print("\n👉 Достать кусок: --find «слово из темы или тела»")
+    print("\n👉 Достать кусок: --find «слово из темы или тела»; дословно, одним куском: --show <номер> [--out <файл>]")
 
 
 def show_without_address(conn, role):
@@ -641,6 +804,13 @@ def main() -> int:
     ap.add_argument("--preview", action="store_true", help="показать блоки раздела")
     ap.add_argument("--move", nargs="+", type=int, metavar="N",
                     help="унести блоки с этими номерами (из --preview) в архив")
+    ap.add_argument("--move-lines", nargs="+", metavar="A-B",
+                    help="унести в архив названные строки раздела (номера — из --preview): когда блок слипся и целиком "
+                         "его уносить нельзя. Нужен --expect-version")
+    ap.add_argument("--expect-version", type=int, metavar="N",
+                    help="версия раздела, по которой считаны строки (печатает --preview); другая — отказ")
+    ap.add_argument("--show", type=int, metavar="N", help="текст куска архива дословно (номер — из --list)")
+    ap.add_argument("--out", metavar="ФАЙЛ", help="куда записать текст куска из --show")
     ap.add_argument("--find", metavar="СЛОВО", help="искать в архиве по теме и телу")
     ap.add_argument("--list", action="store_true", help="что лежит в архиве роли")
     ap.add_argument("--without-address", action="store_true",
@@ -679,11 +849,13 @@ def main() -> int:
     # и большего обещать не вправе.
     env_actor = (os.environ.get("MEZO_ROLE") or "").strip().upper()
     actor = (env_actor or (a.actor or "").upper())
-    # 📌 Имя руки нужно ПЕРЕНОСУ (--move), а не чтению: --list / --find / --preview ничего не
+    # 📌 Имя руки нужно ПЕРЕНОСУ (--move, --move-lines), а не чтению: --list / --find / --preview / --show ничего не
     # пишут. Первая редакция отказывала и чтению — словами про перенос («без имени руки
     # ПЕРЕНОС памяти не делается»): читающему сообщали про запись, и он искал, что же он
     # переносит. Нашёл @RCC (записка #4737 §④), правлено 2026-09-05 (карточка #541).
-    if a.move and not actor:
+    if a.move and a.move_lines:
+        sys.exit("⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: назови что-то одно — блоки (--move) или строки (--move-lines).")
+    if (a.move or a.move_lines) and not actor:
         sys.exit("⛔ НЕ ЗНАЮ, ЧЬЯ РУКА. Назовись: MEZO_ROLE=<ТВОЯ РОЛЬ> перед вызовом "
                  "(или --actor). Без имени руки перенос памяти не делается: "
                  "у переноса обязан быть автор.")
@@ -692,6 +864,9 @@ def main() -> int:
 
     if a.list:
         list_archive(conn, role)
+        return 0
+    if a.show is not None:
+        show_piece(conn, role, a.show, a.out)
         return 0
     if a.find:
         find_in_archive(conn, role, a.find)
@@ -703,16 +878,19 @@ def main() -> int:
         name_address(db, role, a.address, address, actor)      # чужую руку и чужие номера отвергает служба
         return 0
     if not a.section:
-        sys.exit("⛔ нужен --section (или --list / --find)")
-    if a.move:
+        sys.exit("⛔ нужен --section (или --list / --find / --show)")
+    if a.move or a.move_lines:
         if actor != role:
             # ⚖️ Отказ, а не предупреждение. Слово владельца 2026-09-04 13:41 UTC:
             # «только свою, остальные сами». У чужой руки нет способа узнать, что
             # в памяти важно её владельцу, — а перенос выглядит аккуратной уборкой.
-            sys.exit(f"⛔ НЕ ПЕРЕНЕСЕНО: {actor} жмёт память роли {role}. Роль жмёт "
+            sys.exit(f"⛔ НЕ ПЕРЕНЕСЕНО: {actor} уносит из памяти роли {role}. Роль разгружает "
                      "СВОЮ память сама (слово владельца 2026-09-04 13:41 UTC).\n"
                      "   Показать чужую память можно: --preview. Унести — нет.")
-        move_to_archive(conn, db, role, a.section, a.move, actor)
+        if a.move_lines:
+            move_lines(conn, db, role, a.section, a.move_lines, a.expect_version, actor)
+        else:
+            move_to_archive(conn, db, role, a.section, a.move, actor)
         return 0
     show(conn, role, a.section)
     return 0
