@@ -155,7 +155,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     section("формы вызова", call_forms, out)
 
     def pool(out):
-        pools = {track: (title, skills) for track, title, _status, skills, *_ in conn.named("card-tracks", active=1)}
+        pools = {r[0]: (r[1], r[2]) for r in conn.named("card-pools")}
         if not pools:
             out.append("🎯 ПУЛ: активного пула нет")
             return

@@ -96,7 +96,7 @@ def active_pool_tracks(conn):
     Пустое множество = пула нет, и тогда порядок прежний и никакой «секции пула» не печатается.
     Таблицы tracks может не быть (копия-песочница старой схемы) — это не повод ронять список."""
     try:
-        return {r[0] for r in conn.named("card-tracks", active=1)}
+        return {r[0] for r in conn.named("card-pools")}
     except sqlite3.OperationalError:
         return set()
 

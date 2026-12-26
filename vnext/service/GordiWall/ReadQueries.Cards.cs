@@ -15,8 +15,7 @@ internal static partial class ReadQueries
         ["card-list"] = $"""
             SELECT id, role, title, status, priority, done_when, CAST(julianday('now') - julianday(created_at) AS INTEGER) AS age_days,
                    parent_track, blocked_reason, {Reviewer} AS reviewer, updated_at,
-                   CAST((julianday('now') - julianday(updated_at)) * 24 AS INTEGER) AS still_hours, CASE WHEN :texts THEN body_md END AS body,
-                   tags
+                   CAST((julianday('now') - julianday(updated_at)) * 24 AS INTEGER) AS still_hours, CASE WHEN :texts THEN body_md END AS body
               FROM backlog b
              WHERE (:role IS NULL OR role = :role) AND status NOT IN ('done', 'rejected', 'closed', 'dropped')
                AND (NOT :open OR status IN ('open', 'in_progress', 'blocked', 'awaiting_word', 'in_review'))
@@ -53,10 +52,7 @@ internal static partial class ReadQueries
              WHERE e.event_type = 'claim' AND e.at > datetime('now', '-24 hours') ORDER BY e.at DESC
             """,
 
-        // пулы связанных задач; active = 1 — только идущие
-        ["card-tracks"] = $"""
-            SELECT track_id, title, status, {Skills} AS skills, owner_decision, updated_at
-              FROM tracks t WHERE NOT :active OR status = 'active' ORDER BY rowid
-            """,
+        // идущие пулы связанных задач и умения, которые под них названы
+        ["card-pools"] = $"SELECT track_id, title, {Skills} AS skills FROM tracks t WHERE status = 'active' ORDER BY rowid",
     };
 }

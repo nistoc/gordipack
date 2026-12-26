@@ -102,25 +102,32 @@ def collect(db_path):
     now = datetime.now(timezone.utc).replace(microsecond=0)
     data = {"now": now, "db": os.path.abspath(db_path)}
 
-    data["max_id"] = con.named("feed-last", not_by=None).fetchone()[0] or 0
-    last_note = {r["writer_role"]: r for r in con.named("feed-authors")}
-    data["total_notes"] = sum(r["notes"] for r in last_note.values())
+    data["max_id"] = con.execute("SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0]
+    data["total_notes"] = con.execute("SELECT COUNT(*) FROM messages_all").fetchone()[0]
 
-    cursors = {r["reader_role"]: r for r in con.named("feed-marks", role=None)}
+    cursors = {r["reader_role"]: r for r in con.execute("SELECT * FROM read_cursors")}
     statuses = {r["role"]: r for r in con.execute("SELECT * FROM role_status")}
+
+    last_note = {}
+    for r in con.execute(
+        "SELECT writer_role, MAX(id) AS id, MAX(timestamp) AS ts FROM messages_all GROUP BY writer_role"
+    ):
+        last_note[r["writer_role"]] = r
 
     phoenix_saved = {}
     for r in con.execute("SELECT role, MAX(saved_at) AS saved FROM phoenix GROUP BY role"):
         phoenix_saved[r["role"]] = parse_ts(r["saved"])
 
-    order = {"critical": 0, "high": 1, "normal": 2}
-    backlog_rows = sorted((dict(r) for r in con.named("card-list", role=None, open=1, texts=0) if r["status"] == "open"),
-                          key=lambda card: (order.get(card["priority"], 3), card["id"]))
+    backlog_rows = [dict(r) for r in con.execute(
+        "SELECT id, role, title, status, priority, tags, blocked_reason, updated_at "
+        "FROM backlog WHERE status='open' ORDER BY "
+        "CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, id"
+    )]
 
     roles = []
     for role, title in roles_from_data(con):
         note = last_note.get(role)
-        note_ts = parse_ts(note["last_at"]) if note else None
+        note_ts = parse_ts(note["ts"]) if note else None
         cur = cursors.get(role)
         cursor_id = cur["last_read_id"] if cur else 0
         unread = max(0, data["max_id"] - (cursor_id or 0))
@@ -132,7 +139,7 @@ def collect(db_path):
             "title": title,
             "status_text": (st["status"] if st else None),
             "status_at": parse_ts(st["updated_at"]) if st else None,
-            "last_note_id": note["last_id"] if note else None,
+            "last_note_id": note["id"] if note else None,
             "last_note_at": note_ts,
             "unread": unread,
             "cursor": cursor_id,
@@ -144,16 +151,23 @@ def collect(db_path):
 
     # активность ленты по дням (14 суток)
     since = (now - timedelta(days=13)).strftime("%Y-%m-%d")
-    per_day = {r["day"]: r["notes"] for r in con.named("feed-days", since=since)}
+    per_day = {r["d"]: r["n"] for r in con.execute(
+        "SELECT substr(timestamp,1,10) AS d, COUNT(*) AS n FROM messages_all "
+        "WHERE substr(timestamp,1,10) >= ? GROUP BY d", (since,)
+    )}
     days = []
     for i in range(13, -1, -1):
         d = (now - timedelta(days=i)).strftime("%Y-%m-%d")
         days.append({"date": d, "count": per_day.get(d, 0)})
     data["days"] = days
 
-    data["recent"] = [dict(r) for r in con.named("feed-latest", limit=12)]
+    data["recent"] = [dict(r) for r in con.execute(
+        "SELECT id, writer_role, timestamp, body_md FROM messages_all ORDER BY id DESC LIMIT 12"
+    )]
 
-    data["tracks"] = sorted((dict(r) for r in con.named("card-tracks", active=0)), key=lambda pool: pool["track_id"])
+    data["tracks"] = [dict(r) for r in con.execute(
+        "SELECT track_id, title, status, owner_decision, updated_at FROM tracks ORDER BY track_id"
+    )]
 
     data["rules_count"] = con.execute("SELECT COUNT(*) FROM rules").fetchone()[0]
     data["invariants"] = [dict(r) for r in con.execute(

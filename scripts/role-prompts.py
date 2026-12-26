@@ -74,7 +74,7 @@ def counts(conn, role):
     bloated = conn.execute(
         "SELECT section, LENGTH(body) FROM phoenix WHERE role=? AND LENGTH(body)>? "
         "ORDER BY 2 DESC", (role, THRESHOLD)).fetchall()
-    pools = [r[0] for r in conn.named("card-tracks", active=1)]
+    pools = [r[0] for r in conn.named("card-pools")]
     cards = []
     if pools:
         cards = sorted((r[0], r[2]) for r in conn.named("card-list", role=role, open=1, texts=0) if r[7] in pools)

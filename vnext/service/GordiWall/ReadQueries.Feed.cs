@@ -64,9 +64,6 @@ internal static partial class ReadQueries
                    (SELECT max(id) FROM messages WHERE writer_role = :by) AS latest
             """,
 
-        // самые новые записки всей ленты
-        ["feed-latest"] = "SELECT id, writer_role, timestamp, body_md FROM messages_all ORDER BY id DESC LIMIT :limit",
-
         // записки об ошибке двойной записи (метка DWERR) по всей ленте; resolved = 1 — разрешена
         ["feed-write-errors"] = """
             SELECT id, writer_role, timestamp, priority, tags, resolved, source, body_md
@@ -99,15 +96,9 @@ internal static partial class ReadQueries
         // сколько живых записок за последние minutes минут
         ["feed-recent-count"] = "SELECT count(*) AS notes FROM messages WHERE timestamp >= datetime('now', '-' || :minutes || ' minutes')",
 
-        // сколько записок всей ленты в каждый день, начиная с since
-        ["feed-days"] = """
-            SELECT substr(timestamp, 1, 10) AS day, count(*) AS notes FROM messages_all
-             WHERE substr(timestamp, 1, 10) >= :since GROUP BY day ORDER BY day
-            """,
-
-        // авторы всей ленты: сколько записок, номер последней и её час
+        // авторы всей ленты: сколько записок и час последней
         ["feed-authors"] = """
-            SELECT writer_role, count(*) AS notes, max(id) AS last_id, max(timestamp) AS last_at
+            SELECT writer_role, count(*) AS notes, max(timestamp) AS last_at
               FROM messages_all GROUP BY writer_role ORDER BY writer_role
             """,
 

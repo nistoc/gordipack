@@ -94,7 +94,7 @@ def collect(conn, since_min):
     recent = sum(n for (n,) in _rows(lambda: conn.named("feed-recent-count", minutes=int(since_min))))
 
     # per-role: всего сообщений + время последней ноты (liveness)
-    per_role = {role: {"messages": cnt, "last": last} for role, cnt, _last_id, last in authors}
+    per_role = {role: {"messages": cnt, "last": last} for role, cnt, last in authors}
 
     # ошибки двойной записи — по всей ленте: незакрытая не гаснет от возраста (карточка #538 шаг ③).
     # ⚡ Поле resolved — шестое в строке запроса
