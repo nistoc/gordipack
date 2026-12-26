@@ -251,14 +251,11 @@ CONTINUATION = re.compile(
 QUOTED = re.compile(r"«[^»]{0,80}»|`[^`]{0,80}`")
 
 
-def addresses(text: str) -> list:
-    """[(слово-тип, номер, где начато слово, где стоит номер вместе с «#»)] — пояснённые номера, по порядку.
-    Этим же разбором guard-memory-facts.py находит в памяти ролей карточки, права, записки и события."""
-    found = []
+def find(text: str) -> list:
+    """[(строка, колонка, «#N», окрестность)] — только НЕразрешимые и НЕ цитированные."""
+    ok_at = set()
     for m in EXPLAIN.finditer(text):
-        number = re.search(r"#?\d{1,5}$", m.group(0)).group(0)
-        word = re.match(r"\S+", m.group(0)).group(0).rstrip(".").lower()
-        found.append((word, int(number.lstrip("#")), m.start(), m.end() - len(number)))
+        ok_at.add(m.end() - len(re.search(r"#?\d{1,5}$", m.group(0)).group(0)))
         # ⇒ и дальше по цепочке: пока идут ТОЛЬКО разделители и номера, слово-тип
         #   продолжает их оправдывать. Первое же иное слово обрывает цепочку.
         pos = m.end()
@@ -266,15 +263,8 @@ def addresses(text: str) -> list:
             cont = CONTINUATION.match(text, pos)
             if not cont:
                 break
-            found.append((word, int(cont.group(1)), m.start(),
-                          cont.start(1) - (1 if text[cont.start(1) - 1:cont.start(1)] == "#" else 0)))
+            ok_at.add(cont.start(1) - (1 if text[cont.start(1) - 1:cont.start(1)] == "#" else 0))
             pos = cont.end()
-    return found
-
-
-def find(text: str) -> list:
-    """[(строка, колонка, «#N», окрестность)] — только НЕразрешимые и НЕ цитированные."""
-    ok_at = {at for *_, at in addresses(text)}
     quoted = [(m.start(), m.end()) for m in QUOTED.finditer(text)]
     out = []
     for m in REF.finditer(text):
