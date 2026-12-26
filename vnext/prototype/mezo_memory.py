@@ -11,6 +11,8 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
   · parts ........................ что из памяти ролей в этой базе заведено;
   · write ........................ позвать службу и разобрать исход;
   · records_part, records_lines .. куски раздела для записей и строки об итоге;
+  · mark_of, bare, similar_line .. узнать строку с запретом или обязательством и найти похожую на неё;
+  · print_save_reminder .......... напомнить о сохранении памяти (его зовут write-message.py и backlog.py);
   · tool_path .................... где лежит инструмент второго каталога: его команду печатают роли.
 
 ⚖️ ТРИ ИСХОДА ВЫЗОВА, И ОНИ НЕ СЛИВАЮТСЯ:
@@ -23,9 +25,11 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
 живут в обоих каталогах. Правишь один — правь оба (сверяет vnext/tools/guard-pack-pairs.py).
 """
 
+import difflib
 import hashlib
 import importlib.util
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -155,6 +159,72 @@ def records_lines(records, reason, command, dry, only_changes=False):
     return [f"🧩 записи раздела: сохранили номер {records['kept']} · новых {records['added']} · "
             f"удалено {len(records['removed'])} · осиротевших полей {len(lost)}"] \
         + [f"   {lost_line(r)}" for r in lost]
+
+
+# ───────────────────────────── запреты и обязательства ─────────────────────────────
+# Строку, где переписано одно слово, отчёт о сохранении считает правкой, а не потерей: «нельзя» → «можно» и выпавшее
+# «кроме» роль не увидела бы. Поэтому такие строки программа узнаёт сама и показывает парой «было → стало».
+# Слова выбраны замером: 561 сохранение за 30 суток, показанных строк 0,03–0,62 на сохранение, лишняя — одна из десяти.
+# Не взяты: «кроме», «должно», «обязан» — без другого слова из перечня это почти всегда не запрет; «⛔» — половина лишних.
+# Метка в начале строки снимает сомнение: [запрет] и [обязательство] — да, [обычная] — нет.
+BAN = re.compile(r"(?<![а-яё])(?:нельзя|(?<!не )запрещ(?:ено|ён|ена|ены|аю)|не (?:трога|удаля|отправля|стира)(?:ть|й|йте|ю|ем)"
+                 r"|не пуш(?:ить|у|им)|только по (?:[а-яё]+ ){0,2}(?:слову|разрешению)"
+                 r"|без (?:[а-яё]+ ){0,2}(?:слова|разрешения) не)(?![а-яё])", re.I)
+DUTY = re.compile(r"(?<![а-яё])(?:обеща(?:л|ла|ли|ю|ем)|должна|жд(?:у|ём|ем))(?![а-яё])", re.I)
+LABEL = re.compile(r"^(\s*(?:(?:[-*•]|\d+[.)])\s+)?)\[(запрет|обязательство|обычная)\]\s*", re.I)
+
+
+def mark_of(line):
+    """→ «запрет» · «обязательство» · None. Метка сильнее слов; снятое («⚰️», «~~») — уже не запрет."""
+    label = LABEL.match(line)
+    if label:
+        return None if label[2].lower() == "обычная" else label[2].lower()
+    if "⚰" in line or "~~" in line:
+        return None
+    return "запрет" if BAN.search(line) else "обязательство" if DUTY.search(line) else None
+
+
+def bare(line):
+    """Строка без метки и крайних пробелов: поставить или снять метку — не правка текста."""
+    return LABEL.sub(r"\1", line).strip()
+
+
+def similar_line(line, others, cutoff):
+    """Самая похожая на line строка из others — без различия регистра — или None."""
+    folded = {other.casefold(): other for other in reversed(others)}
+    whole = next((other for key, other in folded.items() if line.casefold() in key), None)
+    found = [] if whole else difflib.get_close_matches(line.casefold(), list(folded), 1, cutoff)
+    return whole or (folded[found[0]] if found else None)
+
+
+# ───────────────────────────── напоминание о сохранении ─────────────────────────────
+# Числа — замером за 30 суток: при часе и пяти записях напоминание у каждой команды звучало бы до 6 раз в сутки у одной
+# роли; у каждой пятой записи — 1,7 раза у неё и реже раза в три дня у остальных.
+SAVE_HOURS = 1
+SAVE_EVERY = 5
+
+
+def print_save_reminder(script_file, db, role):
+    """Сказать роли, что память отстала от работы: прошло больше SAVE_HOURS и записей с тех пор — 5, 10, 15…
+    Зовут после состоявшейся записи. Сбой напоминания её не отменяет: он назван строкой."""
+    try:
+        with mezo_read.connect(db, script_file, quiet=True) as conn:
+            row = conn.named("memory-work-since-save", role=role).fetchone()
+    except (sqlite3.Error, mezo_read.NoService) as e:
+        print(f"  (давно ли сохранена память, узнать не удалось: {one_line(e)})")
+        return
+    if row is None:
+        return
+    section, seconds, records = row
+    if seconds <= SAVE_HOURS * 3600 or records < SAVE_EVERY or records % SAVE_EVERY:
+        return
+    here = Path(__file__).resolve().parent
+    command = f"python {(here / 'save-phoenix.py').as_posix()} --role {role}"
+    if Path(db).resolve() != (here.parent / "mezosync.db").resolve():      # база не та, что рядом со скриптом
+        command += f" --db {Path(db).as_posix()}"
+    print(f"⏳ память роли {role} (раздел {section}) сохранена {seconds // 3600} ч назад, с тех пор {records} записей. Порог "
+          f"объёма раздела запись НЕ останавливает: {command} --section {section} --file <файл>")
+    print(f"   правок нет — отметь взгляд: {command} --section {section} --confirm")
 
 
 # ───────────────────────────── ответ службы ─────────────────────────────

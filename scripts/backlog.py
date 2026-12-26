@@ -616,9 +616,12 @@ def main():
         sys.exit(69)
     if a.cmd in READ_CMDS:
         sys.exit(mezo_wall.run_body(__file__, "backlog-read", build_read_request(a)))
-    if getattr(a, "turn", None) is not None:
-        sys.exit(write_with_turn(mezo_wall, a))
-    sys.exit(mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
+    code = (write_with_turn(mezo_wall, a) if getattr(a, "turn", None) is not None
+            else mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
+    if code == 0 and a.actor and not getattr(a, "dry_run", False):
+        import mezo_memory
+        mezo_memory.print_save_reminder(__file__, a.db, a.actor.upper())
+    sys.exit(code)
 
 
 if __name__ == "__main__":

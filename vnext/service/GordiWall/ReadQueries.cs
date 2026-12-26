@@ -136,10 +136,10 @@ internal static class ReadQueries
              ORDER BY rank LIMIT :limit
             """,
 
-        // когда память роли сохраняли или перечитывали (раздел state, без него — самый свежий), сколько секунд прошло и сколько
-        // записей роль сделала с тех пор: событий карточек и записок; записи одной секунды — один вызов программы
+        // отстала ли память роли: раздел (state, без него — самый свежий), сколько секунд назад его сохранили или перечитали и
+        // сколько записей роль сделала с тех пор — событий карточек и записок; записи одной секунды — один вызов программы
         ["memory-work-since-save"] = $"""
-            SELECT s.seen, CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', s.seen) AS INTEGER) AS seconds,
+            SELECT s.section, CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', s.seen) AS INTEGER) AS seconds,
                    (SELECT count(*) FROM (SELECT at FROM backlog_events WHERE actor_role = :role AND at > s.seen
                                           UNION SELECT timestamp FROM messages WHERE writer_role = :role AND timestamp > s.seen)) AS records
               FROM (SELECT ifnull({Confirmed}, saved_at) AS seen, section FROM phoenix p WHERE role = :role
