@@ -1,7 +1,6 @@
 using Gordi.Periscope.Api.Configuration;
 using Gordi.Periscope.Api.Data;
 using Gordi.Periscope.Api.Model;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 
 namespace Gordi.Periscope.Api.Services;
@@ -142,57 +141,18 @@ public sealed class SourceRegistry
     }
 
     /// <summary>
-    /// Открыть активную базу на чтение. Бросает, если источник не задан.
+    /// Открыть активную базу на чтение через службу. Бросает, если источник не задан или службы нет (WallException).
     /// </summary>
-    public SqliteConnection OpenActive()
+    public WallConnection OpenActive(CancellationToken cancel = default)
     {
         var path = ActivePath
                    ?? throw new InvalidOperationException("Источник не задан: нет активной базы.");
-        return ReadOnlyDb.Open(_options.CopyBeforeRead ? EnsureCopy(path) : path);
+        return ReadOnlyDb.Open(path, _options.Wall, cancel);
     }
 
     public string Fingerprint()
     {
         var path = ActivePath;
         return path is null ? "" : ReadOnlyDb.Fingerprint(path);
-    }
-
-    // ── копия перед чтением (по умолчанию выключено) ──────────────────────────
-    //
-    // ⚠️ ЧЕСТНО ПРО ЭТУ ВЕТКУ: она НЕ ПРОВЕРЕНА на живой базе. Копируются три файла
-    //    (.db, -wal, -shm), и открывается копия. Если журнал -wal при копировании был
-    //    непуст, копии может понадобиться восстановление, а на чтение оно не всегда
-    //    возможно. Прямое чтение живого файла (ветка по умолчанию) на базе в режиме WAL
-    //    ПРОВЕРЕНО и работает. Ветку оставляю как заготовку под случай «нет прав рядом
-    //    с файлом» — включать осознанно, флагом CopyBeforeRead.
-
-    private string _copyFingerprint = "";
-    private string? _copyPath;
-
-    private string EnsureCopy(string source)
-    {
-        lock (_gate)
-        {
-            var fp = ReadOnlyDb.Fingerprint(source);
-            if (_copyPath is not null && fp == _copyFingerprint && File.Exists(_copyPath))
-                return _copyPath;
-
-            var dir = Path.Combine(Path.GetTempPath(), "gordi-periscope",
-                Math.Abs(source.GetHashCode()).ToString());
-            Directory.CreateDirectory(dir);
-            var target = Path.Combine(dir, Path.GetFileName(source));
-
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                if (File.Exists(source + suffix))
-                    File.Copy(source + suffix, target + suffix, overwrite: true);
-                else if (File.Exists(target + suffix))
-                    File.Delete(target + suffix);
-            }
-
-            _copyPath = target;
-            _copyFingerprint = fp;
-            return target;
-        }
     }
 }

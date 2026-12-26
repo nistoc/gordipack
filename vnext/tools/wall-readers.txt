@@ -52,7 +52,6 @@ scripts/export-rules.py · перенести · мест 1
 scripts/share-rules.py · перенести · мест 2 · одно место открывает базу соседнего контура
 scripts/stats.py · перенести · мест 1
 vnext/prototype/rules-to-skills.py · перенести · мест 2
-src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs · перенести · мест 1
 
 # проверки контура
 scripts/check-errors.py · перенести · мест 1
