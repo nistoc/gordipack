@@ -40,7 +40,6 @@ import mezo_wall
 # оказывался путь стенда, где скриптов нет (bite-waiting-on-you.py, случай ④-бис; карточка #613).
 HERE = Path(__file__).resolve().parent
 S = HERE.as_posix()
-OPEN = ("open", "in_progress", "blocked", "awaiting_word", "in_review")
 
 
 def section(title, fn, out):
@@ -156,16 +155,11 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     section("формы вызова", call_forms, out)
 
     def pool(out):
-        pools = {r[0]: (r[1], r[2]) for r in conn.execute(
-            "SELECT track_id, title, skills FROM tracks WHERE status='active'")}
+        pools = {track: (title, skills) for track, title, _status, skills, *_ in conn.named("card-tracks", active=1)}
         if not pools:
             out.append("🎯 ПУЛ: активного пула нет")
             return
-        ph = ",".join("?" * len(pools))
-        mine = conn.execute(
-            f"SELECT id, title, status, parent_track FROM backlog WHERE role=? "
-            f"AND parent_track IN ({ph}) AND status IN {OPEN!r}".replace("'open'", "'open'"),
-            (role, *pools)).fetchall()
+        mine = sorted((r[0], r[2], r[3], r[7]) for r in conn.named("card-list", role=role, open=1, texts=0) if r[7] in pools)
         if len(pools) > 1:
             out.append(f"⚠️ активных пулов {len(pools)} — норма ОДИН; судьба лишнего — "
                        f"слово владельца")
@@ -200,13 +194,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         # старшей 11 суток — владелец не услышал ни об одной.
         # Возраст — от часа ПОСТАНОВКИ в «жду слова» (событие), не от updated_at:
         # комментарии двигают updated_at и молодили бы старый вопрос.
-        rows = conn.execute(
-            "SELECT b.id, b.role, b.blocked_reason,"
-            " CAST((julianday('now') - julianday(COALESCE("
-            "   (SELECT MAX(e.at) FROM backlog_events e"
-            "    WHERE e.backlog_id = b.id AND e.to_status = 'awaiting_word'),"
-            "   b.updated_at))) * 24 AS INTEGER)"
-            " FROM backlog b WHERE b.status = 'awaiting_word' ORDER BY 4 DESC").fetchall()
+        rows = conn.named("card-questions").fetchall()
         if not rows:
             # ноль ждущих ⇒ НИ ОДНОЙ строки: счётчик, горящий всегда, не значит
             # ничего и промолчит, когда впервые окажется настоящим (встречный① критерия)
@@ -278,11 +266,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             "SELECT role FROM roles WHERE lifecycle='alive'")]
         if role not in roles:
             roles.append(role)
-        ph_ = ",".join("?" * len(OPEN))
-        card_rows = conn.execute(
-            f"SELECT id, role, status, title, COALESCE(body_md,''), COALESCE(done_when,''),"
-            f" CAST((julianday('now') - julianday(created_at)) AS INTEGER)"
-            f" FROM backlog WHERE status IN ({ph_}) AND role <> ?", (*OPEN, role)).fetchall()
+        card_rows = [(r[0], r[1], r[3], r[2], r[12] or "", r[5] or "", r[6])
+                     for r in conn.named("card-list", role=None, open=1, texts=1) if r[1] != role]
         import re as _re
         about_me = _re.compile(rf"(?<![A-Za-z]){_re.escape(role)}(?![A-Za-z])")
         waiting_cards = [(i, r, st, t, age) for i, r, st, t, b, d, age in card_rows
@@ -336,13 +321,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         # заполняют и никто не читает, мертво; поэтому оно печатается там, где роль и так
         # смотрит, а «не назначен» говорится СЛОВОМ — иначе пустота неотличима от «назначен,
         # но не показан», и роль не узнает, что её работа не ждёт ничьей руки.
-        has_field = "reviewer" in {r[1] for r in conn.execute("PRAGMA table_info(backlog)")}
-        field = "COALESCE(reviewer,'')" if has_field else "''"
-        rows = conn.execute(
-            f"SELECT id, title, CAST((julianday('now') - julianday(updated_at)) * 24 AS INTEGER),"
-            f" {field}"
-            f" FROM backlog WHERE role=? AND status='in_review' ORDER BY updated_at",
-            (role,)).fetchall()
+        rows = [r for r in conn.named("card-list", role=role, open=1, texts=0) if r[3] == "in_review"]
+        rows = [(r[0], r[2], r[11], r[9]) for r in sorted(rows, key=lambda r: r[10])]      # по часу последней правки
         if not rows:
             return          # ноль здесь — норма дня, а не редкость: вечная строка была бы шумом
         no_reviewer = sum(1 for r in rows if not (r[3] or "").strip())

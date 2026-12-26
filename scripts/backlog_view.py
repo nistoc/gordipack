@@ -44,12 +44,7 @@ def open_cards(conn, role):
     уже стоило фантома «синк умер 2 часа назад».
     """
     roles = [role.upper(), "SHARED"]
-    params = roles + list(OPEN_STATUSES)
-    rows = conn.execute(
-        "SELECT id, role, title, status, priority, done_when, "
-        "       CAST(julianday('now') - julianday(created_at) AS INTEGER), parent_track "
-        f"FROM backlog WHERE role IN ({','.join('?' * len(roles))}) "
-        f"AND status IN ({','.join('?' * len(OPEN_STATUSES))})", params).fetchall()
+    rows = [r[:8] for r in conn.named("card-list", role=None, open=1, texts=0) if r[1] in roles]
     # Порядок — ИМПОРТИРОВАННЫМ ключом backlog.py (пул первым, дальше срочность и номер):
     # критерий #112 ② требует, чтобы этот список совпадал с `backlog.py list` — своя копия
     # сортировки разошлась бы с ним молча. parent_track стоит ПОСЛЕДНИМ полем: ключ так ждёт.

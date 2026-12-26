@@ -51,7 +51,7 @@ import json
 import re
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # mezo_paths лежит рядом; каталог скрипта Python кладёт в sys.path[0] сам, поэтому импорт
@@ -711,18 +711,8 @@ def sleeping_addressees(conn, names_list):
     names_list = [r for r in names_list if r not in SPECIAL_ADDRESSEES]
     if not names_list:
         return []
-    placeholders = ",".join("?" * len(names_list))
     try:
-        result_rows = conn.execute(
-            f"""SELECT r.role,
-                       (julianday('now') - julianday(
-                            MAX(COALESCE(c.updated_at,''), COALESCE(m.последняя,'')))) * 24
-                  FROM (SELECT ? AS role{' UNION ALL SELECT ?' * (len(names_list) - 1)}) r
-                  LEFT JOIN read_cursors c ON c.reader_role = r.role
-                  LEFT JOIN (SELECT writer_role, MAX(timestamp) AS последняя
-                               FROM messages GROUP BY writer_role) m ON m.writer_role = r.role
-                 WHERE r.role IN ({placeholders})""",
-            (*names_list, *names_list)).fetchall()
+        result_rows = conn.named("feed-silence", roles=json.dumps(names_list)).fetchall()
     except sqlite3.OperationalError:
         return []                          # старая база без отметок — сказать нечего
     # ⚠️ Пустой след (роль не писала и не читала НИКОГДА) даёт NULL, а не большое число.
@@ -1404,12 +1394,10 @@ def main():
     # Отказ НАЗЫВАЕТ НОМЕР уже отправленной — роли нужно не «нельзя», а «вот она».
     # Осознанный повтор возможен: --again с причиной, она уходит в ленту как часть записки.
     if has_note:
-        _fresh = conn.execute(
-            "SELECT id, timestamp, body_md FROM messages WHERE writer_role=?"
-            " AND timestamp > datetime(?, '-30 minutes') ORDER BY id DESC LIMIT 20",
-            (args.role, _now_utc)).fetchall()
+        _since = datetime.fromisoformat(_now_utc) - timedelta(minutes=30)
+        _fresh = conn.named("feed-own", role=args.role, since=f"{_since:%Y-%m-%d %H:%M:%S}").fetchall()
         _mine = _strip_signature(args.body)
-        for _id, _ts, _old in _fresh:
+        for _id, _ts, _old in reversed(_fresh[-20:]):      # новые сначала
             if _strip_signature(_old) != _mine:
                 continue
             if args.again:
