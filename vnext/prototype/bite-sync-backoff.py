@@ -78,7 +78,7 @@ def build():
     db = os.path.join(mezo_stand.new("bite-backoff-"), "s.db")
     con = sqlite3.connect(db)
     con.execute("""CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT,
-                   writer_role TEXT, body_md TEXT)""")
+                   writer_role TEXT, body_md TEXT, priority TEXT DEFAULT 'normal')""")
     con.commit()
     con.close()
     return db
@@ -107,7 +107,7 @@ def bridge_stand():
     marker.close()
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                "writer_role TEXT, body_md TEXT)")
+                "writer_role TEXT, body_md TEXT, priority TEXT DEFAULT 'normal')")
     con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
     con.execute("INSERT INTO meta VALUES ('group_name', 'atlas')")
     con.execute("CREATE TABLE cross_links (source_group TEXT, target_group TEXT, "

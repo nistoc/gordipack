@@ -57,13 +57,13 @@ def main():
     return 0
 
 
+def _live_errors(conn) -> list:
+    """Записки об ошибках в живой ленте: унесённую в архив --resolve пометить не может."""
+    return [r for r in conn.named("feed-write-errors") if r[6] == "live"]
+
+
 def _show_open(conn):
-    rows = conn.execute("""
-        SELECT id, writer_role, timestamp, body_md, tags, priority
-        FROM messages
-        WHERE tags LIKE '%"DWERR"%' AND (resolved IS NULL OR resolved = 0)
-        ORDER BY id ASC
-    """).fetchall()
+    rows = [r for r in _live_errors(conn) if not r[5]]
 
     if not rows:
         print("✅ Нет открытых ошибок двойной записи (DWERR).")
@@ -71,7 +71,7 @@ def _show_open(conn):
 
     print(f"⚠️  {len(rows)} открытых ошибок:\n")
     for row in rows:
-        msg_id, writer, ts, body, tags, priority = row
+        msg_id, writer, ts, priority, tags, _resolved, _source, body = row
         tags_list = json.loads(tags) if tags else []
         tags_str = " ".join(f"[{t}]" for t in tags_list)
         prio_mark = "" if priority == "normal" else f" ⚠️{priority}"
@@ -109,16 +109,11 @@ def _resolve(db_path, ids) -> int:
 
 
 def _stats(conn):
-    rows = conn.execute("""
-        SELECT writer_role,
-               COUNT(*) as total,
-               SUM(CASE WHEN resolved = 1 THEN 1 ELSE 0 END) as resolved,
-               SUM(CASE WHEN resolved IS NULL OR resolved = 0 THEN 1 ELSE 0 END) as open
-        FROM messages
-        WHERE tags LIKE '%"DWERR"%'
-        GROUP BY writer_role
-        ORDER BY open DESC, total DESC
-    """).fetchall()
+    by_role = {}
+    for row in _live_errors(conn):
+        by_role.setdefault(row[1], []).append(bool(row[5]))
+    rows = sorted(((writer, len(fixed), sum(fixed), len(fixed) - sum(fixed)) for writer, fixed in by_role.items()),
+                  key=lambda r: (-r[3], -r[1], r[0]))
 
     if not rows:
         print("✅ Ни одной ошибки DWERR не зарегистрировано.")

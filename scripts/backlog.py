@@ -85,6 +85,7 @@ except Exception:                          # noqa: BLE001 — любая пол�
 #     в сводке). frozen НЕ входит в открытые: открытый список — то, что живо сейчас.
 STATUSES = ["open", "in_progress", "blocked", "awaiting_word", "in_review", "done",
             "failed", "dropped", "frozen"]
+# Тот же перечень — в запросе службы card-list (ReadQueries.Cards.cs); совпадение сверяет приёмка bite-feed-named.py
 OPEN_STATUSES = ["open", "in_progress", "blocked", "awaiting_word", "in_review"]
 PRIORITY_ORDER = {"critical": 0, "high": 1, "normal": 2, "low": 3}
 
@@ -95,7 +96,7 @@ def active_pool_tracks(conn):
     Пустое множество = пула нет, и тогда порядок прежний и никакой «секции пула» не печатается.
     Таблицы tracks может не быть (копия-песочница старой схемы) — это не повод ронять список."""
     try:
-        return {r[0] for r in conn.execute("SELECT track_id FROM tracks WHERE status='active'")}
+        return {r[0] for r in conn.named("card-pools")}
     except sqlite3.OperationalError:
         return set()
 
@@ -121,32 +122,22 @@ def live_and_overdue(conn, card_ids):
     Возвращает (живые[(id, роль, до, что)], просроченные[(id, роль, до, что, часов)])."""
     alive, overdue = [], []
     now = conn.execute("SELECT datetime('now')").fetchone()[0]
+    claims = {card: rest for card, *rest in conn.named("card-claims", card=None)}
     for bid in card_ids:
-        ev = conn.execute(
-            "SELECT actor_role, event_type, body_md FROM backlog_events "
-            "WHERE backlog_id=? AND event_type IN ('claim','claim_release') "
-            "ORDER BY id DESC LIMIT 1", (bid,)).fetchone()
-        if not ev or ev[1] == "claim_release":
+        _title, status, event, actor, body, _at, actor_last_at = claims.get(bid, (None,) * 7)
+        if event != "claim":
             continue
-        actor, _, body = ev
         m = re.match(r"до (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC · (.*)", body or "")
         if not m:
             continue
         until, note = m.group(1), m.group(2)
-        status = conn.execute("SELECT status FROM backlog WHERE id=?", (bid,)).fetchone()[0]
         if status in ("done", "failed", "dropped"):
             continue
         if until >= now:
             alive.append((bid, actor, until, note))
-        else:
-            later = conn.execute(
-                "SELECT 1 FROM backlog_events WHERE backlog_id=? AND actor_role=? AND at>?",
-                (bid, actor, until)).fetchone()
-            if not later:
-                hours = conn.execute(
-                    "SELECT CAST((julianday('now')-julianday(?))*24 AS INTEGER)",
-                    (until,)).fetchone()[0]
-                overdue.append((bid, actor, until, note, hours))
+        elif actor_last_at <= until:
+            hours = conn.execute("SELECT CAST((julianday('now')-julianday(?))*24 AS INTEGER)", (until,)).fetchone()[0]
+            overdue.append((bid, actor, until, note, hours))
     return alive, overdue
 
 
@@ -154,11 +145,7 @@ def pool_open_ids(conn, pools):
     """Открытые карточки живых пулов — ВСЕХ ролей: просрочку видит любой читающий."""
     if not pools:
         return []
-    ph = ",".join("?" * len(pools))
-    st = ",".join("?" * len(OPEN_STATUSES))
-    return [r[0] for r in conn.execute(
-        f"SELECT id FROM backlog WHERE parent_track IN ({ph}) AND status IN ({st})",
-        list(pools) + list(OPEN_STATUSES))]
+    return [r[0] for r in conn.named("card-list", role=None, open=1, texts=0) if r[7] in pools]      # r[7] — пул карточки
 
 
 # ═══ Э3, заявка пакета 26, п. в: show берёт ТОЛЬКО номер карточки ═══════════════════════

@@ -19,10 +19,10 @@
   ⑧ у вызывающего копия базы в памяти (холостой прогон): отметки в живом файле нет, даже если путь назван
   ⑨ службы нет: подсказка целиком, отметки нет, вызывающий работает дальше, в потоке ошибок ни знака
   ⑩ регистр: fold службы сворачивает латиницу и кириллицу как str.casefold(); отбор записей находит «ёЛкУ», а «е» и «ё» различает
-  ⑪ программы памяти не носят текста SQL к её таблицам: он в службе (ReadQueries.cs); где остался — перечень LEFT с причинами,
+  ⑪ программы памяти не носят текста SQL к её таблицам: он в службе (ReadQueries.Memory.cs); где остался — перечень LEFT с причинами,
     и место, которого уже нет, — тоже провал
   ⑫ каждый вызов именованного запроса в рабочих программах служба исполняет: имя и набор значений из исходника программы;
-    имя, которое есть в ReadQueries.cs и которого никто не зовёт, — провал
+    имя, которое есть в ReadQueries*.cs и которого никто не зовёт, — провал
 
 ЗОВУТ ТАК:
     python bite-memory-read.py             случаи
@@ -365,6 +365,7 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: s
         calls, unread = named_calls(programs(edits or {}))
         con = sqlite3.connect(bench.db)
         session.seed_memory(con)
+        session.seed_feed(con)
         con.commit()
         con.close()
         listed = root / "calls.json"
@@ -376,7 +377,8 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: s
         case("⑫", f"вызовов именованных запросов в программах {len(calls)}: служба знает каждое имя и его значения",
              bool(calls) and got.get("refused") == [] and not unread, " · ".join(refused + unread) or told(done))
         if service:
-            names = re.findall(r'^ +\["([^"]+)"\] = ', (service / "GordiWall" / "ReadQueries.cs").read_text(encoding="utf-8"), re.M)
+            names = [name for part in (service / "GordiWall").glob("ReadQueries*.cs")
+                     for name in re.findall(r'^ +\["([^"]+)"\] = ', part.read_text(encoding="utf-8"), re.M)]
             idle = sorted(set(names) - {name for name, _keys in calls})
             case("⑫", f"каждый запрос службы кто-нибудь зовёт: {len(names)}", bool(names) and not idle, f"не зовёт никто: {idle}")
         else:
@@ -412,7 +414,7 @@ BREAKS = (
 )
 # То же в копии исходников службы: она собирается, без .NET SDK поломка не поставлена
 SERVICE_BREAKS = (
-    ("регистр сворачивает lower() базы", "ReadQueries.cs", "fold(subject) LIKE fold(:word) OR fold(body) LIKE fold(:word)",
+    ("регистр сворачивает lower() базы", "ReadQueries.Memory.cs", "fold(subject) LIKE fold(:word) OR fold(body) LIKE fold(:word)",
      "lower(subject) LIKE lower(:word) OR lower(body) LIKE lower(:word)", "⑩"),
 )
 

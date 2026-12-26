@@ -79,6 +79,7 @@ check	bite-export-source.py
 check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
 check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
+check	bite-feed-named.py	файл=scripts/role-prompts.py,scripts/mezo_paths.py,scripts/backlog.py,vnext/service/GordiWall/ReadQueries.Cards.cs,vnext/service/GordiWall/ReadQueries.Feed.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
 check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py
 check	bite-finder-hang.py	файл=vnext/prototype/find-owner-word.py	поля=BREAKS:3
@@ -135,7 +136,7 @@ check	bite-memory-history-fold.py	файл=vnext/prototype/memory-history-fold.p
 # не-прочитано: BUILDER_BREAKS — четыре записи «метка, что, функция, случаи» без образца
 # не-прочитано: break_caller_env — функция по признаку 3 без замены: поломка П15 подменяет среду вызывающего в самой приёмке
 check	bite-memory-layers.py	не-прочитано=5	без-образца=П11,П12,П13,П14	поломок=BUILDER_BREAKS
-check	bite-memory-read.py	файл=scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/mezo_memory.py,scripts/mezo_hints.py,scripts/read_mark.py,SERVICE_BREAKS[1]@vnext/service/GordiWall/ReadQueries.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4
+check	bite-memory-read.py	файл=scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/mezo_memory.py,scripts/mezo_hints.py,scripts/read_mark.py,SERVICE_BREAKS[1]@vnext/service/GordiWall/ReadQueries.Memory.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4
 # мимо: finder_copy — помощник, которому поломку отдаёт запись RENAMED_BREAKS; её образцы сверены по полям
 check	bite-memory-records-case.py	файл=vnext/prototype/memory-records.py	мимо=finder_copy	поля=RENAMED_BREAKS:3,4,2
 check	bite-memory-records.py	файл=vnext/prototype/memory-records.py
@@ -239,7 +240,6 @@ check	bite-shift-end.py	файл=vnext/prototype/guard-shift-end.py
 check	bite-signal-templates.py	файл=vnext/prototype/signal-templates.py	мимо=BREAK_FAILS,BREAK_ALIASES	поля=BREAKS:1,2
 check	bite-skills-foreign-contour.py	файл=vnext/prototype/rules-to-skills.py
 # мимо: sleeping_section — замена «--to» правит вывод испытуемого, не копию файла
-check	bite-sleeping-addressee.py	файл=scripts/write-message.py	мимо=sleeping_section
 check	bite-stamp-signature.py	файл=scripts/write-message.py
 # мимо: BREAK_FAILS — словарь «поломка → случаи»
 check	bite-stand-cleanup.py	файл=vnext/prototype/mezo_stand.py,broken_copy@vnext/prototype/janitor-stands.py,broken_copy@vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS
@@ -313,6 +313,7 @@ none	bite-rules-mirror.py	мимо=main	замена по шаблону выр�
 none	bite-schema-journal.py	мимо=main	замена стоит в выражении случая ⑦ и ничего не пишет; образец совпадает со строкой schema_journal.py, но прогон этот файл не правит
 # мимо: main — замена правит текст вывода испытуемого
 none	bite-shared-repo-guard.py	мимо=main	замена правит текст вывода испытуемого перед сравнением; образец совпадает со строкой hook-shared-repo-guard.py, но прогон этот файл не правит
+none	bite-sleeping-addressee.py	мимо=sleeping_section	поломки (⑨⑩) правят копию службы, их образцы читаются сами; sleeping_section режет вывод испытуемого, не его текст
 # мимо: main — замены правят заголовки копий проверок, входные данные испытуемого
 none	bite-surface-map.py	мимо=main	замены правят заголовки копий проверок — входные данные испытуемого map-surface-guards; текст испытуемого не правится
 # мимо: main — замены «перевод строки → ⏎» правят вывод испытуемого для печати
@@ -349,6 +350,7 @@ ci	bite-update-tools-back.py	поломки — замены в копии scrip
 ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────
+service	bite-feed-named.py	не-прочитано=2	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-memory-read.py	не-прочитано=1	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-read-session.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-house-marks.py	не-прочитано=3	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)

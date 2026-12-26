@@ -185,8 +185,7 @@ def cmd_poll(a):
     yellow = 0
     for it in issues:
         num, title = it["number"], it["title"]
-        card = conn.execute("SELECT id, status FROM backlog WHERE tags LIKE ?",
-                            (f'%gordi-issue #{num}%',)).fetchone()
+        card = conn.named("card-tagged", tag=f"gordi-issue #{num}").fetchone()
         age = conn.execute("SELECT CAST(julianday('now') - julianday(?) AS INTEGER)",
                            (it.get("createdAt", "")[:19].replace("T", " "),)).fetchone()[0]
         comments = it.get("comments", [])

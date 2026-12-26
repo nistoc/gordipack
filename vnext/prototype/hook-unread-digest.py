@@ -86,9 +86,7 @@ def digest(mezo_read) -> int:
         con = mezo_read.connect(db, __file__, timeout=1.0, quiet=True)
         # Поле адресата есть не в каждой базе (свежий контур из образца). Нет таблицы —
         # честно считаем регуляркой одной, как до Э-Б; молча ронять сводку нельзя.
-        has_field = bool(con.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table'"
-            " AND name='message_addressee'").fetchone())
+        has_field = ("addressee",) in con.named("feed-parts").fetchall()
         parts = []
         # 🩸 ВАЖНОСТИ ВЗЯТЫ ЗАМЕРОМ ПО БАЗЕ, а не по памяти. Первая редакция считала
         # только high — а в базе живут normal 1632 · high 638 · critical 89, и одна
@@ -96,21 +94,11 @@ def digest(mezo_read) -> int:
         # сверкой строки своим замером В ПЕРВЫЙ ЖЕ ЧАС работы строки.
         # ⚖️ critical НЕ влит в ⚠ молча — его же предостережение: «число сменит смысл,
         # не сменив вида». Отдельный значок 🔴 — самое срочное видно отдельно и громче.
-        for role, cursor in con.execute(
-                "SELECT reader_role, last_read_id FROM read_cursors ORDER BY reader_role"):
+        for role, cursor in con.named("feed-marks", role=None):
             # «адресовано» = поле (kind='to') ИЛИ @РОЛЬ в шапке — объединение, см. шапку.
-            field_or_header = (
-                "(SUBSTR(m.body_md,1,200) LIKE ? OR EXISTS(SELECT 1 FROM message_addressee a"
-                " WHERE a.message_id = m.id AND a.role = ? AND a.kind = 'to'))"
-                if has_field else "SUBSTR(m.body_md,1,200) LIKE ?")
-            args = ([f"%@{role}%", role] if has_field else [f"%@{role}%"])
-            total, addr, high, crit = con.execute(
-                "SELECT COUNT(*),"
-                f" SUM(CASE WHEN {field_or_header} THEN 1 ELSE 0 END),"
-                " SUM(CASE WHEN priority='high' THEN 1 ELSE 0 END),"
-                " SUM(CASE WHEN priority='critical' THEN 1 ELSE 0 END)"
-                " FROM messages m WHERE m.id > ? AND m.writer_role <> ?",
-                (*args, cursor or 0, role)).fetchone()
+            counted = (con.named("feed-unread-addressed", role=role, after=cursor or 0) if has_field
+                       else con.named("feed-unread", role=role, after=cursor or 0))
+            total, addr, high, crit = counted.fetchone()
             if total:
                 tail = ""
                 if crit:

@@ -68,22 +68,16 @@ THRESHOLD = 20000
 
 
 def counts(conn, role):
-    cur = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role=?",
-                       (role,)).fetchone()
-    cursor = cur[0] if cur else 0
-    backlog_debt = conn.execute("SELECT COUNT(*) FROM messages WHERE id>? AND writer_role<>?",
-                        (cursor, role)).fetchone()[0]
+    cur = conn.named("feed-marks", role=role).fetchone()
+    cursor = cur[1] if cur else 0
+    backlog_debt = conn.named("feed-unread", role=role, after=cursor).fetchone()[0]
     bloated = conn.execute(
         "SELECT section, LENGTH(body) FROM phoenix WHERE role=? AND LENGTH(body)>? "
         "ORDER BY 2 DESC", (role, THRESHOLD)).fetchall()
-    pools = [r[0] for r in conn.execute("SELECT track_id FROM tracks WHERE status='active'")]
+    pools = [r[0] for r in conn.named("card-pools")]
     cards = []
     if pools:
-        ph = ",".join("?" * len(pools))
-        cards = conn.execute(
-            f"SELECT id, title FROM backlog WHERE role=? AND parent_track IN ({ph}) "
-            f"AND status IN ('open','in_progress','blocked','awaiting_word','in_review') "
-            f"ORDER BY id", (role, *pools)).fetchall()
+        cards = sorted((r[0], r[2]) for r in conn.named("card-list", role=role, open=1, texts=0) if r[7] in pools)
     # Три исхода, а не два: «снято» и «в своде нет» — разные ответы роли (см. rhythm_block).
     rule_row = conn.execute(
         "SELECT status FROM rules WHERE rule_key='sync-alarm-in-chat'").fetchone()

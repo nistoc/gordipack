@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mezo_paths  # noqa: E402 — схема стенда берётся у базы контура
 import mezo_target  # noqa: E402 — какую копию испытываем, решается ОДНИМ местом
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
@@ -43,41 +44,20 @@ def load_live():
 
 def build(msgs, cursor=None, phoenix=(), rules=(), cards=()):
     path = os.path.join(mezo_stand.new("bite-machine-"), "s.db")
+    # Схема — базы контура, без строк: запросы модуля лежат в службе и читают больше столбцов, чем он показывает,
+    # а у своих таблиц стенда столбцов уже не хватало дважды (вид messages_all, rules.status)
+    mezo_stand.empty_db(mezo_paths.live_db(), path)
     con = sqlite3.connect(path)
-    con.execute("""CREATE TABLE backlog (id INTEGER PRIMARY KEY, role TEXT, title TEXT,
-                   status TEXT, done_when TEXT)""")
     for cid, st, title, crit in cards:
-        con.execute("INSERT INTO backlog VALUES (?, 'PROTO', ?, ?, ?)", (cid, title, st, crit))
-    con.execute("""CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT,
-                   timestamp TEXT, body_md TEXT, tags TEXT, priority TEXT)""")
-    # Вид messages_all — как в живой базе: свой след модуль читает через него (карточка #466,
-    # находка PROTO 03.10 — перенос в архив). Без вида случай ④ проваливался бы на верной
-    # редакции модуля, а не на ошибке; ③ проходит и без строки вовсе (так было до правки).
-    # Заготовка вида — PROTO (её приёмка 03.10, комментарий карточки #466 11:20 UTC).
-    for t in ("messages_history", "messages_archive"):
-        con.execute(f"""CREATE TABLE {t} (id INTEGER PRIMARY KEY, writer_role TEXT,
-                       timestamp TEXT, body_md TEXT, tags TEXT, priority TEXT)""")
-    con.execute("""CREATE VIEW messages_all AS
-        SELECT id, writer_role, timestamp, body_md, tags, priority, 'live' AS source FROM messages
-        UNION ALL
-        SELECT id, writer_role, timestamp, body_md, tags, priority, 'history' AS source FROM messages_history
-        UNION ALL
-        SELECT id, writer_role, timestamp, body_md, tags, priority, 'archive' AS source FROM messages_archive""")
-    con.execute("CREATE TABLE read_cursors (reader_role TEXT PRIMARY KEY, last_read_id INTEGER)")
-    con.execute("CREATE TABLE phoenix (role TEXT, section TEXT, body TEXT, saved_at TEXT)")
-    # 🩸 status — как в живой базе: блок «правила» машинного слоя читает его по карточке #517.
-    # Без столбца случай ⑤ проваливался на ЛЮБОЙ редакции модуля: «свежесть свода НЕ СОБРАНА
-    # (no such column: status)» — найдено OPSSRE 14.09, записки #5196 и #5197.
-    con.execute("""CREATE TABLE rules (rule_key TEXT PRIMARY KEY, body TEXT, locked_by TEXT,
-                   version INTEGER, updated_at TEXT,
-                   status TEXT NOT NULL DEFAULT 'active')""")
+        con.execute("INSERT INTO backlog (id, role, title, body_md, status, done_when) VALUES (?, 'PROTO', ?, '', ?, ?)",
+                    (cid, title, st, crit))
     for mid, role, ts, body in msgs:
         con.execute("INSERT INTO messages (id, writer_role, timestamp, body_md) VALUES (?,?,?,?)",
                     (mid, role, ts, body))
     if cursor is not None:
-        con.execute("INSERT INTO read_cursors VALUES ('PROTO', ?)", (cursor,))
+        con.execute("INSERT INTO read_cursors (reader_role, last_read_id) VALUES ('PROTO', ?)", (cursor,))
     for sec, at in phoenix:
-        con.execute("INSERT INTO phoenix VALUES ('PROTO', ?, 'тело', ?)", (sec, at))
+        con.execute("INSERT INTO phoenix (role, section, body, saved_at) VALUES ('PROTO', ?, 'тело', ?)", (sec, at))
     for k, v, at in rules:
         con.execute("INSERT INTO rules (rule_key, body, locked_by, version, updated_at) "
                     "VALUES (?, 'текст', 'owner', ?, ?)", (k, v, at))
