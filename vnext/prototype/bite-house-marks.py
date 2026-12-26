@@ -666,18 +666,13 @@ BREAKS = (
     ("схему без журнала программа не читает", "sync_backoff.py", '        if "no such column" not in str(e):', "        if True:", "④"),
     ("отказ службы роняет строку чтения ленты", "sync_backoff.py", "    except (Exception, mezo_read.NoService) as exc:                # noqa: BLE001 — см. line()", "    except Exception as exc:", "⑬"),
     ("причина отказа у черновой папки — одно число", "scratch-folders.py", "said = e.text if isinstance(e, mezo_read.NoService) else e.code", "said = e.code", "⑬"),
-<<<<<<< HEAD
-    ("совет обновить контур потерян", "mezo_read.py", '". Обновите контур: update-tools.py --apply" if question["op"] == "mark" else ""', '""', "⑫"),
+    ("совет обновить контур потерян", "mezo_read.py", 'if any(words in error["internal"] for words in _UNKNOWN):', "if False:", "⑫"),
     ("базу соседа читает своя служба", "share-rules.py", "mezo_read.connect(their_db, their_client(their_db), quiet=True)", "mezo_read.connect(their_db, __file__, quiet=True)", "⑭"),
     ("правила соседу пишет своя служба", "share-rules.py", 'mezo_wall.call_body(their_client(their_db), "rules-transfer"', 'mezo_wall.call_body(__file__, "rules-transfer"', "⑱"),
     ("старая служба соседа не названа", "share-rules.py", "    if code == 64:", "    if code == 640:", "㉑"),
     ("потерянный ответ о правилах сошёл за успех", "share-rules.py", 'if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\\n":', "if code == 0:", "㉒"),
     ("старая служба, не знающая пометки, не названа", "check-errors.py", "        if code in (64, 70):", "        if code == 70:", "㉑"),
     ("потерянный ответ о пометке сошёл за успех", "check-errors.py", "code == 0 and _answers_all(out, ids)", "code == 0", "㉒"),
-=======
-    ("совет обновить контур потерян", "mezo_read.py", 'if any(words in error["internal"] for words in _UNKNOWN):', "if False:", "⑫"),
-    ("базу соседа читает своя служба", "share-rules.py", 'mezo_read.connect(their_db, their_db.parent / "scripts" / "set-rule.py", quiet=True)', "mezo_read.connect(their_db, __file__, quiet=True)", "⑭"),
->>>>>>> reads-named
     ("опора и отказы перепутаны", "rules-from-pack.py", '{"pack_rules_base": "pack-base", "pack_rules_skipped": "pack-skip"}', '{"pack_rules_base": "pack-skip", "pack_rules_skipped": "pack-base"}', "⑨"),
 )
 # ══ и в копии исходников службы — одной сборкой: случаи у них разные; порядок тот же ══
