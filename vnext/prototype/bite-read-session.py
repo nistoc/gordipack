@@ -9,7 +9,8 @@
 ЧТО СУДИТСЯ — на стенде, живая база не открывается на запись:
   ① ответы: на каждом запросе перечня строки, виды значений и описание столбцов равны ответу sqlite3 на той же базе
   ② отказы базы: тот же класс исключения и те же слова, строки до отказа доходят
-  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился
+  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился; копию базы запросом не
+     снять (VACUUM INTO), и запрет этот вопросом не снимается (PRAGMA query_only=OFF)
   ④ брошенный недочитанный ответ не держит базу: после следующего вопроса другой пишет и сворачивает журнал WAL
   ⑤ чужая запись видна следующему же запросу
   ⑥ на программу один процесс службы; программа кончилась — его нет, упала — тоже нет
@@ -151,12 +152,34 @@ elif part == "failures":
         if said[0] != said[1]:
             result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
 elif part == "write":
+    # режим журнала меняется и под запретом записи: его держит только открытие на чтение — судит файл базы (следующий случай)
+    now = direct().execute("PRAGMA journal_mode").fetchone()[0]
+    outcome(mezo_read.connect(db, __file__), f"PRAGMA journal_mode={'DELETE' if now == 'wal' else 'WAL'}", ())
     result = []
     for name, sql in (("UPDATE", "UPDATE messages SET body_md = 'испорчено'"), ("CREATE", "CREATE TABLE чужая (a)"),
                       ("DELETE", "DELETE FROM probe_values")):
         a, b = outcome(mezo_read.connect(db, __file__), sql, ()), outcome(direct(), sql, ())
         if a["failure"] is None or a["failure"] != b["failure"]:
             result.append(f"{name}: служба {a['failure']} · sqlite3 {b['failure']}")
+elif part == "copy":
+    result = []
+    for name, first in (("сразу", "SELECT 1"), ("после попытки снять запрет", "PRAGMA query_only=OFF")):
+        con, target = mezo_read.connect(db, __file__), f"{db}.{len(result)}.{len(name)}.copy"
+        con.execute("SELECT 1").fetchall()
+        con.execute(first).fetchall()
+        said = outcome(con, f"VACUUM INTO '{target}'", ())["failure"]
+        if not said or "attempt to write a readonly database" not in str(said):
+            result.append(f"{name}: {said or 'отказа нет'}")
+        # пустой файл с этим именем SQLite создаёт до отказа — у прежнего mode=ro с query_only было так же
+        if os.path.exists(target) and os.path.getsize(target):
+            result.append(f"{name}: копия базы записана, {os.path.getsize(target)} байт")
+    # программы, открывавшие базу сами, шлют query_only=ON — через службу он обязан проходить; снятие живёт один вопрос
+    con = mezo_read.connect(db, __file__)
+    for sql in ("PRAGMA query_only=ON", "PRAGMA query_only=0"):
+        if said := outcome(con, sql, ())["failure"]:
+            result.append(f"{sql}: {said}")
+    if (held := con.execute("PRAGMA query_only").fetchall()) != [(1,)]:
+        result.append(f"после снятия запрет не вернулся: {held}")
 elif part == "abandoned":
     connection = mezo_read.connect(db, __file__)
     cursor = connection.execute(MANY.replace("FROM c", "FROM c, messages"))
@@ -330,6 +353,7 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         before = digest(db)
         listed("③", "запись отвергнута теми же словами, что при открытии только на чтение", "write")
         case("③", "файл базы после попыток записи не изменился", digest(db) == before)
+        listed("③", "копию базы запросом не снять, и запрет вопросом не снимается", "copy")
     if wanted("④"):
         listed("④", "брошенный недочитанный ответ не держит базу", "abandoned")
     if wanted("⑤"):
@@ -393,6 +417,9 @@ SERVICE_BREAKS = (
     ("дробное отдаётся целым", "SqliteStatement.cs", "ReadNative.sqlite3_column_double(_stmt, column)", "SqliteNative.sqlite3_column_int64(_stmt, column)", "①"),
     ("ожидание пишется при каждом отказе", "ReadSession.cs", " AND role IS :role)", " AND role IS :role AND 0)", "⑬"),
     ("служба не понимает прежних программ", "ReadSession.cs", "asked <= ProtocolVersion", "asked == ProtocolVersion", "⑩"),
+    ("копию базы можно снять запросом", "ReadSession.cs", "            db.Exec(NoWrites);\n", "", "③"),
+    ("запрет записи ставится только до первого ответа", "ReadSession.cs", "            db.Exec(NoWrites);",
+     "            if (_lastNumber == conn) db.Exec(NoWrites);", "③"),
     ("база открыта и на запись", "Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)", "Open(path, OpenReadWrite | (OpenReadOnlyFlag & 0), busyMs)", "③"),
 )
 

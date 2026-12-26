@@ -9,7 +9,8 @@ namespace GordiWall;
 /// <summary>
 /// Режим «read»: программа-клиент (scripts/mezo_read.py) держит службу запущенной и спрашивает у неё строки базы.
 /// Файл базы открывает служба, только на чтение; программа знает путь, но сама его не открывает. Пишет режим одно — отметки
-/// из перечня Marks: чтение оставляет их за собой (подсказка показана, роль ждёт инструмент).
+/// из перечня Marks: чтение оставляет их за собой (подсказка показана, роль ждёт инструмент). Снять запросом копию базы
+/// (VACUUM INTO) или завести временную таблицу тоже нельзя: см. NoWrites.
 ///
 /// РАЗГОВОР. По одному документу JSON в строке: строка вопроса на стандартный ввод — строка ответа на стандартный вывод,
 /// строго по очереди. Ввод закрыт — служба выходит с кодом 0: программа кончилась или упала, процесс за ней не остаётся.
@@ -46,6 +47,13 @@ internal static class ReadSession
         ["lease-wait"] = "INSERT INTO tool_lease_waits (lease_id, role, tool) SELECT :lease, :role, :tool WHERE NOT EXISTS "
                        + "(SELECT 1 FROM tool_lease_waits WHERE lease_id = :lease AND tool = :tool AND role IS :role)",
     };
+
+    /// <summary>
+    /// Открытия «только на чтение» мало: оно запрещает менять саму базу, а «VACUUM INTO 'файл'» пишет её целиком рядом.
+    /// query_only отвечает на это тем же отказом, что и на запись. Ставится перед каждым вопросом, а не один раз при
+    /// открытии: иначе его снимал бы вопрос «PRAGMA query_only=OFF».
+    /// </summary>
+    private const string NoWrites = "PRAGMA query_only=ON";
 
     private static readonly JsonWriterOptions JsonOut = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, SkipValidation = true };
 
@@ -195,6 +203,7 @@ internal static class ReadSession
         {
             var conn = q.GetProperty("conn").GetInt64();
             if (!_connections.TryGetValue(conn, out var db)) throw new InvalidOperationException($"соединения с номером {conn} служба не держит");
+            db.Exec(NoWrites);
             var statement = SqliteStatement.Prepare(db, q.GetProperty("sql").GetString()!);
             if (statement is null)
             {
