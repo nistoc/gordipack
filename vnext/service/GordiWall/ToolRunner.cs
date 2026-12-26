@@ -272,6 +272,8 @@ public sealed class ToolRunner(Contract contract, Manifest manifest, bool readOn
             //    поведение вызова — контур приходит ТОЛЬКО аргументом (встречный случай ④ карточки 779)
             foreach (var key in psi.Environment.Keys.Where(k => k.StartsWith("MEZO_", StringComparison.OrdinalIgnoreCase)).ToList())
                 psi.Environment.Remove(key);
+            // Службу MCP мог запустить чат другой роли: с его номером проверка чужой роли отказывала бы всем вызовам
+            if (!WriteChecks.BiteBroken("mcp-env-kept")) psi.Environment.Remove("CLAUDE_CODE_SESSION_ID");
             psi.Environment["PYTHONUTF8"] = "1";
             psi.Environment["PYTHONIOENCODING"] = "utf-8";
             psi.Environment["GORDI_CONTOUR"] = contour.Id;     // для сообщений тела, не для выбора пути

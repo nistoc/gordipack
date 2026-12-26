@@ -132,13 +132,19 @@ internal static partial class FeedWriteBody
     private static int RunNote(JsonElement request, BodyOutput io)
     {
         var a = ParseNote(request);
+        var item = new WriteItem(a.Db, a.DryRun, a.Note is null ? "feed:poll" : "feed:note", a.Role, "--role ",
+            WriteChecks.ChatIn(request), WriteChecks.Texts(("текст", a.Note?.Body), ("статус роли", a.Poll)))
+        {
+            To = a.Note is null ? [] : WriteChecks.BiteBroken("copies-too") ? [.. a.Note.To, .. a.Note.Cc] : a.Note.To,
+            Card = a.Note?.Task,
+        };
         try
         {
-            return Note(io, a);
+            return Note(io, a, item);
         }
         catch (CardsExit e)
         {
-            return e.Code;
+            return WriteRefusals.Count(item, e);
         }
     }
 
@@ -151,7 +157,7 @@ internal static partial class FeedWriteBody
     /// ack ("set", "already", "missing" или null — не просили) · status ("set", "failed" или null — второго шага не было)
     /// и status_reason (причина словами при "failed").
     /// </summary>
-    private static int Note(BodyOutput io, NoteArgs a)
+    private static int Note(BodyOutput io, NoteArgs a, WriteItem item)
     {
         var lost = a.Note is null ? "статус роли НЕ записан" : "записка НЕ записана";
         CardsConn conn;
@@ -174,6 +180,7 @@ internal static partial class FeedWriteBody
             var step = "запись";
             try
             {
+                if (!WriteChecks.BiteBroken("no-call-note")) WriteChecks.Before(io, conn, item, $"⛔ {lost}");
                 if (a.Note is { } n)
                 {
                     step = "строка ленты";
@@ -260,6 +267,7 @@ internal static partial class FeedWriteBody
                     statusReason = Line(e.Message);
                 }
             }
+            if (id is { } number && (!a.DryRun || WriteChecks.BiteBroken("dry-run-speaks"))) WriteChecks.After(io, conn, item, number);
 
             var answer = new JsonObject
             {
