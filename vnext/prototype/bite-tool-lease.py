@@ -50,9 +50,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — какую копию испытываем, решается одним местом
 
 LIVE_DB = mezo_paths.live_db()
-LIVE_SCRIPTS = mezo_paths.live_scripts()
+LIVE_SCRIPTS = mezo_target.scripts_root()
 CASES = DIFFER = 0
 
 
