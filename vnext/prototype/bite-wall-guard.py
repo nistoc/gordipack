@@ -29,11 +29,11 @@ r"""ПРИЁМКА ОТКАЗА ЗАПИСИ МИМО СЛУЖБЫ (шаг 8а, 
   Писатели мимо службы
   ⑦ register_writer: скрипт с именем из перечня пишет; скрипт с именем не из перечня — WallError, строки не изменены
   ㉖ каждому файлу перечня открыты только его таблицы (права переписаны в приёмку рукой: расширенное право проваливает случай);
-    check-errors.py, messages-fold.py и memory-history-fold.py при включённом отказе пишут — ровно в свои таблицы
+    messages-fold.py и memory-history-fold.py при включённом отказе пишут — ровно в свои таблицы
   ⑱ remove-rows.py при включённом отказе снимает строку из rules и из owner_words; ⑲ fix-relative-invocations.py --apply
     переписывает тело правила; ⑳ шаг доставки правил --fill-undecided проставляет пустое поле
-  ㉔ share-rules.py: перенос по умолчанию — каталог с командами set-rule.py получателя, применяется у получателя с отказом; --invited к базе с
-    отказом — отказ словами, ничего не записано (и при двух правилах); контроль — сосед без отказа принимает
+  ㉔ share-rules.py: перенос по умолчанию — каталог с командами set-rule.py получателя, применяется у получателя с отказом; --invited пишет
+    через службу соседа — и при включённом отказе, и без него; отказала база на втором правиле — нет и первого
 
   Включение и состояние
   ⑧ включение отказывает и базу не меняет (0 триггеров), по одному условию: нет current.txt · повреждён файл сборки ·
@@ -93,7 +93,7 @@ r"""ПРИЁМКА ОТКАЗА ЗАПИСИ МИМО СЛУЖБЫ (шаг 8а, 
   П18 то же в копии шага доставки правил                                     → ⑳
   П19 в копии schema_journal.py record_step не спрашивает состояние          → ㉑
   П20 в копии gen-schema.py убрано исключение триггеров                      → ㉒
-  П21 в копии share-rules.py убран перехват отказа записи у соседа           → ㉔
+  П21 в копии share-rules.py отказ службы соседа не узнан                    → ㉔
   П22 в копии init-group.py шаг 7ж пропущен (отказ не включён)               → ⑯
   П23 таблица выпала из перечня под отказом                                  → ㉘
   П24 в копии messages-fold.py убран вызов register_writer                   → ㉖ словами «no such function»
@@ -860,7 +860,7 @@ def case14(w, rec, tmp):
         finally:
             con.close()
 
-    w.restore("pristine")        # свежий контур без посевных строк: иначе «зеркало правил» краснеет само по себе
+    w.restore("pristine")        # свежий контур без посевных строк: иначе «зеркало правил» не проходит само по себе
     v_before = verify()
     rc_step, _ = w.step()
     v_after = verify()
@@ -1231,8 +1231,8 @@ def case23(w, rec, tmp):
 
 def case24(w, rec, tmp):
     """㉔ share-rules.py: перенос по умолчанию — каталог с командами set-rule.py получателя, применяется у получателя с включённым отказом,
-    правило появляется; --invited к базе с включённым отказом — отказ словами, строк не прибавилось, код не 0, в базе соседа ничего;
-    при двух правилах (первое ляжет в транзакцию, второе откажет) — тоже ничего; контроль: --invited к соседу без отказа пишет."""
+    правило появляется; --invited: пишет служба соседа, поэтому правило и строка журнала правок ложатся и при включённом отказе, и без
+    него; при двух правилах первое ляжет в транзакцию, второе база не примет — отказ словами, в базе соседа ничего."""
     w.restore("off")
     # донор: новое правило zz-share-new (появится) и новая редакция существующего (обновится)
     con = sqlite3.connect(w.db)
@@ -1266,20 +1266,11 @@ def case24(w, rec, tmp):
         finally:
             con.close()
     rc_en, out_en = neighbours["guard"].step()                 # у соседа-1 отказ включён целиком
-    # соседу-2 оставляем один триггер UPDATE: первая запись (новое правило) пройдёт, вторая (обновление) откажет
-    # сперва отказ включается шагом (клон взят из состояния «off»: снимать было бы нечего), потом снимаются два триггера;
-    # число триггеров до и после проверяется, чтобы пустая подготовка не прошла молча
+    # у соседа-2 отказ тоже включён, и сверх него правка правил закрыта: первая запись (новое правило) пройдёт, вторая откажет
     rc_pen, _out_pen = neighbours["partial"].step()
-    n_before = len(triggers(neighbours["partial"].db))
-    for t in ("gordi_wall_guard_rules_insert", "gordi_wall_guard_rules_delete"):
-        res_drop = raw(neighbours["partial"].db, f"DROP TRIGGER {t}")
-        if res_drop[0] != "ok":
-            rec.case("㉔", "share-rules.py", False, f"подготовка соседа-2: снять {t} не вышло: {res_drop[1]}")
-            return
-    n_after = len(triggers(neighbours["partial"].db))
-    if not (rc_pen == 0 and n_before == TOTAL and n_after == TOTAL - 2):
-        rec.case("㉔", "share-rules.py", False, f"подготовка соседа-2 не сошлась: код включения {rc_pen}, триггеров до {n_before} "
-                                              f"(ждём {TOTAL}), после {n_after} (ждём {TOTAL - 2})")
+    closed = raw(neighbours["partial"].db, "CREATE TRIGGER closed BEFORE UPDATE ON rules BEGIN SELECT RAISE(ABORT, 'правка закрыта пробой'); END")
+    if rc_pen != 0 or closed[0] != "ok":
+        rec.case("㉔", "share-rules.py", False, f"подготовка соседа-2 не сошлась: код включения {rc_pen}, закрыть правку: {closed}")
         return
     snap_partial = prints(neighbours["partial"].db)
     share = lambda *a: run([w.py("share-rules.py"), "--db", w.db, *a], w.env, w.mez)
@@ -1304,27 +1295,28 @@ def case24(w, rec, tmp):
             and got_new[0].startswith("📦 ПЕРЕНЕСЕНО") and got_old is not None and "правка донора" in got_old[0])
     rec.notes["share A"] = out_a + "\n".join(o for _, o in applied)
 
-    snap_guard = prints(neighbours["guard"].db)          # после применения переноса: от этого состояния «ничего не изменилось»
-    # B. --invited к соседу-1: отказ словами, ничего не изменилось
+    def landed(label):                                   # правило и строка журнала правок о нём
+        return rowq(neighbours[label].db, "SELECT (SELECT count(*) FROM rules WHERE rule_key = 'zz-share-new2' AND body LIKE '📦%'), (SELECT "
+                                          "count(*) FROM audit_log WHERE target = 'zz-share-new2' AND actor_role LIKE 'контур %')") == (1, 1)
+
+    # B. --invited к соседу-1: пишет его служба, включённый отказ ей не помеха
     rc_b, out_b = share("--to", "sosed-guard", "--keys", "zz-share-new2", "--apply", "--invited", "проба приёмки")
-    ok_b = (rc_b != 0 and "включён отказ записи мимо службы" in out_b and "Traceback" not in out_b
-            and prints(neighbours["guard"].db) == snap_guard
-            and rowq(neighbours["guard"].db, "SELECT count(*) FROM rules WHERE rule_key='zz-share-new2'")[0] == 0)
+    ok_b = rc_b == 0 and landed("guard") and len(triggers(neighbours["guard"].db)) == TOTAL
     # C. два правила: первое (новое) ляжет, второе (обновление) откажет — у соседа-2 не остаётся ничего
     rc_c2, out_c2 = share("--to", "sosed-partial", "--keys", f"zz-share-new2,{key}", "--apply", "--invited", "проба приёмки")
-    ok_c = (rc_c2 != 0 and "Traceback" not in out_c2 and prints(neighbours["partial"].db) == snap_partial
+    ok_c = (rc_c2 == 1 and "НЕ ПЕРЕНЕСЕНО НИЧЕГО" in out_c2 and "правка закрыта пробой" in out_c2 and prints(neighbours["partial"].db) == snap_partial
             and rowq(neighbours["partial"].db, "SELECT count(*) FROM rules WHERE rule_key='zz-share-new2'")[0] == 0)
-    # D. контроль: сосед без отказа — прямая запись по просьбе проходит
+    # D. сосед без отказа — та же запись той же службой
     rc_d, out_d = share("--to", "sosed-plain", "--keys", "zz-share-new2", "--apply", "--invited", "проба приёмки")
-    ok_d = rc_d == 0 and rowq(neighbours["plain"].db, "SELECT count(*) FROM rules WHERE rule_key='zz-share-new2'")[0] == 1
-    rec.case("㉔", "share-rules.py: перенос по умолчанию применяется у получателя с отказом через его set-rule.py; --invited к базе с отказом — отказ "
-                   "словами и ничего не записано (в том числе при двух правилах); сосед без отказа — запись проходит",
+    ok_d = rc_d == 0 and landed("plain")
+    rec.case("㉔", "share-rules.py: перенос по умолчанию применяется у получателя с отказом через его set-rule.py; --invited пишет служба соседа — "
+                   "и при включённом отказе, и без него; база отказала на втором правиле — отказ словами, нет и первого",
              rc_en == 0 and ok_a and ok_b and ok_c and ok_d,
              f"отказ у соседа включён: код {rc_en}; перенос: код {rc_a}, команд в APPLY.txt {len(cmds)} (ждём 2), SQL в каталоге "
              f"{'нет' if no_sql else 'ЕСТЬ'}, применено кодами {[c for c, _ in applied]}, новое правило {'появилось' if got_new else 'НЕТ'}, "
-             f"редакция {'принята' if got_old and 'правка донора' in got_old[0] else 'НЕТ'}; --invited к соседу с отказом: код {rc_b}, слова "
-             f"{'есть' if 'включён отказ записи мимо службы' in out_b else 'НЕТ'}, ничего не записано: {ok_b}; два правила: код {rc_c2}, у соседа ничего: {ok_c}; "
-             f"контроль без отказа: код {rc_d}, правило записано: {ok_d}")
+             f"редакция {'принята' if got_old and 'правка донора' in got_old[0] else 'НЕТ'}; --invited к соседу с отказом: код {rc_b}, правило и "
+             f"строка журнала записаны: {ok_b}; два правила: код {rc_c2}, у соседа ничего: {ok_c}; сосед без отказа: код {rc_d}, записано: {ok_d}"
+             + "".join(f"; вывод: {out.strip()[-200:]}" for good, out in ((ok_b, out_b), (ok_c, out_c2), (ok_d, out_d)) if not good))
 
 
 # Таблицы под отказом, в которые пишет служба (в messages_archive и messages_history пишут только программы из перечня), кроме
@@ -1346,7 +1338,8 @@ def case25(w, rec, tmp, pack, swap=None):
     title = "законные команды пишут при включённом отказе: карточки, проверки карточек, наборы задач, записки, память, права"
     versions = [("INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason) VALUES ('CORE', 'state', ?, ?, ?, 'CORE', 'save')",
                  (f"прежняя версия {n}", len(f"прежняя версия {n}"), f"2026-10-{n:02d} 09:00:00")) for n in range(1, 13)]
-    ready, why = writer_world(w, tmp, versions)          # двенадцать версий: одно сохранение уносит лишние в архив истории
+    failure = ("INSERT INTO messages (id, writer_role, body_md, tags) VALUES (901, 'COORD', 'сбой записи', '[\"DWERR\"]')", ())
+    ready, why = writer_world(w, tmp, [*versions, failure])     # двенадцать версий: одно сохранение уносит лишние в архив истории
     if not ready:
         rec.case("㉕", title, False, f"отказ не включился: {why}")
         return
@@ -1380,6 +1373,7 @@ def case25(w, rec, tmp, pack, swap=None):
     question = newest("messages")
     call("write-message.py", "--role", "CORE", "--to", "COORD", "--reply-to", question, "--task", card, "--body", "ответ пробы")
     call("broadcast.py", "--role", "COORD", "--body", "объявление пробы")
+    call("check-errors.py", "--resolve", 901)
     call("save-phoenix.py", "--role", "CORE", "--section", "state", "--file", text, "--actor", "CORE", "--allow-shrink")
     call("memory-archive.py", "--role", "CORE", "--section", "state", "--move", 2, MEZO_ROLE="CORE")
     record = rowq(w.db, "SELECT max(id) FROM phoenix_records WHERE role='CORE' AND section='state'")[0]
@@ -1388,6 +1382,8 @@ def case25(w, rec, tmp, pack, swap=None):
          "--granted-at", "2026-12-03 10:00 UTC", "--source-ref", "чат COORD 2026-12-03 10:00 UTC")
     moved = changed(before, prints(w.db))
     silent = [t for t in CLIENT_TABLES if t not in moved]
+    if rowq(w.db, "SELECT resolved FROM messages WHERE id = 901")[0] != 1:      # ленту меняют и записки: пометку судим отдельно
+        failed.append("check-errors.py --resolve: пометки в базе нет")
     rec.notes["㉕"] = "\n".join(said)
     rec.case("㉕", title, not failed and not silent and len(triggers(w.db)) == TOTAL,
              f"вызовов {len(said)}, с кодом не 0: {failed or 'нет'}; строки изменились в таблицах {len(CLIENT_TABLES) - len(silent)} из "
@@ -1397,7 +1393,6 @@ def case25(w, rec, tmp, pack, swap=None):
 # Кому что можно писать мимо службы. Переписано рукой, а не взято из mezo_wall.SANCTIONED_WRITERS: право, расширенное там, проваливает ㉖.
 WRITER_RIGHTS = {
     "20260904-rule-skill-delivery.py": {"rules"},
-    "check-errors.py": {"messages"},
     "clean-words.py": {"messages", "messages_archive", "messages_history", "backlog", "backlog_events"},
     "fix-relative-invocations.py": {"rules", "phoenix"},
     "memory-history-fold.py": {"phoenix_history", "phoenix_history_archive"},
@@ -1428,10 +1423,9 @@ def open_to(w, name):
 
 def case26(w, rec, tmp, pack):
     """㉖ писатели мимо службы: каждому открыты только его таблицы, и сами программы при включённом отказе работают."""
-    title = "писателям из перечня открыты только их таблицы; check-errors.py, messages-fold.py и memory-history-fold.py при отказе пишут"
+    title = "писателям из перечня открыты только их таблицы; messages-fold.py и memory-history-fold.py при отказе пишут"
     old = "datetime('now','-30 days')"
     rows = [(f"INSERT INTO messages (id, writer_role, timestamp, body_md, tags) VALUES (900, 'COORD', {old}, 'давняя записка', '[]')", ()),
-            (f"INSERT INTO messages (id, writer_role, timestamp, body_md, tags) VALUES (901, 'COORD', {old}, 'сбой записи', '[\"DWERR\"]')", ()),
             ("UPDATE read_cursors SET last_read_id = 999", ())]
     rows += [("INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason) "
               "VALUES ('CORE', 'plan', ?, 8, datetime('now', ?), 'CORE', 'save')", (f"версия {n}", f"-{40 - n} days")) for n in (1, 2, 3)]
@@ -1455,7 +1449,6 @@ def case26(w, rec, tmp, pack):
         runs.append((f"{name} {args[0]}: код {rc}, строки изменились в {', '.join(moved) or 'НИ В ОДНОЙ'}"
                      + ("" if rc == 0 else f" «{out.strip()[-160:]}»"), rc == 0 and moved == list(tables)))
 
-    call("check-errors.py", "--resolve", 901, tables=("messages",))
     call("messages-fold.py", "--role", "COORD", "--apply", tables=("messages", "messages_archive"))
     call("memory-history-fold.py", "--role", "CORE", tables=("phoenix_history", "phoenix_history_archive"), MEZO_ROLE="CORE")
     rec.notes["㉖"] = "\n".join(said)
@@ -1895,7 +1888,7 @@ def main() -> int:
             case22(w2, r, tmp, pack, tool=w2.gen)
 
         def p21(w2):
-            return edit_copy(w2.scripts / "share-rules.py", "    except sqlite3.Error as exc:\n        # откат ЦЕЛИКОМ", "    except ZeroDivisionError as exc:\n        # откат ЦЕЛИКОМ")
+            return edit_copy(w2.scripts / "share-rules.py", "    if code == 1 or code == 70 and ", "    if code == 1 or code == 71 and ")
 
         def p21_run(w2, r):
             setup(w2, r)
