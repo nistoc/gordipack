@@ -59,8 +59,12 @@ ROLE = "PROTO"
 EMPTY_ROLE = "ALONE"         # роль, у которой записей нет вовсе
 RENAMED_ROLE = "RENAMED"     # роль, у которой предмет одной записи назван прежним именем
 OLD_NAME, NEW_NAME = "надгробие", "пометка о снятии"
-ANCHOR = 'clauses.append("(fold(subject) LIKE fold(?) OR fold(body) LIKE fold(?))")'
-BROKEN = 'clauses.append("(subject LIKE ? OR lower(body) LIKE lower(?))")'
+# Регистр сворачивает служба (fold в ReadQueries.cs; его поломка — в bite-memory-read.py, она собирает службу). Здесь копия
+# инструмента пересматривает ответ прежней меркой lower(): латиницу сворачивает, кириллицу — нет
+ANCHOR = "happened_at=on_date or None, revoked=revoked, undecided=no_condition)"
+BROKEN = ANCHOR + """
+    ascii_lower = lambda text: "".join(c.lower() if c.isascii() else c for c in text)
+    rows = [r for r in rows if not query or ascii_lower(query) in ascii_lower(r["subject"] + r["body"])]"""
 
 print(f"⚖️ испытуется: {mezo_target.label()}")
 tool = mezo_target.script("memory-records.py")
@@ -246,8 +250,8 @@ def renamed_parts(ctx):
 # Поломки случая ⑦: часть, файл, строка, замена. Каждая валит ровно свою часть.
 RENAMED_BREAKS = [
     ("отбор", "vnext/prototype/memory-records.py", "if _fold(query) in old or _fold(query) in new:", "if False:"),
-    ("показ", "vnext/prototype/memory-records.py", "        subj = current_subject(subj)\n        if subj != by_hint:",
-     "        if subj != by_hint:"),
+    ("показ", "vnext/prototype/memory-records.py", "subj = current_subject(r[\"subject\"])\n        if subj != by_hint:",
+     "subj = r[\"subject\"]\n        if subj != by_hint:"),
     # сводит записи служба; прежние имена предметов она узнаёт из словаря, который присылает инструмент
     ("пересборка", "vnext/prototype/memory-records.py", '            "renamed": dict(OLD_SUBJECT_NAMES)}',
      '            "renamed": {}}'),

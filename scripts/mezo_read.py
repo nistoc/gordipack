@@ -9,6 +9,10 @@ r"""mezo_read.py — чтение базы контура ЧЕРЕЗ СЛУЖБ�
 ЗАЧЕМ. Каждая программа пакета открывала файл базы сама (sqlite3.connect) и потому обязана была лежать рядом с ним и иметь
 к нему доступ. Здесь файл открывает служба, а программа получает строки: знать, где и как лежит база, ей не нужно.
 
+ИМЕНОВАННЫЕ ЗАПРОСЫ. conn.named("memory-section", role=role, section=section) — тот же ответ, но текст SQL лежит в службе
+(vnext/service/GordiWall/ReadQueries.cs): программа знает имя запроса, его значения и столбцы, а не таблицы. Рабочей программе —
+этот способ; execute с текстом SQL — проверкам и разовым запросам (db-q.py).
+
 ЧТО ВОЗВРАЩАЕТ connect(). Объект с тем же обращением, что у sqlite3.Connection, открытого только на чтение: execute, cursor,
 fetchone, fetchmany, fetchall, обход циклом, description, row_factory, in_transaction, close, «with». Строки — кортежи с теми
 же видами значений; ошибки базы — те же классы sqlite3 с теми же словами. Поэтому перевод программы — замена места открытия,
@@ -60,6 +64,8 @@ _ERROR_CLASSES = {
     **dict.fromkeys((19, 20), sqlite3.IntegrityError),
     **dict.fromkeys((21, 25), sqlite3.InterfaceError),
 }
+
+_UNKNOWN = ("службе неизвестен", "служба не знает")   # её слова о вопросе, запросе или отметке, которых у неё нет
 
 
 class NoService(SystemExit):
@@ -287,9 +293,12 @@ class Cursor:
             values = {name: _outgoing(parameters[name], f":{name}") for name in parameters.keys()}
         else:
             values = [_outgoing(v, n) for n, v in enumerate(parameters, 1)]
+        return self._run({"op": "query", "sql": sql, "params": values})
+
+    def _run(self, question: dict) -> Cursor:
         self._drop()
         self.description = None
-        answer = self.connection._ask({"op": "query", "sql": sql, "params": values})
+        answer = self.connection._ask(question)
         if answer.get("cols") is not None:
             self.description = tuple((name, None, None, None, None, None, None) for name in answer["cols"])
         self._take(answer)
@@ -380,7 +389,7 @@ class Connection:
 
     def _ask(self, question: dict) -> dict:
         self._check()
-        if question["op"] in ("query", "mark"):
+        if question["op"] in ("query", "named", "mark"):
             question["conn"] = self._number
         self._service.lead = self._lead
         answer = self._service.ask(question)
@@ -388,8 +397,10 @@ class Connection:
         error = answer.get("error")
         if error is not None:
             if "internal" in error:
-                advice = ". Обновите контур: update-tools.py --apply" if question["op"] == "mark" else ""   # служба старше отметки
-                raise _refuse(f"служба не ответила на запрос: {error['internal']}{advice}", self._service.lead)
+                reason = f"служба не ответила на запрос: {error['internal']}"
+                if any(words in error["internal"] for words in _UNKNOWN):
+                    reason += ". Либо в имени опечатка, либо служба старше этой программы. Обновите контур: update-tools.py --apply"
+                raise _refuse(reason, self._service.lead)
             if "rows" not in answer:         # отказ до первой строки
                 raise _database_error(error)
         return answer
@@ -403,6 +414,12 @@ class Connection:
 
     def executemany(self, sql: str, many, /) -> Cursor:
         return self.cursor().executemany(sql, many)
+
+    def named(self, name: str, /, **values) -> Cursor:
+        """Задать именованный запрос службы: назвать надо все его значения, необязательное — None. Имени служба не знает —
+        NoService; значения не хватает или оно лишнее — sqlite3.ProgrammingError."""
+        return self.cursor()._run({"op": "named", "name": name,
+                                   "values": {k: _outgoing(v, f":{k}") for k, v in values.items()}})
 
     def mark(self, name: str, **values) -> dict:
         """Оставить служебную отметку: имя и значения — из перечня ReadSession.Marks службы, час ставит она же. Отметка пишется

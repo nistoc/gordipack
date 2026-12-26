@@ -108,7 +108,8 @@ def _cursor(conn, role):
 
 
 def latest_mark(conn, role):
-    """→ (id, read_mark, at, how) последнего снимка роли или None."""
+    """→ (id, read_mark, at, how) последнего снимка роли или None. Текстом SQL, а не именованным запросом: зовёт её
+    first_touch, а он пишет и идёт соединением sqlite3."""
     return conn.execute("SELECT id, read_mark, at, how FROM phoenix_read_marks WHERE role = ? "
                         "ORDER BY id DESC LIMIT 1", (role,)).fetchone()
 
@@ -243,7 +244,7 @@ def forecast(conn, role):
     if not tables_ready(conn):
         return ([f"   ⚠️ возврат отметки прочитанного при новом чате НЕ работает: шаг схемы "
                  f"{STEP} не сведён"] if chat else [])
-    mark = latest_mark(conn, role)
+    mark = conn.named("memory-read-mark", role=role).fetchone()
     cur = _cursor(conn, role)
     if mark is None or cur is None or mark[1] >= cur:
         return []
