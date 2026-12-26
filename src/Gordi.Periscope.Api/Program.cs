@@ -23,7 +23,6 @@ void FromEnv(string variable, string key)
 
 FromEnv("GORDI_DB", "Periscope:Db");
 FromEnv("GORDI_DIR", "Periscope:Directory");
-FromEnv("GORDI_WALL", "Periscope:Wall");
 FromEnv("GORDI_REFRESH_SECONDS", "Periscope:RefreshSeconds");
 FromEnv("GORDI_PORT", "Periscope:Port");
 builder.Configuration.AddInMemoryCollection(envOverrides);
@@ -33,7 +32,6 @@ builder.Configuration.AddCommandLine(args, new Dictionary<string, string>
 {
     ["--db"] = "Periscope:Db",
     ["--dir"] = "Periscope:Directory",
-    ["--wall"] = "Periscope:Wall",
     ["--refresh"] = "Periscope:RefreshSeconds",
     ["--port"] = "Periscope:Port"
 });
@@ -57,6 +55,10 @@ builder.Services.AddCors(o => o.AddPolicy("client", p => p
     .AllowAnyMethod()));
 
 var app = builder.Build();
+
+// Провайдер SQLite инициализируется явно: пакет Microsoft.Data.Sqlite.Core сам
+// этого не делает, а без инициализации первое же открытие падает в рантайме.
+SQLitePCL.Batteries_V2.Init();
 
 app.UseCors("client");
 app.MapApi();

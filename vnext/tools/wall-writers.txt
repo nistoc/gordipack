@@ -78,7 +78,6 @@ vnext/prototype/bite-owner-word-case.py · стенд
 vnext/prototype/bite-owner-word-source.py · стенд
 vnext/prototype/bite-pack-rule-expiry.py · стенд
 vnext/prototype/bite-pack-rule-refs.py · стенд
-vnext/prototype/bite-periscope-read.py · стенд
 vnext/prototype/bite-phoenix-volume.py · стенд
 vnext/prototype/bite-pool-brief.py · стенд
 vnext/prototype/bite-printed-forms-sources.py · стенд

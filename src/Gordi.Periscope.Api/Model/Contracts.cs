@@ -16,7 +16,7 @@ public sealed record HealthDto(
     string Status,                       // ok | no-source | error
     string? ActiveDbPath,
     string? ScanRoot,
-    bool ReadOnly,                       // замер, а не настройка — см. ReadOnlyDb
+    bool ReadOnly,                       // всегда true — см. ReadOnlyDb
     int RefreshSeconds,
     DateTimeOffset? LastRefreshUtc,
     DateTimeOffset? LastChangeDetectedUtc,
