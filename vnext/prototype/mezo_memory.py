@@ -10,8 +10,7 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
     перед записью и откажет, если раздел тем временем изменил кто-то другой;
   · parts ........................ что из памяти ролей в этой базе заведено;
   · write ........................ позвать службу и разобрать исход;
-  · records_part, records_lines .. куски раздела для записей и строки об итоге;
-  · tool_path .................... где лежит инструмент второго каталога: его команду печатают роли.
+  · records_part, records_lines .. куски раздела для записей и строки об итоге.
 
 ⚖️ ТРИ ИСХОДА ВЫЗОВА, И ОНИ НЕ СЛИВАЮТСЯ:
   записано .......... код 0 и ответ, сошедшийся с запросом: печатаем по его фактам;
@@ -28,7 +27,6 @@ import importlib.util
 import json
 import sqlite3
 import sys
-from pathlib import Path
 
 import mezo_read         # чтение памяти — через службу контура
 import mezo_wall         # запись — телом службы memory-write
@@ -44,20 +42,11 @@ LOST = {
     "save": "память роли НЕ записана",
     "look": "отметка взгляда НЕ записана",
     "archive-move": "перенос в архив НЕ записан",
-    "archive-address": "адрес куска архива НЕ назван",
     "records": "записи раздела НЕ записаны",
     "record-fields": "поля записи НЕ дописаны",
     "record-revoke": "запись НЕ помечена снятой",
     "record-layer": "слой записей НЕ изменён",
 }
-
-
-def tool_path(name):
-    """Путь инструмента второго каталога (vnext-tools) — для печатаемой команды. В контуре, собранном из пакета, он лежит
-    рядом со скриптами, в самом пакете — в vnext/prototype. Не нашёлся — ожидаемое место."""
-    here = Path(__file__).resolve().parent
-    places = [here.parent.parent / "vnext-tools" / name, here / name, here.parent / "vnext" / "prototype" / name]
-    return next((p for p in places if p.exists()), places[0])
 
 
 # ───────────────────────────── чтение ─────────────────────────────
@@ -195,17 +184,6 @@ def _records_ok(records, part):
                     and {"subject", "source", "expiry_cond", "alive", "layer"} <= r.keys() for r in removed))
 
 
-def _lost_ok(answer, gone):
-    """Итог исчезнувших строк. Ключа нет вовсе — служба старше инструмента: раздел она записала, а строк в архив не
-    положила. Это не «исход неизвестен», и сказать о нём обязан сам инструмент."""
-    lost = answer.get("lost")
-    if gone is None or "lost" not in answer:
-        return lost is None
-    return isinstance(lost, dict) and (_count(lost.get("id"), 1) if lost.get("state") == "done" else
-                                       isinstance(lost.get("reason"), str) if lost.get("state") == "failed" else
-                                       lost.get("state") == "no-table")
-
-
 def _stored_ok(stored):
     return stored is None or (isinstance(stored, dict) and _count(stored.get("chars"))
                               and isinstance(stored.get("sha256"), str))
@@ -218,7 +196,7 @@ def _answer_ok(answer, request):
     cmd, part = request["cmd"], request.get("records")
     if cmd == "records":
         return answer.get("state") == "done" and _records_ok(answer, part)
-    if cmd in ("record-layer", "archive-address"):
+    if cmd == "record-layer":
         return answer.get("changed") == len(request["ids"]) and _hour(answer.get("at"))
     if cmd in ("record-fields", "record-revoke"):
         changed, owner = answer.get("changed"), answer.get("owner", "")
@@ -234,8 +212,7 @@ def _answer_ok(answer, request):
     if cmd == "look":
         return _hour(answer.get("at"))
     return (_hour(answer.get("saved_at")) and _count_or_none(answer.get("version", 0), 1)
-            and _count_or_none(answer.get("archived", "")) and _stored_ok(answer.get("stored", 0))
-            and _lost_ok(answer, request.get("lost")))
+            and _count_or_none(answer.get("archived", "")) and _stored_ok(answer.get("stored", 0)))
 
 
 def _parsed(out, request):

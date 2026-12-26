@@ -17,8 +17,7 @@ r"""find-phoenix.py — ПОИСК ПО ЗАПИСЯМ ПАМЯТИ РОЛИ С�
      (раздел правили, записи не пересобирали). Отличить это от «слова вообще нет» важно:
      иначе роль решит, что искомого не было, хотя оно есть — просто не в индексе.
   3. АРХИВ (phoenix_archive, через найти() из memory-archive.py) — то, что унесено из
-     горячей памяти, но не удалено. Нашлось в живой памяти — об архиве говорит одна строка:
-     сколько там кусков с этими словами и какой командой их показать.
+     горячей памяти, но не удалено.
 
 ЧЕТЫРЕ ИСХОДА, И КАЖДЫЙ — СВОИМИ СЛОВАМИ (не «ничего не найдено» на все случаи разом —
 см. правило «одно „ничего“ на две разные беды заставляет спрашивающего гадать»):
@@ -367,17 +366,6 @@ def _level2_stemmed(conn, role, tokens, stems, phrase) -> list[tuple[str, int]]:
     return matched
 
 
-def _say_archive_too(conn, role, query) -> None:
-    """Нашлось в живой памяти — назвать и архив: иначе найденное читается как всё, что роль знает."""
-    if "archive" not in _parts(conn):
-        return
-    found = len(_memory_archive.matching(conn.named("memory-archive", role=role, texts=True), query))
-    if found:
-        asked = query.replace('"', '\\"')
-        print(f"📦 в архиве памяти ещё кусков с этими словами: {found} — python {_memory_archive_path.as_posix()} "
-              f'--role {role} --find "{asked}"')
-
-
 def _search(conn, role, args, tokens) -> tuple[int, int]:
     """Возвращает (код исхода, N найденных ЗАПИСЕЙ — 0 при исходах 2/3/4)."""
     header = f"ПОИСК ПО ПАМЯТИ {role}: «{args.query}»"
@@ -464,7 +452,6 @@ def _search(conn, role, args, tokens) -> tuple[int, int]:
                 print(f"⚠️ записи раздела {section} отстают от текста (сейчас "
                       f"{current_len} знаков) — пересобери: "
                       f"{_rebuild_command(conn, role, section)}")
-        _say_archive_too(conn, role, args.query)
         return 0, len(rows)
 
     if args.layer:
@@ -500,7 +487,6 @@ def _search(conn, role, args, tokens) -> tuple[int, int]:
                       f"одна запись не несёт и половины слов запроса — сузь запрос "
                       f"или читай раздел: python {read_phoenix} "
                       f"--role {role} --section {section}")
-        _say_archive_too(conn, role, args.query)
         return 3, 0
 
     # ── УРОВЕНЬ 3: АРХИВ (когда 1 и 2 пусты) ──────────────────────────────────

@@ -32,11 +32,6 @@ r"""ГОРЯЧАЯ ПАМЯТЬ И АРХИВ: унести из раздела 
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --section state --move 3 7 9
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --find "будильник"
     python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --list
-    python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --without-address
-    python <КОНТУР>/vnext-tools/memory-archive.py --role PROTO --address 57 58 --to "карточка #12"
-
-КУСКИ БЕЗ АДРЕСА кладёт в архив не рука, а save-phoenix.py: строки, исчезнувшие из памяти при сохранении раздела.
-Среди них бывает незакрытое дело, поэтому роль называет, куда оно ушло (--address … --to …).
 """
 from __future__ import annotations
 
@@ -538,12 +533,6 @@ def move_to_archive(conn, db_path, role, section, numbers, actor):
         print(line)
 
 
-def matching(pieces, word):
-    """Куски, у которых word стоит в теме или в тексте (зовёт и find-phoenix.py)."""
-    lowered = word.lower()
-    return [r for r in pieces if lowered in r[2].lower() or lowered in r[5].lower()]
-
-
 def find_in_archive(conn, role, word):
     # 🩸 ОТБОР ИДЁТ В PYTHON, А НЕ ЧЕРЕЗ LIKE — и это не вкус, а оплаченная находка.
     # LIKE в SQLite регистронезависим ТОЛЬКО ДЛЯ ЛАТИНИЦЫ: кириллица сравнивается
@@ -554,8 +543,9 @@ def find_in_archive(conn, role, word):
     # ⚖️ Цена честного пути — чтение всего архива роли в память. Архив измеряется
     # тысячами знаков, а не мегабайтами; когда перестанет — это предмет карточки #525
     # (поиск), и там ему место, а не здесь в виде тихой неправоты.
+    lowered = word.lower()
     pieces = conn.named("memory-archive", role=role, texts=True).fetchall()
-    rows = matching(pieces, word)
+    rows = [r for r in pieces if lowered in r[2].lower() or lowered in r[5].lower()]
     print("=" * 84)
     print(f"АРХИВ {role} — поиск «{word}»: найдено кусков {len(rows)}")
     print("=" * 84)
@@ -605,33 +595,6 @@ def list_archive(conn, role):
     print("\n👉 Достать кусок: --find «слово из темы или тела»")
 
 
-def show_without_address(conn, role):
-    rows = conn.named("memory-archive-lost", role=role, texts=True).fetchall()
-    print("=" * 84)
-    print(f"АРХИВ {role} — без адреса: кусков {len(rows)}, строк {sum(r[6] for r in rows)}")
-    print("  исчезли из раздела при его сохранении; куда ушло дело, ещё не названо")
-    print("=" * 84)
-    for id_, section, _topic, when, origin, chars, lines, body in rows:
-        print(f"\n📦 #{id_} · {section} · исчезло {when} UTC (стояло в тексте от {origin} UTC) · строк {lines}, {chars} знаков")
-        for line in body.splitlines():
-            print(f"   {line}")
-    if rows:
-        print("\n" + "-" * 84)
-        print(f"👉 Назвать адрес: python {pathlib.Path(__file__).resolve().as_posix()} --role {role} --actor {role} "
-              f"--address {rows[0][0]} --to \"карточка #…\"")
-        print("   Адрес — куда ушло дело: «карточка #…», «право #…», «сделано <дата>», «не нужно: <почему>». "
-              "Номеров можно несколько.")
-
-
-def name_address(db_path, role, numbers, address, actor):
-    numbers = list(dict.fromkeys(numbers))
-    mezo_memory.write(__file__, {"cmd": "archive-address", "db": str(db_path), "dry_run": False, "role": role, "actor": actor,
-                                 "ids": numbers, "address": address},
-                      f"python {pathlib.Path(__file__).resolve().as_posix()} --db {pathlib.Path(db_path).as_posix()} "
-                      f"--role {role} --without-address")
-    print(f"✅ АДРЕС НАЗВАН: «{address}» — куски #{', #'.join(map(str, numbers))}")
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db")
@@ -643,16 +606,8 @@ def main() -> int:
                     help="унести блоки с этими номерами (из --preview) в архив")
     ap.add_argument("--find", metavar="СЛОВО", help="искать в архиве по теме и телу")
     ap.add_argument("--list", action="store_true", help="что лежит в архиве роли")
-    ap.add_argument("--without-address", action="store_true",
-                    help="строки, исчезнувшие из разделов при сохранении, у которых не названо, куда ушло дело")
-    ap.add_argument("--address", nargs="+", type=int, metavar="N",
-                    help="назвать адрес кускам с этими номерами (из --without-address); вместе с --to")
-    ap.add_argument("--to", metavar="КУДА", help="адрес: «карточка #…», «право #…», «сделано <дата>», «не нужно: <почему>»")
     ap.add_argument("--actor", help="чья РУКА переносит (по умолчанию — сама роль)")
     a = ap.parse_args()
-    address = " ".join((a.to or "").split())
-    if bool(a.address) != bool(address):
-        sys.exit("⛔ НЕ СДЕЛАНО НИЧЕГО: --address <номера> и --to \"<куда ушло дело>\" зовут вместе.")
 
     db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
     conn = mezo_memory.open_to_read(db)
@@ -687,20 +642,12 @@ def main() -> int:
         sys.exit("⛔ НЕ ЗНАЮ, ЧЬЯ РУКА. Назовись: MEZO_ROLE=<ТВОЯ РОЛЬ> перед вызовом "
                  "(или --actor). Без имени руки перенос памяти не делается: "
                  "у переноса обязан быть автор.")
-    if a.address and not actor:
-        sys.exit("⛔ АДРЕС НЕ НАЗВАН: не знаю, чья рука. Добавь --actor <ТВОЯ РОЛЬ> (или MEZO_ROLE).")
 
     if a.list:
         list_archive(conn, role)
         return 0
     if a.find:
         find_in_archive(conn, role, a.find)
-        return 0
-    if a.without_address:
-        show_without_address(conn, role)
-        return 0
-    if a.address:
-        name_address(db, role, a.address, address, actor)      # чужую руку и чужие номера отвергает служба
         return 0
     if not a.section:
         sys.exit("⛔ нужен --section (или --list / --find)")

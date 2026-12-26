@@ -20,22 +20,25 @@
   · ⛔ правила, снятые у нас, НЕ переносятся: соседу нельзя отдавать то, чем мы сами
     не пользуемся. Он получит их как приказ, а у нас они сняты.
 
-Базу соседа читает ЕГО служба, а свою — наша (mezo_read.py): чужой файл базы программа не открывает. Службы у соседа нет
-или она старше чтения — отказ словами, код 69. Одно исключение — запись по приглашению (--apply --invited): она идёт прямо в
-базу соседа, потому что все названные правила обязаны лечь одной транзакцией, а команды службы на это нет.
+Базу соседа читает и пишет ЕГО служба, а свою читает наша: файл базы программа не открывает. Запись по приглашению (--apply
+--invited) — тело «rules-transfer» службы соседа (vnext/service/GordiWall/RulesTransferBody.cs): правила ложатся одной
+транзакцией, целиком или никак, и на каждое — строка его журнала правок.
+КОДЫ: 0 — сделано · 1 — часть правил отклонена или запись не удалась · 6 — ответ службы не разобран: правила могли лечь ·
+64 — служба соседа старше этой записи · 69 — службы у соседа нет или она старше чтения.
 """
 from __future__ import annotations
 
 import argparse
 import pathlib
-import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_read  # noqa: E402
+import mezo_wall  # noqa: E402
 
 NEWLINE = chr(10)
+UNKNOWN_OUTCOME_CODE = 6     # тот же код, что у write-message.py и read-broadcasts.py
 
 HEAD_FMT = (
     "📦 ПЕРЕНЕСЕНО ИЗ КОНТУРА-ДОНОРА `{donor}` {when}.\n"
@@ -60,15 +63,47 @@ def neighbour(conn, name: str) -> pathlib.Path:
     return p
 
 
+def their_client(their_db: pathlib.Path) -> pathlib.Path:
+    """Программа соседа, от которой ищем его службу: от своего каталога её ищут и его собственные программы."""
+    return their_db.parent / "scripts" / "set-rule.py"
+
+
 def open_theirs(their_db: pathlib.Path, name: str):
-    """База соседа — через службу соседа: её ищем от его каталога инструментов, как ищут его собственные программы."""
+    """База соседа — через службу соседа."""
     try:
-        return mezo_read.connect(their_db, their_db.parent / "scripts" / "set-rule.py", quiet=True)
+        return mezo_read.connect(their_db, their_client(their_db), quiet=True)
     except mezo_read.NoService as e:
         print(f"⛔ служба контура «{name}» базу не прочла: {e}\n"
               f"   Мимо его службы чужую базу не читаем. Попроси соседа обновить контур (update-tools.py --apply) "
               f"и повтори.", file=sys.stderr)
         raise
+
+
+def put_into_theirs(their_db: pathlib.Path, donor: str, when: str, plan) -> int:
+    """Отдать правила службе соседа. Возврат — код: 0 — легли все, иначе исход назван словами."""
+    rules = [{"key": k, "body": body, "locked_by": locked} for k, body, locked, _ in plan]
+    code, out, err = mezo_wall.call_body(their_client(their_db), "rules-transfer",
+                                         {"db": str(their_db), "donor": donor, "when": when, "rules": rules})
+    said = " ".join(err.split())
+    if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\n":
+        print(f"\n{out}", end="")
+        return 0
+    if code == mezo_wall.NO_SERVICE_CODE:
+        print(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: {said}\n   Мимо службы соседа в его базу не пишем. Попроси соседа обновить контур "
+              f"(update-tools.py --apply) и повтори.", file=sys.stderr)
+        return code
+    if code == 64:
+        print("\n⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: служба соседа этой записи не знает; пусть обновит контур (update-tools.py --apply), или "
+              "отдайте каталогом — эта же команда без --invited. В базе соседа не изменено ничего.")
+        return code
+    if code == 1 or code == 70 and said.startswith("тело rules-transfer:"):
+        reason = said.removeprefix("тело rules-transfer: ")
+        print(f"\n⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: запись в базу соседа не удалась ({reason}). В базе соседа не изменено ничего.")
+        return 1
+    print("⛔ исход неизвестен — правила могли лечь. Прежде чем повторять, посмотри, что у соседа: эта же команда с --diff",
+          file=sys.stderr)
+    print(f"   служба: код {code}; ответ: {' · '.join(x for x in (out.strip()[:300], said[:300]) if x) or 'пусто'}", file=sys.stderr)
+    return UNKNOWN_OUTCOME_CODE
 
 
 def retarget(body: str, donor_root: pathlib.Path, their_root: pathlib.Path) -> str:
@@ -194,30 +229,7 @@ def main() -> int:
     print(f"⚠️ ПРЯМАЯ ПРАВКА ЧУЖОЙ БАЗЫ по просьбе: {a.invited}")
     print("   Условия договора: снимок ДО правки · расписка в исходящей тем же ходом ·",
           "ничего сверх названного.")
-    theirs = sqlite3.connect(str(their_db))
-    try:
-        for k, body, locked, _ in plan:
-            theirs.execute(
-                "INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized,"
-                " source_ref, expiry_kind, status) VALUES (?,?,?,1,?,?,?,'forever','active')"
-                " ON CONFLICT(rule_key) DO UPDATE SET body=excluded.body, basis=excluded.basis,"
-                " source_ref=excluded.source_ref, version=rules.version+1, updated_at=datetime('now')",
-                (k, body, locked, f"перенос из контура-донора {donor}", "owner",
-                 f"запрос соседа, перенос {when}"))
-        theirs.commit()
-    except sqlite3.Error as exc:
-        # откат ЦЕЛИКОМ: при нескольких правилах первое могло уже лечь в открытую транзакцию — в базе соседа не остаётся ничего
-        theirs.rollback()
-        print("")
-        if "no such function" in str(exc):
-            print("⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: у соседа включён отказ записи мимо службы — прямую правку его базы он не принимает.")
-            print("   Отдай перенос файлом: запусти эту же команду БЕЗ --invited; сосед применит каталог своим "
-                  "set-rule.py. В базе соседа не изменено ничего.")
-        else:
-            print(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: запись в базу соседа не удалась ({exc}). В базе соседа не изменено ничего.")
-        ours.close()
-        theirs.close()
-        return 1
+    ours.close()
     # 🪤 ОТКАЗ НЕ ДОЛЖЕН ВЫГЛЯДЕТЬ УСПЕХОМ. Проба 18.08: запрос на одно снятое у нас
     # правило проходил с кодом 0 и строкой «перенесено: 0» — вызывающий узнал бы об
     # отказе только глазами по выводу, а машина считала бы, что перенос состоялся.
@@ -226,13 +238,13 @@ def main() -> int:
         print(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: все {len(refused)} названных правил "
               f"отклонены (причины выше). Это НЕ «сосед уже всё имеет».")
         return 1
-    print(f"\n✅ Перенесено правил: {len(plan)} → {their_db}")
+    code = put_into_theirs(their_db, donor, when, plan)
+    if code:
+        return code
     print("👉 ОБЯЗАТЕЛЬНЫЙ СЛЕДУЮЩИЙ ШАГ на их стороне: перегенерировать зеркало свода "
           "(export-rules.py --apply), иначе их же проверка провалится: в базе есть, в файле нет.")
     print("👉 И скажи им запиской, ЧТО именно приехало: правило, появившееся молча, роль "
           "прочитает как своё давнее и не перепроверит.")
-    ours.close()
-    theirs.close()
     return 1 if refused else 0
 
 

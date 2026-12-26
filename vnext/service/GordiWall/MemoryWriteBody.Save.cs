@@ -9,9 +9,9 @@ namespace GordiWall;
 ///
 /// save — одна транзакция: сверка прочитанного под замком → касание нового чата (возврат отметки прочитанного) → текст
 /// раздела и час (saved_at и, где колонка есть, confirmed_at) → версия в phoenix_history и вынос лишних версий в
-/// phoenix_history_archive → журнал → исчезнувшие строки в phoenix_archive → снимок отметки прочитанного → записи раздела →
-/// фиксация. Касание, исчезнувшие строки, снимок и записи — в своих точках возврата: их сбой назван в ответе и сохранения
-/// не отменяет. Отказанный вызов не меняет ничего: ни памяти, ни отметки.
+/// phoenix_history_archive → журнал → снимок отметки прочитанного → записи раздела → фиксация. Касание, снимок и записи —
+/// в своих точках возврата: их сбой назван в ответе и сохранения не отменяет, как и прежде. Отказанный вызов не меняет
+/// ничего: ни памяти, ни отметки.
 /// look: текст не менялся, роль его перечитала. how = "confirm" — отметка взгляда по просьбе (со строкой журнала);
 /// "same-body" — подан тот же текст (без строки журнала). Записи раздела при этом догоняют текст, если отстали.
 ///
@@ -42,7 +42,7 @@ internal static partial class MemoryWriteBody
 
     private sealed record SaveArgs(
         string Section, Seen Seen, bool Touch, TouchArgs Chat, string Body, string Reason, long KeepVersions,
-        string ArchiveRule, string AuditDiff, string? Snapshot, RecordsPart? Records, Chunk? Gone);
+        string ArchiveRule, string AuditDiff, string? Snapshot, RecordsPart? Records);
 
     private sealed record LookArgs(
         string Section, Seen Seen, bool Touch, TouchArgs Chat, string How, string? AuditDiff, string? Snapshot,
@@ -51,14 +51,13 @@ internal static partial class MemoryWriteBody
     /// <summary>
     /// Ответ save: saved_at · version (номер новой версии или null — истории нет) · archived (сколько версий унесено или
     /// null — нет архивной таблицы) · looked (есть ли колонка взгляда) · touch и mark (строки для печати) · records
-    /// (см. SyncRecords) · lost (см. ArchiveGone; null — исчезнувших строк клиент не называл) · stored (что лежит в базе
-    /// после записи).
+    /// (см. SyncRecords) · stored (что лежит в базе после записи).
     /// </summary>
     private static int RunSave(BodyOutput io, Caller who, JsonElement r)
     {
         var a = new SaveArgs(Req(r, "section"), ParseSeen(r), Flag(r, "touch"), ParseTouch(r, who.Role), Req(r, "body"),
                              Req(r, "reason"), OptLong(r, "keep_versions") ?? 0, Req(r, "archive_rule"),
-                             Req(r, "audit_diff"), OneOf(r, "snapshot", "save"), ParseRecords(r), ParseGone(r));
+                             Req(r, "audit_diff"), OneOf(r, "snapshot", "save"), ParseRecords(r));
         if (a.KeepVersions < 1) throw new BodyRequestException("ключ «keep_versions»: нужно целое не меньше 1");
         if (PyText.Strip(a.Body).Length == 0) throw new BodyRequestException("ключ «body»: текст раздела пуст");
         const string lost = "память роли НЕ записана";
@@ -66,8 +65,7 @@ internal static partial class MemoryWriteBody
         {
             Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
-            var (before, savedAt) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
-            CheckGone(io, before, a.Gone, lost);
+            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
             var touched = Touch(conn, p, who, a.Touch, a.Chat);
             var at = Now(conn);
 
@@ -96,7 +94,6 @@ internal static partial class MemoryWriteBody
 
             p.Step = "журнал";
             conn.Execute(InsertAudit, who.Actor, "save_phoenix", $"phoenix.{who.Role}.{a.Section}", a.AuditDiff);
-            var gone = ArchiveGone(conn, p, who, a.Section, a.Gone, savedAt, at);
             var mark = Snapshot(conn, p, a.Chat, who.Actor, a.Snapshot, at);
             var records = SyncRecords(conn, p, who, a.Section, a.Body, a.Records);
             Commit(conn, p);
@@ -110,58 +107,9 @@ internal static partial class MemoryWriteBody
                 ["touch"] = Lines(touched),
                 ["mark"] = Lines(mark),
                 ["records"] = records,
-                ["lost"] = gone,
                 ["stored"] = Stored(conn, who.Role, a.Section),
             };
         });
-    }
-
-    /// <summary>Ключ «lost» (необязательный): строки прежнего текста, которых в памяти роли больше нет, — кусок для архива.
-    /// Какие строки исчезли, судит клиент.</summary>
-    private static Chunk? ParseGone(JsonElement r)
-    {
-        if (!r.TryGetProperty("lost", out var part) || part.ValueKind == JsonValueKind.Null) return null;
-        if (part.ValueKind != JsonValueKind.Object) throw new BodyRequestException("ключ «lost»: нужен объект (topic и body)");
-        var gone = new Chunk(Req(part, "topic"), Req(part, "body"));
-        if (!gone.Topic.StartsWith(NoAddress, StringComparison.Ordinal))
-            throw new BodyRequestException($"ключ «lost»: тема куска обязана начинаться с «{NoAddress}»");
-        if (PyText.Strip(gone.Body).Length == 0) throw new BodyRequestException("ключ «lost»: текст куска пуст");
-        return gone;
-    }
-
-    /// <summary>Каждая строка куска обязана стоять в прежнем тексте раздела, знак в знак: иначе архив утверждал бы, что роль
-    /// это помнила.</summary>
-    private static void CheckGone(BodyOutput io, string? before, Chunk? gone, string lost)
-    {
-        if (gone is null) return;
-        var known = new HashSet<string>(PyText.SplitLines(before ?? ""), StringComparer.Ordinal);
-        if (PyText.SplitLines(gone.Body).Find(line => !known.Contains(line)) is { } foreign)
-            throw CardsCommon.Die(io, $"{lost}: среди исчезнувших строк названа та, которой в прежнем тексте раздела нет — "
-                                      + $"«{PyText.Head(foreign, 100)}»");
-    }
-
-    /// <summary>Исчезнувшие строки — одним куском без адреса в архив памяти, часом сохранения; точка возврата своя: сбой
-    /// назван, а раздел сохраняется. Ответ: state = done (id — номер куска) · no-table (архива в базе нет) · failed (reason).</summary>
-    private static JsonObject? ArchiveGone(CardsConn conn, Progress p, Caller who, string section, Chunk? gone, object? savedAt,
-                                           string at)
-    {
-        if (gone is null) return null;
-        if (!HasTable(conn, "phoenix_archive")) return new JsonObject { ["state"] = "no-table" };
-        p.Step = "исчезнувшие строки в архив";
-        conn.Savepoint("memory_gone");
-        try
-        {
-            conn.Execute(InsertArchived, who.Role, section, gone.Topic, gone.Body, (long)PyText.Length(gone.Body), at,
-                         who.Actor, savedAt);
-            var id = conn.LastRowId;
-            conn.Release("memory_gone");
-            return new JsonObject { ["state"] = "done", ["id"] = id };
-        }
-        catch (Exception e) when (OnlyThisPart(conn, e))
-        {
-            conn.RollbackTo("memory_gone");
-            return new JsonObject { ["state"] = "failed", ["reason"] = OneLine(e is PyError py ? py.Text : e.Message) };
-        }
     }
 
     /// <summary>Ответ look: at — час взгляда · looked (записан ли он: колонки confirmed_at может не быть) · touch, mark и

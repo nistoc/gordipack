@@ -236,7 +236,7 @@
 #                24 по журналу CI, 76 отдельными прогонами на Linux; иначе там только две приёмки, чьи случаи о Windows
 #                (bite-loud-cleanup.py и bite-recycle-bin-checks.py).
 #                выпуск 25.12, чтение базы через службу: добавлена bite-read-session.py (своя: базу строит из схемы
-#                источника и сеет сама). «Было» 0 17 0 — 13 случаев, у ③, ⑥ и ⑩ по две строки; поломки — только с
+#                источника и сеет сама). «Было» 0 18 0 — 13 случаев, у ③ три строки, у ⑥ и ⑩ по две; поломки — только с
 #                ключом --break, он стоит в шаге CI. Тем же выпуском bite-update-tools-back.py 0 35 0 → 0 37 0 — случай
 #                «план без --back ничего не пишет» и поломка на него.
 #                выпуск 25.12, перечень программ, которые открывают базу сами: добавлена bite-wall-readers.py (своя: деревья и
@@ -271,13 +271,16 @@
 #                выпуск 25.12, служебные отметки пишет служба: добавлена bite-house-marks.py (своя: база из empty_db, роли,
 #                записку, правила и соседний контур сеет сама). «Было» 0 63 0 — 15 случаев, почти у каждого несколько строк, и
 #                строка итога; 20 нарочных поломок — только с ключом --break, он стоит в шаге CI. Службы нет — код 2.
-#                выпуск 26.12, именованные запросы памяти ролей: bite-read-session.py 0 17 0 → 0 20 0 — случаи ⑭ (ответ равен
+<<<<<<< HEAD
+#                выпуск 26.12, последние записи мимо службы: bite-house-marks.py 0 63 0 → 0 81 0 — случаи ⑯–㉒ о пометке
+#                check-errors.py --resolve и о правилах, которые share-rules.py кладёт в базу соседа, по строке прибавили ⑬, ⑭
+#                и ⑮; нарочных поломок стало 30.
+=======
+#                выпуск 26.12, именованные запросы памяти ролей: bite-read-session.py 0 18 0 → 0 21 0 — случаи ⑭ (ответ равен
 #                ответу на тот же текст SQL), ⑮ (нехватка, лишнее значение, неизвестное имя) и ⑯ (служба без этого вопроса);
 #                bite-memory-read.py 0 37 0 → 0 40 0 — случай ⑪ (текста SQL в программах памяти нет) и две строки случая ⑫
 #                (служба исполняет каждый вызов; запроса, который никто не зовёт, нет).
-#                выпуск 26.12, исчезнувшее из памяти роли: добавлена bite-memory-lost.py (своя: базу строит устройством
-#                bite-memory-write.py). «Было» 0 36 0 — 13 случаев, 22 нарочные поломки (7 службы, 15 клиентов) и строка
-#                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
+>>>>>>> reads-named
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -322,7 +325,7 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
-bite-house-marks.py                      Г1     own  0 63 0
+bite-house-marks.py                      Г1     own  0 81 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0
@@ -339,7 +342,6 @@ bite-local-paths.py                      Г1     own  0 63 0
 bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-lost.py                      Г1     own  0 36 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
@@ -361,7 +363,7 @@ bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
-bite-read-session.py                     Г1     own  0 20 0
+bite-read-session.py                     Г1     own  0 21 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
 bite-recycle-bin-checks.py               Г1     own   0 21 0
 bite-review-queue.py                     Г1     own  0 7 0
