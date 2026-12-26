@@ -60,6 +60,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 # заголовок таблицы прав; у RCC он в рамке «═══», у прочих — «## §ПРАВА» либо «## §2 ПРАВА…»
 # 🩸 ПРЕДЛОЖЕНИЕ AIA 01 (карточка #644, замер их живой базы 2026-09-15): между знаком
@@ -411,7 +412,7 @@ def main() -> int:
     a = ap.parse_args()
     db = Path(a.db) if a.db else mezo_paths.live_db()
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__, check=True)
         memory = con.execute("SELECT role, section, body FROM phoenix "
                              "ORDER BY role, section").fetchall()
         # ключ права нужен суду прозы (карточка #709); старый реестр без столбца right_key

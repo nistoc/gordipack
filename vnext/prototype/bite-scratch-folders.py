@@ -29,7 +29,8 @@ own-scratch-folders) приёмка сама снимает с копии до �
      «убрать»; имя вторым звеном пути («scratchpad <РОЛЬ> <имя>/<другое>/») → «убрать»
   ④ правка 10 и 50 минут назад → «оставить: правка за последний час»; правка файла в
      глубине (каталоги — 2 часа назад) и дописывание в открытый файл (запись каталога
-     отстала на 2 часа) → тоже «оставить»; встречный: 2 часа назад → «убрать»
+     отстала на 2 часа; обход зовём ещё и сам, сразу после записи: пока запускается программа,
+     запись каталога успевает догнать файл) → тоже «оставить»; встречный: 2 часа назад → «убрать»
   ⑤ путь ровно 260 знаков и путь в 258 знаков Python, но 261 знак UTF-16 (эмодзи) →
      «отказ», назван с размером, при --apply не тронут; встречный: путь 259 знаков →
      убран; код 1 (ФС не даёт создать такой путь — «не проверено», код 2, без подделки)
@@ -171,6 +172,7 @@ import importlib.util
 import io
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -660,18 +662,6 @@ def age(path: Path, seconds_ago: float) -> None:
         os.utime(dirpath, (t, t))
 
 
-def settle(path: Path, seconds_ago: float) -> None:
-    """age() и ожидание, пока дерево после неё перестанет меняться (не больше трёх раз по секунде): у базы в режиме WAL
-    записи каталога о её соседях -wal и -shm пропадают уже после закрытия соединения, и час правки каталога сдвинулся бы
-    между двумя отпечатками — замер выглядел бы виновным."""
-    for _ in range(3):
-        age(path, seconds_ago)
-        was = fingerprint(path)
-        time.sleep(1)
-        if fingerprint(path) == was:
-            return
-
-
 def touch(path: Path, seconds_ago: float) -> None:
     t = time.time() - seconds_ago
     os.utime(path, (t, t))
@@ -708,6 +698,16 @@ def make_db(path: Path, with_messages: bool = True, wal: bool = False) -> None:
                 else "CREATE TABLE notes (id INTEGER PRIMARY KEY)")
     con.commit()
     con.close()
+
+
+def bring_wal_db(path: Path) -> None:
+    """База в режиме WAL, внесённая готовым файлом: собрана в стороне и скопирована. Собирать её на месте нельзя: час
+    правки каталога, где закрыли такую базу, Windows сдвигает ещё через 1,5–7 с (замер 25.12.2026), то есть между двумя
+    отпечатками, и замер выглядел бы виновным."""
+    side = SANDBOX / "made-aside" / path.name
+    make_db(side, wal=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(side, path)
 
 
 def tiny_contour_db(path: Path, role: str, tid: str, with_tid: bool = True,
@@ -1033,9 +1033,9 @@ def main() -> int:
 
         # ── ① замер ничего не меняет ──
         d = scratch(1) / n("wal")
-        make_db(d / "snap.sqlite", wal=True)
+        bring_wal_db(d / "snap.sqlite")
         (d / "note.txt").write_text("x", encoding="utf-8")
-        settle(d, 2 * DAY)
+        age(d, 2 * DAY)
         folder(scratch(1), n("plain1"))
         before = fingerprint(root(1))
         code, out, _t = run_tool(tool, stand, root(1), trash(1), "--role", role)
@@ -1093,6 +1093,10 @@ def main() -> int:
              + (f" · НЕ СОВПАЛО: {sorted(bad3)}" if bad3 else ""))
 
         # ── ④ свежая правка ──
+        spec = importlib.util.spec_from_file_location(f"scratch_folders_copy_{token}", str(tool))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod          # dataclasses ищут свой модуль в sys.modules
+        spec.loader.exec_module(mod)
         folder(scratch(4), n("fresh"), seconds_ago=600)
         folder(scratch(4), n("f50"), seconds_ago=50 * 60)
         folder(scratch(4), n("stale"), seconds_ago=7200)
@@ -1111,6 +1115,7 @@ def main() -> int:
             held4.flush()
             stale_entry = next(e for e in os.scandir(open4) if e.name == "log.txt").stat().st_mtime
             stale = time.time() - stale_entry > 3600
+            seen4 = time.time() - mod.scan_tree(open4).last_edit < 3600
             code, out, _t = run_tool(tool, stand, root(4), trash(4), "--role", role)
         finally:
             held4.close()
@@ -1121,13 +1126,13 @@ def main() -> int:
                   "2 часа назад → «убрать»")
         detail4 = (f"код {code} · 10 минут: «{got4['fresh']}» · 50 минут: «{got4['f50']}» · в глубине: "
                    f"«{got4['deep4']}» · открытый файл: «{got4['open4']}» (запись каталога отстала: "
-                   f"{stale}) · 2 часа: «{got4['stale']}»")
+                   f"{stale}; обход сразу после записи её увидел: {seen4}) · 2 часа: «{got4['stale']}»")
         if not stale:
             unmeasured(title4, "запись каталога у открытого файла не отстала — дописывание "
                                "неотличимо от обычной правки; " + detail4)
         else:
             case(title4,
-                 code == 0 and all(got4[x] == keep_words for x in ("fresh", "f50", "deep4", "open4"))
+                 code == 0 and seen4 and all(got4[x] == keep_words for x in ("fresh", "f50", "deep4", "open4"))
                  and got4["stale"] == "убрать", detail4)
 
         # ── ⑤ путь от 260 знаков UTF-16 ──
@@ -1492,10 +1497,6 @@ def main() -> int:
              f"{'равен' if before == after else 'ИЗМЕНИЛСЯ — ' + fp_diff(before, after)}")
 
         # ── ㉒ проверка прихода в корзину ──
-        spec = importlib.util.spec_from_file_location(f"scratch_folders_copy_{token}", str(tool))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = mod          # dataclasses ищут свой модуль в sys.modules
-        spec.loader.exec_module(mod)
         came = mod.arrived_words((5, 1000), (6, 1000 + 4096), 4096)
         no_item = mod.arrived_words((5, 1000), (5, 1000 + 4096), 4096)
         no_size = mod.arrived_words((5, 1000), (6, 1010), 4096)

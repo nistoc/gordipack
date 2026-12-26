@@ -20,12 +20,12 @@ guard-rule-expiry.py — НАСТУПЛЕНИЕ СРОКОВ ГОДНОСТИ З
 """
 import argparse
 import re
-import sqlite3
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 CARD = re.compile(r"(?:карточк|задач)\w*\s*#(\d+)", re.I)
 # ⚠️ ГОЛАЯ ДАТА — НЕ ПРИЗНАК. Первый прогон судил любую дату как срок и дал 4 ложных
@@ -94,7 +94,7 @@ def main():
     db = Path(a.db) if a.db else mezo_paths.live_db()
     if not db.exists():
         sys.exit(f"⛔ СРОКИ НЕ ПРОВЕРЕНЫ: базы нет ({db}) — это не «чисто»")
-    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    conn = mezo_read.connect(db, __file__, check=True)
     red, yellow, skipped, total = judge(conn, a.days)
     conn.close()
     for key, why in red:

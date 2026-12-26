@@ -453,16 +453,17 @@ def main():
     ap.add_argument("--soft", action="store_true",
                     help="код 0 всегда, находки строками «⚠️» (для общего прогона guard-all.py)")
     a = ap.parse_args()
+    # ⚖️ Импорт здесь, а не в шапке: save-phoenix.py грузит этот файл ради save_lines(),
+    # и соседние модули ему не нужны — их отсутствие не должно ронять сохранение.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import mezo_read       # чтение базы — через службу
     if a.db:
         db = Path(a.db)
     else:
-        # ⚖️ Импорт здесь, а не в шапке: save-phoenix.py грузит этот файл ради save_lines(),
-        # и соседний модуль путей ему не нужен — его отсутствие не должно ронять сохранение.
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import mezo_paths  # пути машины выводятся, не впечатаны
         db = mezo_paths.live_db()
     try:
-        con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__, check=True)
         con.execute("SELECT 1 FROM phoenix LIMIT 1")
     except sqlite3.Error as e:
         print(f"⛔ память не прочитана ({e}) — НЕ ПРОВЕРЕНО, это не «чисто»")

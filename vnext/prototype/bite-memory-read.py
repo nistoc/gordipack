@@ -74,18 +74,18 @@ TOOLS = tuple(dict.fromkeys(tool for tool, _args, _words in CALLS))
 # Программы и модули, которые читают память ролей через службу
 MEMORY_PROGRAMS = ("read-phoenix.py", "save-phoenix.py", "find-phoenix.py", "mezo_memory.py", "machine_layer.py", "read_mark.py",
                    "memory-archive.py", "memory-records.py")
-OPENS_ITSELF = "базу открывает сама (sqlite3), а именованные запросы есть только у соединения службы"
+BY_TEXT = "читает через службу текстом SQL: память для неё — одна из многих таблиц, на имена она переводится своим выпуском"
 # Где текст SQL к таблицам памяти остался: (программа, функция) → почему
 LEFT = {
     ("read_mark.py", "latest_mark"): "зовёт её first_touch: он пишет и идёт своим соединением sqlite3",
-    ("write-message.py", "_save_phoenix_alongside"): OPENS_ITSELF,
-    ("dashboard.py", "collect"): OPENS_ITSELF,
-    ("stats.py", "collect"): OPENS_ITSELF,
-    ("role-prompts.py", "counts"): OPENS_ITSELF,
-    ("phoenix_lag.py", "_look"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
-    ("phoenix_lag.py", "seen_at"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
-    ("phoenix_lag.py", "memory_lag"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
-    ("phoenix_lag.py", "_roles"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
+    ("write-message.py", "_save_phoenix_alongside"): BY_TEXT,
+    ("dashboard.py", "collect"): BY_TEXT,
+    ("stats.py", "collect"): BY_TEXT,
+    ("role-prompts.py", "counts"): BY_TEXT,
+    ("phoenix_lag.py", "_look"): BY_TEXT,
+    ("phoenix_lag.py", "seen_at"): BY_TEXT,
+    ("phoenix_lag.py", "memory_lag"): BY_TEXT,
+    ("phoenix_lag.py", "_roles"): BY_TEXT,
 }
 # Обращение к таблице памяти в тексте SQL; «{}» — имя таблицы, подставленное в строку: у программ памяти оно тоже провал
 MEMORY_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+phoenix|\btable_info\(phoenix|\bname\s*=\s*'phoenix")

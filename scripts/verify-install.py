@@ -9,8 +9,12 @@
 пары «ключ файла → отпечаток тела». Служба отдаёт свёртку записи и число файлов, но тела не
 перечитывает; сверка имён (guard-install-lag.py) тела тоже не читает. Эта команда делает то, чего
 нет нигде: берёт каждую пару записи, находит файл на диске, считает отпечаток его тела и сравнивает
-с записанным. Работает без службы, хранилище открывает только на чтение, ни одного файла не пишет
+с записанным. Запись читает служба того же контура (mezo_read.py), ни одного файла команда не пишет
 (даже байт-код: sys.dont_write_bytecode).
+
+СЛУЖБА НЕ ОТВЕЧАЕТ — ЭТО НАХОДКА, А НЕ ОТКАЗ. Служба — часть установки, поэтому исход «расходится»
+(код 1): команда судит её тем же разбором, что guard-wall.py, называет причину и говорит прямо, что
+тела файлов не сверены — запись установки прочитать нечем.
 
 ТОТ ЖЕ КОД, ЧТО У УСТАНОВЩИКА. Отпечаток (digest), ключ записи (fingerprint_key), признак второго
 каталога, сам второй каталог (second_install_dir), путь файла по ключу (install_path) и каталог
@@ -34,7 +38,8 @@ prototype_install_dir файла путей контура (просматрив
   Списки печатаются целиком, с числом в заголовке блока; ничего не обрезается.
 
 ИСХОДЫ И КОДЫ (старшинство сверху вниз)
-  расходится ...... 1  есть пара записи с изменённым телом или с телом, которого нет на диске
+  расходится ...... 1  есть пара записи с изменённым телом или с телом, которого нет на диске · служба
+                       не цела или не отвечает
   нечем сверять ... 3  записи нет · хранилище не читается · запись не разбирается · второй каталог
                        не объявлен или не найден (сказано, сколько пар не сверено)
   совпало ......... 0  все пары записи сверены и равны; названо число сверенных файлов
@@ -45,7 +50,7 @@ prototype_install_dir файла путей контура (просматрив
 (второй каталог — путь, «не объявлен» или «нет (причина)»). Она стоит третьей строкой вывода — после заголовка команды и
 строки о границе отпечатка. В двух ранних исходах «нечем сверять» её НЕТ: команда останавливается раньше, чем знает, что
 сверять, и печатает только заголовок, строку о границе и «ИТОГ: НЕЧЕМ СВЕРЯТЬ — …» (код 3). Эти исходы:
-установщик рядом с командой не загрузился (update-tools.py); контейнер группы не найден (путь к хранилищу не определён).
+установщик рядом с командой не загрузился (update-tools.py, mezo_read.py); контейнер группы не найден (путь к хранилищу не определён).
 Во всех остальных исходах строка есть. База берётся по --db или боевая; каталог скриптов всегда из контура группы; второй каталог — по файлу
 путей рядом с базой. По копии базы вне контура строка показывает и копию, и каталоги контура: так видно, что сверено с чем.
 """
@@ -90,12 +95,27 @@ def load_installer():
     return module
 
 
-def read_record(db: pathlib.Path) -> tuple[str | None, str | None]:
-    """(значение записи, причина-слова). Хранилище открывается только на чтение."""
+def judge_service(tools: pathlib.Path, db: pathlib.Path) -> tuple[bool, str]:
+    """Служба контура: те же слова и тот же разбор, что у guard-wall.py (его функция judge), плюс самопроверка службы.
+    Печатает строку о ней; возвращает (есть ли находка, слова)."""
+    wall_guard = tools / "guard-wall.py"
+    if not wall_guard.is_file():
+        print("служба: guard-wall.py рядом нет — службу этот выпуск не проверяет")
+        return False, ""
+    spec = importlib.util.spec_from_file_location("guard_wall_loaded", wall_guard)
+    gw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gw)
+    outcome, words = gw.judge(tools, db, deep=True)
+    failed = outcome == "fail"
+    print(("⛔ " if failed else "") + "служба: " + words)
+    return failed, words
+
+
+def read_record(mezo_read, tools: pathlib.Path, db: pathlib.Path) -> tuple[str | None, str | None]:
+    """(значение записи, причина-слова). Читает служба проверяемого контура; её отказ — исключение mezo_read.NoService."""
     try:
-        con = sqlite3.connect(pathlib.Path(db).resolve().as_uri() + "?mode=ro", uri=True)
+        con = mezo_read.connect(db, tools / "verify-install.py", quiet=True)
         try:
-            con.execute("PRAGMA query_only=ON")
             row = con.execute("SELECT value FROM meta WHERE key=?", (RECORD_KEY,)).fetchone()
         finally:
             con.close()
@@ -176,6 +196,7 @@ def main(argv: list[str]) -> int:
     print(BOUNDARY)
     try:
         upd = load_installer()
+        import mezo_read            # здесь, а не в шапке: --help и отказ по аргументам обходятся без соседей
     except Exception as e:          # noqa: BLE001 — любая беда загрузки названа словами
         return nothing_to_check(f"установщик update-tools.py рядом с командой не загрузился ({type(e).__name__}: {e})")
 
@@ -198,7 +219,15 @@ def main(argv: list[str]) -> int:
     second_text = str(second_dir) if second_dir is not None else ("не объявлен" if not second_note else f"нет ({second_note})")
     print(f"сверяется: база {db} · каталог скриптов {tools} · второй каталог — {second_text}")
 
-    raw, why = read_record(db)
+    try:
+        raw, why = read_record(mezo_read, tools, db)
+    except mezo_read.NoService as refusal:
+        failed, words = judge_service(tools, db)
+        if not failed:
+            words = f"на чтение не ответила: {refusal}"
+            print("⛔ служба: " + words)
+        print(f"ИТОГ: РАСХОДИТСЯ — служба: {words} · тела файлов не сверены: запись установки читает служба")
+        return EXIT_DIVERGES
     if why:
         return nothing_to_check(why)
     pairs, why = parse_record(raw)
@@ -295,19 +324,7 @@ def main(argv: list[str]) -> int:
             print(f"    не прочитано: {key}")
     print()
 
-    # СЛУЖБА: те же слова и тот же разбор, что у guard-wall.py (его функция judge), плюс самопроверка службы.
-    wall_fail = False
-    wall_words = ""
-    wall_guard = tools / "guard-wall.py"
-    if wall_guard.is_file():
-        spec = importlib.util.spec_from_file_location("guard_wall_loaded", wall_guard)
-        gw = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gw)
-        outcome, wall_words = gw.judge(tools, db, deep=True)
-        wall_fail = outcome == "fail"
-        print(("⛔ " if wall_fail else "") + "служба: " + wall_words)
-    else:
-        print("служба: guard-wall.py рядом нет — службу этот выпуск не проверяет")
+    wall_fail, wall_words = judge_service(tools, db)
 
     if changed or gone or wall_fail:
         parts = [f"тело изменено: {len(changed)}", f"тела нет на диске: {len(gone)}",

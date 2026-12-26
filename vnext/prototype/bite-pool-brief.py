@@ -121,6 +121,13 @@ def brief(db, role, tool=None):
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def serve(folder):
+    """Каталогу копии — адрес службы испытуемого места: базу сводка читает через неё."""
+    why = mezo_stand.give_service(Path(ИСПЫТУЕМЫЙ).parent, folder)
+    if why:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}\n   Это отказ мерить, а не провал: код 2.")
+
+
 def broken_copy(out_dir, name, anchor, replacement):
     """Копия испытуемого с нарочной поломкой. Якорь обязан найтись РОВНО один раз —
     иначе «ПРИЁМКА НЕ СОСТОЯЛАСЬ», а не поломка мимо цели. Окончания строк якоря —
@@ -134,6 +141,7 @@ def broken_copy(out_dir, name, anchor, replacement):
                          f"{text.count(anchor)} раз в role-brief.py (нужен ровно 1)")
     path = Path(out_dir) / f"role-brief-{name}.py"
     path.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    serve(out_dir)
     return path
 
 
@@ -155,6 +163,7 @@ def broken_common_copy(out_dir, name, anchor, replacement):
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copy(ИСПЫТУЕМЫЙ, folder / "role-brief.py")
     (folder / "mezo_paths.py").write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    serve(folder)
     (Path(out_dir) / "local").mkdir(exist_ok=True)
     (Path(out_dir) / "local" / "paths.json").write_text(
         json.dumps({"container": str(mezo_paths.container_root())}), encoding="utf-8")

@@ -485,7 +485,7 @@ CLIENT_BREAKS = (
     ("брошенный ответ службе не назван", "self.connection._service.dropped.append(self._more)", "pass", "④"),
     ("неизвестное имя отвергнуто без слов про обновление", "if any(words in error[\"internal\"] for words in _UNKNOWN):", "if False:", "⑮"),
     ("прежняя служба отвергнута без слов про обновление", '("службе неизвестен", "служба не знает")', '("служба не знает",)', "⑯"),
-    ("quiet не слушают", "    if not quiet:\n        sys.stderr.write", "    if True:\n        sys.stderr.write", "⑧"),
+    ("quiet не слушают", "    if lead:\n        sys.stderr.write", "    if True:\n        sys.stderr.write", "⑧"),
 )
 SERVICE_BREAKS = (
     ("ответ кончается на первой порции", "ReadSession.cs", "                    more = true;\n", "                    more = rows < 0;\n", "①"),

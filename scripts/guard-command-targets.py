@@ -23,11 +23,11 @@
 """
 import argparse
 import re
-import sqlite3
 import sys
 from pathlib import Path
 
 import mezo_paths
+import mezo_read                    # чтение базы — через службу
 
 # Строка не приказывает, а ПРЕДОСТЕРЕГАЕТ — судим по тому, что она делает с читателем.
 # Тот же приём, что в признаке «форма вызова»: иначе роль, записавшая урок «⛔ не зови так:
@@ -77,7 +77,7 @@ def run(db_path, prompts_dir, verbose=False, only_role=None):
     """
     scripts = mezo_paths.mezo_root(__file__) / "scripts"
     red, yellow = [], []
-    conn = sqlite3.connect(db_path)
+    conn = mezo_read.connect(db_path, __file__, check=True)
 
     # ⛔ ОПЕЧАТКА В ИМЕНИ РОЛИ НЕ ИМЕЕТ ПРАВА ПЕЧАТАТЬ ЗЕЛЁНОЕ. Без этой проверки
     # `--role CHROM` отобрал бы НОЛЬ строк и честно доложил «целей нет» — то есть выдал

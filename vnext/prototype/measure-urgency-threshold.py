@@ -18,14 +18,14 @@
 Такие записки попадут в «ответа не было» и потянут порог ВВЕРХ (мы решим, что ждать надо
 дольше, чем на самом деле). ⇒ Число, которое здесь выходит, — это ВЕРХНЯЯ оценка порога.
 
-⛔ Живую базу открываем ТОЛЬКО на чтение: Mode=ReadOnly + PRAGMA query_only + один SELECT.
+⛔ Базу этот замер сам не открывает: строки отдаёт служба, и только на чтение.
 """
 import argparse
 import re
-import sqlite3
 import sys
 from datetime import datetime
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 DEFAULT_DB = str(mezo_paths.live_db())
 REF = re.compile(r"#(\d{3,5})")
@@ -37,8 +37,7 @@ def parse_ts(s: str) -> datetime:
 
 
 def load(db: str):
-    con = sqlite3.connect(f"file:{db.replace(chr(92), '/')}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(db, __file__)
     msgs = con.execute(
         # ⚡ Вид: порог выводится из ВСЕЙ истории приоритетов, не из последней недели.
         "SELECT id, writer_role, timestamp, priority, body_md FROM messages_all ORDER BY id"

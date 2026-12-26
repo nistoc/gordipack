@@ -47,6 +47,7 @@ HERE = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(HERE))
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402 — база стенда так же, как её открывает испытуемый: пишет он отметками службы
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 import mezo_target  # noqa: E402 — какую копию контура испытуем (образец: bite-rules-from-pack.py)
 
@@ -81,6 +82,11 @@ def case(title, verdict, detail) -> bool:
 
 # ── ЗАГРУЗКА ИСПЫТУЕМОГО (нарочные поломки — в памяти, тем же приёмом, что у
 #    bite-rules-from-pack.py: load_rfp) ───────────────────────────────────────────────
+
+def contour_conn(db):
+    """Соединение с базой стенда, какое открывает сам испытуемый: через службу, найденную от его места."""
+    return mezo_read.connect(db, RFP_PATH)
+
 
 def load_rfp(patch=None, name="rfp_annex_bite"):
     src = RFP_PATH.read_text(encoding="utf-8")
@@ -260,7 +266,7 @@ def main() -> int:
     pack_dir3 = make_fixture_pack(fx3, {key3: (body3, annex3)})
     circuit_db3 = fx3 / "circuit.db"
     make_circuit_db(circuit_db3, rules=[], meta={"template_checkout": str(pack_dir3)})
-    conn3 = sqlite3.connect(f"file:{circuit_db3.as_posix()}?mode=rw", uri=True)
+    conn3 = contour_conn(circuit_db3)
     pconn3 = rfp_mod.open_pack_db(pack_dir3)
     rfp_mod.adopt_keys(conn3, circuit_db3, pconn3, {}, [key3], None,
                        "владелец, приёмка ③", True, "BITE", source=pack_dir3, annex_force=False)
@@ -277,7 +283,7 @@ def main() -> int:
     pack_dir4 = make_fixture_pack(fx4, {key4: (body4, annex4)})
     circuit_db4 = fx4 / "circuit.db"
     make_circuit_db(circuit_db4, rules=[])
-    conn4 = sqlite3.connect(f"file:{circuit_db4.as_posix()}?mode=rw", uri=True)
+    conn4 = contour_conn(circuit_db4)
     pconn4 = rfp_mod.open_pack_db(pack_dir4)
     out4 = io_capture(lambda: rfp_mod.adopt_keys(conn4, circuit_db4, pconn4, {}, [key4], None,
                                                  None, False, None, source=pack_dir4))
@@ -297,7 +303,7 @@ def main() -> int:
     make_circuit_db(circuit_db5, rules=[{"rule_key": key5, "body": "старое тело\n"}])
     merged_file5 = fx5 / "merged.txt"
     merged_file5.write_text(merged5, encoding="utf-8")
-    conn5 = sqlite3.connect(f"file:{circuit_db5.as_posix()}?mode=rw", uri=True)
+    conn5 = contour_conn(circuit_db5)
     pconn5 = rfp_mod.open_pack_db(pack_dir5)
     rfp_mod.merge_key(conn5, circuit_db5, pconn5, {}, key5, None, str(merged_file5),
                       "владелец, приёмка ⑤", True, "BITE", source=pack_dir5, annex_force=False)
@@ -349,7 +355,7 @@ def main() -> int:
     pack_dir8 = make_fixture_pack(fx8, {key8: (body8, annex8)})
     circuit_db8 = fx8 / "circuit.db"
     make_circuit_db(circuit_db8, rules=[{"rule_key": key8, "body": body8}])  # текст = пакету ⇒ same
-    conn8 = sqlite3.connect(f"file:{circuit_db8.as_posix()}?mode=rw", uri=True)
+    conn8 = contour_conn(circuit_db8)
     pconn8 = rfp_mod.open_pack_db(pack_dir8)
     rfp_mod.cmd_annexes(conn8, circuit_db8, pconn8, pack_dir8, {}, {}, ["universal"], set(),
                         True, "BITE", False)
@@ -366,7 +372,7 @@ def main() -> int:
     pack_dir9 = make_fixture_pack(fx9, {key9: (body9, annex9)})
     circuit_db9 = fx9 / "circuit.db"
     make_circuit_db(circuit_db9, rules=[{"rule_key": key9, "body": body9}])
-    conn9 = sqlite3.connect(f"file:{circuit_db9.as_posix()}?mode=rw", uri=True)
+    conn9 = contour_conn(circuit_db9)
     pconn9 = rfp_mod.open_pack_db(pack_dir9)
     out9 = io_capture(lambda: rfp_mod.cmd_annexes(conn9, circuit_db9, pconn9, pack_dir9, {}, {},
                                                   ["universal"], set(), False, None, False))

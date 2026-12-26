@@ -83,6 +83,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mezo_paths  # noqa: E402 — своя копия рядом (vnext-tools), как у measure-tool-brevity.py
+import mezo_read   # noqa: E402 — чтение базы — через службу
 
 # Абсолютные пути от расположения ЭТОГО файла, а не от текущего каталога (R15a) —
 # тот же класс, из-за которого относительный вызов инструментов контура запрещён.
@@ -172,7 +173,7 @@ def chars_before(role: str, db_arg: str, cache: dict[str, int]) -> int:
     return cache[role]
 
 
-def record_info(conn: sqlite3.Connection, record_id: int) -> tuple[str, str] | None:
+def record_info(conn: mezo_read.Connection, record_id: int) -> tuple[str, str] | None:
     """(раздел, тело) записи по id — прямо из phoenix_records, не из вывода поиска."""
     try:
         row = conn.execute("SELECT section, body FROM phoenix_records WHERE id=?",
@@ -182,7 +183,7 @@ def record_info(conn: sqlite3.Connection, record_id: int) -> tuple[str, str] | N
     return (row[0], row[1]) if row else None
 
 
-def match_status(conn: sqlite3.Connection, record_ids: list[str],
+def match_status(conn: mezo_read.Connection, record_ids: list[str],
                   expect_word: str) -> tuple[str, int | None, str | None]:
     """(исход, номер записи 1..3 где нашлось — либо None, раздел ЭТОЙ записи).
 
@@ -206,7 +207,7 @@ def match_status(conn: sqlite3.Connection, record_ids: list[str],
 
 
 def measure_one(q: dict, db_arg: str, before_cache: dict[str, int],
-                 conn: sqlite3.Connection, use_section: bool, actor: str) -> dict:
+                 conn: mezo_read.Connection, use_section: bool, actor: str) -> dict:
     role = str(q["role"]).upper()
     query_text = str(q["query"])
     expected_section = q.get("section")
@@ -383,7 +384,7 @@ def main() -> int:
     db_path = Path(args.db).resolve()
     db_arg = str(db_path)
     try:
-        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+        conn = mezo_read.connect(db_path, __file__)
         conn.execute("SELECT 1 FROM phoenix_records LIMIT 1")
     except sqlite3.Error as e:
         print(f"⛔ поиск не запускается: база {db_path} недоступна для чтения "

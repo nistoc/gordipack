@@ -145,6 +145,12 @@ def connect(db, dry, **kw):
     return conn
 
 
+def announce():
+    """Те же две строки без копии базы — программе, которая сама базу только читает, а холостую запись откатывает служба."""
+    print(BANNER, file=sys.stderr)
+    atexit.register(_finish, None)
+
+
 def _source_path(db, is_uri: bool) -> Path:
     """Путь к файлу источника — из голого пути ИЛИ из готовой URI-строки (`file:...?...`).
 
@@ -250,10 +256,11 @@ def _connect_dry(db, **kw):
 
 
 def _finish(conn):
-    try:
-        conn.rollback()
-    except sqlite3.Error:
-        pass
+    if conn is not None:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
     print("⟨ХОЛОСТОЙ ПРОГОН ЗАВЕРШЁН⟩ НИЧЕГО НЕ ЗАПИСАНО. Номера и метки выше — то, что "
           "получилось бы; ссылаться на них нельзя.", file=sys.stderr)
 

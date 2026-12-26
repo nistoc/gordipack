@@ -5,6 +5,9 @@ check-errors.py — COORD: быстрый сбор ошибок двойной �
     python <КОНТУР>/.mezosync/scripts/check-errors.py
     python <КОНТУР>/.mezosync/scripts/check-errors.py --resolve 5 7
     python <КОНТУР>/.mezosync/scripts/check-errors.py --stats
+
+Показ и счёт читает служба контура (mezo_read.py); службы нет — код 69 и причина. Пометку --resolve программа пишет в базу
+сама: она в перечне писателей mezo_wall.SANCTIONED_WRITERS, а команды службы, которая ставит эту пометку, пока нет.
 """
 
 import argparse
@@ -14,6 +17,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import mezo_read
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 try:
     import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
@@ -46,21 +50,17 @@ def main():
         print(f"ERR: БД не найдена: {db_path}", file=sys.stderr)
         sys.exit(1)
 
-    conn = sqlite3.connect(str(db_path), timeout=5)
-    if mezo_wall is not None:
-        mezo_wall.register_writer(conn)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=5000")
-
-    _ensure_resolved_column(conn)
-
     if args.resolve:
+        conn = sqlite3.connect(str(db_path), timeout=5)
+        if mezo_wall is not None:
+            mezo_wall.register_writer(conn)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        _ensure_resolved_column(conn)
         _resolve(conn, args.resolve)
-    elif args.stats:
-        _stats(conn)
     else:
-        _show_open(conn)
-
+        conn = mezo_read.connect(db_path, __file__)
+        (_stats if args.stats else _show_open)(conn)
     conn.close()
 
 

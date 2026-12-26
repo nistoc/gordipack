@@ -132,14 +132,15 @@ def build_src(root, unsaved_lines):
 
 
 def run(lines, push_version=PUSH_VERSION, trace=True, frozen=None, push="tombstone", broken=None):
-    """broken — (что заменить, на что) в КОПИИ испытуемого на стенде; соседи испытуемого
-    (rule_status.py, mezo_paths.py) берутся из его каталога через PYTHONPATH."""
+    """broken — (что заменить, на что) в КОПИИ испытуемого на стенде; вместе с ней едут его соседи и адрес
+    службы (mezo_stand.copy_tool): базу испытуемый читает через службу."""
     tmp = str(mezo_stand.new("bite-presc-"))
     db = os.path.join(tmp, "c.db")
     root = os.path.join(tmp, "src")
     build_db(db, push_version, trace, frozen, push)
     build_src(root, lines)
-    target, env = CHECK, mezo_stand.stand_env(tmp)  # карточка #613: env закреплён за стендом
+    target = CHECK
+    env = mezo_stand.stand_env(tmp)  # карточка #613: env закреплён за стендом; отдельной строкой — пару проверка не разбирает
     if broken is not None:
         src = open(CHECK, encoding="utf-8").read()
         old, new = broken
@@ -149,12 +150,9 @@ def run(lines, push_version=PUSH_VERSION, trace=True, frozen=None, push="tombsto
             mezo_stand.release(tmp)
             return (f"⛔ НЕ ЗАПУСТИЛСЯ: строка-цель поломки найдена {src.count(old)} раз (нужна "
                     f"одна) — испытуемое изменилось, поломку надо пересмотреть: {old[:80]!r}"), None
-        target = os.path.join(tmp, "check-retired-mechanism.py")
+        target = str(mezo_stand.copy_tool(CHECK, tmp))
         with open(target, "w", encoding="utf-8") as f:
             f.write(src.replace(old, new))
-        # среда — снова прямо от стенда: проверка check-acceptance-env.py видит stand_env( в
-        # присваивании, а пересборку dict(env, …) не прослеживает (нашёл общий прогон эталона 12.10)
-        env = mezo_stand.stand_env(tmp, PYTHONPATH=os.path.dirname(os.path.abspath(CHECK)))
     r = subprocess.run([sys.executable, target, "--db", db, "--root", root, "--only", "no-push-without-owner"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     mezo_stand.release(tmp)  # уборка отложена до исхода прогона
