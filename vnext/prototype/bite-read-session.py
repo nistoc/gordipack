@@ -173,6 +173,13 @@ elif part == "copy":
         # пустой файл с этим именем SQLite создаёт до отказа — у прежнего mode=ro с query_only было так же
         if os.path.exists(target) and os.path.getsize(target):
             result.append(f"{name}: копия базы записана, {os.path.getsize(target)} байт")
+    # программы, открывавшие базу сами, шлют query_only=ON — через службу он обязан проходить; снятие живёт один вопрос
+    con = mezo_read.connect(db, __file__)
+    for sql in ("PRAGMA query_only=ON", "PRAGMA query_only=0"):
+        if said := outcome(con, sql, ())["failure"]:
+            result.append(f"{sql}: {said}")
+    if (held := con.execute("PRAGMA query_only").fetchall()) != [(1,)]:
+        result.append(f"после снятия запрет не вернулся: {held}")
 elif part == "abandoned":
     connection = mezo_read.connect(db, __file__)
     cursor = connection.execute(MANY.replace("FROM c", "FROM c, messages"))
