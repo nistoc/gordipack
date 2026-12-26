@@ -168,10 +168,10 @@ SERVICE_BREAKS = {
         "                a = a with { Snapshot = null };\n            }\n"
         "            var touched = Touch(conn, p, who, a.Touch, a.Chat);\n            var at = Now(conn);\n\n", {"⑪"}),
     "touch-survives-refusal": (
-        SAVE, "            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n",
+        SAVE, "            var (before, savedAt) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n",
         "            if (BiteBroken(\"touch-survives-refusal\"))\n            {\n"
         "                Touch(conn, p, who, a.Touch, a.Chat);\n                conn.Commit();\n                Begin(conn, p);\n"
-        "            }\n            var (before, _) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n", {"⑪"}),
+        "            }\n            var (before, savedAt) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);\n", {"⑪"}),
     "look-renews-text-age": (
         SAVE, "            if (looked) conn.Execute(UpdateLook, at, who.Role, a.Section);\n",
         "            if (looked) conn.Execute(BiteBroken(\"look-renews-text-age\")\n"

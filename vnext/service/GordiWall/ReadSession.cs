@@ -11,7 +11,7 @@ namespace GordiWall;
 /// Файл базы открывает служба, только на чтение; программа знает путь, но сама его не открывает. Пишет режим одно — отметки
 /// из перечня Marks: служебные строки программ (подсказка показана, объявление о правке взято, замер снят). Текст запросов
 /// лежит здесь, программа передаёт только значения. Память, ленту, правила, карточки, права и слова владельца отметки не
-/// пишут: у них свои тела службы. Снять запросом копию базы (VACUUM INTO) или завести временную таблицу тоже нельзя: см. NoWrites.
+/// пишут: у них свои тела службы.
 ///
 /// РАЗГОВОР. По одному документу JSON в строке: строка вопроса на стандартный ввод — строка ответа на стандартный вывод,
 /// строго по очереди. Ввод закрыт — служба выходит с кодом 0: программа кончилась или упала, процесс за ней не остаётся.
@@ -180,13 +180,6 @@ internal static class ReadSession
         ["pack-base"] = [new("INSERT INTO meta (key, value) VALUES ('pack_rules_base', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value")],
         ["pack-skip"] = [new("INSERT INTO meta (key, value) VALUES ('pack_rules_skipped', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value")],
     };
-
-    /// <summary>
-    /// Открытия «только на чтение» мало: оно запрещает менять саму базу, а «VACUUM INTO 'файл'» пишет её целиком рядом.
-    /// query_only отвечает на это тем же отказом, что и на запись. Ставится перед каждым вопросом, а не один раз при
-    /// открытии: иначе его снимал бы вопрос «PRAGMA query_only=OFF».
-    /// </summary>
-    private const string NoWrites = "PRAGMA query_only=ON";
 
     private static readonly JsonWriterOptions JsonOut = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, SkipValidation = true };
 
@@ -364,7 +357,6 @@ internal static class ReadSession
         {
             var conn = q.GetProperty("conn").GetInt64();
             if (!_connections.TryGetValue(conn, out var db)) throw new InvalidOperationException($"соединения с номером {conn} служба не держит");
-            db.Exec(NoWrites);
             var statement = SqliteStatement.Prepare(db, sql);
             if (statement is null)
             {

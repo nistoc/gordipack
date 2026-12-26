@@ -79,10 +79,20 @@ internal static class ReadQueries
               FROM phoenix_archive WHERE role = :role ORDER BY id
             """,
 
-        // часы записи раздела, из которых унесены куски за промежуток
+        // часы записи раздела, из которых унесены куски за промежуток. Исчезнувшие строки сюда не входят: их кладёт в архив
+        // само сохранение, а не перенос, и раздел от этого короче не становится
         ["memory-archive-origins"] = """
             SELECT origin_saved_at FROM phoenix_archive
              WHERE role = :role AND section = :section AND moved_at >= :since AND moved_at <= :until
+               AND topic NOT GLOB '⟨без адреса⟩ *' AND topic NOT GLOB '⟨адрес: *'
+            """,
+
+        // куски без адреса — строки, исчезнувшие при сохранении раздела, пока роль не назвала, куда ушло дело; сам текст —
+        // только при texts = 1
+        ["memory-archive-lost"] = """
+            SELECT id, section, topic, moved_at, origin_saved_at, body_chars,
+                   length(body) - length(replace(body, char(10), '')) + 1 AS lines, CASE WHEN :texts THEN body END AS body
+              FROM phoenix_archive WHERE role = :role AND topic GLOB '⟨без адреса⟩ *' ORDER BY id
             """,
 
         // ── записи памяти: разделы, разобранные на куски с полями ──
