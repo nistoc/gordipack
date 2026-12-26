@@ -9,8 +9,8 @@
 ЧТО СУДИТСЯ — на стенде; базу приёмка строит из схемы пакета, контур не нужен:
   ① каждый адрес GET из ApiEndpoints.cs отвечает 200 и своими данными, в том числе ответы длиннее одной порции службы
   ② значения доходят как есть: кириллица, пустые, дробные; в поиске «%», «_» и «\\» — обычные знаки
-  ③ файл базы открывает служба, только на чтение: в сборке нет библиотек SQLite, а readOnly — замер: служба, открывшая
-    базу на запись, делает его ложным
+  ③ файл базы открывает служба, только на чтение: в сборке нет библиотек SQLite, а readOnly — замер: служба, которая
+    открыла базу на запись и запись не запрещает, делает его ложным
   ④ переключение базы действует; выбран файл, который не база, — статус «error» и причина словами; отказ прежней базы,
     пришедший после переключения, новой не приписан
   ⑤ службы нет, служба старше Перископа, --wall называет не то — статус «error», ответ 503 и причина словами; команда
@@ -58,6 +58,8 @@ SERVICE_EDITS = (
     ("Program.cs", "if (mode == ReadMode)", 'if (mode == ReadMode && Environment.GetEnvironmentVariable("STAND_SERVICE") != "earlier")'),
     ("Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)",
      'Open(path, Environment.GetEnvironmentVariable("STAND_SERVICE") == "writable" ? OpenReadWrite : OpenReadOnlyFlag, busyMs)'),
+    # Второй запрет записи — перед каждым вопросом: оставить его значит получить отказ и на базе, открытой на запись
+    ("ReadSession.cs", "db.Exec(NoWrites);", 'if (Environment.GetEnvironmentVariable("STAND_SERVICE") != "writable") db.Exec(NoWrites);'),
     ("ReadSession.cs", '                Bind(statement, q.GetProperty("params"));\n',
      f'                if (q.GetProperty("params").GetRawText().Contains("{HANG}")) Thread.Sleep(Timeout.Infinite);\n'
      '                Bind(statement, q.GetProperty("params"));\n'),
@@ -355,8 +357,8 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
             with run(stand.db, "--wall", fake, service=service) as periscope:
                 health = periscope.ask("/health")[1]
             if not isinstance(health, dict) or (health["readOnly"], health["status"]) != (truth, "ok"):
-                bad.append(f"служба открыла базу {'на запись' if service else 'только на чтение'}, а ответ: {health}")
-        case("③", "файл базы открывает служба: библиотек SQLite в сборке нет, readOnly говорит, как открыта база", bad)
+                bad.append(f"служба {'пускает запись' if service else 'открыла базу только на чтение'}, а ответ: {health}")
+        case("③", "файл базы открывает служба: библиотек SQLite в сборке нет, readOnly говорит, пускает ли служба запись", bad)
 
     if wanted("④"):
         with run(stand.db, "--dir", stand.contour) as periscope:
