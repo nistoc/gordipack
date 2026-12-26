@@ -1,0 +1,556 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""ПРИЁМКА: команды ленты, стартовая сводка роли и напоминания читают базу через службу.
+
+ПОВОД (карточка 806, пункт ①). Прежде каждая из этих программ открывала файл базы сама. Теперь файл открывает служба, и у
+трёх родов программ разные обещания на случай, когда её нет: команда роли отвечает кодом 69 и причиной; напоминание не роняет
+и не задерживает того, кто его позвал; записка, уже легшая в базу, не называется неотправленной.
+
+ЧТО СУДИТСЯ — на стенде, живой базы приёмка не касается:
+  ① сводка роли: разделы по данным базы, файл базы не открыт, процессов службы три — чтение и два раздела, которые считает она
+  ② наказы пересоздания, ③ опрос заявок, ④ письмо соседнему контуру, ⑤ чтение ленты с подтверждением, ⑦ карточка роли —
+    отвечают по данным базы, файл базы не открыт
+  ⑥ записка: легла одна строка, повтор остановлен кодом 3 с её номером, молчащий адресат и память роли названы; холостой
+    прогон ничего не записал и сказал об этом в начале и в конце; файл базы не открыт
+  ⑧ напоминание о непрочитанном при слове человека, ⑨ наблюдение за лентой, ⑩ строка примера для расширения turn-status —
+    считают по базе, файл базы не открыт
+  ⑪ службы нет: команды роли отвечают кодом 69 и причиной, в потоке вывода пусто; у сводки — слова «это не пустой наказ»
+  ⑫ службы нет: напоминание печатает одну строку «счёт непрочитанного не снят» с причиной, код 0
+  ⑬ службы нет: наблюдение называет неудачный опрос и не падает
+  ⑭ службы нет или нет её клиента: пример молчит, код 0; причину говорит --explain
+  ⑮ службы нет до записи: «НЕ записано», велено сказать владельцу, код 69, в базе ничего не прибавилось
+  ⑯ служба замолчала сразу после записи: код 0, номер записки назван, непроверенное названо словами
+  ⑰ служба умерла посреди сводки: код 69, начала сводки в выводе нет
+  ⑱ наблюдение: два опроса — одна служба; служба умерла между опросами — следующий заводит новую и говорит об этом
+  ⑲ служба зависла: напоминание отпускает ход человека в срок и говорит об этом
+  ⑳ шаг, включающий отказ записи мимо службы, признаёт write-message.py клиентом службы: иначе новый контур не собрать
+
+Открытия и запуски службы считает ловушка sys.addaudithook: она подключается к каждому запуску через sitecustomize.
+
+ЗОВУТ ТАК:
+    python bite-feed-commands-read.py             случаи
+    python bite-feed-commands-read.py --break     и нарочные поломки в копиях программ (службу не собирает)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_paths    # noqa: E402
+import mezo_stand    # noqa: E402
+import mezo_target   # noqa: E402
+import mezo_wall     # noqa: E402
+
+PACK = HERE.parent.parent
+# Скрипты и схема пакета рядом — судим их; каталог назван средой или пакета рядом нет — тот каталог и схему его базы
+SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
+    (PACK / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]))
+SCRIPTS = PACK / "scripts" if SCHEMAS else mezo_target.scripts_root()
+EXAMPLE = PACK / "plugins" / "turn-status" / "examples" / "unread-notes.py"
+SECOND = ("role-card.py", "hook-unread-digest.py", "watch-feed.py")      # живут в каталоге vnext-tools контура
+OWN = ("role-brief.py", "role-prompts.py", "gordi-issue.py", "new-bridge-letter.py", "read-messages.py", "write-message.py",
+       "dryrun.py", "unread-notes.py", *SECOND)
+NO_SERVICE = 69
+ME, OTHER = "ALPHA", "BETA"
+ORIGIN = "wall-origin.txt"
+GUARD_STEP = "20261203-wall-write-guard.py"
+
+# Открыл базу сам — строка «файл программы: база»; запустил службу — строка «служба: команда»
+HOOK = '''import os
+import sys
+
+
+def note(event, args):
+    line = None
+    if event == "sqlite3.connect":
+        line = f"{os.path.basename(sys._getframe(1).f_code.co_filename)}: {args[0]}"
+    elif event == "subprocess.Popen" and "gordi-wall" in str(args[1]):
+        line = f"служба: {args[1]}"
+    if line:
+        with open(os.environ["FEED_READ_LOG"], "a", encoding="utf-8") as out:
+            out.write(line + "\\n")
+
+
+sys.addaudithook(note)
+'''
+
+# Подставная служба: Python вместо исполняемого файла, а режим чтения и тело — файлы «read» и «body» в рабочем каталоге.
+# Ответы даёт настоящая служба; молчит подставная по приказу среды или как только записка записана
+READ = '''import os, subprocess, sys
+stop_after, asked = int(os.environ.get("FEED_STOP_AFTER") or 0), 0
+real = subprocess.Popen([os.environ["FEED_SERVICE"], "read"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+for line in sys.stdin.buffer:
+    asked += 1
+    if os.environ.get("FEED_HANG"):
+        sys.stdin.buffer.read()
+        break
+    if asked > stop_after > 0 or os.path.exists("written"):
+        break
+    real.stdin.write(line)
+    real.stdin.flush()
+    sys.stdout.buffer.write(real.stdout.readline())
+    sys.stdout.buffer.flush()
+real.stdin.close()
+real.wait()
+'''
+BODY = '''import os, subprocess, sys
+code = subprocess.run([os.environ["FEED_SERVICE"], "body", *sys.argv[1:]]).returncode
+if sys.argv[1] == "feed-write":
+    open("written", "w").close()
+sys.exit(code)
+'''
+
+# Три опроса наблюдения одной программой; перед третьим служба убита
+WATCH = r'''# -*- coding: utf-8 -*-
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("watch_feed", Path(__file__).with_name("watch-feed.py"))
+watch = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(watch)
+import mezo_read
+state, service, said = {}, {}, []
+for turn in range(3):
+    if turn == 2:
+        for running in mezo_read._services.values():
+            running.process.kill()
+            running.process.wait()
+    said.append(watch.poll_feed(Path(sys.argv[1]), sys.argv[2], state, service))
+print(json.dumps(said, ensure_ascii=False))
+'''
+
+VERDICT = r'''# -*- coding: utf-8 -*-
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("guard_step", sys.argv[1])
+step = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(step)
+print(*step.client_verdict(sys.argv[2], [os.path.dirname(sys.argv[2])], {"messages"}))
+'''
+
+
+def tool(name: str) -> Path:
+    """Файл испытуемой программы: среди скриптов, иначе рядом с приёмкой."""
+    return next((folder / name for folder in (SCRIPTS, HERE) if (folder / name).is_file()), SCRIPTS / name)
+
+
+class Stand:
+    """Стенд: каталог контура с копиями программ, своя база, ловушка открытий, подставная служба."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.scripts = root / ".mezosync" / "scripts"
+        self.second = root / "vnext-tools"
+        self.db = root / ".mezosync" / "mezosync.db"
+        self.log = root / "log.txt"
+        self.bridge = root / "bridges" / "stand-onto"
+        self.bridge.mkdir(parents=True)
+        shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("__pycache__", "bite-*", ORIGIN + "*"))
+        for name in SECOND:
+            mezo_stand.copy_tool(tool(name), self.second)
+        (self.second / "watch_probe.py").write_text(WATCH, encoding="utf-8", newline="\n")
+        (self.second / "verdict_probe.py").write_text(VERDICT, encoding="utf-8", newline="\n")
+        self.example = EXAMPLE.is_file()
+        if self.example:
+            (root / "tools").mkdir()
+            shutil.copy2(EXAMPLE, root / "tools")
+        (root / "hook").mkdir()
+        (root / "hook" / "sitecustomize.py").write_text(HOOK, encoding="utf-8", newline="\n")
+        (root / "read").write_text(READ, encoding="utf-8", newline="\n")
+        (root / "body").write_text(BODY, encoding="utf-8", newline="\n")
+        (root / "issues.json").write_text(json.dumps(
+            [{"number": n, "title": f"заявка {n}", "createdAt": "2026-01-02T03:04:05Z", "comments": []} for n in (1, 2)]),
+            encoding="utf-8")
+        (root / "letter.md").write_text("Текст письма стенда.\n", encoding="utf-8")
+        self.exe = str(mezo_wall.locate(SCRIPTS / "mezo_wall.py"))
+        self.service(self.exe)
+        self.build_base()
+        self.seeded = self.db.read_bytes()
+
+    def build_base(self) -> None:
+        if SCHEMAS:
+            con = sqlite3.connect(self.db)
+            con.executescript(SCHEMAS[-1].read_text(encoding="utf-8"))
+            con.close()
+        else:
+            mezo_stand.empty_db(mezo_paths.live_db(), self.db)
+        order = subprocess.run([sys.executable, "-c", "import schema_step_order as s; print('\\n'.join(s.STEPS))"],
+                               cwd=self.scripts, env=self.env(), capture_output=True, text=True, encoding="utf-8")
+        for step in order.stdout.split():
+            done = self.run(f".mezosync/scripts/migrations/{step}.py", "--db", str(self.db))
+            if done.returncode != 0:
+                mezo_stand.refuse(f"шаг схемы {step} на базе стенда ответил кодом {done.returncode}: {done.stderr[-300:]}")
+        mezo_stand.seed_roles(self.db, [ME, OTHER])
+        con = sqlite3.connect(self.db)
+        for sql, *values in (
+            ("UPDATE roles SET zone = 'зона стенда' WHERE role = ?", ME),
+            ("UPDATE roles SET lifecycle_reason = 'Координатор стенда' WHERE role = ?", OTHER),
+            ("UPDATE read_cursors SET updated_at = '2026-01-01 00:00:00'",),
+            ("INSERT OR REPLACE INTO meta (key, value) VALUES ('group_name', 'stand')",),
+            ("INSERT INTO messages (id, writer_role, body_md, priority, timestamp) "
+             "VALUES (1, ?, 'первая записка стенда', 'high', '2026-01-01 00:00:00')", OTHER),
+            ("INSERT INTO messages (id, writer_role, body_md, timestamp) "
+             "VALUES (2, ?, 'вторая записка стенда', '2026-01-01 00:00:00')", OTHER),
+            ("INSERT INTO message_addressee (message_id, role, kind) VALUES (2, ?, 'to')", ME),
+            ("INSERT INTO backlog (id, role, title, status, tags) VALUES (1, ?, 'карточка стенда', 'open', 'gordi-issue #1')", ME),
+            ("INSERT INTO backlog (id, role, title, body_md) VALUES (2, ?, 'чужая карточка', 'ждёт ALPHA')", OTHER),
+            ("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, 'state', 'память стенда', '2026-01-01 00:00:00')", ME),
+            ("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by) "
+             "VALUES (?, 'умение стенда', 'проверено на стенде', '2026-01-01 00:00:00 UTC', ?)", ME, ME)):
+            con.execute(sql, values)
+        con.commit()
+        con.close()
+
+    def fresh(self) -> None:
+        """База как после посева; следов прежних запусков нет."""
+        self.db.write_bytes(self.seeded)
+        for junk in (self.root / "written", *self.second.glob(".watch-state-*")):
+            junk.unlink(missing_ok=True)
+
+    def service(self, exe) -> None:
+        """Адрес службы для всех программ стенда: настоящая, подставная (sys.executable) или путь в никуда."""
+        for folder in (self.scripts, self.second):
+            (folder / ORIGIN).write_text(f"{Path(exe).as_posix()}\n{folder.resolve().as_posix()}\n", encoding="utf-8", newline="\n")
+
+    def env(self, **extra) -> dict:
+        env = mezo_stand.stand_env(self.root, PYTHONPATH=str(self.root / "hook"), FEED_READ_LOG=str(self.log),
+                                   PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", MEZO_ROLE=ME,
+                                   MEZO_LIVE_DB=str(self.db), **extra)
+        for name in ("MEZO_LEASE_TEST", "MEZO_LEASE_BYPASS", "MEZO_SCRIPTS_ROOT"):
+            env.pop(name, None)
+        return env
+
+    def run(self, script: str, *args: str, limit: float = 180, **extra) -> subprocess.CompletedProcess:
+        self.log.write_text("", encoding="utf-8")
+        command = [sys.executable, str(self.root / script), *args]
+        try:
+            return subprocess.run(command, env=self.env(**extra), cwd=self.root, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(command, -1, "", f"не ответила за {limit} с")
+
+    def command(self, name: str, *args: str, **extra) -> subprocess.CompletedProcess:
+        return self.run(f".mezosync/scripts/{name}", *args, **extra)
+
+    def copy_of(self, name: str) -> Path:
+        """Копия программы, которую зовут случаи."""
+        folder = {EXAMPLE.name: self.root / "tools", GUARD_STEP: self.scripts / "migrations"}.get(name, self.scripts)
+        return (self.second if name in SECOND else folder) / name
+
+    def writer_verdict(self) -> subprocess.CompletedProcess:
+        """Клиент ли службы write-message.py — судит функция шага схемы."""
+        return self.run("vnext-tools/verdict_probe.py", str(self.copy_of(GUARD_STEP)), str(self.copy_of("write-message.py")))
+
+    def opened(self) -> list[str]:
+        """Кто из испытуемых программ открыл базу сам. Соседние модули судит своя приёмка."""
+        return [x for x in self.log.read_text(encoding="utf-8").splitlines() if x.split(":")[0] in OWN]
+
+    def started(self) -> int:
+        return sum(x.startswith("служба:") for x in self.log.read_text(encoding="utf-8").splitlines())
+
+    def rows(self, sql: str, *values) -> list:
+        con = sqlite3.connect(self.db)
+        try:
+            return con.execute(sql, values).fetchall()
+        finally:
+            con.close()
+
+
+def judge(stand: Stand, only=None, show=True) -> list[str]:
+    """Прогнать случаи; вернуть номера не прошедших."""
+    failed: list[str] = []
+
+    def case(number: str, name: str, checks: dict, *runs) -> None:
+        bad = [what for what, ok in checks.items() if not ok]
+        if bad:
+            failed.append(number)
+        if show:
+            print(f"{'🔴' if bad else '✅'} {number} {name}")
+            for line in ([f"не сошлось: {'; '.join(bad)}"] + [tail(r) for r in runs]) if bad else ():
+                print("     " + line)
+
+    def wanted(number: str) -> bool:
+        if only is not None and number not in only:
+            return False
+        stand.fresh()
+        return True
+
+    def tail(r) -> str:
+        return f"код {r.returncode} · вывод: {r.stdout.strip()[-400:]!r} · ошибки: {r.stderr.strip()[-500:]!r}"
+
+    def answered(r, code=0) -> dict:
+        return {f"код {code}": r.returncode == code, "без трассировки": "Traceback" not in r.stderr,
+                "файл базы не открыт": not stand.opened()}
+
+    def refused(r) -> dict:
+        return {"код 69": r.returncode == NO_SERVICE, "причина": "служба не найдена или не запустилась" in r.stderr,
+                "вывод пуст": not r.stdout, "без трассировки": "Traceback" not in r.stderr}
+
+    nowhere = stand.root / "нет" / mezo_wall.EXE_NAME
+    commands = {
+        "①": ("role-brief.py", "--role", ME), "②": ("role-prompts.py", "--role", ME),
+        "③": ("gordi-issue.py", "poll", "--role", OTHER, "--fixture", str(stand.root / "issues.json")),
+        "④": ("new-bridge-letter.py", "--role", ME, "--to", "COORD@onto", "--kind", "ask", "--topic", "proba", "--file",
+              str(stand.root / "letter.md"), "--box", str(stand.bridge), "--dry-run"),
+        "⑤": ("read-messages.py", "--role", ME)}
+    note = ("write-message.py", "--role", ME, "--body", "записка приёмки", "--to", OTHER)
+
+    if wanted("①"):
+        r = stand.command(*commands["①"])
+        case("①", "сводка роли отвечает по базе, процессов службы три", {
+            **answered(r), "зона роли": f"РОЛЬ {ME} [alive] · зона: зона стенда" in r.stdout,
+            "умение роли": "умение стенда" in r.stdout, "чужая карточка": "карточка #2" in r.stdout,
+            "новое посчитано": "раздел не построен" not in r.stdout, "разделы прочитаны": "НЕ ПРОЧИТАН" not in r.stdout,
+            f"процессов службы три, а их {stand.started()}": stand.started() == 3}, r)
+    if wanted("②"):
+        r = stand.command(*commands["②"])
+        case("②", "наказы пересоздания собраны по базе", {**answered(r), "имя контура": "контура мезосинк stand" in r.stdout,
+                                                          "долг ленты": "долг ~2 записок" in r.stdout}, r)
+    if wanted("③"):
+        r = stand.command(*commands["③"])
+        case("③", "опрос заявок находит карточку по базе", {
+            **answered(r), "карточка заявки 1": "карточка #1 (open)" in r.stdout, "заявка 2 без карточки": "БЕЗ КАРТОЧКИ" in r.stdout}, r)
+    if wanted("④"):
+        r = stand.command(*commands["④"])
+        opened = stand.opened()
+        stranger = stand.command("new-bridge-letter.py", "--role", "GAMMA", *commands["④"][3:])
+        case("④", "письмо соседнему контуру: имя контура и роли — из базы", {
+            **answered(stranger, 1), "код 0": r.returncode == 0, "файл базы не открыт и при годной роли": not opened,
+            "автор": f"{ME}@stand" in r.stdout, "чужая роль отклонена": "нет в реестре ролей" in stranger.stdout + stranger.stderr},
+             r, stranger)
+    if wanted("⑤"):
+        r = stand.command(*commands["⑤"])
+        opened = stand.opened()
+        token = (stand.rows("SELECT token FROM read_batches WHERE role = ?", ME) or [("нет",)])[-1][0]
+        ack = stand.command("read-messages.py", "--role", ME, "--ack", token)
+        case("⑤", "лента прочитана и подтверждена", {
+            **answered(ack), "код чтения 0": r.returncode == 0, "файл базы не открыт при чтении": not opened,
+            "адресованная записка телом": "вторая записка стенда" in r.stdout,
+            "отметка прочитанного": stand.rows("SELECT last_read_id FROM read_cursors WHERE reader_role = ?", ME) == [(2,)]}, r, ack)
+    if wanted("⑥"):
+        dry = stand.command(*note, "--dry-run")
+        after_dry, opened = stand.rows("SELECT count(*) FROM messages"), stand.opened()
+        sent = stand.command(*note)
+        opened += stand.opened()
+        again = stand.command(*note)
+        case("⑥", "записка легла один раз, повтор остановлен, холостой прогон ничего не записал", {
+            **answered(again, 3), "коды 0": dry.returncode == sent.returncode == 0, "файл базы не открыт ни разу": not opened,
+            "холостой прогон ничего не записал": after_dry == [(2,)],
+            "о нём сказано в начале и в конце": dry.stderr.count("⟨ХОЛОСТОЙ ПРОГОН⟩") == 1 and dry.stderr.count("⟨ХОЛОСТОЙ ПРОГОН ЗАВЕРШЁН⟩") == 1,
+            "номер назван": f"OK #3 [{ME}]" in sent.stdout, "записка одна": stand.rows("SELECT count(*) FROM messages") == [(3,)],
+            "повтор называет её номер": "ЧТО #3 " in again.stderr,
+            "молчащий адресат назван": "НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ" in sent.stdout,
+            "память роли названа": f"ПАМЯТЬ РОЛИ {ME} НЕ ПОДТВЕРЖДАЛАСЬ" in sent.stdout}, dry, sent, again)
+    if wanted("⑦"):
+        r = stand.run("vnext-tools/role-card.py", "--role", ME)
+        case("⑦", "карточка роли собрана по базе", {**answered(r), "зона": "зона стенда" in r.stdout, "умение": "умение стенда" in r.stdout}, r)
+    if wanted("⑧"):
+        r = stand.run("vnext-tools/hook-unread-digest.py")
+        case("⑧", "напоминание считает непрочитанное", {**answered(r), "счёт роли": f"{ME} 2 ✉1 ⚠1" in r.stdout,
+                                                        "поток ошибок пуст": not r.stderr}, r)
+    if wanted("⑨"):
+        first = stand.run("vnext-tools/watch-feed.py", "--role", ME, "--once")
+        con = sqlite3.connect(stand.db)
+        con.execute("INSERT INTO messages (writer_role, body_md) VALUES (?, '@ALPHA новая записка')", (OTHER,))
+        con.commit()
+        con.close()
+        r = stand.run("vnext-tools/watch-feed.py", "--role", ME, "--once")
+        case("⑨", "наблюдение называет новую записку", {**answered(r), "точка отсчёта": "записка #2" in first.stdout,
+                                                        "событие": f"📨 лента: #3 от {OTHER}" in r.stdout}, first, r)
+    if stand.example and wanted("⑩"):
+        r = stand.run("tools/unread-notes.py", "--role", ME)
+        case("⑩", "пример для turn-status считает непрочитанное", {
+            **answered(r), "счёт": "2 непрочитанные записки (из них чужих 2)" in r.stdout, "поток ошибок пуст": not r.stderr}, r)
+
+    if wanted("⑪"):
+        stand.service(nowhere)
+        done = {name: stand.command(*args) for name, args in commands.items()}
+        done["подтверждение"] = stand.command("read-messages.py", "--role", ME, "--ack", "aaaa-bbbb")
+        done["карточка роли"] = stand.run("vnext-tools/role-card.py", "--role", ME)
+        stand.service(stand.exe)
+        case("⑪", "службы нет: команды роли отвечают кодом 69 и причиной", {
+            **{f"{name}: {what}": ok for name, r in done.items() for what, ok in refused(r).items()},
+            "сводка: это не пустой наказ": "НАКАЗ НЕ СОБРАН" in done["①"].stderr}, *done.values())
+    if wanted("⑫"):
+        stand.service(nowhere)
+        r = stand.run("vnext-tools/hook-unread-digest.py")
+        stand.service(stand.exe)
+        case("⑫", "службы нет: напоминание говорит одной строкой, код 0", {
+            **answered(r), "одна строка с причиной": len(r.stdout.splitlines()) == 1 and "счёт непрочитанного не снят: " in r.stdout
+            and mezo_wall.EXE_NAME in r.stdout, "поток ошибок пуст": not r.stderr}, r)
+    if wanted("⑬"):
+        stand.service(nowhere)
+        r = stand.run("vnext-tools/watch-feed.py", "--role", ME, "--once")
+        stand.service(stand.exe)
+        case("⑬", "службы нет: наблюдение называет неудачный опрос и не падает", {
+            **answered(r), "причина": "опрос не удался, служба контура не ответила: " in r.stdout, "поток ошибок пуст": not r.stderr}, r)
+    if stand.example and wanted("⑭"):
+        checks, runs = {}, []
+        client, away = stand.scripts / "mezo_read.py", stand.root / "mezo_read.away"
+        for state in ("службы нет", "клиента нет"):
+            if state == "службы нет":
+                stand.service(nowhere)
+            else:
+                client.replace(away)
+            silent = stand.run("tools/unread-notes.py", "--role", ME)
+            said = stand.run("tools/unread-notes.py", "--role", ME, "--explain")
+            if state == "службы нет":
+                stand.service(stand.exe)
+            else:
+                away.replace(client)
+            reason = "служба контура не ответила: " if state == "службы нет" else "читать базу нечем: "
+            checks.update({f"{state}: молчание, код 0": (silent.returncode, silent.stdout, silent.stderr) == (0, "", ""),
+                           f"{state}: причина по --explain": said.returncode == 0 and not said.stdout and said.stderr.startswith(reason)})
+            runs += [silent, said]
+        case("⑭", "службы или её клиента нет: пример молчит, причину говорит --explain", checks, *runs)
+    if wanted("⑮"):
+        stand.service(nowhere)
+        done = {"записка": stand.command(*note), "с разбором письма": stand.command(*note, "--reviewed", "letter.md"),
+                "холостой прогон": stand.command(*note, "--dry-run"), "статус": stand.command(*note[:3], "--poll", "занята")}
+        stand.service(stand.exe)
+        case("⑮", "службы нет до записи: «НЕ записано», код 69", {
+            **{f"{name}: {what}": ok for name, r in done.items() for what, ok in refused(r).items()},
+            **{f"{name}: велено сказать владельцу": f"{'статус роли НЕ записан' if name == 'статус' else 'записка НЕ записана'}; "
+               "скажи владельцу живым словом" in r.stderr for name, r in done.items()},
+            "в базе ничего не прибавилось": stand.rows("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM role_status)") == [(2, 0)]},
+             *done.values())
+    if wanted("⑯"):
+        stand.service(sys.executable)
+        r = stand.command(*note, FEED_SERVICE=stand.exe)
+        stand.service(stand.exe)
+        case("⑯", "служба замолчала сразу после записи: записка названа записанной", {
+            **answered(r), "записка одна": stand.rows("SELECT count(*) FROM messages") == [(3,)], "номер назван": f"OK #3 [{ME}]" in r.stdout,
+            "молчание адресатов не проверено": "давно ли молчат адресаты, не проверено" in r.stderr,
+            "достижимость не сверена": "НЕ сверена: служба не ответила — " in r.stdout,
+            "подсказка о памяти не собрана": "подсказку о памяти собрать не удалось: служба не ответила — " in r.stdout}, r)
+    if wanted("⑰"):
+        stand.service(sys.executable)
+        r = stand.command(*commands["①"], FEED_SERVICE=stand.exe, FEED_STOP_AFTER="12")
+        stand.service(stand.exe)
+        case("⑰", "служба умерла посреди сводки: код 69, начала сводки нет", {
+            **refused(r), "умерла посреди чтения": "служба замолчала посреди чтения" in r.stderr, "НАКАЗ НЕ СОБРАН": "НАКАЗ НЕ СОБРАН" in r.stderr}, r)
+    if wanted("⑱"):
+        r = stand.run("vnext-tools/watch_probe.py", str(stand.db), ME)
+        said = json.loads(r.stdout) if r.returncode == 0 else [[], [], []]
+        case("⑱", "два опроса — одна служба; умерла — следующий опрос заводит новую и говорит об этом", {
+            **answered(r), "второй опрос молчит": said[1] == [], "служб за всё время две": stand.started() == 2,
+            "третий опрос назвал замену": len(said[2]) == 1 and "умерла после прошлого опроса — заведена новая" in said[2][0]}, r)
+    if wanted("⑲"):
+        stand.service(sys.executable)
+        r = stand.run("vnext-tools/hook-unread-digest.py", limit=60, FEED_SERVICE=stand.exe, FEED_HANG="1")
+        stand.service(stand.exe)
+        case("⑲", "служба зависла: напоминание отпускает ход в срок", {
+            **answered(r), "сказано о сроке": "счёт непрочитанного не снят: служба не ответила за " in r.stdout}, r)
+    if wanted("⑳"):
+        r = stand.writer_verdict()
+        case("⑳", "шаг, включающий отказ записи мимо службы, признаёт писателя ленты клиентом службы", {
+            **answered(r), "признан": r.stdout.strip() == "True клиент службы"}, r)
+    return failed
+
+
+# ══ НАРОЧНЫЕ ПОЛОМКИ: имя · файл в стенде · образец · замена · какой случай обязан не пройти ══
+OPEN_ITSELF = "sqlite3.connect(db)"
+BREAKS = (
+    ("сводка открывает базу сама", "role-brief.py", "conn = mezo_read.connect(db, __file__)", "conn = " + OPEN_ITSELF, "①"),
+    ("раздел сводки считает лишний процесс службы", "role-brief.py", "    code, out, err = mezo_wall.call_body(",
+     "    mezo_wall.call_body(__file__, body, request)\n    code, out, err = mezo_wall.call_body(", "①"),
+    ("заголовок сводки печатается до сборки", "role-brief.py", "        items = build(", "        print('НАКАЗ')\n        items = build(", "⑰"),
+    ("отказ службы стал сбоем раздела", "role-brief.py", "    except Exception as e:                             # noqa: BLE001\n        out.append(f\"⚠️ {title}",
+     "    except (Exception, SystemExit) as e:\n        out.append(f\"⚠️ {title}", "⑰"),
+    ("наказы открывают базу сами", "role-prompts.py", "conn = mezo_read.connect(db, __file__)", "import sqlite3; conn = " + OPEN_ITSELF, "②"),
+    ("опрос заявок открывает базу сам", "gordi-issue.py", "conn = mezo_read.connect(resolve_db(a.db, __file__), __file__)",
+     "import sqlite3; conn = sqlite3.connect(resolve_db(a.db, __file__))", "③"),
+    ("письмо читает роли само", "new-bridge-letter.py", "con = mezo_read.connect(db, __file__)\n        try:\n            return {",
+     "con = " + OPEN_ITSELF + "\n        try:\n            return {", "④"),
+    ("лента открывает базу сама", "read-messages.py", "conn = mezo_read.connect(db_path, __file__, timeout=5)", "conn = sqlite3.connect(db_path)", "⑤"),
+    ("проверки до записи открывают базу сами", "write-message.py", "        return mezo_read.connect(db_path, __file__, timeout=5)\n",
+     "        return sqlite3.connect(db_path)\n", "⑥"),
+    ("о конце холостого прогона не сказано", "dryrun.py", "    atexit.register(_finish, None)\n", "", "⑥"),
+    ("подсказка о памяти открывает базу сама", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
+     "con = sqlite3.connect(db_path)", "⑥"),
+    ("службы нет до записи — слова потеряны", "write-message.py", "    except mezo_read.NoService:\n        _stop_without_service(lost)\n",
+     "    except ZeroDivisionError:\n        _stop_without_service(lost)\n", "⑮"),
+    ("отказ после записи роняет записку", "write-message.py", "    except mezo_read.NoService as e:\n        print(\"⚠️ давно",
+     "    except ZeroDivisionError as e:\n        print(\"⚠️ давно", "⑯"),
+    ("отказ подсказки о памяти роняет записку", "write-message.py", "    except mezo_read.NoService as exc:     # записка уже",
+     "    except ZeroDivisionError as exc:     # записка уже", "⑯"),
+    ("карточка роли открывает базу сама", "role-card.py", "con = mezo_read.connect(db, __file__)\n    con.row_factory",
+     "con = " + OPEN_ITSELF + "\n    con.row_factory", "⑦"),
+    ("напоминание открывает базу само", "hook-unread-digest.py", "con = mezo_read.connect(db, __file__, timeout=1.0, quiet=True)",
+     "import sqlite3; con = " + OPEN_ITSELF, "⑧"),
+    ("без службы напоминание роняет ход", "hook-unread-digest.py", "    except mezo_read.NoService as exc:", "    except ZeroDivisionError as exc:", "⑫"),
+    ("без службы напоминание печатает и в поток ошибок", "hook-unread-digest.py", "timeout=1.0, quiet=True)", "timeout=1.0)", "⑫"),
+    ("зависшую службу ждут без срока", "hook-unread-digest.py", "    watchdog.start()\n", "", "⑲"),
+    ("наблюдение открывает базу само", "watch-feed.py", "    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n",
+     "    import sqlite3\n    sqlite3.connect(db).close()\n    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n", "⑨"),
+    ("без службы наблюдение падает", "watch-feed.py", "        except mezo_read.NoService as exc:", "        except ZeroDivisionError as exc:", "⑬"),
+    ("замена службы не названа", "watch-feed.py", '    service["pid"] = con.service_pid\n', "    service.clear()\n", "⑱"),
+    ("пример открывает базу сам", "unread-notes.py", "con = mezo_read.connect(args.db, mezo_read.__file__, timeout=0.5, quiet=True)",
+     "con = sqlite3.connect(args.db)", "⑩"),
+    ("без службы пример выходит с отказом", "unread-notes.py", "    except mezo_read.NoService as err:", "    except ZeroDivisionError as err:", "⑭"),
+    ("без клиента службы пример падает", "unread-notes.py", "    except ImportError as err:", "    except ZeroDivisionError as err:", "⑭"),
+    ("без службы пример шумит", "unread-notes.py", "timeout=0.5, quiet=True)", "timeout=0.5)", "⑭"),
+    ("чтение через службу сочтено записью мимо неё", GUARD_STEP, ' and not source.startswith("mezo_read.connect(")', "", "⑳"),
+    ("писатель ленты открывает базу сам", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
+     "con = sqlite3.connect(db_path)", "⑳"),
+)
+
+
+def breaks(stand: Stand) -> int:
+    survived = []
+    judged = [b for b in BREAKS if stand.example or b[1] != EXAMPLE.name]
+    for name, file, old, new, expected in judged:
+        path = stand.copy_of(file)
+        whole = path.read_bytes()
+        text = whole.decode("utf-8").replace("\r\n", "\n")
+        if text.count(old) != 1:
+            print(f"🔴 НЕ ПОСТАВЛЕНА: {name} — образец найден {text.count(old)} раз")
+            survived.append(name)
+            continue
+        path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+        try:
+            failed = judge(stand, only={expected}, show=False)
+        finally:
+            path.write_bytes(whole)
+        if expected not in failed:
+            survived.append(name)
+        print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
+    print("-" * 76)
+    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(judged) - len(survived)} из {len(judged)}"
+          + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
+    return 1 if survived else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--break", dest="broken", action="store_true", help="после случаев — нарочные поломки в копиях программ")
+    args = parser.parse_args()
+    print(f"⚖️ испытуется: {'скрипты пакета, база из ' + SCHEMAS[-1].name if SCHEMAS else mezo_target.label()}")
+    try:
+        mezo_wall.locate(SCRIPTS / "mezo_wall.py")
+    except mezo_wall.WallError as e:
+        mezo_stand.refuse(f"службы испытуемого места нет: {e}")
+    stand = Stand(mezo_stand.new("feed-read-") / "contour")
+    failed = judge(stand)
+    print("-" * 76)
+    if failed:
+        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(dict.fromkeys(failed))}")
+        return 1
+    print("✅ ПРИНЯТО: лента, сводка роли и напоминания читают базу через службу; без неё каждая держит своё обещание")
+    if args.broken and breaks(stand):
+        return 1
+    if not stand.example:
+        print("⚪ ⑩ и ⑭ не проверены: примера расширения turn-status рядом нет (он есть в пакете)")
+        mezo_stand.accepted_with_skips()
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(mezo_stand.finish(main()))

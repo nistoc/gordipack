@@ -13,8 +13,11 @@ role-brief.py — СОБИРАЕМЫЙ НАКАЗ РОЛИ + ПАЁК ПУЛА (
   · умения роли (role_skill, протухшие по expired_at НЕ входят)
   · новое на карточках роли и чужие карточки, где ход у неё, — backlog.py news, перечни службы как есть;
     отказ — строка «раздел не построен: …»
-  · улучшения — строка службы (improve.py brief): классы событий без оценки, меры с вышедшим сроком;
-    при нулях раздела нет вовсе, службы нет — строка «служба недоступна (код 69)»
+  · улучшения — строка службы (её же печатает improve.py brief): классы событий без оценки, меры с вышедшим
+    сроком; при нулях раздела нет вовсе
+
+СЛУЖБЫ НЕТ — НЕТ И СВОДКИ: все источники лежат в базе, а её читает служба. Ответ — код 69 и причина, а не
+заголовок с пустыми разделами под ним.
 
 ГРАНИЦА ВСЛУХ: пометки «обязательный шаг» у правил свода НЕТ полем — свод в паёк
 не режется, печатается счёт активных правил и команда запроса. Резать свод на глаз
@@ -23,12 +26,13 @@ role-brief.py — СОБИРАЕМЫЙ НАКАЗ РОЛИ + ПАЁК ПУЛА (
 import argparse
 import os
 import sqlite3
-import subprocess
 import sys
 from pathlib import Path
 
 from mezo_paths import resolve_db
 import mezo_hints
+import mezo_read       # чтение базы — через службу
+import mezo_wall
 
 # Формы вызова печатаются от каталога, где лежит САМ наказ: у установленного наказа это и есть
 # скрипты контура, и всё, что формы зовут, лежит рядом. Прежде каталог брался от
@@ -49,10 +53,19 @@ def section(title, fn, out):
                    f"наказ НЕПОЛОН, это не «пусто»")
 
 
-def refusal_text(done, limit=400):
-    """Отказ вызванной программы одной строкой. Длинный режется в середине: начало называет причину, конец — команду."""
-    text = " ".join((done.stderr or done.stdout or "").split()) or "без вывода"
+def refusal_text(said, limit=400):
+    """Отказ службы одной строкой. Длинный режется в середине: начало называет причину, конец — команду."""
+    text = " ".join(said.split()) or "без вывода"
     return text if len(text) <= limit else f"{text[:limit // 2]} … {text[-limit // 2:]}"
+
+
+def counted_by_service(body, request):
+    """Строки раздела, который считает сама служба. Тело зовётся прямо: программа между сводкой и службой (backlog.py,
+    improve.py) стоила бы ещё одного Python и ещё одного процесса службы на каждый раздел."""
+    code, out, err = mezo_wall.call_body(__file__, body, request, timeout=120)
+    if code != 0:
+        raise RuntimeError(f"код {code}: {refusal_text(err or out)}")
+    return [line for line in out.splitlines() if line.strip()]
 
 
 def find_coordinator(conn):
@@ -299,22 +312,17 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
 
     def news(out):
         # Чужие записи на карточках роли после её последнего следа и чужие карточки, где ход у неё. Считает служба
-        # (backlog.py news), здесь её строки печатаются как есть. Отказ — своя строка: «новое не посчитано» не должно
-        # читаться как «нового нет». Клиент ищется так же, как improve.py ниже; база — та же, что у сводки
+        # (те же строки печатает backlog.py news), здесь они печатаются как есть. Отказ — своя строка: «новое не
+        # посчитано» не должно читаться как «нового нет». База — та же, что у сводки
         try:
-            client = next((folder / "backlog.py" for folder in (HERE, Path(mezo_hints.__file__).resolve().parent)
-                           if (folder / "backlog.py").is_file()), None)
-            if client is None or db_path is None:
-                raise RuntimeError(f"backlog.py нет рядом со сводкой ({S})" if client is None else "путь базы не передан")
-            r = subprocess.run([sys.executable, str(client), "--db", str(db_path), "news", "--role", role],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               stdin=subprocess.DEVNULL, timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
-            if r.returncode != 0:
-                raise RuntimeError(f"код {r.returncode}: {refusal_text(r)}")
+            if db_path is None:
+                raise RuntimeError("путь базы не передан")
+            lines = counted_by_service("backlog-read", {"cmd": "news", "db": str(db_path), "role": role, "full": False,
+                                                        "env_role": os.environ.get("MEZO_ROLE")})
         except Exception as e:                         # noqa: BLE001 — любой отказ называется строкой раздела
             out.append(f"🆕 НОВОЕ НА ТВОИХ КАРТОЧКАХ и чужие карточки с твоим ходом: раздел не построен: {e}")
             return
-        out.extend(line for line in r.stdout.splitlines() if line.strip())
+        out.extend(lines)
     section("новое на твоих карточках", news, out)
     section("тебя ждут", waiting_on_you, out)
 
@@ -352,28 +360,13 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
 
     def improvements(out):
         # ═══ План 16, этап 5: строка механизма улучшений — классы событий без первой оценки и меры без исхода с
-        # вышедшим сроком. Счёт живёт в службе (improve.py brief, только чтение), сводка печатает его строку как есть.
+        # вышедшим сроком. Счёт живёт в службе (ту же строку печатает improve.py brief), сводка печатает её как есть.
         # При нулях служба не печатает ничего — и раздел молчит целиком, без заголовка: строка, которая есть всегда,
-        # стала бы шумом, и число строк сводки при нулях не меняется. Служба недоступна (код 69) — раздел ГОВОРИТ это
-        # одной строкой: молчание здесь читалось бы как «ждать нечего». Иной код — сбой источника, его называет section.
+        # стала бы шумом, и число строк сводки при нулях не меняется. Отказ — сбой источника, его называет section.
         # База — та же, что у самой сводки (её --db): иначе служба считала бы чужую базу.
         if db_path is None:
             raise RuntimeError("путь базы сводки не передан — счесть улучшения не по чему")
-        # Клиент — рядом со сводкой; копия сводки, положенная одна (приёмки берут её соседей через PYTHONPATH), ищет
-        # его рядом со своим соседом mezo_hints. Нет ни там, ни там — сбой источника, а не «пусто»
-        client = next((folder / "improve.py" for folder in (HERE, Path(mezo_hints.__file__).resolve().parent)
-                       if (folder / "improve.py").is_file()), None)
-        if client is None:
-            raise FileNotFoundError(f"improve.py нет рядом со сводкой ({S})")
-        r = subprocess.run([sys.executable, str(client), "--db", str(db_path), "brief"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           stdin=subprocess.DEVNULL, timeout=120, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
-        if r.returncode == 69:
-            out.append("🔧 УЛУЧШЕНИЯ: служба недоступна (код 69)")
-            return
-        if r.returncode != 0:
-            raise RuntimeError(f"improve.py brief вернул код {r.returncode}: {refusal_text(r)}")
-        out.extend(line for line in r.stdout.splitlines() if line.strip())
+        out.extend(counted_by_service("improve", {"cmd": "brief", "db": str(db_path)}))
     section("улучшения", improvements, out)
 
     def role_skills(out):
@@ -500,8 +493,8 @@ def main():
     role = a.role.upper()
     try:
         # readonly=True — карточка #391: характер вызова называет САМ инструмент, а не
-        # эвристика по имени файла. Стартовая сводка ТОЛЬКО читает (соединение ниже —
-        # mode=ro), но имя «role-brief.py» под читающий образец не подходит, и объявление
+        # эвристика по имени файла. Стартовая сводка ТОЛЬКО читает (соединение ниже — от
+        # службы, только чтение), но имя «role-brief.py» под читающий образец не подходит, и объявление
         # о правке судило её пишущей.
         # 🩸 ОПЛАЧЕНО 30.08 12:00–12:06 UTC, моей же рукой: объявив правку сводки,
         # я отказала в стартовой сводке ВСЕМ ДЕВЯТИ ролям разом — включая себя. Девять
@@ -515,10 +508,17 @@ def main():
         sys.exit(f"⛔ НАКАЗ НЕ СОБРАН: {e} — это не «пустой наказ»")
     if not db.exists():
         sys.exit(f"⛔ НАКАЗ НЕ СОБРАН: базы нет ({db}) — это не «пустой наказ»")
-    conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        conn = mezo_read.connect(db, __file__)
+        items = build(conn, role, waiting_full=a.waiting, full=a.full, db_path=db.as_posix())
+    except mezo_read.NoService:                # причину клиент чтения уже напечатал; код 69 — его же
+        print("⛔ НАКАЗ НЕ СОБРАН: базу читает служба контура, а она не ответила — это не «пустой наказ»",
+              file=sys.stderr)
+        raise
+    # Заголовок — после сборки: служба, умершая посреди неё, не оставит на экране начало сводки
     print(f"═══ НАКАЗ {role} (собран из живой базы сейчас; рукописной копии НЕ верь "
           f"старше этого вывода)")
-    for item in build(conn, role, waiting_full=a.waiting, full=a.full, db_path=db.as_posix()):
+    for item in items:
         if isinstance(item, tuple) and len(item) == 4 and item[0] == '_HINT_':
             _, key, text, text_for_hint = item
             mezo_hints.подсказка(conn, mezo_hints.кто_читает(a.actor, role), key, text_for_hint,

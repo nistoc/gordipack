@@ -132,7 +132,8 @@ def client_verdict(path, folders, tables):
         source = ast.get_source_segment(text, n) or ""
         if n.func.attr == "executescript":
             return False, f"строка {n.lineno}: зовёт .executescript( — пишет в базу сам"
-        if n.func.attr == "connect" and "mode=ro" not in source and ":memory:" not in source:
+        # mezo_read.connect — чтение через службу: записать таким соединением нельзя
+        if n.func.attr == "connect" and "mode=ro" not in source and ":memory:" not in source and not source.startswith("mezo_read.connect("):
             return False, f"строка {n.lineno}: открывает базу не только на чтение"
         if n.func.attr in GIVES_TO_SERVICE or source.startswith("mezo_memory.write("):
             gives = True

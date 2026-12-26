@@ -109,6 +109,9 @@ def weaken(live_path: pathlib.Path, out_dir: pathlib.Path, anchor: str, replacem
                          f"{text.count(anchor)} раз в {live_path.name} (нужен ровно 1)")
     copy_path = out_dir / live_path.name
     copy_path.write_bytes(text.replace(anchor, replacement).encode("utf-8"))
+    why = mezo_stand.give_service(live_path.parent, out_dir)      # базу копия читает через службу
+    if why:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}\n   Это отказ мерить, а не провал: код 2.")
     return copy_path
 
 

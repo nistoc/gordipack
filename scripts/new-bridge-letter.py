@@ -25,7 +25,8 @@ r"""new-bridge-letter.py — письмо соседнему контуру с �
 Прежде владельцем всегда ставился свой контур, и ответ на такое письмо его не находил.
 
 КОДЫ ВЫХОДА: 0 — письмо записано (или шапка годна) · 1 — отказ, письмо не записано (или шапка
-негодна) · 2 — у проверяемого письма шапки нет либо файл не прочитан.
+негодна) · 2 — у проверяемого письма шапки нет либо файл не прочитан · 69 — служба контура не ответила:
+имя контура и роли прочесть нечем, письмо не записано.
 
 ⛔ ГРАНИЦА. Инструмент не ходит в базы соседей и не читает их истории (правило
 no-scan-external-contours): reply-to сверяется только с файлами в папках моста — наших и соседних,
@@ -42,12 +43,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bridge_letter  # noqa: E402
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402 — чтение базы через службу
 from sync_backoff import BRIDGE_LAYOUTS  # noqa: E402
 
 
 def own_group(db: Path) -> str:
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__)
         try:
             row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
@@ -60,7 +62,7 @@ def own_group(db: Path) -> str:
 def known_roles(db: Path):
     """Роли контура из реестра; None — реестра прочесть не удалось (тогда роль не сверяется)."""
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__)
         try:
             return {(r[0] or "").upper() for r in con.execute("SELECT role FROM roles")}
         finally:
@@ -72,7 +74,7 @@ def known_roles(db: Path):
 def neighbour_containers(db: Path) -> list:
     """[(контур, каталог контура)] из cross_links. Базу соседа не открываем — только каталог."""
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__)
         try:
             rows = con.execute("SELECT target_group, target_db_path FROM cross_links ORDER BY rowid").fetchall()
         finally:
