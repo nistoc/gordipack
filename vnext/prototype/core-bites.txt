@@ -236,7 +236,7 @@
 #                24 по журналу CI, 76 отдельными прогонами на Linux; иначе там только две приёмки, чьи случаи о Windows
 #                (bite-loud-cleanup.py и bite-recycle-bin-checks.py).
 #                выпуск 25.12, чтение базы через службу: добавлена bite-read-session.py (своя: базу строит из схемы
-#                источника и сеет сама). «Было» 0 17 0 — 13 случаев, у ③, ⑥ и ⑩ по две строки; поломки — только с
+#                источника и сеет сама). «Было» 0 18 0 — 13 случаев, у ③ три строки, у ⑥ и ⑩ по две; поломки — только с
 #                ключом --break, он стоит в шаге CI. Тем же выпуском bite-update-tools-back.py 0 35 0 → 0 37 0 — случай
 #                «план без --back ничего не пишет» и поломка на него.
 #                выпуск 25.12, перечень программ, которые открывают базу сами: добавлена bite-wall-readers.py (своя: деревья и
@@ -319,7 +319,7 @@ bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
-bite-read-session.py                     Г1     own  0 17 0
+bite-read-session.py                     Г1     own  0 18 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
 bite-recycle-bin-checks.py               Г1     own   0 21 0
 bite-review-queue.py                     Г1     own  0 7 0
