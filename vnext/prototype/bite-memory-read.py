@@ -19,15 +19,22 @@
   ⑧ у вызывающего копия базы в памяти (холостой прогон): отметки в живом файле нет, даже если путь назван
   ⑨ службы нет: подсказка целиком, отметки нет, вызывающий работает дальше, в потоке ошибок ни знака
   ⑩ регистр: fold службы сворачивает латиницу и кириллицу как str.casefold(); отбор записей находит «ёЛкУ», а «е» и «ё» различает
+  ⑪ программы памяти не носят текста SQL к её таблицам: он в службе (ReadQueries.cs); где остался — перечень LEFT с причинами,
+    и место, которого уже нет, — тоже провал
+  ⑫ каждый вызов именованного запроса в рабочих программах служба исполняет: имя и набор значений из исходника программы;
+    имя, которое есть в ReadQueries.cs и которого никто не зовёт, — провал
 
 ЗОВУТ ТАК:
     python bite-memory-read.py             случаи
-    python bite-memory-read.py --break     и нарочные поломки: замены в копиях программ, сборка службы не нужна
+    python bite-memory-read.py --break     и нарочные поломки: замены в копиях программ и одна в копии службы (она собирается)
 """
 from __future__ import annotations
 
 import argparse
+import ast
+import importlib.util
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -39,6 +46,7 @@ sys.path.insert(0, str(HERE))
 import mezo_paths    # noqa: E402
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
+import mezo_wall     # noqa: E402
 
 NO_SERVICE = 69
 ROLE, SECTION = "PROBE", "state"
@@ -62,6 +70,26 @@ CALLS = (
     ("save-phoenix.py", (*SEAT, "--restore", "1"), "✔ сличение после записи"),
 )
 TOOLS = tuple(dict.fromkeys(tool for tool, _args, _words in CALLS))
+
+# Программы и модули, которые читают память ролей через службу
+MEMORY_PROGRAMS = ("read-phoenix.py", "save-phoenix.py", "find-phoenix.py", "mezo_memory.py", "machine_layer.py", "read_mark.py",
+                   "memory-archive.py", "memory-records.py")
+OPENS_ITSELF = "базу открывает сама (sqlite3), а именованные запросы есть только у соединения службы"
+# Где текст SQL к таблицам памяти остался: (программа, функция) → почему
+LEFT = {
+    ("read_mark.py", "latest_mark"): "зовёт её first_touch: он пишет и идёт своим соединением sqlite3",
+    ("write-message.py", "_save_phoenix_alongside"): OPENS_ITSELF,
+    ("dashboard.py", "collect"): OPENS_ITSELF,
+    ("stats.py", "collect"): OPENS_ITSELF,
+    ("role-prompts.py", "counts"): OPENS_ITSELF,
+    ("phoenix_lag.py", "_look"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
+    ("phoenix_lag.py", "seen_at"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
+    ("phoenix_lag.py", "memory_lag"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
+    ("phoenix_lag.py", "_roles"): "соединение даёт вызывающий, а он открывает базу сам (sqlite3)",
+}
+# Обращение к таблице памяти в тексте SQL; «{}» — имя таблицы, подставленное в строку: у программ памяти оно тоже провал
+MEMORY_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+phoenix|\btable_info\(phoenix|\bname\s*=\s*'phoenix")
+GLUED_SQL = re.compile(MEMORY_SQL.pattern + r"|\b(?:FROM|JOIN|INTO|UPDATE)\s+\{\}")
 
 COUNTER = '''# -*- coding: utf-8 -*-
 import os
@@ -96,6 +124,14 @@ elif part == "fold":
     letters = "".join(map(chr, range(0x20, 0x530)))
     folded = mezo_read.connect(db, __file__).execute("SELECT fold(?)", (letters,)).fetchone()[0]
     result["same"] = folded == letters.casefold()
+elif part == "named":
+    result["refused"] = []
+    with open(sys.argv[3], encoding="utf-8") as calls:
+        for name, values in json.load(calls):
+            try:
+                mezo_read.connect(db, __file__, quiet=True).named(name, **values).fetchall()
+            except (sqlite3.Error, SystemExit) as e:
+                result["refused"].append([name, sorted(values), type(e).__name__, str(e)])
 else:
     path = None
     if part == "none":
@@ -136,10 +172,64 @@ def seed(root: Path) -> Path:
     return db
 
 
+def programs(edits: dict[str, str]) -> dict[str, str]:
+    """Рабочие программы и модули: имя → исходник, с правками поломки."""
+    folders = (HERE, mezo_target.script("read-phoenix.py").parent)
+    found = {path.name: path for folder in folders for path in folder.glob("*.py") if not path.name.startswith("bite-")}
+    return {name: edits.get(name) or path.read_text(encoding="utf-8") for name, path in found.items()}
+
+
+def sql_places(source: str, pattern: re.Pattern) -> set[str]:
+    """Функции, в строках которых есть обращение к таблице памяти; описания функций и модулей не в счёт."""
+    found = set()
+
+    def walk(node, function: str) -> None:
+        if isinstance(node, ast.FunctionDef):
+            function = node.name
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            return
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+        else:
+            text = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+        if pattern.search(text):
+            found.add(function)
+        for child in () if isinstance(node, ast.JoinedStr) else ast.iter_child_nodes(node):
+            walk(child, function)
+
+    walk(ast.parse(source), "")
+    return found
+
+
+def named_calls(sources: dict[str, str]) -> tuple[dict, list[str]]:
+    """Вызовы именованных запросов: (имя, ключи значений) → программы; и вызовы, которые по исходнику не прочесть."""
+    calls, unread = {}, []
+    for program, source in sources.items():
+        if ".named(" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "named"):
+                continue
+            keys = [k.arg for k in node.keywords]
+            if len(node.args) != 1 or not isinstance(node.args[0], ast.Constant) or None in keys:
+                unread.append(f"{program}, строка {node.lineno}: имя запроса и ключи значений пишут в вызове прямо")
+            else:
+                calls.setdefault((node.args[0].value, tuple(sorted(keys))), set()).add(program)
+    return calls, unread
+
+
+def read_session_bite():
+    """Приёмка bite-read-session.py: у неё образцы значений и память роли, где каждому запросу есть что отдать."""
+    spec = importlib.util.spec_from_file_location("bite_read_session", HERE / "bite-read-session.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class Bench:
     """Копии программ, их база и счётчик открытий; один на прогон — обычный или с поломкой."""
 
-    def __init__(self, root: Path, seeded: Path, edits: dict[str, str], *, service: bool = True):
+    def __init__(self, root: Path, seeded: Path, edits: dict[str, str], *, service: bool = True, exe: Path | None = None):
         self.tools = root / "tools"
         for tool in TOOLS:
             mezo_stand.copy_tool(HERE / tool if tool.startswith("memory-") else mezo_target.script(tool), self.tools)
@@ -149,6 +239,8 @@ class Bench:
         if not service:
             (self.tools / "wall-origin.txt").write_text(f"{(root / 'нет' / 'gordi-wall').as_posix()}\n{self.tools.as_posix()}\n",
                                                         encoding="utf-8", newline="\n")
+        if exe is not None:
+            mezo_stand.point_client_to(self.tools, exe)
         self.container = root / "contour"
         self.db = self.container / ".mezosync" / "mezosync.db"
         self.db.parent.mkdir(parents=True)
@@ -168,8 +260,8 @@ class Bench:
         """Модули, которые в последнем запуске открыли базу сами."""
         return set(self.log.read_text(encoding="utf-8").split())
 
-    def probe(self, part: str) -> tuple[subprocess.CompletedProcess, dict]:
-        done = self.run("probe.py", self.db, part)
+    def probe(self, part: str, *more) -> tuple[subprocess.CompletedProcess, dict]:
+        done = self.run("probe.py", self.db, part, *more)
         try:
             return done, json.loads(done.stdout.splitlines()[-1])
         except (IndexError, ValueError):
@@ -187,7 +279,8 @@ def told(done: subprocess.CompletedProcess) -> str:
     return f"код {done.returncode} · вывод: {done.stdout.strip()[-300:]} · ошибки: {done.stderr.strip()[-500:]}"
 
 
-def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: str | None = None, show: bool = True) -> list[str]:
+def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
+          exe: Path | None = None) -> list[str]:
     """Прогнать случаи; вернуть номера не прошедших."""
     failed: list[str] = []
 
@@ -200,7 +293,7 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: s
     def wanted(*numbers: str) -> bool:
         return only is None or only in numbers
 
-    bench = Bench(root / "with", seeded, edits or {})
+    bench = Bench(root / "with", seeded, edits or {}, exe=exe)
     lost = Bench(root / "without", seeded, edits or {}, service=False) if wanted("③", "⑨") else None
 
     if wanted("⑤"):
@@ -255,6 +348,39 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: s
         for word, count in (("ёЛкУ", 1), ("елку", 0)):
             done = bench.run("memory-records.py", "--db", bench.db, "--role", ROLE, "--отобрать", word)
             case("⑩", f"отбор по «{word}» — записей {count}", f"→ записей {count}\n" in done.stdout, told(done))
+
+    service = mezo_wall.tree_service_dir(HERE)
+    if wanted("⑪"):
+        sources = programs(edits or {})
+        judged = dict.fromkeys((*MEMORY_PROGRAMS, *(program for program, _function in LEFT)))
+        missing = [name for name in judged if name not in sources and service]       # в контуре может стоять не всё
+        found = {(name, function) for name in judged if name in sources
+                 for function in sql_places(sources[name], GLUED_SQL if name in MEMORY_PROGRAMS else MEMORY_SQL)}
+        extra = [place for place in LEFT if place not in found and place[0] in sources]
+        case("⑪", f"программ памяти без текста SQL к её таблицам: {len(MEMORY_PROGRAMS)}, оставшиеся места названы: {len(LEFT)}",
+             not (missing or extra or found - LEFT.keys()),
+             f"текст SQL не в службе: {sorted(found - LEFT.keys())} · в LEFT названо лишнее: {extra} · программы нет: {missing}")
+    if wanted("⑫"):
+        session = read_session_bite()
+        calls, unread = named_calls(programs(edits or {}))
+        con = sqlite3.connect(bench.db)
+        session.seed_memory(con)
+        con.commit()
+        con.close()
+        listed = root / "calls.json"
+        listed.write_text(json.dumps([(name, {key: session.SAMPLES.get(key) for key in keys}) for name, keys in calls]),
+                          encoding="utf-8", newline="\n")
+        done, got = bench.probe("named", listed)
+        refused = [f"{name} ({', '.join(keys)}): {kind} {said} — {', '.join(sorted(calls[name, tuple(keys)]))}"
+                   for name, keys, kind, said in got.get("refused", [])]
+        case("⑫", f"вызовов именованных запросов в программах {len(calls)}: служба знает каждое имя и его значения",
+             bool(calls) and got.get("refused") == [] and not unread, " · ".join(refused + unread) or told(done))
+        if service:
+            names = re.findall(r'^ +\["([^"]+)"\] = ', (service / "GordiWall" / "ReadQueries.cs").read_text(encoding="utf-8"), re.M)
+            idle = sorted(set(names) - {name for name, _keys in calls})
+            case("⑫", f"каждый запрос службы кто-нибудь зовёт: {len(names)}", bool(names) and not idle, f"не зовёт никто: {idle}")
+        else:
+            print("⚪ ⑫ НЕ ПРОВЕРЕНО: исходников службы рядом нет — не видно, все ли её именованные запросы кто-нибудь зовёт")
     return failed
 
 
@@ -275,8 +401,19 @@ BREAKS = (
     ("копию в памяти принимают за базу", "mezo_hints.py", "    if not file: ", "    if False: ", "⑧"),
     ("отказ службы роняет вызывающего", "mezo_hints.py", "        except (Exception, mezo_read.NoService):  # noqa: BLE001 — в следующий",
      "        except Exception:  # noqa: BLE001 — в следующий", "⑨"),
-    ("регистр сворачивает lower() базы", "memory-records.py", '"(fold(subject) LIKE fold(?) OR fold(body) LIKE fold(?))"',
-     '"(lower(subject) LIKE lower(?) OR lower(body) LIKE lower(?))"', "⑩"),
+    ("программа памяти носит свой текст SQL", "save-phoenix.py", 'row = conn.named("memory-section", role=role, section=other)',
+     'row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?", (role, other))', "⑪"),
+    ("имя таблицы подставлено в текст SQL", "mezo_memory.py", 'conn.named("memory-last-version", role=role, section=section)',
+     'conn.execute(f"SELECT max(id) FROM {TABLE} WHERE role=? AND section=?", (role, section))', "⑪"),
+    ("в перечне оставшихся мест названо лишнее", "read_mark.py", "SELECT id, read_mark, at, how FROM phoenix_read_marks", "SELECT 1", "⑪"),
+    ("опечатка в имени запроса", "read-phoenix.py", 'conn.named("memory-archive-origins", ', 'conn.named("memory-archive-origin", ', "⑫"),
+    ("значение запросу не передано", "mezo_memory.py", '"memory-last-version", role=role, section=section)', '"memory-last-version", role=role)', "⑫"),
+    ("именованный запрос никто не зовёт", "read_mark.py", 'conn.named("memory-read-mark", role=role).fetchone()', "latest_mark(conn, role)", "⑫"),
+)
+# То же в копии исходников службы: она собирается, без .NET SDK поломка не поставлена
+SERVICE_BREAKS = (
+    ("регистр сворачивает lower() базы", "ReadQueries.cs", "fold(subject) LIKE fold(:word) OR fold(body) LIKE fold(:word)",
+     "lower(subject) LIKE lower(:word) OR lower(body) LIKE lower(:word)", "⑩"),
 )
 
 
@@ -298,8 +435,21 @@ def breaks(root: Path, seeded: Path) -> int:
         if expected not in failed:
             survived.append(name)
         print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: ждали отказ случая {expected}")
+    for number, (name, file, old, new, expected) in enumerate(SERVICE_BREAKS, 1):
+        print(f"═══ в копии службы, {file}: {name} ═══")
+        try:
+            exe = mezo_stand.build_broken_service(HERE / "mezo_memory.py", [(file, old, new)], root / f"s{number}")
+        except mezo_stand.BrokenServiceRefused as e:
+            print(f"🔴 НЕ ПОСТАВЛЕНА: {e}")
+            survived.append(name)
+            continue
+        failed = judge(root / f"s{number}" / "stand", seeded, only=expected, show=False, exe=exe)
+        if expected not in failed:
+            survived.append(name)
+        print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: ждали отказ случая {expected}")
+    total = len(BREAKS) + len(SERVICE_BREAKS)
     print("-" * 76)
-    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(BREAKS) - len(survived)} из {len(BREAKS)}"
+    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {total - len(survived)} из {total}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
     return 1 if survived else 0
 

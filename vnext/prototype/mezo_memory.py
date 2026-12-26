@@ -8,6 +8,7 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
 Каждый читает, судит и печатает сам, а здесь лежит то, что у них одинаково:
   · open_to_read, read_section ... прочитать раздел и запомнить, ЧТО прочитано: служба сверит это
     перед записью и откажет, если раздел тем временем изменил кто-то другой;
+  · parts ........................ что из памяти ролей в этой базе заведено;
   · write ........................ позвать службу и разобрать исход;
   · records_part, records_lines .. куски раздела для записей и строки об итоге.
 
@@ -63,16 +64,21 @@ def text_sha(text):
     return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def parts(conn):
+    """Что из памяти ролей заведено в этой базе: history · history-archive · archive · records · search · confirmed · layer.
+    Шаги схемы у контуров сведены не все, и инструмент обязан сказать, чего нет, а не упасть."""
+    return {part for part, in conn.named("memory-parts")}
+
+
 def read_section(conn, role, section):
     """→ (текст раздела или None, ключ seen для службы).
 
     Номер версии читается ДО текста: запись, пришедшая между двумя запросами, даст текст новее номера,
     и служба откажет. В обратном порядке прежний текст ушёл бы с новым номером."""
     version = None
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history'").fetchone():
-        version = conn.execute("SELECT MAX(id) FROM phoenix_history WHERE role=? AND section=?",
-                               (role, section)).fetchone()[0]
-    row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?", (role, section)).fetchone()
+    if "history" in parts(conn):
+        version = conn.named("memory-last-version", role=role, section=section).fetchone()[0]
+    row = conn.named("memory-section", role=role, section=section).fetchone()
     body = row[0] if row else None
     return body, {"body_sha256": text_sha(body), "version_id": version}
 

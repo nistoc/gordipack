@@ -17,6 +17,7 @@ namespace GordiWall;
 ///   и прежние версии разговора: при обновлении она меняется первой, а программы — следом
 ///   {"op": "open", "db": "полный путь", "busy_ms": 5000}             → {"conn": 1}
 ///   {"op": "query", "conn": 1, "sql": "…", "params": […] или {…}}     → {"cols": [имена] или null, "rows": [[…]], "cursor": 7 или null, "tx": false}
+///   {"op": "named", "conn": 1, "name": "memory-section", "values": {…}} → то же, что у query; тексты запросов — ReadQueries.cs
 ///   {"op": "more", "cursor": 7}                                       → {"rows": [[…]], "cursor": 7 или null, "tx": false}
 ///   {"op": "mark", "conn": 1, "mark": "hint", "values": {…}}         → {"marked": "hint"}
 ///   {"op": "close", "conn": 1}                                        → {"closed": 1}
@@ -100,8 +101,15 @@ internal static class ReadSession
                     Open(w, q);
                     break;
                 case "query":
-                    Query(w, q);
+                    Query(w, q, q.GetProperty("sql").GetString()!, q.GetProperty("params"));
                     break;
+                case "named":
+                {
+                    var name = q.GetProperty("name").GetString()!;
+                    if (!ReadQueries.Texts.TryGetValue(name, out var sql)) throw new InvalidOperationException($"запроса «{name}» служба не знает");
+                    Query(w, q, sql, q.GetProperty("values"), name);
+                    break;
+                }
                 case "more":
                 {
                     var cursor = q.GetProperty("cursor").GetInt64();
@@ -191,11 +199,12 @@ internal static class ReadSession
             return name;
         }
 
-        private void Query(Utf8JsonWriter w, JsonElement q)
+        /// <summary>Исполнить запрос; named — имя, если запрос именованный: у него и лишнее значение — отказ.</summary>
+        private void Query(Utf8JsonWriter w, JsonElement q, string sql, JsonElement given, string? named = null)
         {
             var conn = q.GetProperty("conn").GetInt64();
             if (!_connections.TryGetValue(conn, out var db)) throw new InvalidOperationException($"соединения с номером {conn} служба не держит");
-            var statement = SqliteStatement.Prepare(db, q.GetProperty("sql").GetString()!);
+            var statement = SqliteStatement.Prepare(db, sql);
             if (statement is null)
             {
                 w.WriteNull("cols");
@@ -205,7 +214,8 @@ internal static class ReadSession
             var held = false;
             try
             {
-                Bind(statement, q.GetProperty("params"));
+                Bind(statement, given);
+                if (named is not null) RefuseExtra(statement, given, named);
                 if (statement.Columns.Length == 0)
                 {
                     while (statement.Step()) { }
@@ -317,6 +327,15 @@ internal static class ReadSession
                     throw new ReadUsageException($"You did not supply a value for binding parameter {name}.");
                 statement.Bind(i, Value(v));
             }
+        }
+
+        /// <summary>Значение, которого в именованном запросе нет, — ошибка программы: молча пропустить его значило бы отдать ответ без отбора.</summary>
+        private static void RefuseExtra(SqliteStatement statement, JsonElement given, string query)
+        {
+            var known = Enumerable.Range(1, statement.ParameterCount).Select(i => statement.ParameterName(i)![1..]).ToHashSet();
+            foreach (var value in given.EnumerateObject())
+                if (!known.Contains(value.Name))
+                    throw new ReadUsageException($"запрос «{query}» не принимает значения «{value.Name}»");
         }
 
         private static object? Value(JsonElement v) => v.ValueKind switch
