@@ -1,8 +1,8 @@
 """
 save-phoenix.py — CLI для агента: сохранить phoenix-память в mezosync.db.
 
-Скрипт судит новый текст и печатает; базу и читает (mezo_read.py), и ПИШЕТ служба контура. Запись — тело memory-write, одной
-транзакцией: текст, версия, журнал, отметка прочитанного и записи раздела. Раздел изменён другим вызовом, пока шёл этот, —
+Скрипт читает раздел, судит новый текст и печатает; ПИШЕТ служба контура (тело memory-write) одной транзакцией:
+текст, версию, журнал, отметку прочитанного и записи раздела. Раздел изменён другим вызовом, пока шёл этот, —
 отказ: из двух одновременных сохранений второе больше не затирает первое. Служба не нашлась — код 69; исход
 неизвестен (служба начала работу, а ответ не разобран) — код 7.
 
@@ -12,17 +12,17 @@ save-phoenix.py — CLI для агента: сохранить phoenix-памя
 """
 
 import argparse
-import atexit
 import difflib         # #616: похожесть «исчезнувшей» строки на строки нового тела
 import importlib.util
 import os
 import re
+import sqlite3
 import dryrun          # холостой прогон (13.08)
 import sys
 from collections import Counter
 from pathlib import Path
 
-import mezo_memory     # чтение и запись памяти — у службы контура; здесь вызов и разбор её ответа
+import mezo_memory     # запись памяти — у службы контура; здесь вызов и разбор её ответа
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
 # карточка #466, пункт ①: снимок отметки прочитанного вместе с разделом state и проверка нового
@@ -138,7 +138,8 @@ def shift_end_lines(conn, role, section, body):
         return []
     try:
         other = "plan" if section == "state" else "state"
-        row = conn.named("memory-section", role=role, section=other).fetchone()
+        row = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
+                           (role, other)).fetchone()
         other_body = row[0] if row else None
         state_body, plan_body = (body, other_body) if section == "state" else (other_body, body)
         if not state_body or "конец смены" not in state_body.lower():
@@ -530,14 +531,16 @@ def content_lines(text):
     return [l for l in lines_of(text) if not TABLE_RULE.fullmatch(l)]
 
 
-def section_versions(conn, role, section, texts=True):
-    """Все версии раздела — история и её архив — по возрастанию номера: (id, actor, saved_at, body).
-    texts=False — вместо текстов None: их у раздела бывают сотни мегабайт, а для номеров они не нужны."""
-    if "history-archive" in mezo_memory.parts(conn):
-        rows = conn.named("memory-history-full", role=role, section=section, texts=texts)
-    else:
-        rows = conn.named("memory-history", role=role, section=section)
-    return [(vid, actor, at, text) for vid, at, _chars, actor, _reason, _prev_chars, text in rows][::-1]
+def section_versions(conn, role, section):
+    """Все версии раздела — история и её архив — по возрастанию номера: (id, actor, saved_at, body)."""
+    tables = ["phoenix_history"]
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='phoenix_history_archive'").fetchone():
+        tables.append("phoenix_history_archive")
+    union = " UNION ALL ".join(
+        f"SELECT id, actor, saved_at, body FROM {t} WHERE role=? AND section=?" for t in tables)
+    return conn.execute(f"SELECT * FROM ({union}) ORDER BY id",
+                        (role, section) * len(tables)).fetchall()
 
 
 def foreign_edit_report(conn, role, section, actor, cur_body, body, dry=False):
@@ -587,7 +590,7 @@ def version_mismatch_text(conn, role, section, expected):
     """Текст события о несошедшейся сверке --expect-version: раздел и два номера версий (названная и новейшая).
     Тело раздела в текст НЕ идёт. Сбой чтения — текст без новейшего номера: событие не вправе заслонить отказ."""
     try:
-        versions = section_versions(conn, role, section, texts=False)
+        versions = section_versions(conn, role, section)
         newest = f"id={versions[-1][0]}" if versions else "версий нет"
     except Exception:  # noqa: BLE001
         newest = "не прочиталась"
@@ -701,10 +704,12 @@ def file_time_question(file_path, conn, role, section, new_body, tolerance=2):
       · она не судит СОДЕРЖИМОЕ: свежий файл со старым текстом внутри пройдёт молча;
       · копия файла без переноса времени (обычный copy) выглядит СВЕЖЕЙ ⇒ вопроса нет.
     """
-    row = conn.named("memory-section", role=role, section=section).fetchone()
-    if row is None or row[3] is None:
+    row = conn.execute("SELECT saved_at, body, CAST(strftime('%s', saved_at) AS INTEGER), "
+                       "CAST(strftime('%s', 'now') AS INTEGER) "
+                       "FROM phoenix WHERE role=? AND section=?", (role, section)).fetchone()
+    if row is None or row[2] is None:
         return None          # раздела в базе ещё нет — откатывать нечего
-    prev, saved_at, _chars, saved_epoch, now_epoch = row
+    saved_at, prev, saved_epoch, now_epoch = row[0], row[1], int(row[2]), int(row[3])
     # 🎯 ТЕЛО ТО ЖЕ — терять нечего. Повторное сохранение того же файла законно и ничего
     # не меняет (ниже оно и кончится словами «содержимое не изменилось»). Спросить здесь
     # значило бы задать вопрос об откате там, где откатывать НЕЧЕГО.
@@ -847,10 +852,14 @@ def read_with_version(conn, role, section, out, has_history):
     ⚖️ Плохой порядок этим становится НЕНУЖНЫМ, а не невозможным: тело из read-phoenix.py и номер
     из --read по-прежнему обходят проверку (граница названа замером CORE, записка #5734)."""
     if has_history:
-        row = conn.named("memory-section-version", role=role, section=section).fetchone()
+        row = conn.execute(
+            "SELECT p.body, h.id, h.actor, h.saved_at, h.body FROM phoenix p "
+            "LEFT JOIN phoenix_history h ON h.id = (SELECT max(id) FROM phoenix_history "
+            "WHERE role = p.role AND section = p.section) "
+            "WHERE p.role = ? AND p.section = ?", (role, section)).fetchone()
     else:
-        row = conn.named("memory-section", role=role, section=section).fetchone()
-        row = row and (row[0], None, None, None, None)
+        row = conn.execute("SELECT body, NULL, NULL, NULL, NULL FROM phoenix "
+                           "WHERE role = ? AND section = ?", (role, section)).fetchone()
     conn.close()
     if row is None:
         sys.exit(f"⛔ Раздела {role}/{section} нет — читать нечего.")
@@ -982,7 +991,7 @@ def main():
     # Регистр исполнителя — та же нормализация, что у роли (иначе расщепление PROTO/proto).
     actor = args.actor.upper() if args.actor else role
     # Путь к БД — та же нормализация входа, что регистр роли (R15a).
-    # ⚡ КАРТОЧКА #629: --dry-run — вызов ЧИТАЮЩИЙ (ничего не пишет: служба откатывает).
+    # ⚡ КАРТОЧКА #629: --dry-run — вызов ЧИТАЮЩИЙ (ничего не пишет: dryrun.connect откатывает).
     # Прежде readonly не назывался вовсе, и lease.check судил save-phoenix.py по ИМЕНИ файла —
     # оно не похоже на читающее (нет приставки guard-/check-/read-/bite-/...), поэтому ДАЖЕ
     # холостой прогон получал отказ ПИШУЩЕГО (код 3) под чужим объявлением о правке, и
@@ -1036,13 +1045,14 @@ def main():
     if body is not None and args.body:
         body = body.replace("\r\n", "\n").replace("\r", "\n")
 
-    # Скрипт базу только читает, а холостую запись откатывает служба: копия базы ему не нужна. От dryrun здесь — громкая
-    # подпись в начале и на выходе.
+    # Скрипт базу только читает. Холостой прогон — на копии в памяти, с громкой подписью в начале и на выходе.
     if args.dry_run:
-        print(dryrun.BANNER, file=sys.stderr)
-    conn = mezo_memory.open_to_read(args.db)
-    if args.dry_run:
-        atexit.register(dryrun._finish, conn)
+        try:
+            conn = dryrun.connect(f"file:{args.db}?mode=ro", True, uri=True, timeout=5)
+        except sqlite3.OperationalError:
+            sys.exit(f"ERR: БД не найдена: {args.db}")
+    else:
+        conn = mezo_memory.open_to_read(args.db)
     # ── 🩸 ЗАЩИТА ПАМЯТИ РОЛИ. Правка @PROTO в шаблоне gordipack (17:02 UTC), перенесена
     # в живой инструмент моей рукой — граница зон: шаблон его, `.mezosync/scripts` мои.
     # Случай @RCC 07.08 16:56 UTC дословно: правил секцию скриптом, тот упал ПОСЛЕ открытия
@@ -1059,14 +1069,15 @@ def main():
     prev_body, seen = mezo_memory.read_section(conn, role, args.section)
     was = len(prev_body) if prev_body is not None else 0
 
-    parts = mezo_memory.parts(conn)
-    has_confirmed_col = "confirmed" in parts
+    has_confirmed_col = "confirmed_at" in {r[1] for r in conn.execute("PRAGMA table_info(phoenix)")}
 
     # ⚖️ Таблицы истории может не быть: база до миграции, песочница приёмки, свежий контур.
     # Сохранение при этом НЕ запрещается — один шаг схемы не вправе обездвижить память всех
     # ролей, — но отсутствие ГОВОРИТСЯ вслух И ЛОЖИТСЯ В ЖУРНАЛ. Тихая деградация была бы
     # худшим исходом: потеря снова стала бы необратимой, и никто бы об этом не узнал.
-    has_history = "history" in parts
+    has_history = bool(conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='phoenix_history'"
+    ).fetchone())
 
     if args.read:
         read_with_version(conn, role, args.section, args.out, has_history)
@@ -1078,8 +1089,10 @@ def main():
                  "   Прогони migrations/20260823-phoenix-history.py")
 
     if args.history:
-        rows = conn.named("memory-history", role=role, section=args.section).fetchall()
-        in_archive = [v[0] for v in section_versions(conn, role, args.section, texts=False)
+        rows = conn.execute(
+            "SELECT id, saved_at, body_chars, actor, reason, body FROM phoenix_history "
+            "WHERE role=? AND section=? ORDER BY id DESC", (role, args.section)).fetchall()
+        in_archive = [v[0] for v in section_versions(conn, role, args.section)
                       if v[0] not in {r[0] for r in rows}]
         conn.close()
         if not rows:
@@ -1087,7 +1100,7 @@ def main():
                      f"   Это значит «механизм не работал», а НЕ «секцию не правили»: "
                      f"шаг схемы сеет по одной версии каждой живой секции.")
         print(f"ВЕРСИИ {role}/{args.section} — новейшая сверху ({len(rows)} шт.)")
-        for i, (vid, ts, ch, act, why, _prev_chars, b) in enumerate(rows):
+        for i, (vid, ts, ch, act, why, b) in enumerate(rows):
             head = next((l.strip() for l in b.splitlines() if l.strip()), "")[:64]
             print(f"  {'→' if i == 0 else ' '} id={vid:<5} {ts}  {ch:>6} знаков  "
                   f"{act:<9} {why:<20} {head}")
@@ -1353,7 +1366,8 @@ def main():
                      f"{stored['chars'] if stored else 'ни одного'})."])
     else:
         check = mezo_memory.open_to_read(args.db)
-        stored_row = check.named("memory-section", role=role, section=args.section).fetchone()
+        stored_row = check.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
+                                   (role, args.section)).fetchone()
         check.close()
         mismatch = stored_body_mismatch(stored_row[0] if stored_row else None, body, role, args.section)
     if mismatch:

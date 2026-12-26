@@ -36,9 +36,9 @@ public sealed class SnapshotRefreshService(
         {
             try
             {
-                Refresh(stoppingToken);
+                Refresh();
             }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            catch (Exception ex)
             {
                 // Ошибка одного тика не должна убивать службу: база могла
                 // на секунду оказаться занята, источник — исчезнуть.
@@ -49,7 +49,7 @@ public sealed class SnapshotRefreshService(
     }
 
     /// <summary>Пересобрать снимок немедленно (таймер и ручное «обновить»).</summary>
-    public void Refresh(CancellationToken cancel = default)
+    public void Refresh()
     {
         var path = sources.ActivePath;
         if (path is null)
@@ -71,21 +71,10 @@ public sealed class SnapshotRefreshService(
             return;
         }
 
-        // Пока читали, базу могли переключить: тогда и прочитанное, и отказ — о прежней, показывать их под новой нельзя.
-        PeriscopeSnapshot snapshot;
-        try { snapshot = Read(path, fingerprint, cancel); }
-        catch when (sources.ActivePath != path) { return; }
-        if (sources.ActivePath != path) return;
-
-        store.Publish(snapshot, changed: previous is null || previous.Fingerprint != fingerprint);
-    }
-
-    private PeriscopeSnapshot Read(string path, string fingerprint, CancellationToken cancel)
-    {
-        using var c = sources.OpenActive(cancel);
+        using var c = sources.OpenActive();
         var caps = SchemaCapabilities.Probe(c);
 
-        return new PeriscopeSnapshot(
+        var snapshot = new PeriscopeSnapshot(
             DbPath: path,
             Fingerprint: fingerprint,
             BuiltAtUtc: DateTimeOffset.UtcNow,
@@ -96,5 +85,7 @@ public sealed class SnapshotRefreshService(
             Schema: MezosyncReader.ReadSchemaReport(caps),
             Pools: MezosyncReader.ReadPools(c, caps),
             TrackDeclarations: MezosyncReader.ReadTrackDeclarations(c, caps));
+
+        store.Publish(snapshot, changed: previous is null || previous.Fingerprint != fingerprint);
     }
 }

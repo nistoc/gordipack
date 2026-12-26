@@ -124,10 +124,11 @@ _memory_archive_spec.loader.exec_module(_memory_archive)
 LAYER_NAMES = ("hot", "warm", "permanent")
 
 
-def _parts(conn) -> set[str]:
-    """Что из памяти ролей заведено в этой базе (запрос memory-parts). Инструмент стоит у всех ролей, а шаги схемы на их
-    базах сведены не все: поля слоя (шаг 20261115-phoenix-records-layer) нет — ищем как прежде и говорим об этом вслух."""
-    return {part for part, in conn.named("memory-parts")}
+def _has_layer(conn) -> bool:
+    """Есть ли у записей поле слоя (шаг схемы 20261115-phoenix-records-layer сведён).
+    Инструмент стоит у всех ролей, а шаг на их базах может быть не сведён — тогда ищем как
+    прежде и говорим об этом вслух."""
+    return any(r[1] == "layer" for r in conn.execute("PRAGMA table_info(phoenix_records)"))
 
 
 def _tokenize(text: str) -> list[str]:
@@ -210,10 +211,54 @@ def _with_both_subject_names(match_query: str, tokens: list[str]) -> str:
 
 
 def _fetch_records(conn, role, match_query, section, revoked_only, limit, layer=None):
-    """Записи, нашедшиеся по запросу FTS5, лучшие сверху. Предпоследний столбец — rank: ступени C он нужен как ВТОРОЙ
-    ключ сортировки (первый — число совпавших токенов запроса, его база не считает); последний — слой записи."""
-    return conn.named("memory-search", words=match_query, role=role, section=section, revoked=revoked_only, layer=layer,
-                      limit=limit).fetchall()
+    where_clauses = ["phoenix_records_fts MATCH ?", "pr.role = ?"]
+    params: list = [match_query, role]
+    if section:
+        where_clauses.append("pr.section = ?")
+        params.append(section)
+    if revoked_only:
+        where_clauses.append("pr.alive = 'revoked'")
+    if layer:
+        where_clauses.append("pr.layer = ?")
+        params.append(layer)
+    params.append(limit)
+    sql = (
+        "SELECT pr.id, pr.section, pr.subject, pr.happened_at, pr.alive, pr.revoked_at, "
+        "pr.revoked_note, pr.source, pr.body, "
+        "snippet(phoenix_records_fts, 1, '[', ']', '…', 24) "
+        "FROM phoenix_records_fts JOIN phoenix_records pr "
+        "  ON pr.id = phoenix_records_fts.rowid "
+        f"WHERE {' AND '.join(where_clauses)} ORDER BY rank LIMIT ?"
+    )
+    return conn.execute(sql, params).fetchall()
+
+
+def _fetch_records_or(conn, role, or_query, section, revoked_only, cap, layer=None):
+    """Кандидаты ступени C: любая запись, несущая ХОТЯ БЫ ОДИН OR-член. Тянем
+    `phoenix_records_fts.rank` отдельным столбцом — он нужен как ВТОРОЙ ключ
+    сортировки в Python (первый — число совпавших токенов запроса, его SQL не
+    считает, это не то же самое, что «сколько OR-членов сработало»)."""
+    where_clauses = ["phoenix_records_fts MATCH ?", "pr.role = ?"]
+    params: list = [or_query, role]
+    if section:
+        where_clauses.append("pr.section = ?")
+        params.append(section)
+    if revoked_only:
+        where_clauses.append("pr.alive = 'revoked'")
+    if layer:
+        where_clauses.append("pr.layer = ?")
+        params.append(layer)
+    params.append(cap)
+    sql = (
+        "SELECT pr.id, pr.section, pr.subject, pr.happened_at, pr.alive, pr.revoked_at, "
+        "pr.revoked_note, pr.source, pr.body, "
+        "snippet(phoenix_records_fts, 1, '[', ']', '…', 24), "
+        "phoenix_records_fts.rank "
+        "FROM phoenix_records_fts JOIN phoenix_records pr "
+        "  ON pr.id = phoenix_records_fts.rowid "
+        f"WHERE {' AND '.join(where_clauses)} ORDER BY rank LIMIT ?"
+    )
+    return conn.execute(sql, params).fetchall()
 
 
 def _partial_matches(candidates, tokens, stems, limit):
@@ -236,14 +281,15 @@ def _partial_matches(candidates, tokens, stems, limit):
 
     Порог показа — `max(2, ceil(N/2))`: запись должна нести хотя бы половину слов
     запроса (не меньше двух), иначе список превратится в «что угодно, где
-    встретилось одно слово». Возвращает (строки, готовые для
+    встретилось одно слово». Возвращает (строки БЕЗ хвостового rank, готовые для
     _print_record, список пар (K, N) с тем же порядком — подпись «слов K из N»
     на печати)."""
     numeric_tokens = {t.lower() for t in tokens if t.isdigit()}
     threshold = max(2, math.ceil(len(tokens) / 2))
     scored = []
     for row in candidates:
-        *_, body, _excerpt, rank_value, _layer = row
+        *fields, rank_value = row
+        body = fields[8]
         body_tokens = {t.lower() for t in _tokenize(body)}
         if numeric_tokens and not numeric_tokens <= body_tokens:
             continue                     # числа запроса не все на месте — не показываем
@@ -253,7 +299,7 @@ def _partial_matches(candidates, tokens, stems, limit):
                else any(bt.startswith(s.lower()) for bt in body_tokens))
         )
         if matched >= threshold:
-            scored.append((matched, rank_value, row))
+            scored.append((matched, rank_value, tuple(fields)))
     scored.sort(key=lambda item: (-item[0], item[1]))
     scored = scored[:limit]
     rows = [item[2] for item in scored]
@@ -264,26 +310,30 @@ def _partial_matches(candidates, tokens, stems, limit):
 def _section_is_stale(conn, role, section):
     """Записи раздела ОТСТАЮТ, когда ни у одной из них origin_chars не равен текущей
     длине phoenix.body — то есть они разобраны из текста, которого уже нет."""
-    lengths = {row[1]: row[4] for row in conn.named("memory-sections", role=role, texts=False)}
-    if section not in lengths:
+    row = conn.execute("SELECT LENGTH(body) FROM phoenix WHERE role=? AND section=?",
+                       (role, section)).fetchone()
+    if not row:
         return False, None
-    current_len = lengths[section]
-    counted = conn.named("memory-record-counts", role=role, section=section).fetchone()
-    # два последних столбца — наименьшая и наибольшая origin_chars
-    return counted is None or counted[-2:] != (current_len, current_len), current_len
+    current_len = row[0]
+    origins = {r[0] for r in conn.execute(
+        "SELECT DISTINCT origin_chars FROM phoenix_records WHERE role=? AND section=?",
+        (role, section))}
+    return origins != {current_len}, current_len
 
 
 def _rebuild_command(conn, role, section) -> str:
-    parsed = conn.named("memory-record-counts", role=role, section=section).fetchone()
-    flag = "--rebuild" if parsed else "--parse"
+    count = conn.execute("SELECT COUNT(*) FROM phoenix_records WHERE role=? AND section=?",
+                         (role, section)).fetchone()[0]
+    flag = "--parse" if count == 0 else "--rebuild"
     # тот же жёсткий путь и то же лечение, что у _memory_archive_path выше (карточка #632)
     memory_records = _vnext_tool("memory-records.py").as_posix()
     return f"python {memory_records} --role {role} --section {section} {flag}"
 
 
-def _print_record(row, *, full_body: bool, match_note: str | None = None):
+def _print_record(row, *, full_body: bool, match_note: str | None = None,
+                  layer: str | None = None):
     (record_id, section, subject, happened_at, alive, revoked_at, revoked_note,
-     source, body, snippet, _rank, layer) = row
+     source, body, snippet) = row
     header = f"#{record_id} · {SECTION_LABELS.get(section, section)} · {happened_at or '—'} · {_memory_archive.current_subject(subject)}"
     if layer:
         header += f" · слой {layer}"
@@ -297,16 +347,11 @@ def _print_record(row, *, full_body: bool, match_note: str | None = None):
         print(f"   источник: {source}")
 
 
-def _section_texts(conn, role) -> list[tuple[str, str]]:
-    """Разделы роли: (имя, текст)."""
-    return [(row[1], row[5]) for row in conn.named("memory-sections", role=role, texts=True)]
-
-
 def _nearest_words(conn, role, tokens) -> list[str]:
     """Словарь роли — токены длиной от 4 знаков из тел ВСЕХ её разделов (не отдельная
     таблица: соединение только для чтения, а словарь нужен ровно этому одному ответу)."""
     vocabulary: set[str] = set()
-    for _section, body in _section_texts(conn, role):
+    for (body,) in conn.execute("SELECT body FROM phoenix WHERE role=?", (role,)):
         vocabulary |= {t for t in _tokenize(body) if len(t) >= 4}
     nearest: list[str] = []
     for token in tokens:
@@ -319,7 +364,7 @@ def _nearest_words(conn, role, tokens) -> list[str]:
 def _level2_exact(conn, role, tokens, phrase) -> list[tuple[str, int]]:
     """Первый проход уровня 2: слово(а) буквально, целыми токенами раздела."""
     matched = []
-    for section, body in _section_texts(conn, role):
+    for section, body in conn.execute("SELECT section, body FROM phoenix WHERE role=?", (role,)):
         if phrase:
             # Фраза — это буквально соседство слов, поэтому здесь честна именно
             # проверка вхождения подстроки.
@@ -347,7 +392,7 @@ def _level2_stemmed(conn, role, tokens, stems, phrase) -> list[tuple[str, int]]:
     только с другой стороны (не число внутри числа, а короткое слово внутри
     произвольных длинных)."""
     matched = []
-    for section, body in _section_texts(conn, role):
+    for section, body in conn.execute("SELECT section, body FROM phoenix WHERE role=?", (role,)):
         if phrase:
             pattern = (r"\b" + r"\s+".join(re.escape(t) for t in tokens[:-1] + [stems[-1]])
                       + r"\w*")
@@ -380,7 +425,7 @@ def _search(conn, role, args, tokens) -> tuple[int, int]:
     print("=" * 84)
     print(header)
     print("=" * 84)
-    layer_known = "layer" in _parts(conn)
+    layer_known = _has_layer(conn)
     if not layer_known:
         # ⚖️ ГОВОРИМ ОДИН РАЗ И ВСЛУХ: поле слоя к этой базе не сведено, и записи искались все
         # разом. Молчание читалось бы как «слой у записей есть, и поиск по нему прошёл».
@@ -433,7 +478,8 @@ def _search(conn, role, args, tokens) -> tuple[int, int]:
         or_query = _match_query_or(tokens, stems)
         if or_query:
             cap = max(args.limit * 5, 50)
-            candidates = _fetch_records(conn, role, or_query, args.section, args.revoked, cap, args.layer)
+            candidates = _fetch_records_or(conn, role, or_query, args.section,
+                                           args.revoked, cap, args.layer)
             partial_rows, counts = _partial_matches(candidates, tokens, stems, args.limit)
             if partial_rows:
                 print("⚠️ все слова вместе не встречаются — показываю записи с частью слов")
@@ -441,10 +487,17 @@ def _search(conn, role, args, tokens) -> tuple[int, int]:
                 match_notes = [f"слов {k} из {len(tokens)}" for k in counts]
 
     if rows:
-        for row, note in zip(rows, match_notes):
-            _print_record(row, full_body=args.full_body, match_note=note)
+        layer_of = {}
         if layer_known:
-            counts = {name: sum(1 for row in rows if row[-1] == name) for name in LAYER_NAMES}
+            marks = ",".join("?" * len(rows))
+            layer_of = dict(conn.execute(
+                f"SELECT id, layer FROM phoenix_records WHERE id IN ({marks})",
+                [row[0] for row in rows]))
+        for row, note in zip(rows, match_notes):
+            _print_record(row, full_body=args.full_body, match_note=note,
+                          layer=layer_of.get(row[0]))
+        if layer_known:
+            counts = {name: sum(1 for v in layer_of.values() if v == name) for name in LAYER_NAMES}
             print("по слоям: " + " · ".join(f"{name} {n}" for name, n in counts.items() if n))
         for section in sorted({row[1] for row in rows}):
             stale, current_len = _section_is_stale(conn, role, section)
@@ -563,15 +616,15 @@ def main() -> int:
     # как и role-brief.py; на это соединение это правило не распространяется.
     conn = mezo_read.connect(db, __file__)
 
-    parts = _parts(conn)
-    if "search" not in parts:
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "phoenix_records_fts" not in tables:
         fts_step = (HERE / "migrations" / "20260907-phoenix-records-fts.py").as_posix()
         print("⛔ В этой базе нет полнотекстового индекса записей памяти (таблицы "
               f"phoenix_records_fts). Накати шаг схемы:\n   python {fts_step}",
               file=sys.stderr)
         return 5
 
-    if args.layer and "layer" not in parts:
+    if args.layer and not _has_layer(conn):
         layer_step = (HERE / "migrations" / "20261115-phoenix-records-layer.py").as_posix()
         print(f"⛔ --layer {args.layer}: в этой базе у записей нет поля слоя памяти — отбирать "
               f"не по чему, поиск НЕ выполнен. Накати шаг схемы:\n   python {layer_step}",

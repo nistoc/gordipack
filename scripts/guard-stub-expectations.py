@@ -50,7 +50,6 @@ import sys
 from pathlib import Path
 
 import mezo_paths   # файл путей контура: исходники портала (карточка #677, Э3-Р4)
-import mezo_read    # чтение базы — через службу
 
 # 🪤 Путь в исходники портала. В чужом контуре проверка либо молчала бы (каталога нет — и это
 # читается как «заглушек нет»), либо мерила наш код. Карточка #677, Э3-Р4: имена каталогов
@@ -115,7 +114,7 @@ def _task_state(task_id: str):
     except Exception:
         return "unknown", "базы задач нет под рукой — проверить срок нечем"
     try:
-        con = mezo_read.connect(db, __file__, check=True)      # службы нет — выход «не проверено», а не «срок неизвестен»
+        con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
         row = con.execute("SELECT status FROM backlog WHERE id=?", (int(task_id),)).fetchone()
         con.close()
     except (sqlite3.Error, ValueError, OSError) as e:

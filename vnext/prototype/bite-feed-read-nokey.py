@@ -479,16 +479,14 @@ CLIENT_BREAKS = {
                       '{base} --index{db_part}")\n',
                       '            notes.append(f"⛔ исход неизвестен — повтори: {base} --index{db_part}")\n', {"Н27"}),
     "no-service-touches": (
-        "    conn = mezo_read.connect(db_path, __file__, timeout=5)\n",
-        "    try:\n"
-        "        conn = mezo_read.connect(db_path, __file__, timeout=5)\n"
-        "    except SystemExit:\n"
-        "        touched_db = sqlite3.connect(db_path)\n"
+        "    shown, line = _split_service_line(out, nonce, cmd)\n",
+        "    if code == NO_SERVICE_CODE:\n"
+        "        touched_db = sqlite3.connect(request[\"db\"])\n"
         "        touched_db.execute(\"INSERT INTO audit_log (actor_role, action, target, diff_md) "
         "VALUES ('HELM', 'x', 'x', 'x')\")\n"
         "        touched_db.commit()\n"
         "        touched_db.close()\n"
-        "        raise\n", {"Н28"}),
+        "    shown, line = _split_service_line(out, nonce, cmd)\n", {"Н28"}),
     "64-as-unknown": ("    if code in (64, NO_SERVICE_CODE) or (code == 70 and err_lines",
                       "    if code in (NO_SERVICE_CODE,) or (code == 70 and err_lines", {"Н29"}),
     "limit-zero-passes": ("    if limit_explicit and args.limit <= 0:\n", "    if limit_explicit and args.limit < 0:\n",
@@ -714,10 +712,6 @@ def copy_scripts(dest: Path, changed: dict) -> Path:
     return dest
 
 
-# Чтение базы у подставной службы: вопросы и ответы идут настоящей службе и обратно без изменений
-FAKE_READ = "import subprocess, sys\nsys.exit(subprocess.run([{exe!r}, 'read']).returncode)\n"
-
-
 # ═══ СТЕНД И ПРОГОН ═════════════════════════════════════════════════════════════════════════════════════════
 class Stand:
     """Общее для всех прогонов: база, подставная служба и касание на Python для сверки."""
@@ -726,8 +720,6 @@ class Stand:
         self.root = root
         self.body = root / "body"
         self.body.write_text(FAKE_BODY, encoding="utf-8")
-        self.read = root / "read"
-        self.read.write_text(FAKE_READ.format(exe=str(find_real_service()[0])), encoding="utf-8")
         self.runner = root / "runner.py"
         self.runner.write_text(RUNNER, encoding="utf-8")
         self.db = root / "base" / "full.db"
@@ -826,15 +818,13 @@ class Run:
         db = top / "mezosync.db"
         shutil.copyfile(self.stand.db, db)
         shutil.copyfile(self.stand.body, top / "body")
-        shutil.copyfile(self.stand.read, top / "read")
         return top, d, db
 
     def place(self, tag: str) -> Path:
-        """Каталог случая: подставная служба (файлы body и read) и журнал её вызовов лежат в нём."""
+        """Каталог случая: подставная служба (файл body) и журнал её вызовов лежат в нём."""
         where = self.root / f"{self._next():02d}-{tag}"
         (where / "copy").mkdir(parents=True)
         shutil.copyfile(self.stand.body, where / "body")
-        shutil.copyfile(self.stand.read, where / "read")
         return where
 
     def base(self, tag: str) -> tuple:

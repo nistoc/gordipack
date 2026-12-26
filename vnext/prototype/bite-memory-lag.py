@@ -106,9 +106,7 @@ def hook_stand(tmp, with_module=True):
     c = tmp / "contour"
     (c / ".mezosync" / "scripts").mkdir(parents=True)
     (c / "vnext-tools").mkdir(parents=True)
-    # с соседями и адресом службы: базу hook читает через неё. Модуль функции он берёт из scripts контура, а не рядом
-    mezo_stand.copy_tool(HERE / "hook-unread-digest.py", c / "vnext-tools")
-    (c / "vnext-tools" / "phoenix_lag.py").unlink(missing_ok=True)
+    shutil.copy2(HERE / "hook-unread-digest.py", c / "vnext-tools" / "hook-unread-digest.py")
     if with_module:
         shutil.copy2(mezo_target.script("phoenix_lag.py"), c / ".mezosync" / "scripts" / "phoenix_lag.py")
     return c, build(str(c / ".mezosync" / "mezosync.db"))

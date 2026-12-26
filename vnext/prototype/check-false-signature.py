@@ -39,7 +39,6 @@ import sys
 from pathlib import Path
 
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
-import mezo_read   # чтение базы — через службу
 
 # Б: слова обязательности в help-тексте
 MANDATORY = re.compile(r"(?<!не)обязател|required|нельзя без", re.I)
@@ -65,7 +64,7 @@ FLAG_IN_HELP = re.compile(r"(?<![\w-])--([a-z][a-z0-9-]{1,30})\b")
 def db_names(db_path):
     """Все имена таблиц и колонок живой базы — чем сверяется правило А."""
     try:
-        con = mezo_read.connect(db_path, __file__, check=True)
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     except sqlite3.Error:
         return None
     names = set()

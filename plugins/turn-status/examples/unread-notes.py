@@ -14,12 +14,8 @@
 в подсказках строятся от найденной базы, а не вписаны сюда.
 
 Что печатает: ровно одну строку или ничего. Молчит, когда сказать нечего:
-непрочитанных нет, базы нет, база занята писателем, служба контура не ответила.
-Ничего не пишет.
-
-Кто читает базу: служба контура через клиент <контур>/.mezosync/scripts/mezo_read.py —
-он лежит рядом с найденной базой. Клиента нет (контур давно не обновляли) — тоже молчание,
-а причину говорит --explain.
+непрочитанных нет, базы нет, база занята писателем. Ничего не пишет: соединение
+открывается только на чтение.
 
 Коды возврата:
   0 — напечатана строка ИЛИ сказать нечего (обычная работа);
@@ -99,11 +95,12 @@ def normalize(value):
     return value
 
 
-def reading_client(db):
-    """Модуль чтения через службу: лежит среди скриптов того контура, чья это база."""
-    sys.path.insert(0, str(Path(db).resolve().parent / 'scripts'))
-    import mezo_read
-    return mezo_read
+def connect(db):
+    """Только чтение: обычное соединение молча создало бы пустую базу на месте опечатки."""
+    uri = 'file:%s?mode=ro' % Path(db).as_posix()
+    con = sqlite3.connect(uri, uri=True, timeout=0.5)
+    con.execute('PRAGMA busy_timeout=400')
+    return con
 
 
 def role_by_session(con, session_id):
@@ -166,22 +163,10 @@ def main():
         return explain('базы контура нет по пути %s — это дерево не контурное' % args.db)
 
     try:
-        mezo_read = reading_client(args.db)
-    except ImportError as err:
-        return explain('читать базу нечем: %s. Обновите контур: update-tools.py --apply' % err)
-    try:
-        try:
-            # quiet — причину отказа говорит --explain, а не сам клиент
-            con = mezo_read.connect(args.db, mezo_read.__file__, timeout=0.5, quiet=True)
-        except sqlite3.Error as err:
-            return explain('база не открылась на чтение: %s' % err)
-        return tell(con, args, explain)
-    except mezo_read.NoService as err:
-        return explain('служба контура не ответила: %s' % err)
+        con = connect(args.db)
+    except sqlite3.Error as err:
+        return explain('база не открылась на чтение: %s' % err)
 
-
-def tell(con, args, explain):
-    """Строка о непрочитанном по открытому соединению; возврат — код выхода."""
     try:
         role = (args.role or '').upper() or role_by_session(con, args.session_id)
     except sqlite3.OperationalError as err:

@@ -34,7 +34,6 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
-import mezo_read   # noqa: E402 — чтение базы — через службу
 
 WORDS = {
     # 🪤 ГРАНИЦА СЛОВА, А НЕ ПОДСТРОКА. Найдено @COORD 18.08 (записка #3635) на своей же
@@ -113,7 +112,7 @@ def count(name: str, pat: str, text: str) -> int:
 
 
 def in_memories(db) -> tuple[int, dict[str, int], dict[str, collections.Counter]]:
-    con = mezo_read.connect(db, __file__)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     alive = {r[0].upper() for r in con.execute("SELECT role FROM roles WHERE lifecycle='alive'")}
     per_role: dict[str, int] = collections.Counter()
     detail: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
@@ -414,7 +413,7 @@ def yardstick(db) -> str:
     """
     version = "?"
     try:
-        con = mezo_read.connect(db, __file__)
+        con = sqlite3.connect(str(db))
         row = con.execute("SELECT version FROM rules WHERE rule_key = 'plain-words'").fetchone()
         con.close()
         if row and row[0] is not None:

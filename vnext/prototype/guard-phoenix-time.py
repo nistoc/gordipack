@@ -57,7 +57,6 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
-import mezo_read   # чтение базы — через службу
 
 LIVE_DB = Path(str(mezo_paths.live_db()))
 STAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*UTC")
@@ -190,7 +189,7 @@ def check_section(body, saved_at, ref_label="saved_at", now=None):
 
 
 def run_phoenix(db, role=None):
-    con = mezo_read.connect(db, __file__, check=True)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     q = "SELECT role, section, body, saved_at FROM phoenix"
     args = ()
     if role:
@@ -336,7 +335,7 @@ def run_messages(db, role=None, since_hours=None):
     ⇒ окно отделяет живой дефект от неустранимой истории в отношении 1 : 18.
     Историю смотреть отдельным запросом — без --since-hours, как раньше.
     """
-    con = mezo_read.connect(db, __file__, check=True)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     # ⚡ ПОПРАВКИ СЧИТАЮТСЯ ПО ВСЕЙ ЛЕНТЕ, а не по окну: поправка к вчерашней записке могла
     # выйти сегодня, и окно её бы не увидело — гашение зависело бы от момента прогона.
     fixed = corrected_ids(con)

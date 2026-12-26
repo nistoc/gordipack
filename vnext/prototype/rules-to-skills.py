@@ -78,11 +78,11 @@ import argparse
 import json
 import pathlib
 import re
+import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
-import mezo_read   # noqa: E402 — чтение базы — через службу
 
 FOOTPRINT_MARKER = "СОБРАНО ИЗ БАЗЫ"
 PACKAGES_FILE_NAME = "skill-packages.json"
@@ -280,11 +280,10 @@ def read_group_name(db: pathlib.Path) -> str | None:
 
     Тот же защитный приём, что в guard-all.py: своя база читается на чтение, любая беда
     (таблицы нет, файла нет, база занята) отвечает None, а не падением — отсутствие имени
-    группы законно (контур старше поля, либо это вовсе не контур Atlas). Службы нет — не беда базы, а отказ:
-    mezo_read.NoService уходит наружу кодом 69, иначе навыки собрались бы под чужими именами.
+    группы законно (контур старше поля, либо это вовсе не контур Atlas).
     """
     try:
-        con = mezo_read.connect(db, __file__)
+        con = sqlite3.connect(f"file:{pathlib.Path(db).resolve().as_posix()}?mode=ro", uri=True)
         try:
             row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
@@ -373,7 +372,7 @@ def rules_from_db(db: pathlib.Path, keys: list[str], strict: bool) -> tuple[list
     есть, и называем отсутствующее поимённо (карточка #604 ③); --strict возвращает прежнее
     поведение — отказ на первом же отсутствующем.
     """
-    con = mezo_read.connect(db, __file__)
+    con = sqlite3.connect(str(db))
     found, missing = [], []
     for key in keys:
         row = con.execute(
@@ -487,12 +486,9 @@ def main() -> int:
             # Без этой строки вывод «✍️ навык… ⛔ НЕ ЗАПУСТИЛСЯ» читался бы как «часть навыков легла
             # на диск» — прежняя редакция так и делала, и читатель не отличил бы новую от старой.
             if a.write and collected:
-                unwritten = (f"   ⛔ ни один навык не записан: отказ случился ДО "
-                             f"записи — строки «✍️» выше ({len(collected)}) означают «собран», "
-                             f"а не «записан»")
-                if not isinstance(refusal, mezo_read.NoService):
-                    raise SystemExit(f"{refusal.code}\n{unwritten}") from None
-                print(unwritten, file=sys.stderr)   # причина уже в потоке ошибок, а код 69 обязан остаться
+                raise SystemExit(f"{refusal.code}\n   ⛔ ни один навык не записан: отказ случился ДО "
+                                 f"записи — строки «✍️» выше ({len(collected)}) означают «собран», "
+                                 f"а не «записан»") from None
             raise
         if missing:
             print(f"   ⚪ {name}: в своде контура нет: {', '.join(missing)}")

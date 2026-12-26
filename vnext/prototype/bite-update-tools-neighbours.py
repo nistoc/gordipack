@@ -558,9 +558,6 @@ def probe_sub_guard(guard_mod, db_path: Path, target: Path) -> tuple[bool | None
     guard_mod.DB = db_path
     guard_mod._FINGERPRINTS_CACHE = None
     guard_mod._CLOSURE_CACHE = None     # карточка #641 ①: запись замыкания — тоже на каждый под-случай
-    if getattr(guard_mod, "_CONN", None) is not None:
-        guard_mod._CONN.close()
-    guard_mod._CONN = None              # соединение прогона открыто на прежнюю базу: под-случай судил бы её, а не свою
     guard_mod.RESULTS = []
     buf = StringIO()
     with redirect_stdout(buf):

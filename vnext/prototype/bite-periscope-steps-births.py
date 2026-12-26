@@ -121,13 +121,13 @@ def port_listens(port: int) -> bool:
         s.close()
 
 
-def serve(db_path: Path, dll: Path, wall: Path):
+def serve(db_path: Path, dll: Path):
     """Поднять службу НА КОПИИ базы. Прямой запуск dll (не `dotnet run`): процесс один,
     гасится по своему объекту, и дочернего, пережившего родителя, нет."""
     port = free_port()
     env = dict(os.environ, ASPNETCORE_ENVIRONMENT="Development")
     proc = subprocess.Popen(
-        ["dotnet", str(dll), "--db", str(db_path), "--wall", str(wall), "--port", str(port), "--refresh", "3"],
+        ["dotnet", str(dll), "--db", str(db_path), "--port", str(port), "--refresh", "3"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     body = None
     for _ in range(60):
@@ -238,12 +238,6 @@ def main() -> int:
         return refuse(f"в копию не удалось вставить строку с пустым видом события: {e}")
     print(f"в копию вставлен шаг с пустым видом события по карточке {null_card} ({relax_note})")
 
-    # ── служба, которая открывает базу для Перископа: рядом с копией её нет, поэтому называем сами ───
-    try:
-        wall = mezo_wall.locate(__file__)
-    except mezo_wall.WallError as e:
-        return refuse(f"базу Перископу открывает служба контура, а её нет — {e}")
-
     # ── память перед сборкой: замер в этом процессе, пороги — из среды запустившего ───
     # Отказ замера — третий исход (не «прошла» и не «провалилась»): сборка не начата, dotnet не запускался.
     if not hasattr(mezo_wall, "check_build_memory"):
@@ -265,7 +259,7 @@ def main() -> int:
         return refuse(f"после сборки нет {dll}")
 
     # ── служба на копии ──────────────────────────────────────────────────────────
-    proc, port, ready, health = serve(db, dll, wall)
+    proc, port, ready, health = serve(db, dll)
     ok = True
     try:
         if not ready:

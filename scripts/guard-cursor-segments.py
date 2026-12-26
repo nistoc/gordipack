@@ -20,9 +20,8 @@
 import argparse
 import io
 import os
+import sqlite3
 import sys
-
-import mezo_read                    # чтение базы — через службу
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
@@ -58,7 +57,7 @@ def main():
     if not os.path.exists(a.db):
         print(f'⛔ НЕ ЗАПУСТИЛСЯ: базы нет по пути {a.db}')
         return 2
-    conn = mezo_read.connect(a.db, __file__, check=True)
+    conn = sqlite3.connect(f'file:{a.db}?mode=ro', uri=True)
 
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'cursor_segments' not in tables:

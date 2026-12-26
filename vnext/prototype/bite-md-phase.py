@@ -46,8 +46,7 @@
   revoked-counts ....... снятое правило считается действующим                     → ⑧
   set-without-rule ..... md-phase.py пишет фазу и без правила                     → ⑨
   actor-default ........ у руки md-phase.py есть умолчание                        → ⑨
-  audit-other-hand ..... строка журнала правок называет не ту руку                 → ⑩
-                         (сами строки признака и журнала пишет служба: их поломки — в bite-house-marks.py)
+  no-audit ............. --set не пишет строку журнала правок                      → ⑩
   repeat-writes ........ повтор той же фазы пишет журнал заново                   → ⑩
   wm-sole-truth ........ в --help write-message.py прежнее «единственный источник правды» → ⑬
   wm-no-phase-hint ..... отказ --md без строки о фазе 1–2                          → ⑬
@@ -112,8 +111,9 @@ BREAKS = {
         [("md-phase.py", '(os.environ.get("MEZO_ROLE") or "").strip()\n',
           '(os.environ.get("MEZO_ROLE") or "").strip() or "COORD"\n')],
         {"⑨"}),
-    "audit-other-hand": (
-        [("md-phase.py", 'conn.mark("md-phase", actor=actor, value=value)', 'conn.mark("md-phase", actor="COORD", value=value)')],
+    "no-audit": (
+        [("md-phase.py", '    row = audit(conn, actor, "md_phase_set", f"{was} → {value}")\n',
+          '    row = None\n')],
         {"⑩"}),
     "repeat-writes": (
         [("md-phase.py", '    if old is not None and str(old).strip() == value:\n',

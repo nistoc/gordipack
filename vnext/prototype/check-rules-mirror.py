@@ -65,7 +65,6 @@ import sys
 from pathlib import Path
 
 import mezo_paths  # пути контура выводятся, не впечатаны (#153, донесено #618, файл путей — #677)
-import mezo_read   # чтение базы — через службу
 
 LIVE = mezo_paths.live_db()
 
@@ -144,7 +143,8 @@ def stale_mirror_note(candidates: list, chosen: Path):
 def from_db(db: Path):
     if not db.exists():
         return None
-    con = mezo_read.connect(db, __file__, check=True)
+    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    con.execute("PRAGMA query_only=ON")
     try:
         rows = con.execute("SELECT rule_key, body, version FROM rules").fetchall()
     except sqlite3.OperationalError:

@@ -3,9 +3,10 @@
 """measure-improve-baseline.py — исходное состояние до механизма улучшений (план 16, этап 0).
 
 Четыре группы чисел по НАЗВАННОЙ копии базы координации (SQLite) и по записям разговоров.
-Программа ТОЛЬКО ЧИТАЕТ: строки копии отдаёт служба контура (mezo_read.py), открывая её на чтение; файл копии
-и её журнал остаются байт в байт (об индексе -shm — open_read_only). Записи разговоров читаются построчно,
-файл целиком в память не берётся. Пишет программа один файл — названный ключом --out.
+Программа ТОЛЬКО ЧИТАЕТ: копия открывается строкой file:...?mode=ro (uri=True) с PRAGMA query_only, а когда
+журналов с данными рядом нет — ещё и с immutable=1 (иначе SQLite переписывает индекс -shm у копии в
+режиме WAL; см. open_read_only); записи разговоров читаются построчно, файл целиком в память не берётся.
+Пишет она один файл — названный ключом --out.
 
     python measure-improve-baseline.py --db <копия базы> [--as-of "ГГГГ-ММ-ДД ЧЧ:ММ:СС"]
                                        [--transcripts <каталог записей> [--days 14]] [--out <файл.json>]
@@ -101,7 +102,7 @@ True или False, а не число, — под образец не подхо
 
 КОДЫ ВЫХОДА. 0 — посчитано · 2 — считать не по чему (нет --db, нет файла, не база, нет нужной
 таблицы или столбца, момент замера не задан и не выводится, нет каталога записей, неверный ключ) —
-словами, чего именно. Отказ — не «ноль находок» · 69 — службы контура нет, прочесть копию некому.
+словами, чего именно. Отказ — не «ноль находок».
 """
 from __future__ import annotations
 
@@ -114,8 +115,6 @@ import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
-
-import mezo_read         # чтение копии — через службу
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -244,24 +243,29 @@ def journal_with_data(path: Path) -> list[str]:
     return found
 
 
-def open_read_only(path: Path) -> tuple[mezo_read.Connection, str]:
-    """Копию читает служба, только на чтение. (соединение, как открыта — словами)
+def open_read_only(path: Path) -> tuple[sqlite3.Connection, str]:
+    """Копия — только на чтение: file:...?mode=ro, uri=True. (соединение, как открыта — словами)
 
-    Файл копии и её журнал -wal остаются байт в байт. У копии в режиме WAL SQLite заводит рядом рабочий индекс -shm
-    (и пустой -wal) или переписывает прежний: данных копии в индексе нет, при первом чтении он строится заново.
+    Проба 2026-12-12 на копии в режиме WAL с пустым -wal и файлом -shm рядом: при одном mode=ro файл базы
+    и -wal остались байт в байт, но SQLite переписал индекс -shm. Когда журналы рядом пусты или их нет,
+    файл базы и есть всё её содержимое — тогда добавляется immutable=1, и SQLite не трогает файлов рядом.
+    Журнал с данными (непустой -wal или -journal) читать надо — тогда только mode=ro, и это печатается.
     """
     busy = journal_with_data(path)
-    words = "службой, только на чтение; " + (f"рядом журнал с данными ({', '.join(busy)}) — его строки входят в данные, "
-                                             "но не в отпечаток" if busy else "журналов с данными рядом нет")
+    uri = path.resolve().as_uri() + "?mode=ro" + ("" if busy else "&immutable=1")
+    words = (f"только на чтение (mode=ro); рядом журнал с данными ({', '.join(busy)}) — его строки входят "
+             "в данные, но не в отпечаток, а индекс -shm SQLite может переписать" if busy
+             else "только на чтение (mode=ro, immutable=1: журналов с данными рядом нет)")
     try:
-        conn = mezo_read.connect(path, __file__)
+        conn = sqlite3.connect(uri, uri=True)
+        conn.execute("PRAGMA query_only = 1")
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as exc:
         raise Refusal(f"копию не открыть только на чтение: {type(exc).__name__}: {exc}") from exc
     return conn, words
 
 
-def check_columns(conn: mezo_read.Connection) -> None:
+def check_columns(conn: sqlite3.Connection) -> None:
     missing = []
     for table, columns in REQUIRED_COLUMNS.items():
         have = {row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')}
@@ -273,7 +277,7 @@ def check_columns(conn: mezo_read.Connection) -> None:
         raise Refusal("в копии нет того, по чему считать: " + "; ".join(missing))
 
 
-def pick_as_of(conn: mezo_read.Connection, given: str | None) -> tuple[dt.datetime, str, int]:
+def pick_as_of(conn: sqlite3.Connection, given: str | None) -> tuple[dt.datetime, str, int]:
     """(момент, откуда он, сколько отметок копии не разобралось)."""
     unparsed = 0
     latest = None
@@ -295,7 +299,7 @@ def pick_as_of(conn: mezo_read.Connection, given: str | None) -> tuple[dt.dateti
 
 
 # ═══ ГРУППА 1 ═══════════════════════════════════════════════════════════════════════════════
-def measure_findings(conn: mezo_read.Connection, as_of: dt.datetime) -> dict:
+def measure_findings(conn: sqlite3.Connection, as_of: dt.datetime) -> dict:
     by_stem = {stem: 0 for stem in FINDING_STEMS}
     by_stem[FINDING_PHRASE] = 0
     by_state = {"closed": 0, "dropped": 0, "open": 0}
@@ -350,7 +354,7 @@ def rule_name_re(keys: list[str]):
     return re.compile(rf"(?<![{LETTER_OR_DIGIT}])(?:{alternatives})(?![{LETTER_OR_DIGIT}])")
 
 
-def measure_lessons(conn: mezo_read.Connection) -> dict:
+def measure_lessons(conn: sqlite3.Connection) -> dict:
     keys = [str(k) for (k,) in conn.execute(f'SELECT "{RULES_KEY}" FROM "{RULES_TABLE}"') if k is not None]
     rule_re = rule_name_re(keys)
     total = with_card = with_rule = with_both = 0
@@ -398,7 +402,7 @@ def empty_window() -> dict:
             "reviewer_filled": 0, "owner_closed_reviewer_filled": 0}
 
 
-def measure_closed(conn: mezo_read.Connection, as_of: dt.datetime) -> dict:
+def measure_closed(conn: sqlite3.Connection, as_of: dt.datetime) -> dict:
     cards = {cid: {"owner": role or "", "reviewer": reviewer, "closing": None, "accepted": False}
              for cid, role, reviewer in conn.execute(
                  "SELECT id, role, reviewer FROM backlog WHERE status = 'done' ORDER BY id")}

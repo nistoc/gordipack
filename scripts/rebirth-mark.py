@@ -15,20 +15,17 @@
 роли), не правит память, не трогает ленту. Повторный вызов в том же чате безвреден: две отметки
 ближе часа друг к другу считаются одной (вторая не пишется, инструмент говорит об этом).
 
-Базу читает и пишет служба контура (mezo_read.py, отметка rebirth): строка role_rebirths и строка журнала правок ложатся
-одной транзакцией. Службы нет — код 69 и причина.
-
     MEZO_ROLE=PROTO python <КОНТУР>/.mezosync/scripts/rebirth-mark.py --role PROTO
     python <КОНТУР>/.mezosync/scripts/rebirth-mark.py --role PROTO --list
 """
 import argparse
 import io
 import os
+import sqlite3
 import sys
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import mezo_read  # noqa: E402
 from mezo_paths import resolve_db  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -53,7 +50,7 @@ def main() -> int:
     a = ap.parse_args()
     role = a.role.strip().upper()
     db = resolve_db(a.db, __file__)
-    conn = mezo_read.connect(db, __file__)
+    conn = sqlite3.connect(str(db))
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "role_rebirths" not in tables:
         print("⛔ шаг схемы не сведён: таблицы role_rebirths нет — прогони "
@@ -75,22 +72,22 @@ def main() -> int:
         print(f"⛔ ТОЛЬКО СВОЮ: ты {env_actor}, а отметка — для {role}. Чужое пересоздание видел не ты",
               file=sys.stderr); return 2
 
-    def recent():
-        return conn.execute("SELECT at FROM role_rebirths WHERE role=? AND at >= datetime('now','-1 hour') "
-                            "ORDER BY at DESC LIMIT 1", (role,)).fetchone()
-
-    known = recent()
-    if not known and a.dry_run:
-        now = conn.execute("SELECT datetime('now')").fetchone()[0]
-        print(f"⟨ВХОЛОСТУЮ⟩ поставилась бы отметка {role} {now} UTC (источник rebirth-mark); база не тронута")
-        return 0
-    # «Не чаще раза в час» держит и сама отметка: два вызова разом дают одну строку, второй узнаёт о первой
-    written = [] if known else conn.mark("rebirth", role=role)["results"][0]
-    if not written:
-        print(f"ℹ️ отметка уже есть: {(known or recent())[0]} UTC (меньше часа назад) — вторую не ставлю; "
+    now = conn.execute("SELECT datetime('now')").fetchone()[0]
+    recent = conn.execute("SELECT at FROM role_rebirths WHERE role=? AND at >= datetime('now','-1 hour') "
+                          "ORDER BY at DESC LIMIT 1", (role,)).fetchone()
+    if recent:
+        print(f"ℹ️ отметка уже есть: {recent[0]} UTC (меньше часа назад) — вторую не ставлю; "
               f"всего отметок {len(marks)}")
         return 0
-    now = written[0][0]
+    if a.dry_run:
+        print(f"⟨ВХОЛОСТУЮ⟩ поставилась бы отметка {role} {now} UTC (источник rebirth-mark); база не тронута")
+        return 0
+    conn.execute("BEGIN")
+    conn.execute("INSERT INTO role_rebirths(role, at, source, noted_by) VALUES (?,?,?,?)",
+                 (role, now, "rebirth-mark", env_actor))
+    conn.execute("INSERT INTO audit_log(actor_role, action, target, diff_md) VALUES (?,?,?,?)",
+                 (env_actor, "rebirth", f"role_rebirths.{role}", f"пересоздание отмечено {now} UTC самой ролью"))
+    conn.commit()
     print(f"✅ отмечено пересоздание {role} {now} UTC · всего отметок {len(marks) + 1}")
     print("   свернуть старую историю памяти по регламенту (когда правило встанет в свод):")
     print(f"   MEZO_ROLE={role} python {vnext_tool('memory-history-fold.py').as_posix()} --role {role} --dry-run")

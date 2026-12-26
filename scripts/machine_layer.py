@@ -86,21 +86,11 @@ def machine_block(db_path, role: str) -> list:
     """→ строки машинного слоя. Никогда не бросает: частичный отказ печатается строкой."""
     out = []
     try:
-        import mezo_read
-        conn = mezo_read.connect(db_path, __file__, quiet=True)
-        try:
-            _collect(conn, db_path, role, out)
-        finally:
-            conn.close()
-    except sqlite3.Error as e:
-        out.append(f"⚠️ машинный слой НЕ СОБРАН: база не открылась ({e}). Это НЕ «всё в порядке».")
-    except (ImportError, SystemExit) as e:                            # SystemExit — mezo_read.NoService
-        out.append(f"⚠️ машинный слой НЕ СОБРАН: служба контура не ответила ({e}). Это НЕ «всё в порядке».")
-    return out
+        conn = sqlite3.connect(f"file:{str(db_path).replace(chr(92), '/')}?mode=ro", uri=True)
+        conn.execute("PRAGMA query_only=ON")
+    except sqlite3.Error as e:                                        # noqa: BLE001
+        return [f"⚠️ машинный слой НЕ СОБРАН: база не открылась ({e}). Это НЕ «всё в порядке»."]
 
-
-def _collect(conn, db_path, role: str, out: list) -> None:
-    """Сложить строки слоя в out. Служба умерла посреди сбора — собранное остаётся, причину называет machine_block."""
     # ── ЛЕНТА: где роль стоит и сколько должна ──────────────────────────────
     try:
         cur = conn.execute("SELECT last_read_id FROM read_cursors WHERE reader_role=?",
@@ -136,7 +126,8 @@ def _collect(conn, db_path, role: str, out: list) -> None:
         last = conn.execute(
             "SELECT id, timestamp FROM messages_all WHERE writer_role=? ORDER BY id DESC LIMIT 1",
             (role,)).fetchone()
-        newest_sec = max((row[2] for row in conn.named("memory-sections", role=role, texts=False)), default=None)
+        newest_sec = conn.execute("SELECT MAX(saved_at) FROM phoenix WHERE role=?",
+                                  (role,)).fetchone()[0]
         if last:
             line = f"📝 ПОСЛЕДНЯЯ СВОЯ ЗАПИСКА: #{last[0]} от {last[1][:16]} UTC"
             if newest_sec and last[1] > newest_sec:
@@ -155,13 +146,15 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # переписано (тот же замер: после самого нового раздела у COORD 16 записок, после state — 40).
     # Источник — messages_all: записка, унесённая в архив по возрасту, своей быть не перестаёт.
     try:
-        seen = {section: confirmed or saved for _role, section, saved, confirmed, _chars, _body
-                in conn.named("memory-sections", role=role, texts=False)}
+        mark = conn.execute(
+            "SELECT COALESCE(confirmed_at, saved_at) FROM phoenix WHERE role=? AND section='state'",
+            (role,)).fetchone()
         mark_name = "state"
-        since = seen.get("state")
-        if since is None:
-            since = max(seen.values(), default=None)
+        if not mark:
+            mark = conn.execute("SELECT MAX(COALESCE(confirmed_at, saved_at)) FROM phoenix "
+                                "WHERE role=?", (role,)).fetchone()
             mark_name = "самый новый раздел — раздела state нет"
+        since = mark[0] if mark else None
         own = conn.execute(
             "SELECT id, timestamp, body_md FROM messages_all WHERE writer_role=? AND timestamp > ? "
             "ORDER BY id", (role, since)).fetchall() if since else []
@@ -180,7 +173,8 @@ def _collect(conn, db_path, role: str, out: list) -> None:
 
     # ── СВОД: что изменилось после сохранения памяти ────────────────────────
     try:
-        oldest = min((row[2] for row in conn.named("memory-sections", role=role, texts=False)), default=None)
+        oldest = conn.execute("SELECT MIN(saved_at) FROM phoenix WHERE role=?",
+                              (role,)).fetchone()[0]
         if oldest:
             # ⚰️ Карточка #517: СНЯТОЕ ПРАВИЛО ПОМЕЧАЕТСЯ ЗДЕСЬ ЖЕ. Найдено TAXO
             # (записка #4619) замером памятей девяти ролей: у ВСЕХ девяти в этой строке
@@ -274,5 +268,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     except sqlite3.Error as e:                                        # noqa: BLE001
         out.append(f"⚠️ чужая работа НЕ СОБРАНА ({e})")
 
+    conn.close()
     out.append("⚖️ блок знает БАЗУ, но не ДИСК: состояния репозиториев и живости сервисов "
                "здесь НЕТ — не считай их проверенными")
+    return out

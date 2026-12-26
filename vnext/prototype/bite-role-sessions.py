@@ -459,8 +459,10 @@ def main() -> int:
     stand = mezo_stand.new("bite-role-sessions-")
 
     src_dir = stand / "src"
-    for name in ("signal-templates.py", "guard-role-sessions-live.py"):
-        mezo_stand.copy_tool(TOOLS_DIR / name, src_dir)     # соседи и адрес службы: базу проверка читает через службу
+    src_dir.mkdir()
+    for name in ("mezo_paths.py", "mezo_sessions.py", "signal-templates.py",
+                "guard-role-sessions-live.py"):
+        shutil.copy2(TOOLS_DIR / name, src_dir / name)
     if a.break_name:
         apply_break(a.break_name, src_dir)
         print(f"🧪 НАРОЧНАЯ ПОЛОМКА «{a.break_name}» ВЛОЖЕНА. Ждём провала РОВНО "
