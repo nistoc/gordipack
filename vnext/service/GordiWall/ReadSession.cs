@@ -11,7 +11,7 @@ namespace GordiWall;
 /// Файл базы открывает служба, только на чтение; программа знает путь, но сама его не открывает. Пишет режим одно — отметки
 /// из перечня Marks: служебные строки программ (подсказка показана, объявление о правке взято, замер снят). Текст запросов
 /// лежит здесь, программа передаёт только значения. Память, ленту, правила, карточки, права и слова владельца отметки не
-/// пишут: у них свои тела службы.
+/// пишут: у них свои тела службы. Снять запросом копию базы (VACUUM INTO) или завести временную таблицу тоже нельзя: см. NoWrites.
 ///
 /// РАЗГОВОР. По одному документу JSON в строке: строка вопроса на стандартный ввод — строка ответа на стандартный вывод,
 /// строго по очереди. Ввод закрыт — служба выходит с кодом 0: программа кончилась или упала, процесс за ней не остаётся.
@@ -19,6 +19,7 @@ namespace GordiWall;
 ///   и прежние версии разговора: при обновлении она меняется первой, а программы — следом
 ///   {"op": "open", "db": "полный путь", "busy_ms": 5000}             → {"conn": 1}
 ///   {"op": "query", "conn": 1, "sql": "…", "params": […] или {…}}     → {"cols": [имена] или null, "rows": [[…]], "cursor": 7 или null, "tx": false}
+///   {"op": "named", "conn": 1, "name": "memory-section", "values": {…}} → то же, что у query; тексты запросов — ReadQueries.cs
 ///   {"op": "more", "cursor": 7}                                       → {"rows": [[…]], "cursor": 7 или null, "tx": false}
 ///   {"op": "mark", "conn": 1, "mark": "hint", "values": {…}}         → {"marked": "hint", "changed": 1, "results": []}
 ///   {"op": "close", "conn": 1}                                        → {"closed": 1}
@@ -180,6 +181,13 @@ internal static class ReadSession
         ["pack-skip"] = [new("INSERT INTO meta (key, value) VALUES ('pack_rules_skipped', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value")],
     };
 
+    /// <summary>
+    /// Открытия «только на чтение» мало: оно запрещает менять саму базу, а «VACUUM INTO 'файл'» пишет её целиком рядом.
+    /// query_only отвечает на это тем же отказом, что и на запись. Ставится перед каждым вопросом, а не один раз при
+    /// открытии: иначе его снимал бы вопрос «PRAGMA query_only=OFF».
+    /// </summary>
+    private const string NoWrites = "PRAGMA query_only=ON";
+
     private static readonly JsonWriterOptions JsonOut = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, SkipValidation = true };
 
     public static int Run(Stream stdin, Stream stdout)
@@ -233,8 +241,15 @@ internal static class ReadSession
                     Open(w, q);
                     break;
                 case "query":
-                    Query(w, q);
+                    Query(w, q, q.GetProperty("sql").GetString()!, q.GetProperty("params"));
                     break;
+                case "named":
+                {
+                    var name = q.GetProperty("name").GetString()!;
+                    if (!ReadQueries.Texts.TryGetValue(name, out var sql)) throw new InvalidOperationException($"запроса «{name}» служба не знает");
+                    Query(w, q, sql, q.GetProperty("values"), name);
+                    break;
+                }
                 case "more":
                 {
                     var cursor = q.GetProperty("cursor").GetInt64();
@@ -344,11 +359,13 @@ internal static class ReadSession
             w.WriteEndArray();
         }
 
-        private void Query(Utf8JsonWriter w, JsonElement q)
+        /// <summary>Исполнить запрос; named — имя, если запрос именованный: у него и лишнее значение — отказ.</summary>
+        private void Query(Utf8JsonWriter w, JsonElement q, string sql, JsonElement given, string? named = null)
         {
             var conn = q.GetProperty("conn").GetInt64();
             if (!_connections.TryGetValue(conn, out var db)) throw new InvalidOperationException($"соединения с номером {conn} служба не держит");
-            var statement = SqliteStatement.Prepare(db, q.GetProperty("sql").GetString()!);
+            db.Exec(NoWrites);
+            var statement = SqliteStatement.Prepare(db, sql);
             if (statement is null)
             {
                 w.WriteNull("cols");
@@ -358,7 +375,8 @@ internal static class ReadSession
             var held = false;
             try
             {
-                Bind(statement, q.GetProperty("params"));
+                Bind(statement, given);
+                if (named is not null) RefuseExtra(statement, given, named);
                 if (statement.Columns.Length == 0)
                 {
                     while (statement.Step()) { }
@@ -477,6 +495,15 @@ internal static class ReadSession
                     throw new ReadUsageException($"You did not supply a value for binding parameter {name}.");
                 statement.Bind(i, Value(v));
             }
+        }
+
+        /// <summary>Значение, которого в именованном запросе нет, — ошибка программы: молча пропустить его значило бы отдать ответ без отбора.</summary>
+        private static void RefuseExtra(SqliteStatement statement, JsonElement given, string query)
+        {
+            var known = Enumerable.Range(1, statement.ParameterCount).Select(i => statement.ParameterName(i)![1..]).ToHashSet();
+            foreach (var value in given.EnumerateObject())
+                if (!known.Contains(value.Name))
+                    throw new ReadUsageException($"запрос «{query}» не принимает значения «{value.Name}»");
         }
 
         private static object? Value(JsonElement v) => v.ValueKind switch

@@ -113,8 +113,9 @@ BREAKS = {
     "expect": ("    if not newer:\n        return None",
                "    if True:\n        return None",
                {"⑦", "⑦а", "⑬"}),
-    "read": ('"LEFT JOIN phoenix_history h ON h.id = (SELECT max(id) FROM phoenix_history "',
-             '"LEFT JOIN phoenix_history h ON h.id = (SELECT min(id) FROM phoenix_history "',
+    "read": ('        row = conn.named("memory-section-version", role=role, section=section).fetchone()\n',
+             '        row = conn.named("memory-section-version", role=role, section=section).fetchone()\n'
+             '        row = (row[0], *section_versions(conn, role, section)[0])\n',
              {"⑫", "⑬", "⑮"}),
     "crlf": ('        Path(out).write_text(body, encoding="utf-8", newline="")',
              '        Path(out).write_text(body, encoding="utf-8")',
