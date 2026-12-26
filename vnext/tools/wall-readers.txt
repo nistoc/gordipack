@@ -1,0 +1,141 @@
+# Перечень программ, которые открывают базу контура сами, мимо службы (проверка vnext/tools/guard-wall-readers.py).
+# Файл базы (.mezosync/mezosync.db) должна открывать только служба; программы спрашивают её через клиент scripts/mezo_read.py.
+# Что считается местом открытия, какие каталоги судятся и чего проверка не видит — в её шапке.
+#
+# Формат строки: «путь от корня пакета · вид · мест N», для видов «остаётся» и «снять» — ещё « · причина». Виды:
+#   перенести  — ещё открывает базу сама, будет читать через службу. Четвёртое поле — по желанию: какие места открывают не базу
+#                контура, а другой файл
+#   остаётся   — открывает по праву: установка, шаги схемы, копия базы, названные писатели, проверка самой службы, сборка пакета
+#   снять      — старая черновая программа; снимать ли её, решает владелец
+#
+# Перенёс программу — поправь число мест или вычеркни строку: проверка этого требует. Если после переноса осталось только открытие
+# другого файла (подставная база самопроверки, база правил пакета), вид меняется на «остаётся» с причиной.
+
+# общие модули: на них стоят команды, переносятся первыми; одинаковые копии в двух каталогах — две строки
+scripts/backlog_view.py · перенести · мест 1
+scripts/machine_layer.py · перенести · мест 1
+scripts/mezo_hints.py · перенести · мест 2
+scripts/mezo_memory.py · перенести · мест 1
+scripts/mezo_paths.py · перенести · мест 3
+scripts/rule_status.py · перенести · мест 1
+vnext/prototype/mezo_hints.py · перенести · мест 2
+vnext/prototype/mezo_memory.py · перенести · мест 1
+vnext/prototype/mezo_paths.py · перенести · мест 3
+
+# команды работы роли: память, лента, карточки, сводка
+scripts/gordi-issue.py · перенести · мест 1
+scripts/lease.py · перенести · мест 3
+scripts/md-phase.py · перенести · мест 1
+scripts/new-bridge-letter.py · перенести · мест 3
+scripts/read-messages.py · перенести · мест 1
+scripts/read-phoenix.py · перенести · мест 1
+scripts/rebirth-mark.py · перенести · мест 1
+scripts/role-brief.py · перенести · мест 1
+scripts/role-prompts.py · перенести · мест 1
+scripts/save-phoenix.py · перенести · мест 1
+scripts/sync_backoff.py · перенести · мест 4
+scripts/write-message.py · перенести · мест 4
+vnext/prototype/role-card.py · перенести · мест 2
+vnext/prototype/scratch-folders.py · перенести · мест 2 · одно место открывает файлы баз в черновых папках, а не базу контура
+vnext/prototype/signal-templates.py · перенести · мест 1
+
+# напоминания и наблюдение в фоне
+vnext/prototype/hook-unread-digest.py · перенести · мест 1
+vnext/prototype/watch-feed.py · перенести · мест 1
+plugins/turn-status/examples/unread-notes.py · перенести · мест 1
+
+# показ человеку и выгрузки
+scripts/dashboard.py · перенести · мест 1
+scripts/export-channels.py · перенести · мест 1
+scripts/export-markdown.py · перенести · мест 1
+scripts/export-rules.py · перенести · мест 1
+scripts/share-rules.py · перенести · мест 2 · одно место открывает базу соседнего контура
+scripts/stats.py · перенести · мест 1
+vnext/prototype/rules-to-skills.py · перенести · мест 2
+src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs · перенести · мест 1
+
+# проверки контура
+scripts/check-errors.py · перенести · мест 1
+scripts/check-retired-mechanism.py · перенести · мест 1
+scripts/check-rules-mirror.py · перенести · мест 1
+scripts/guard-all.py · перенести · мест 5 · одно место открывает другие файлы баз, найденные рядом: ищет пустые
+scripts/guard-command-targets.py · перенести · мест 1
+scripts/guard-cursor-segments.py · перенести · мест 1
+scripts/guard-stub-expectations.py · перенести · мест 1
+scripts/guard-write-without-read.py · перенести · мест 1
+scripts/verify-install.py · перенести · мест 1
+vnext/prototype/check-dangling-refs.py · перенести · мест 2
+vnext/prototype/check-false-signature.py · перенести · мест 1
+vnext/prototype/check-phoenix-invariant.py · перенести · мест 1
+vnext/prototype/check-retold-numbers.py · перенести · мест 1
+vnext/prototype/check-rule-basis.py · перенести · мест 1
+vnext/prototype/check-rules-mirror.py · перенести · мест 1
+vnext/prototype/check-stale-urgency.py · перенести · мест 1
+vnext/prototype/check-viewer-readonly.py · перенести · мест 1
+vnext/prototype/guard-launcher-forms.py · перенести · мест 2
+vnext/prototype/guard-mechanism-unused.py · перенести · мест 1
+vnext/prototype/guard-memory-section-refs.py · перенести · мест 1
+vnext/prototype/guard-phoenix-time.py · перенести · мест 3 · одно место — своя подставная база самопроверки
+vnext/prototype/guard-phoenix-volume.py · перенести · мест 1
+vnext/prototype/guard-printed-forms.py · перенести · мест 2
+vnext/prototype/guard-printed-names.py · перенести · мест 1
+vnext/prototype/guard-relative-invocations.py · перенести · мест 1
+vnext/prototype/guard-rights-registry.py · перенести · мест 1
+vnext/prototype/guard-role-sessions-live.py · перенести · мест 1
+vnext/prototype/guard-role-standard.py · перенести · мест 3 · два места — своя подставная база самопроверки
+vnext/prototype/guard-rule-expiry.py · перенести · мест 1
+vnext/prototype/guard-schema-contract.py · перенести · мест 1
+vnext/prototype/guard-section-lag.py · перенести · мест 2 · одно место — своя подставная база самопроверки
+vnext/prototype/guard-seed-rules.py · перенести · мест 3 · одно место — временная база, в которую разбирается посев правил
+vnext/prototype/guard-shift-end.py · перенести · мест 1
+vnext/prototype/guard-skills-fresh.py · перенести · мест 1
+vnext/prototype/guard-stale-commands.py · перенести · мест 2 · одно место — своя подставная база самопроверки
+vnext/prototype/sieve-role-memory.py · перенести · мест 1
+
+# замеры
+vnext/prototype/measure-card-selfcontained.py · перенести · мест 1
+vnext/prototype/measure-context-cost.py · перенести · мест 1
+vnext/prototype/measure-fact-origin.py · перенести · мест 1
+vnext/prototype/measure-improve-baseline.py · перенести · мест 1 · меряет по названной копии базы, не по рабочей
+vnext/prototype/measure-improve-pilot.py · перенести · мест 1 · меряет по названной копии базы, не по рабочей
+vnext/prototype/measure-memory-search.py · перенести · мест 1
+vnext/prototype/measure-old-words.py · перенести · мест 2
+vnext/prototype/measure-owner-replies.py · перенести · мест 1
+vnext/prototype/measure-rhythm.py · перенести · мест 1
+vnext/prototype/measure-rights-wider-than-given.py · перенести · мест 1
+vnext/prototype/measure-urgency-threshold.py · перенести · мест 1
+
+# обслуживание, которое может читать через службу
+scripts/rules-from-pack.py · перенести · мест 3 · одно место открывает базу правил пакета, а не контура
+
+# открывают по праву
+scripts/init-group.py · остаётся · мест 7 · собирает новый контур: службы в нём ещё нет
+vnext/prototype/init-group-vnext.py · остаётся · мест 2 · собирает новую базу: службы у неё ещё нет
+scripts/update-tools.py · остаётся · мест 7 · ставит и меняет саму службу, работает и без неё
+scripts/schema_journal.py · остаётся · мест 1 · проверяет файл базы перед шагом схемы: служба к новой схеме ещё не готова
+vnext/prototype/20260907-phoenix-records-fts.py · остаётся · мест 1 · шаг схемы; лежит вне scripts/migrations, поэтому назван здесь
+vnext/prototype/migrate-live.py · остаётся · мест 1 · разовый перевод старой базы на новую схему: службы у такой базы нет
+scripts/backup-db.py · остаётся · мест 2 · копия базы нужна и при сломанной службе
+scripts/dryrun.py · остаётся · мест 2 · холостой прогон: снимает базу целиком в память и на ней показывает, что записалось бы
+scripts/messages-fold.py · остаётся · мест 1 · названный писатель: переносит старые записки в архив
+scripts/remove-rows.py · остаётся · мест 2 · названный писатель: снимает строки по слову владельца и оставляет след в журнале
+scripts/clean-words.py · остаётся · мест 4 · названный писатель: меняет слова в текстах базы; ещё снимает копию и держит файл-замок
+vnext/prototype/memory-history-fold.py · остаётся · мест 1 · названный писатель: переносит старые версии памяти в архив
+vnext/prototype/fix-relative-invocations.py · остаётся · мест 1 · названный писатель: правит команды в правилах и памяти; рабочую базу — только с особым ключом
+scripts/guard-wall.py · остаётся · мест 3 · судит саму службу: через неё же этого не сделать
+vnext/tools/build-pack-rules-db.py · остаётся · мест 3 · сборка пакета: строит базу правил пакета, базы контура не касается
+vnext/tools/diff-schema-sample.py · остаётся · мест 2 · сборка пакета: сличает образец схемы с базой контура, в работе контура не участвует
+vnext/tools/gen-schema.py · остаётся · мест 1 · сборка пакета: снимает с базы контура только схему, в работе контура не участвует
+vnext/prototype/sandbox-bootstrap.py · остаётся · мест 4 · снимает с базы копию для проб: копия берётся целиком
+vnext/sandbox/bootstrap.py · остаётся · мест 5 · снимает с базы копию для проб: копия берётся целиком
+
+# старые черновые программы
+vnext/prototype/feed.py · снять · мест 1 · черновик чтения ленты; нужен только приёмке bite-addressee.py
+vnext/prototype/feed-index.py · снять · мест 5 · черновик заголовков ленты; его никто не зовёт, а без ключа он открывает рабочую базу
+vnext/prototype/phoenix-vnext.py · снять · мест 1 · черновик памяти роли; нужен только приёмке bite-phoenix.py
+vnext/prototype/write-message-vnext.py · снять · мест 1 · черновик записи записки; звала его только снятая приёмка bite-closure.py
+vnext/prototype/phoenix-machine-layer.py · снять · мест 1 · черновик, вместо него scripts/machine_layer.py; никто не зовёт, а без ключа открывает рабочую базу
+vnext/prototype/cursor-advance.py · снять · мест 1 · черновик сдвига отметки прочитанного, работает на копии; нужен только приёмке bite-cursor.py
+vnext/prototype/migrate-addressee.py · снять · мест 2 · черновик переноса адресатов, работает на копии; нужен только приёмке bite-addressee.py
+vnext/prototype/migrate-addressee-vnext.py · снять · мест 1 · черновик переноса адресатов; нужен только приёмке bite-addressee-dictionary.py
+vnext/prototype/fix-phoenix-slashes.py · снять · мест 2 · разовая правка путей в памяти; её никто не зовёт, а без ключа она открывает рабочую базу

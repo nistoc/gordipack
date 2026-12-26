@@ -292,6 +292,14 @@ def last_line(text: str) -> str:
     return lines[-1][:200] if lines else "вывода нет"
 
 
+def refused(rc: int, out: str) -> str:
+    """Чем установщик объяснил отказ: без этой строки нехватка памяти на машине неотличима от дефекта."""
+    if rc == 0:
+        return ""
+    line = next((ln.strip() for ln in out.splitlines() if ln.strip().startswith("⛔")), last_line(out))
+    return f"; установщик сказал: «{line[:300]}»"
+
+
 def case7(mez: Path, pack: Path, tool_name: str):
     """Случай ⑦ на контуре mez установщиком tool_name (лежит в mez/scripts): второй каталог vnext-tools с прежним
     owner-word.py без службы; один запуск --apply обязан привезти и mezo_wall.py, и нового клиента."""
@@ -448,7 +456,7 @@ def case9(tool_script: Path, mez: Path, source: Path, sha: str):
     park_wall(mez)
     rc, out = run([tool_script, "--source", source, "--rev", sha, "--apply"], contour_env(mez), mez)
     got, note = stamp_commit(mez)
-    return rc == 0 and got == sha, f"--rev {sha[:12]}…: код {rc} (ждём 0); {note}; ждали {sha}"
+    return rc == 0 and got == sha, f"--rev {sha[:12]}…: код {rc} (ждём 0); {note}; ждали {sha}{refused(rc, out)}"
 
 
 def case10(tool_script: Path, mez: Path, source: Path):
@@ -457,7 +465,7 @@ def case10(tool_script: Path, mez: Path, source: Path):
     rc, out = run([tool_script, "--source", source, "--apply"], contour_env(mez), mez)
     got, note = stamp_commit(mez)
     return rc == 0 and got is None and (mez / "wall" / "current.txt").is_file(), \
-        f"папка как есть: код {rc} (ждём 0); {note} (ждём None)"
+        f"папка как есть: код {rc} (ждём 0); {note} (ждём None){refused(rc, out)}"
 
 
 PLAN_READY = "готовая сборка из источника"            # так план называет готовую сборку
@@ -477,7 +485,7 @@ def case11(tool_script: Path, mez: Path, source: Path, sha: str):
     good = bool(line) and rc == 0 and not promised and not taken and got == sha
     return good, (f"строка плана: «{line or 'НЕ НАЙДЕНА'}» (готовую сборку "
                   f"{'ОБЕЩАЕТ' if promised else 'не обещает'}); установка: код {rc} (ждём 0), готовую сборку "
-                  f"{'ВЗЯЛА' if taken else 'не брала'}; {note}; ждали {sha}")
+                  f"{'ВЗЯЛА' if taken else 'не брала'}; {note}; ждали {sha}{refused(rc, out)}")
 
 
 DEEP_TEMP_LEN = 215       # длина каталога временных файлов в случае ⑫: файл базы самопроверки выходит длиннее 260 знаков

@@ -16,7 +16,7 @@
 · «no such column» → печатаются НАСТОЯЩИЕ колонки всех таблиц запроса;
 · «no such table»  → печатается список таблиц базы;
 · отказ, который сам назвал настоящие имена, событием контура НЕ записывается: он объяснил себя сам;
-· пишущий запрос   → отказ ДО исполнения + база под PRAGMA query_only (двойной затвор);
+· пишущий запрос   → отказ ДО исполнения, а базу служба открывает только на чтение (mezo_read.py);
 · хвост длиннее --limit строк обрезается, и обрезание НАЗВАНО вслух, не молчит.
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 import mezo_paths
+import mezo_read
 
 READONLY_HEADS = ("SELECT", "WITH", "PRAGMA", "EXPLAIN", "VALUES")
 
@@ -44,7 +45,7 @@ def tables_of(sql: str) -> list[str]:
     return re.findall(r"(?:FROM|JOIN)\s+['\"`]?([A-Za-z_][A-Za-z0-9_]*)", sql, re.I)
 
 
-def hint(con: sqlite3.Connection, sql: str, err: str) -> bool:
+def hint(con: mezo_read.Connection, sql: str, err: str) -> bool:
     """Печатает отказ и подсказку. Ответ — назвала ли подсказка настоящие имена: напечатана хотя бы одна строка
     «настоящие колонки …» либо перечень таблиц при исходной ошибке «no such table». Перечень таблиц, напечатанный
     внутри «no such column» (таблица из запроса в базе не нашлась — так бывает у имени из WITH), столбцов не
@@ -109,8 +110,7 @@ def main() -> int:
         return 2
 
     db = mezo_paths.resolve_db(a.db, __file__)
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only=ON")
+    con = mezo_read.connect(db, __file__)
     try:
         cur = con.execute(a.sql)
         cols = [d[0] for d in cur.description] if cur.description else []
