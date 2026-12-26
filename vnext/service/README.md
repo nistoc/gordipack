@@ -43,6 +43,11 @@ gordi-wall help [<вызов>]                   # справка: общая и
 служба тоже не снимает: отказ тот же, что на запись. Судят режим `vnext/prototype/bite-read-session.py` и
 `vnext/prototype/bite-house-marks.py`.
 
+Рабочие программы памяти ролей, ленты и карточек текста SQL не носят: вопрос `named` передаёт имя запроса и значения, а тексты лежат
+в службе по предметам — `GordiWall/ReadQueries.Memory.cs`, `ReadQueries.Feed.cs`, `ReadQueries.Cards.cs`. Имя — договор: столбцы,
+порядок строк и значения под ним не меняются, другому ответу дают новое имя (`ReadQueries.cs`). Судят их
+`vnext/prototype/bite-memory-read.py` и `vnext/prototype/bite-feed-named.py`.
+
 ## Справка
 
 ```

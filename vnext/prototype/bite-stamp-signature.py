@@ -152,6 +152,7 @@ def build():
             timestamp TEXT DEFAULT (datetime('now')), body_md TEXT, tags TEXT,
             priority TEXT, resolved INTEGER DEFAULT 0, broadcast INTEGER DEFAULT 0,
             addressed_by TEXT);
+        CREATE VIEW messages_all AS SELECT *, 'live' AS source FROM messages;
         CREATE TABLE read_cursors (reader_role TEXT PRIMARY KEY, last_read_id INTEGER);
         CREATE TABLE phoenix (role TEXT, section TEXT, body TEXT, saved_at TEXT,
             confirmed_at TEXT, PRIMARY KEY (role, section));

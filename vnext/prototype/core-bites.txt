@@ -278,6 +278,9 @@
 #                выпуск 26.12, последние записи мимо службы: bite-house-marks.py 0 63 0 → 0 81 0 — случаи ⑯–㉒ о пометке
 #                check-errors.py --resolve и о правилах, которые share-rules.py кладёт в базу соседа, по строке прибавили ⑬, ⑭
 #                и ⑮; нарочных поломок стало 30.
+#                выпуск именованных запросов к ленте и карточкам: добавлена bite-feed-named.py (своя: базу строит из схемы
+#                источника, сеет её посевом bite-read-session.py). «Было» 0 5 0 — 4 случая и строка итога; девять нарочных
+#                поломок — только с ключом --break, он стоит в шаге CI.
 #                выпуск 26.12, перенос памяти вместо вырезания: добавлена bite-memory-archive-lines.py (своя: базу строит из
 #                схемы источника и сеет сама). «Было» 0 14 0 — 8 случаев, у ③–⑦ по строке на отказ; 8 нарочных поломок —
 #                только с ключом --break, он стоит в шаге CI. bite-feed-commands-read.py 0 21 0 → 0 24 0 — случаи ㉑ (право
@@ -320,6 +323,7 @@ bite-exports-read.py                     Г1     own  0 74 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
 bite-feed-commands-read.py               Г1     own  0 24 0
 bite-feed-note.py                        Г1     own  0 36 0
+bite-feed-named.py                       Г1     own  0 5 0
 bite-feed-narrow-view.py                 Г1     own  0 60 0
 bite-feed-read-ack.py                    Г1     own  0 45 0
 bite-feed-read-broadcasts.py             Г1     own  0 56 0

@@ -55,7 +55,7 @@ def стенд(tmp: pathlib.Path, сосед_есть=True) -> tuple:
     (наш / ".mezosync").mkdir(parents=True)
     db = наш / ".mezosync" / "mezosync.db"
     con = sqlite3.connect(str(db))
-    con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT, body TEXT)")
+    con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT, body_md TEXT, priority TEXT)")
     con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
     con.execute("INSERT INTO meta VALUES ('group_name','atlas')")
     con.execute("CREATE TABLE cross_links (source_group TEXT, target_group TEXT, "

@@ -44,7 +44,6 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths   # noqa: E402
 import mezo_stand   # noqa: E402
-import mezo_wall    # noqa: E402 — адрес службы для ослабленных копий писателя (запись записки — в службе)
 
 HERE = pathlib.Path(__file__).resolve().parent
 WRITER_TOOL = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "write-message.py"
@@ -177,21 +176,18 @@ def send(db, body, to, cc=None):
 
 
 def weaken(root, which: str) -> pathlib.Path:
-    """Копия писателя, у которой признак судит ТОЛЬКО ОДНО из двух условий.
+    """Копия писателя, у чьей службы признак судит ТОЛЬКО ОДНО из двух условий: запрос feed-silence лежит в службе.
 
     Ломаем ровно ту ветку, которую стережёт встречный случай: «только отметка прочтения»
     обязана уронить ③, «только своя нота» — ④. Ослабление, ломающее оба, доказывало бы
     лишь то, что признак вообще работает.
     """
-    text = WRITER_TOOL.read_text(encoding="utf-8")
-    original = "MAX(COALESCE(c.updated_at,''), COALESCE(m.последняя,''))"
-    replacement = {"курсор": "COALESCE(c.updated_at,'')",
-                   "нота": "COALESCE(m.последняя,'')"}[which]
-    if original not in text:
-        raise SystemExit("⛔ ПРИЁМКА НЕ СОСТОЯЛАСЬ: в писателе нет места, которое ослабляют."
-                         " Молчать нельзя — вышел бы успех на непроверенном коде.")
-    weak_copy = root / f"weak-{which}.py"
-    weak_copy.write_text(text.replace(original, replacement), encoding="utf-8")
+    folder = root / f"weak-{which}"
+    exe = mezo_stand.build_broken_service(WRITER_TOOL, [(
+        "ReadQueries.Feed.cs", "max(COALESCE(c.updated_at, ''), COALESCE(m.last_at, ''))",
+        {"mark": "COALESCE(c.updated_at, '')", "note": "COALESCE(m.last_at, '')"}[which])], folder / "wall")
+    weak_copy = mezo_stand.copy_tool(WRITER_TOOL, folder / "scripts", service_address=False)
+    mezo_stand.point_client_to(folder / "scripts", exe)
     return weak_copy
 
 
@@ -201,13 +197,6 @@ def main() -> int:
     db = root / "sand.db"
     mezo_stand.empty_db(LIVE_DB, db)
     seed(db)
-    # Ослабленные копии писателя лежат в корне стенда, вне контура: запись записки делает служба, и без её
-    # адреса копия получила бы код 69 — обратный ход проваливался бы от отказа, а не от ослабленного признака.
-    # Копиям кладётся адрес той же службы, которую находит испытуемый писатель.
-    try:
-        mezo_stand.point_client_to(root, mezo_wall.locate(WRITER_TOOL))
-    except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
-        pass    # службы у испытуемого нет или адрес не лёг: копия сама откажет своим кодом и словами
 
     # ① спящий назван поимённо
     code, output = send(db, "# приёмка #330: случай ①\n\nтело\n", SLEEPER)
@@ -269,13 +258,17 @@ def main() -> int:
     # `which` — ключ ослабляемой ветки (имя копии и словарь в weaken), человеку его не
     # показываем: в заголовке стоит обычное слово из второй позиции (`shown_name`).
     for which, shown_name, case_label, role, output_prev in (
-            ("нота", "нота", "③", READS, output3),
-            ("курсор", "отметка прочитанного", "④", WRITES, output4)):
-        weak_tool = weaken(root, which)
+            ("note", "нота", "③", READS, output3),
+            ("mark", "отметка прочитанного", "④", WRITES, output4)):
+        try:
+            weak_tool = weaken(root, which)
+        except mezo_stand.BrokenServiceRefused as e:      # нечем собрать или образец не найден: это не «поймана»
+            ok &= case(f"{'⑨' if which == 'note' else '⑩'} ОБРАТНЫЙ ХОД «только {shown_name}» НЕ ЗАПУСТИЛСЯ", False, str(e))
+            continue
         code_x, output_x = run(weak_tool, "--role", "PROTO", "--db", str(db),
                               "--body", f"обратный ход {which}", "--to", role, stand=root)
         named = role in sleeping_section(output_x)
-        ok &= case(f"{'⑨' if which == 'нота' else '⑩'} ОБРАТНЫЙ ХОД «только {shown_name}»:"
+        ok &= case(f"{'⑨' if which == 'note' else '⑩'} ОБРАТНЫЙ ХОД «только {shown_name}»:"
                    f" случай {case_label} у ослабленной копии ПРОВАЛИВАЕТСЯ",
                    named and code_x == 0,
                    f"ослабленный признак обязан назвать {role}; если он молчит и тут — "

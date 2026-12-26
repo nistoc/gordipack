@@ -62,6 +62,7 @@ SCHEMA = """
         timestamp TEXT DEFAULT (datetime('now')), body_md TEXT, tags TEXT,
         priority TEXT, resolved INTEGER DEFAULT 0, broadcast INTEGER DEFAULT 0,
         addressed_by TEXT);
+    CREATE VIEW messages_all AS SELECT *, 'live' AS source FROM messages;
     CREATE TABLE read_cursors (reader_role TEXT PRIMARY KEY, last_read_id INTEGER);
     CREATE TABLE message_addressee (message_id INTEGER, role TEXT, kind TEXT,
         linked_by TEXT DEFAULT 'field', PRIMARY KEY (message_id, role, kind));

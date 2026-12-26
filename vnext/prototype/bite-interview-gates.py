@@ -279,8 +279,8 @@ def main() -> int:
 
     # якорь с контекстом: голое «if not rows:» в файле встречается трижды (права, умения)
     weak_rev3 = weaken(BRIEF, d,
-                    "ORDER BY 4 DESC\").fetchall()\n        if not rows:",
-                    "ORDER BY 4 DESC\").fetchall()\n        if rows is None:")
+                    'rows = conn.named("card-questions").fetchall()\n        if not rows:',
+                    'rows = conn.named("card-questions").fetchall()\n        if rows is None:')
     _, out_r3 = call_tool(weak_rev3, "--role", "TEST", "--db", str(db0), extra_env=env_vars)
     case("Р3 «ноль → молчание» снят: пустой стенд оставляет след секции (⑧ бы упал)",
         SUMMARY_BLOCK in out_r3 or SECTION_BROKEN in out_r3, out_r3)
@@ -298,15 +298,24 @@ def main() -> int:
     waiting_count = con.execute(
         "SELECT COUNT(*) FROM backlog WHERE status='awaiting_word'").fetchone()[0]
     con.close()
-    weak_rev4 = weaken(BRIEF, d, "e.to_status = 'awaiting_word'",
-                    "e.to_status = 'no-such-status'")
-    _, out_r4 = call_tool(weak_rev4, "--role", "TEST", "--db", str(db), extra_env=env_vars)
-    lines_r4 = [s for s in out_r4.splitlines() if "карточка #" in s]
-    line_bid1 = next((s for s in lines_r4 if f"#{bid1}" in s), "")
-    case("Р4 подзапрос события выключен: возраст старой пал с «дн» на часы — ⑦-бис "
-        "пал бы; счёт цел (роняет РОВНО возраст)",
-        f"{SUMMARY_BLOCK}: {waiting_count}" in out_r4 and line_bid1 != "" and " дн)" not in line_bid1,
-        line_bid1 or out_r4)
+    # Запрос лежит в службе (card-questions): поломка — в копии её исходников, как у Р1 и Р2.
+    try:
+        weak_rev4 = weaken_service(BRIEF, d / "weak-r4", [(
+            "ReadQueries.Cards.cs", "e.to_status = 'awaiting_word'", "e.to_status = 'no-such-status'")])
+    except mezo_stand.BrokenServiceRefused as e:
+        weak_rev4 = None
+        cases += 1
+        failures.append("Р4 не запустилась")
+        print(f"🔴 Р4 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (подзапрос события выключен): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if weak_rev4 is not None:
+        _, out_r4 = call_tool(weak_rev4, "--role", "TEST", "--db", str(db), extra_env=env_vars)
+        lines_r4 = [s for s in out_r4.splitlines() if "карточка #" in s]
+        line_bid1 = next((s for s in lines_r4 if f"#{bid1}" in s), "")
+        case("Р4 подзапрос события выключен: возраст старой пал с «дн» на часы — ⑦-бис "
+            "пал бы; счёт цел (роняет РОВНО возраст)",
+            f"{SUMMARY_BLOCK}: {waiting_count}" in out_r4 and line_bid1 != "" and " дн)" not in line_bid1,
+            line_bid1 or out_r4)
 
     print("-" * 76)
     if failures:
