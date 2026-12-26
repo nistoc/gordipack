@@ -129,11 +129,10 @@ for name in FIVE:
     body = (SCRIPTS / name).read_text(encoding="utf-8", errors="replace")
     if "astimezone" in body:
         bad.append(f"{name}: своя конвертация — расползание")
-    if "from local_time import" in body:       # час печатает сам, хотя бы запись и шла через службу (check-errors.py)
-        continue
     called = sorted(set(BODY_CALL.findall(body)))
     if not called:
-        bad.append(f"{name}: не зовёт local_time")
+        if "from local_time import" not in body:
+            bad.append(f"{name}: не зовёт local_time")
         continue
     thin.append(name)
     if not (SERVICE_SRC / "Bodies.cs").is_file():

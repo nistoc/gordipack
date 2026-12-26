@@ -31,12 +31,6 @@ internal static partial class FeedWriteBody
     {
         var db = Req(r, "db");
         var role = OptText(r, "role");
-        return new AckArgs(db, role, Ids(r));
-    }
-
-    /// <summary>Номера записок из запроса: непустой список целых.</summary>
-    private static List<JsonElement> Ids(JsonElement r)
-    {
         if (!r.TryGetProperty("ids", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0)
             throw new BodyRequestException("в запросе нужен ключ «ids» (непустой список целых)");
         var ids = new List<JsonElement>();
@@ -48,12 +42,8 @@ internal static partial class FeedWriteBody
                 throw new BodyRequestException("ключ «ids»: в списке не целое");
             ids.Add(item.Clone());
         }
-        return ids;
+        return new AckArgs(db, role, ids);
     }
-
-    private static long MessageId(JsonElement item) => item.TryGetInt64(out var id)
-        ? id
-        : throw new InvalidOperationException("OverflowError: Python int too large to convert to SQLite INTEGER");
 
     private static int RunAck(JsonElement request, BodyOutput io)
     {
@@ -82,7 +72,8 @@ internal static partial class FeedWriteBody
         var role = PyText.Upper(a.Role!);
         foreach (var item in a.Ids)
         {
-            var mid = MessageId(item);
+            if (!item.TryGetInt64(out var mid))
+                throw new InvalidOperationException("OverflowError: Python int too large to convert to SQLite INTEGER");
             var row = conn.One(AckSource, mid);
             if (row is null || !FeedReadBody.IsAckable(row[0]))
             {

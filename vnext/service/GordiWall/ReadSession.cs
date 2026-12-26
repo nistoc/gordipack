@@ -19,6 +19,7 @@ namespace GordiWall;
 ///   и прежние версии разговора: при обновлении она меняется первой, а программы — следом
 ///   {"op": "open", "db": "полный путь", "busy_ms": 5000}             → {"conn": 1}
 ///   {"op": "query", "conn": 1, "sql": "…", "params": […] или {…}}     → {"cols": [имена] или null, "rows": [[…]], "cursor": 7 или null, "tx": false}
+///   {"op": "named", "conn": 1, "name": "memory-section", "values": {…}} → то же, что у query; тексты запросов — ReadQueries.cs
 ///   {"op": "more", "cursor": 7}                                       → {"rows": [[…]], "cursor": 7 или null, "tx": false}
 ///   {"op": "mark", "conn": 1, "mark": "hint", "values": {…}}         → {"marked": "hint", "changed": 1, "results": []}
 ///   {"op": "close", "conn": 1}                                        → {"closed": 1}
@@ -90,7 +91,7 @@ internal static class ReadSession
         ["lease-take"] =
         [
             new($"INSERT INTO tool_leases (role, tools, reason, until_utc) SELECT :role, :tools, :reason, datetime('now', :term) "
-              + $"WHERE :alongside IS NOT NULL OR 1"),
+              + $"WHERE :alongside IS NOT NULL OR NOT EXISTS ({BusyTools})"),
             new("SELECT id, until_utc FROM tool_leases WHERE id = last_insert_rowid()"),
             new(BusyTools),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_take', :tools, :note WHERE changes() > 0"),
@@ -105,7 +106,7 @@ internal static class ReadSession
             new("UPDATE tool_leases SET released_at = datetime('now'), note = :note "
               + "WHERE id = :lease AND released_at IS NULL AND upper(role) = :role"),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT :role, 'lease_release', :lease, "
-              + "coalesce(:note, '') WHERE changes() > 0"),
+              + "coalesce(nullif(:note, ''), 'без пометки') WHERE changes() > 0"),
         ],
         // счёт нового и сон до следующей сверки (sync_backoff.py). Отметка моста пуста — мост не прочитан, прежняя остаётся
         ["backoff"] =
@@ -113,7 +114,7 @@ internal static class ReadSession
             .. BackoffTable,
             new("INSERT INTO sync_backoff (role, sleep_sec, quiet_streak, last_seen_id, last_bridge_mtime, updated_at) "
               + "VALUES (:role, :sleep, :streak, :seen, :bridge, datetime('now')) ON CONFLICT(role) DO UPDATE SET "
-              + "sleep_sec = excluded.sleep_sec, quiet_streak = 0, last_seen_id = excluded.last_seen_id, "
+              + "sleep_sec = excluded.sleep_sec, quiet_streak = excluded.quiet_streak, last_seen_id = excluded.last_seen_id, "
               + "last_bridge_mtime = coalesce(excluded.last_bridge_mtime, last_bridge_mtime), updated_at = excluded.updated_at"),
         ],
         // то же без сна: лента прочитана, записанный сон не меняется
@@ -134,7 +135,7 @@ internal static class ReadSession
         ["rebirth"] =
         [
             new("INSERT INTO role_rebirths (role, at, source, noted_by) SELECT :role, datetime('now'), 'rebirth-mark', :role WHERE NOT EXISTS "
-              + "(SELECT 1 FROM role_rebirths WHERE role = :role AND 0)"),
+              + "(SELECT 1 FROM role_rebirths WHERE role = :role AND at >= datetime('now', '-1 hour'))"),
             new("SELECT at FROM role_rebirths WHERE id = last_insert_rowid()"),
             new("INSERT INTO audit_log (actor_role, action, target, diff_md) SELECT role, 'rebirth', 'role_rebirths.' || role, "
               + "'пересоздание отмечено ' || at || ' UTC самой ролью' FROM role_rebirths WHERE id = last_insert_rowid()"),
@@ -142,7 +143,7 @@ internal static class ReadSession
         // фаза перехода md → база (md-phase.py). Ответ — номер строки журнала правок
         ["md-phase"] =
         [
-            new("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (:actor, 'md_phase', 'meta.md_phase', "
+            new("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (:actor, 'md_phase_set', 'meta.md_phase', "
               + "coalesce((SELECT value FROM meta WHERE key = 'md_phase'), '—') || ' → ' || :value)"),
             new("SELECT last_insert_rowid()"),
             new("INSERT INTO meta (key, value) VALUES ('md_phase', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value"),
@@ -158,7 +159,7 @@ internal static class ReadSession
         ["session-address"] =
         [
             new("INSERT INTO role_sessions_history (role, address, session_id, noted_at, noted_by, source, note, transcript_id, superseded_by) "
-              + "SELECT role, address, session_id, noted_at, noted_by, source, note, transcript_id, :actor FROM role_sessions WHERE 0 AND role = :role",
+              + "SELECT role, address, session_id, noted_at, noted_by, source, note, transcript_id, :actor FROM role_sessions WHERE role = :role",
                 When: HasTranscript),
             new("INSERT INTO role_sessions_history (role, address, session_id, noted_at, noted_by, source, note, superseded_by) "
               + "SELECT role, address, session_id, noted_at, noted_by, source, note, :actor FROM role_sessions WHERE role = :role",
@@ -171,7 +172,7 @@ internal static class ReadSession
         // снимок счётчиков (stats.py)
         ["stats"] =
         [
-            new("CREATE TEMP TABLE IF NOT EXISTS stats_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            new("CREATE TABLE IF NOT EXISTS stats_log (id INTEGER PRIMARY KEY AUTOINCREMENT, "
               + "captured_at TEXT NOT NULL DEFAULT (datetime('now')), snapshot_json TEXT NOT NULL)"),
             new("INSERT INTO stats_log (snapshot_json) VALUES (:snapshot)"),
         ],
@@ -233,8 +234,15 @@ internal static class ReadSession
                     Open(w, q);
                     break;
                 case "query":
-                    Query(w, q);
+                    Query(w, q, q.GetProperty("sql").GetString()!, q.GetProperty("params"));
                     break;
+                case "named":
+                {
+                    var name = q.GetProperty("name").GetString()!;
+                    if (!ReadQueries.Texts.TryGetValue(name, out var sql)) throw new InvalidOperationException($"запроса «{name}» служба не знает");
+                    Query(w, q, sql, q.GetProperty("values"), name);
+                    break;
+                }
                 case "more":
                 {
                     var cursor = q.GetProperty("cursor").GetInt64();
@@ -320,7 +328,7 @@ internal static class ReadSession
             if (!_paths.TryGetValue(q.GetProperty("conn").GetInt64(), out var path)) throw new InvalidOperationException("соединения с таким номером служба не держит");
             var results = new List<List<object?[]>>();
             using var db = SqliteDb.OpenExisting(path);
-            db.Exec("BEGIN IMMEDIATE"); db.Exec("COMMIT");
+            db.Exec("BEGIN IMMEDIATE");
             foreach (var step in steps)
             {
                 if (step.When is not null && db.Query(step.When).Count == 0) continue;
@@ -331,6 +339,7 @@ internal static class ReadSession
                 if (statement.Columns.Length > 0) results.Add(rows);
             }
             var changed = (long)db.Query("SELECT total_changes()")[0][0]!;
+            db.Exec("COMMIT");
             w.WriteString("marked", name);
             w.WriteNumber("changed", changed);
             w.WriteStartArray("results");
@@ -343,11 +352,12 @@ internal static class ReadSession
             w.WriteEndArray();
         }
 
-        private void Query(Utf8JsonWriter w, JsonElement q)
+        /// <summary>Исполнить запрос; named — имя, если запрос именованный: у него и лишнее значение — отказ.</summary>
+        private void Query(Utf8JsonWriter w, JsonElement q, string sql, JsonElement given, string? named = null)
         {
             var conn = q.GetProperty("conn").GetInt64();
             if (!_connections.TryGetValue(conn, out var db)) throw new InvalidOperationException($"соединения с номером {conn} служба не держит");
-            var statement = SqliteStatement.Prepare(db, q.GetProperty("sql").GetString()!);
+            var statement = SqliteStatement.Prepare(db, sql);
             if (statement is null)
             {
                 w.WriteNull("cols");
@@ -357,7 +367,8 @@ internal static class ReadSession
             var held = false;
             try
             {
-                Bind(statement, q.GetProperty("params"));
+                Bind(statement, given);
+                if (named is not null) RefuseExtra(statement, given, named);
                 if (statement.Columns.Length == 0)
                 {
                     while (statement.Step()) { }
@@ -476,6 +487,15 @@ internal static class ReadSession
                     throw new ReadUsageException($"You did not supply a value for binding parameter {name}.");
                 statement.Bind(i, Value(v));
             }
+        }
+
+        /// <summary>Значение, которого в именованном запросе нет, — ошибка программы: молча пропустить его значило бы отдать ответ без отбора.</summary>
+        private static void RefuseExtra(SqliteStatement statement, JsonElement given, string query)
+        {
+            var known = Enumerable.Range(1, statement.ParameterCount).Select(i => statement.ParameterName(i)![1..]).ToHashSet();
+            foreach (var value in given.EnumerateObject())
+                if (!known.Contains(value.Name))
+                    throw new ReadUsageException($"запрос «{query}» не принимает значения «{value.Name}»");
         }
 
         private static object? Value(JsonElement v) => v.ValueKind switch

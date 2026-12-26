@@ -98,8 +98,7 @@ def weakened(src: Path, dest_dir: Path, anchor: str, replacement: str) -> Path:
     if found != 1:
         raise NotRun(f"⛔ НЕ ЗАПУСТИЛАСЬ: поломку некуда вложить — образец найден {found} раз в {src.name}:"
                      f" {anchor[:70]!r}")
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    out = dest_dir / src.name
+    out = mezo_stand.copy_tool(src, dest_dir)      # с соседями и адресом службы: базу инструмент читает через неё
     out.write_text(text.replace(anchor, replacement), encoding="utf-8")
     return out
 

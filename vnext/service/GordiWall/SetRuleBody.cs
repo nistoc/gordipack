@@ -476,36 +476,12 @@ internal static class SetRuleBody
 
     // ───────────── создание, правка и показ ─────────────
 
-    /// <summary>Строка правила: body, locked_by, version, basis, authorized, source_ref, expiry_kind, expiry_cond; правила нет — null.</summary>
-    internal static SqliteRow? RuleRow(SqliteDb conn, string key)
-    {
-        var found = conn.Query("SELECT body, locked_by, version, basis, authorized, source_ref, expiry_kind, expiry_cond "
-                               + "FROM rules WHERE rule_key = ?", key);
-        return found.Count > 0 ? found[0] : null;
-    }
-
-    /// <summary>
-    /// Строка журнала правок о только что записанном правиле: версии, прежний и новый текст с основанием. old — строка правила до
-    /// правки; новое берётся из базы: журнал называет то, что легло. Зовёт и тело rules-transfer.
-    /// </summary>
-    internal static void LogEdit(SqliteDb conn, string actor, string key, SqliteRow? old)
-    {
-        static string Basis(SqliteRow r) =>
-            $"основание: {PyText.Show(r[3])}\nразрешил: {PyText.Show(r[4])}\nсказано: {PyText.Show(r[5])}\nотмена: {PyText.Show(r[6])}"
-            + (PyText.Truthy(r[7]) ? $" — {PyText.Show(r[7])}" : "");
-        var now = RuleRow(conn, key)!;
-        conn.Query("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?,?,?,?)",
-            actor, old is not null ? "update_rule" : "create_rule", key,
-            $"v{(old is not null ? PyText.Show(old[2]) : "0")} → v{PyText.Show(now[2])}"
-            + $"\n\n--- БЫЛО ---\n{(old is not null ? PyText.Show(old[0]) : "(нет)")}"
-            + $"\n\n[основание было]\n{(old is not null ? Basis(old) : "(нет)")}"
-            + $"\n\n--- СТАЛО ---\n{PyText.Show(now[0])}\n\n[основание стало]\n{Basis(now)}");
-    }
-
     private static void WriteOrShow(SqliteDb conn, BodyOutput io, Args a)
     {
         var key = a.Key!;
-        var old = RuleRow(conn, key);
+        var found = conn.Query("SELECT body, locked_by, version, basis, authorized, source_ref, expiry_kind, expiry_cond "
+                               + "FROM rules WHERE rule_key = ?", key);
+        var old = found.Count > 0 ? found[0] : null;
 
         if (a.Show)
         {
@@ -607,7 +583,20 @@ internal static class SetRuleBody
             conn.Query("INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized, "
                        + "source_ref, expiry_kind, expiry_cond) VALUES (?,?,?,?,?,?,?,?,?)",
                 key, body, lockedBy, Bind(newVersion), eff[0], eff[1], eff[2], eff[3], eff[4]);
-        LogEdit(conn, actor, key, old);
+
+        var basisMd = $"основание: {eff[0]}\nразрешил: {eff[1]}\n"
+                      + $"сказано: {eff[2]}\nотмена: {eff[3]}"
+                      + (!string.IsNullOrEmpty(eff[4]) ? $" — {eff[4]}" : "");
+        var wasBasis = old is not null
+            ? $"основание: {PyText.Show(prev[0])}\nразрешил: {PyText.Show(prev[1])}\n"
+              + $"сказано: {PyText.Show(prev[2])}\nотмена: {PyText.Show(prev[3])}"
+              + (PyText.Truthy(prev[4]) ? $" — {PyText.Show(prev[4])}" : "")
+            : "(нет)";
+        conn.Query("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?,?,?,?)",
+            actor, old is not null ? "update_rule" : "create_rule", key,
+            $"v{(old is not null ? PyText.Show(old[2]) : "0")} → v{PyText.Show(newVersion)}\n\n--- БЫЛО ---\n{(old is not null ? PyText.Show(old[0]) : "(нет)")}"
+            + $"\n\n[основание было]\n{wasBasis}"
+            + $"\n\n--- СТАЛО ---\n{body}\n\n[основание стало]\n{basisMd}");
         conn.Exec("COMMIT");
         io.Print($"\n✅ {key} → v{PyText.Show(newVersion)} (🔒{PyText.Show(lockedBy)}); старый текст сохранён в audit_log");
 

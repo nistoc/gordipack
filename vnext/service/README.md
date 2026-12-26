@@ -83,7 +83,7 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
 Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
-`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py`, `check-errors.py`, `share-rules.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, news и внутренняя quenched, которую зовёт
+`set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, news и внутренняя quenched, которую зовёт
 `write-message.py`, и `backlog-write` — add, claim, status, comment, criterion, edit, accept (ключ `--turn` у comment и status
 передаёт ход другой роли: событие `turn` той же транзакцией; status при закрытии done и failed требует ответа `--events yes|none` о событиях по
 ходу работы; accept пишет «принято» не автора событием карточки — план 16, этап 2; add с меткой, начинающейся на «improv»,
@@ -113,8 +113,7 @@ revoke, amend, list и пометка координатора coordinator; у `
 `feed-read` — broadcasts (объявления роли) и broadcast-status (кто подтвердил призыв и кого ждём), лента — через вид
 `messages_all`, а записи одна: при первом обращении — таблица `broadcast_acks`, и `feed-write`, подкоманда broadcast-ack:
 строки `broadcast_acks` одной транзакцией с фиксацией после всех номеров; печатает все строки служба, в скрипте остались
-разбор ключей, имя роли и путь базы; у `check-errors.py` с `--resolve` — то же `feed-write`, подкоманда resolve: пометка
-`messages.resolved` у записок с тегом DWERR, все номера одной транзакцией; у `read-messages.py` с `--ack` — то же `feed-write`, подкоманда read-ack: проверка
+разбор ключей, имя роли и путь базы; у `read-messages.py` с `--ack` — то же `feed-write`, подкоманда read-ack: проверка
 погашенного ключа (`read_batch_voids`), сдвиг отметки прочитанного (`read_cursors`), отметка выдачи (`read_batches.acked_at`)
 и отрезки прочитанного (`cursor_segments`: показанное заголовками — вида `declared`, остальное — `read`; их сбой отметку
 не откатывает) одной транзакцией; у `read-messages.py` без режимов — то же `feed-write`, подкоманда read-feed: касание
@@ -135,9 +134,7 @@ look (отметка взгляда), archive-move (перенос кусков 
 record-revoke и record-layer (поля, снятие и слой записи). Раздел, изменённый после чтения, — отказ с номером и часом чужой
 версии; сбой записей раздела сохранения не отменяет и приходит отдельным полем ответа. Разрез текста на записи, защиты от
 потери текста и печать остались в скриптах, их общий модуль — `mezo_memory.py`; у `bridge-groups.py` —
-`bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы соседа; у `share-rules.py` с `--apply --invited` —
-`rules-transfer`, и зовёт он службу СОСЕДА: названные правила ложатся в его базу одной транзакцией, на каждое — строка его журнала
-правок `audit_log`) **пишет** в базу контура, и это
+`bridge-groups`: строка `cross_links` своей базы, с `--bidirectional` — и базы соседа) **пишет** в базу контура, и это
 не обход:
 функция `gordi_wall_writes_only`, которую ждут триггеры отказа записи мимо службы (правила, слова
 владельца, память ролей, лента, карточки, права — список в `mezo_wall.py`), принадлежит коду
