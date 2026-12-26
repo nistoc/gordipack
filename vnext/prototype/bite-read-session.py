@@ -9,7 +9,8 @@
 ЧТО СУДИТСЯ — на стенде, живая база не открывается на запись:
   ① ответы: на каждом запросе перечня строки, виды значений и описание столбцов равны ответу sqlite3 на той же базе
   ② отказы базы: тот же класс исключения и те же слова, строки до отказа доходят
-  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился
+  ③ запись не проходит: отказ теми же словами, что у sqlite3 с mode=ro, файл базы не изменился; копию базы запросом не
+     снять (VACUUM INTO), и запрет этот вопросом не снимается (PRAGMA query_only=OFF)
   ④ брошенный недочитанный ответ не держит базу: после следующего вопроса другой пишет и сворачивает журнал WAL
   ⑤ чужая запись видна следующему же запросу
   ⑥ на программу один процесс службы; программа кончилась — его нет, упала — тоже нет
@@ -20,9 +21,6 @@
   ⑪ служба умерла посреди чтения: код 69, а не пустой ответ
   ⑫ row_factory = sqlite3.Row: доступ по имени и по номеру, как у прежних программ
   ⑬ отметки о чтении: названные две пишутся, повтор ожидания строки не добавляет, чужая отметка — отказ
-  ⑭ именованный запрос: каждый из ReadQueries.cs исполнен, и ответ равен ответу на тот же текст SQL
-  ⑮ именованный запрос: значения не хватает или оно лишнее — ошибка вызова; имени служба не знает — код 69, а не пустой ответ
-  ⑯ служба без именованных запросов (старше программы): код 69 со словами про обновление
 
 ЗОВУТ ТАК:
     python bite-read-session.py             случаи
@@ -34,7 +32,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -46,7 +43,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths    # noqa: E402
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
-import mezo_wall     # noqa: E402
 
 # В дереве пакета испытуются его же скрипты, а база строится из его схемы: контура рядом может не быть (задание Windows в CI).
 # В контуре — установленные скрипты и схема его базы.
@@ -55,10 +51,6 @@ SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
     (PACK / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]))
 CLIENT = PACK / "scripts" / "mezo_read.py" if SCHEMAS else mezo_target.script("mezo_read.py")
 NO_SERVICE = 69
-# Значения для случая ⑭ по их именам: у каждого именованного запроса исполняется набор из этой таблицы. Каждый обязан
-# вернуть хоть одну строку, иначе равенство ответов ничего не доказывает
-SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since": "2000", "until": "3000", "layer": "hot",
-           "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-
@@ -144,49 +136,8 @@ FAILURES = [
     ("неизвестная функция", "SELECT нет_функции(1)", ()),
 ]
 
-
-def refusal(connection, name, **values):
-    """Чем отказал именованный запрос; отказа нет — сколько строк отдал."""
-    try:
-        return f"отказа нет, строк {len(connection.named(name, **values).fetchall())}"
-    except (sqlite3.Error, mezo_read.NoService) as e:
-        return f"{type(e).__name__}: {e}"
-
-
 if part == "answers":
     result = compare(ANSWERS)
-elif part == "named":
-    connection = mezo_read.connect(db, __file__)
-    result = []
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "queries.json"), encoding="utf-8") as listed:
-        queries = json.load(listed)
-    if not queries:
-        result.append("в ReadQueries.cs не прочтено ни одного запроса")
-    for name, sql, values in queries:
-        for _ in range(3):                           # нынешний час в ответе мог смениться между двумя вызовами
-            a, b = connection.named(name, **values), connection.execute(sql, values)
-            named, plain = (a.description, a.fetchall()), (b.description, b.fetchall())
-            if named == plain:
-                break
-        if named != plain or not named[1]:
-            result.append(f"{name}: по имени строк {len(named[1])}, по тексту {len(plain[1])}")
-elif part == "named-refusals":
-    connection = mezo_read.connect(db, __file__, quiet=True)
-    known = dict(role="СТЕНД", section="state")
-    result = []
-    for case, said, words in (
-            ("не хватает значения", refusal(connection, "memory-section", role="СТЕНД"), ("ProgrammingError", ":section")),
-            ("лишнее значение", refusal(connection, "memory-section", **known, layer="hot"), ("ProgrammingError", "«layer»")),
-            ("опечатка в имени", refusal(connection, "memory-sectoin", **known), ("NoService", "«memory-sectoin» служба не знает", "update-tools.py --apply")),
-            ("после отказов соединение отвечает", refusal(connection, "memory-section", **known), ("отказа нет, строк 1",))):
-        if not all(w in said for w in words):
-            result.append(f"{case}: {said}")
-elif part == "named-swallow":
-    try:
-        print("ДОШЛИ СТРОКИ", len(mezo_read.connect(db, __file__).named("memory-parts").fetchall()))
-    except sqlite3.Error:
-        print("ПРИНЯТО ЗА ПУСТОЙ ОТВЕТ")
-    sys.exit(0)
 elif part == "failures":
     result = compare(FAILURES)
     for name, path in (("файла базы нет", db + ".нет"), ("файл — не база", __file__)):
@@ -201,12 +152,26 @@ elif part == "failures":
         if said[0] != said[1]:
             result.append(f"{name}: служба {said[0]} · sqlite3 {said[1]}")
 elif part == "write":
+    # режим журнала меняется и под запретом записи: его держит только открытие на чтение — судит файл базы (следующий случай)
+    outcome(mezo_read.connect(db, __file__), "PRAGMA journal_mode=DELETE", ())
     result = []
     for name, sql in (("UPDATE", "UPDATE messages SET body_md = 'испорчено'"), ("CREATE", "CREATE TABLE чужая (a)"),
                       ("DELETE", "DELETE FROM probe_values")):
         a, b = outcome(mezo_read.connect(db, __file__), sql, ()), outcome(direct(), sql, ())
         if a["failure"] is None or a["failure"] != b["failure"]:
             result.append(f"{name}: служба {a['failure']} · sqlite3 {b['failure']}")
+elif part == "copy":
+    result = []
+    for name, first in (("сразу", "SELECT 1"), ("после попытки снять запрет", "PRAGMA query_only=OFF")):
+        con, target = mezo_read.connect(db, __file__), f"{db}.{len(result)}.{len(name)}.copy"
+        con.execute("SELECT 1").fetchall()
+        con.execute(first).fetchall()
+        said = outcome(con, f"VACUUM INTO '{target}'", ())["failure"]
+        if not said or "attempt to write a readonly database" not in str(said):
+            result.append(f"{name}: {said or 'отказа нет'}")
+        # пустой файл с этим именем SQLite создаёт до отказа — у прежнего mode=ro с query_only было так же
+        if os.path.exists(target) and os.path.getsize(target):
+            result.append(f"{name}: копия базы записана, {os.path.getsize(target)} байт")
 elif part == "abandoned":
     connection = mezo_read.connect(db, __file__)
     cursor = connection.execute(MANY.replace("FROM c", "FROM c, messages"))
@@ -317,44 +282,8 @@ def seed(db: Path) -> None:
     con.execute("CREATE VIRTUAL TABLE probe_fts USING fts5(t, tokenize='unicode61 remove_diacritics 2')")
     con.executemany("INSERT INTO probe_fts (t) VALUES (?)",
                     [("Карточка о чтении базы",), ("записка без нужного слова",), ("ещё одна КАРТОЧКА, она длиннее прочих",)])
-    seed_memory(con)
     con.commit()
     con.close()
-
-
-def seed_memory(con: sqlite3.Connection) -> None:
-    """Память роли СТЕНД: раздел, его версии, архивы и записи — чтобы каждому именованному запросу было что отдать."""
-    if "layer" not in {row[1] for row in con.execute("PRAGMA table_info(phoenix_records)")}:       # шаги схемы, которых в ней может не быть
-        con.execute("ALTER TABLE phoenix_records ADD COLUMN layer TEXT NOT NULL DEFAULT 'hot'")
-    con.execute("CREATE TABLE IF NOT EXISTS phoenix_read_marks (id INTEGER PRIMARY KEY, role TEXT, at TEXT, read_mark INTEGER, how TEXT)")
-    place, hour, body = ("СТЕНД", "state"), "2026-12-01 10:00:00", "## Ёлка\nвешаю гирлянду на ёлку\n"
-    con.execute("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, ?, ?, ?)", (*place, body, hour))
-    for table, extra in (("phoenix_history", {}), ("phoenix_history_archive", {"moved_by": "СТЕНД", "rule": "проба"})):
-        for i in (1, 2):
-            version = {"id": i if extra else i + 10, "role": place[0], "section": place[1], "body": body * i, "body_chars": len(body) * i,
-                       "saved_at": hour, "actor": "СТЕНД", "reason": "save", **extra}
-            con.execute(f"INSERT INTO {table} ({', '.join(version)}) VALUES ({', '.join('?' * len(version))})", tuple(version.values()))
-    con.executemany("INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) VALUES (?, ?, ?, ?, 6, ?, 'СТЕНД')",
-                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour)])
-    con.executemany("INSERT INTO phoenix_records (role, section, subject, body, body_chars, ord, origin_chars, created_by) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, 'СТЕНД')",
-                    [(*place, subject, text, len(text), i, len(body)) for i, (subject, text) in enumerate(
-                        [("разное", "## Ёлка\n"), ("урок", "снимать гирлянду"), ("разное", "вешаю гирлянду на ёлку\n"), ("разное", "не про то")])])
-    con.executemany("INSERT INTO phoenix_read_marks (role, at, read_mark, how) VALUES ('СТЕНД', ?, ?, 'save')", [(hour, 3), (hour, 5)])
-
-
-def named_queries() -> list[tuple[str, str, dict]]:
-    """Именованные запросы службы: имя, текст SQL и значения для пробы. Исходников службы рядом нет (установленный контур) — пусто."""
-    service = mezo_wall.tree_service_dir(Path(__file__).resolve().parent)
-    if service is None:
-        return []
-    source = (service / "GordiWall" / "ReadQueries.cs").read_text(encoding="utf-8")
-    pieces = dict(re.findall(r'const string (\w+) =\s*"(.*)";', source))
-    queries = []
-    for name, long, short in re.findall(r'\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', source, re.S):
-        sql = re.sub(r"\{(\w+)\}", lambda m: pieces[m[1]], long or short)
-        queries.append((name, sql, {key: SAMPLES[key] for key in dict.fromkeys(re.findall(r":([a-z_]+)", sql))}))
-    return queries
 
 
 def layout(folder: Path, client_text: str | None = None, exe: Path | None = None) -> Path:
@@ -416,6 +345,7 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         before = digest(db)
         listed("③", "запись отвергнута теми же словами, что при открытии только на чтение", "write")
         case("③", "файл базы после попыток записи не изменился", digest(db) == before)
+        listed("③", "копию базы запросом не снять, и запрет вопросом не снимается", "copy")
     if wanted("④"):
         listed("④", "брошенный недочитанный ответ не держит базу", "abandoned")
     if wanted("⑤"):
@@ -444,17 +374,15 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
             refused("⑦", "службы нет: код 69 с причиной, за пустой ответ не принимается", lost, "swallow", "служба не найдена")
         if wanted("⑧"):
             refused("⑧", "службы нет, quiet=True: в поток ошибок ни знака", lost, "quiet", "", silent=True)
-    for number, name, part, old, new, words in (
-            ("⑨", "служба не знает режима чтения: код 69 со словами про обновление", "swallow", '[str(exe), "read"]', '[str(exe), "read-earlier"]', "старше этой программы"),
-            ("⑩", "программа новее службы: код 69", "swallow", "\nPROTOCOL = 1 ", "\nPROTOCOL = 99 ", "служба старше этой программы"),
-            ("⑯", "служба не знает именованных запросов: код 69 со словами про обновление", "named-swallow",
-             '{"op": "named", ', '{"op": "named-earlier", ', "старше этой программы")):
+    for number, name, old, new, words in (
+            ("⑨", "служба не знает режима чтения: код 69 со словами про обновление", '[str(exe), "read"]', '[str(exe), "read-earlier"]', "старше этой программы"),
+            ("⑩", "программа новее службы: код 69", "\nPROTOCOL = 1 ", "\nPROTOCOL = 99 ", "служба старше этой программы")):
         if not wanted(number):
             continue
         if text.count(old) != 1:
             case(number, name, False, f"место замены в клиенте найдено {text.count(old)} раз: случай не поставлен")
             continue
-        refused(number, name, layout(root / f"client-{ord(number)}", text.replace(old, new), exe), part, words)
+        refused(number, name, layout(root / f"client-{ord(number)}", text.replace(old, new), exe), "swallow", words)
     if wanted("⑩"):
         done = ask(layout(root / "client-older", text.replace("\nPROTOCOL = 1 ", "\nPROTOCOL = 0 "), exe), db, "names")
         case("⑩", "служба новее программы: чтение работает", done.returncode == 0 and done.stdout.strip() == "[]",
@@ -465,15 +393,6 @@ def judge(root: Path, db: Path, client_text: str | None = None, exe: Path | None
         listed("⑫", "строка с доступом по имени и номеру", "names")
     if wanted("⑬"):
         listed("⑬", "отметки о чтении: подсказка и ожидание записаны по одному разу, чужая отметка — отказ", "marks")
-    if wanted("⑭"):
-        queries = named_queries()
-        if queries or SCHEMAS:
-            (probe.parent / "queries.json").write_text(json.dumps(queries), encoding="utf-8", newline="\n")
-            listed("⑭", f"именованные запросы ({len(queries)}): ответ равен ответу на тот же текст SQL, пустых нет", "named")
-        else:
-            print("⚪ ⑭ НЕ ПРОВЕРЕНО: исходников службы рядом нет, текстов именованных запросов взять негде")
-    if wanted("⑮"):
-        listed("⑮", "именованный запрос: нехватка, лишнее значение и неизвестное имя — отказ, а не пустой ответ", "named-refusals")
     return failed
 
 
@@ -483,19 +402,16 @@ CLIENT_BREAKS = (
     ("молчание службы стало пустым ответом", "        said = self.stop()\n        raise _refuse(silence", "        said = self.stop()\n        if question.get(\"op\") == \"query\":\n            return {}\n        raise _refuse(silence", "⑪"),
     ("классы ошибок базы забыты", "_ERROR_CLASSES.get(code & 0xFF, sqlite3.DatabaseError)", "sqlite3.DatabaseError", "②"),
     ("брошенный ответ службе не назван", "self.connection._service.dropped.append(self._more)", "pass", "④"),
-    ("неизвестное имя отвергнуто без слов про обновление", "if any(words in error[\"internal\"] for words in _UNKNOWN):", "if False:", "⑮"),
-    ("прежняя служба отвергнута без слов про обновление", '("службе неизвестен", "служба не знает")', '("служба не знает",)', "⑯"),
     ("quiet не слушают", "    if lead:\n        sys.stderr.write", "    if True:\n        sys.stderr.write", "⑧"),
 )
 SERVICE_BREAKS = (
     ("ответ кончается на первой порции", "ReadSession.cs", "                    more = true;\n", "                    more = rows < 0;\n", "①"),
     ("дробное отдаётся целым", "SqliteStatement.cs", "ReadNative.sqlite3_column_double(_stmt, column)", "SqliteNative.sqlite3_column_int64(_stmt, column)", "①"),
     ("ожидание пишется при каждом отказе", "ReadSession.cs", " AND role IS :role)", " AND role IS :role AND 0)", "⑬"),
-    ("именованный запрос отдаёт не весь ответ", "ReadSession.cs", 'Query(w, q, sql, q.GetProperty("values"), name)', 'Query(w, q, $"SELECT * FROM ({sql}) LIMIT 1", q.GetProperty("values"), name)', "⑭"),
-    ("нехватка значения стала пустым значением", "ReadSession.cs", 'throw new ReadUsageException($"You did not supply a value for binding parameter {name}.");', "continue;", "⑮"),
-    ("лишнее значение пропущено молча", "ReadSession.cs", "if (named is not null) RefuseExtra(statement, given, named);", "", "⑮"),
-    ("неизвестное имя — пустой ответ", "ReadSession.cs", 'throw new InvalidOperationException($"запроса «{name}» служба не знает");', 'sql = "SELECT 1 AS a WHERE 0 AND :role = :section";', "⑮"),
     ("служба не понимает прежних программ", "ReadSession.cs", "asked <= ProtocolVersion", "asked == ProtocolVersion", "⑩"),
+    ("копию базы можно снять запросом", "ReadSession.cs", "            db.Exec(NoWrites);\n", "", "③"),
+    ("запрет записи ставится только до первого ответа", "ReadSession.cs", "            db.Exec(NoWrites);",
+     "            if (_lastNumber == conn) db.Exec(NoWrites);", "③"),
     ("база открыта и на запись", "Sqlite.cs", "Open(path, OpenReadOnlyFlag, busyMs)", "Open(path, OpenReadWrite | (OpenReadOnlyFlag & 0), busyMs)", "③"),
 )
 

@@ -84,10 +84,8 @@ def memory_db(db_path: pathlib.Path, body: str) -> sqlite3.Connection:
 
 
 def render_section(body: str) -> str:
-    """Настоящий путь показа: временная база, соединение службы — как у самой программы — и show(). Возвращает весь вывод."""
-    db = stand / f"t{len(cases)}.db"
-    memory_db(db, body).close()
-    c = m.mezo_memory.open_to_read(db)
+    """Настоящий путь показа: временная база + show(). Возвращает весь вывод."""
+    c = memory_db(stand / f"t{len(cases)}.db", body)
     saved_stdout, sys.stdout = sys.stdout, io.StringIO()
     try:
         m.show(c, "X", "state")
@@ -124,7 +122,7 @@ def run_broken_self(number: int, old: str, new: str) -> str:
     -> что вышло: код выхода, проваленные случаи и ответ случая ⑦."""
     folder = stand / f"self-{number}"
     own = mezo_stand.copy_tool(pathlib.Path(__file__).resolve(), folder, service_address=False)
-    mezo_stand.copy_tool(TOOL, folder)      # с адресом службы: показ читает базу через неё
+    mezo_stand.copy_tool(TOOL, folder, service_address=False)
     text = own.read_text(encoding="utf-8")
     if text.count(old) != 1:
         return f"поломка не вложена: образец найден {text.count(old)} раз"

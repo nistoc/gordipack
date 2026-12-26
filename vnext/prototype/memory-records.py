@@ -74,7 +74,6 @@ from __future__ import annotations
 import argparse
 import datetime
 import importlib.util
-import json
 import os
 import pathlib
 import re
@@ -83,7 +82,6 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_memory  # noqa: E402 — запись памяти у службы контура: вызов и разбор её ответа
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
-import mezo_read  # noqa: E402 — чтение базы — через службу
 
 # ⚖️ РЕЗКА НА БЛОКИ БЕРЁТСЯ У СОСЕДНЕГО ИНСТРУМЕНТА, А НЕ ПИШЕТСЯ ЗАНОВО. Две копии
 # одного разбора разъехались бы молча, и тогда «собрать обратно» перестало бы сходиться
@@ -203,7 +201,8 @@ def time_of_block(body: str, today: datetime.date):
 
 
 def has_table(conn) -> bool:
-    return "records" in mezo_memory.parts(conn)
+    return bool(conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='phoenix_records'").fetchone())
 
 
 # слой памяти записи: значение по умолчанию — живой слой (карточка #781, этап Э2)
@@ -220,29 +219,7 @@ def has_layer(conn) -> bool:
     один раз, с точной командой. Молчать нельзя: тогда роль решит, что слой у записей
     есть, и будет ждать переноса, которого не будет.
     """
-    return "layer" in mezo_memory.parts(conn)
-
-
-def _by_name(answer):
-    """Строки ответа с доступом к полю по имени: столбцов у этих запросов больше десятка."""
-    return [mezo_read.Row(answer, row) for row in answer]
-
-
-def records_of(conn, role, section=None, *, layer=None, word=None, subjects=(), happened_at=None, revoked=False,
-               undecided=False):
-    """Записи роли в порядке текста; ключ не назван — отбора по нему нет (смысл ключей — у запроса в ReadQueries.cs)."""
-    return _by_name(conn.named("memory-records", role=role, section=section, layer=layer, word=word,
-                               subjects=json.dumps(subjects), happened_at=happened_at, revoked=revoked, undecided=undecided))
-
-
-def counts_of(conn, role, section=None):
-    """Счёт записей роли: строка на каждый раздел, у которого они есть."""
-    return _by_name(conn.named("memory-record-counts", role=role, section=section))
-
-
-def dash(value):
-    """Пустое поле записи печатается прочерком."""
-    return "—" if value is None else value
+    return any(r[1] == "layer" for r in conn.execute("PRAGMA table_info(phoenix_records)"))
 
 
 LAYERS = ("hot", "warm", "permanent")
@@ -442,8 +419,12 @@ def compact(conn, db, role, section, actor, dry_run):
     if limit is None:
         sys.exit(f"⛔ ОТКАЗ: порог раздела не прочитан — {source}. Ничего не записано.\n"
                  "   Порога признаком не назвать: он читается из guard-phoenix-volume.py.")
-    sections = [r["section"] for r in counts_of(conn, role, section)]
-    if not sections:
+    sections = [section] if section else [r[0] for r in conn.execute(
+        "SELECT DISTINCT section FROM phoenix_records WHERE role=? ORDER BY section", (role,))]
+    has_any = conn.execute(
+        "SELECT 1 FROM phoenix_records WHERE role=?" + (" AND section=?" if section else ""),
+        (role, section) if section else (role,)).fetchone()
+    if not sections or not has_any:
         sys.exit(f"⛔ ОТКАЗ: у {role}" + (f"·{section}" if section else "") +
                  " записей нет — сжимать нечего. Разобрать: --section <раздел> --разобрать")
     print("=" * 96)
@@ -453,8 +434,9 @@ def compact(conn, db, role, section, actor, dry_run):
     moved_total, chars_total, short = [], 0, False
     plan = []
     for sect in sections:
-        rows = [(r["id"], r["subject"], r["body_chars"], r["happened_at"], r["alive"], r["ord"], r["created_at"])
-                for r in records_of(conn, role, sect, layer=LAYER_DEFAULT)]
+        rows = conn.execute(
+            "SELECT id, subject, body_chars, happened_at, alive, ord, created_at FROM phoenix_records "
+            "WHERE role=? AND section=? AND layer='hot' ORDER BY ord", (role, sect)).fetchall()
         before_chars, before_n = sum(r[2] for r in rows), len(rows)
         if before_chars <= limit:
             print(f"· {sect}: слой hot {before_n} записей, {before_chars} знаков при пороге "
@@ -491,8 +473,10 @@ def compact(conn, db, role, section, actor, dry_run):
         chars_total += sum(rec[2] for rec, _w in taken)
     if not section:
         # разделы с текстом, но без записей сжатие не видит: не молчим, а называем их и даём команду разбора
-        bare = [(sect, chars) for _role, sect, _saved, _confirmed, chars, text
-                in conn.named("memory-sections", role=role, texts=True) if text.strip(" ") and sect not in sections]
+        bare = conn.execute(
+            "SELECT section, length(body) FROM phoenix WHERE role=? AND TRIM(body) <> '' "
+            "AND section NOT IN (SELECT DISTINCT section FROM phoenix_records WHERE role=?) "
+            "ORDER BY section", (role, role)).fetchall()
         if bare:
             names = ", ".join(f"{s} ({n} знаков)" for s, n in bare)
             print(f"⚪ разделы без записей — сжатие их не видит: {names} · "
@@ -512,15 +496,17 @@ def compact(conn, db, role, section, actor, dry_run):
 
 def move_layer(conn, db, role, record_id, layer, actor, why):
     """Перенос одной записи рукой роли. Тот же слой — «менять нечего», код 0."""
-    owner, now_in = conn.named("memory-record", id=record_id).fetchone() or (None, None)
-    if owner != role:
-        sys.exit(f"🔴 НЕ ПЕРЕНЕСЕНО: записи #{record_id} у роли {role} нет — {stranger(owner)}")
-    if now_in == layer:
+    row = conn.execute("SELECT layer FROM phoenix_records WHERE id=? AND role=?",
+                       (record_id, role)).fetchone()
+    if not row:
+        other = conn.execute("SELECT role FROM phoenix_records WHERE id=?", (record_id,)).fetchone()
+        sys.exit(f"🔴 НЕ ПЕРЕНЕСЕНО: записи #{record_id} у роли {role} нет — {stranger(other and other[0])}")
+    if row[0] == layer:
         print(f"⚪ запись #{record_id}: уже в слое {layer} — менять нечего")
         return 0
     conn.close()
-    ask_service(db, "record-layer", role, actor, ids=[record_id], layer=layer, **{"from": now_in})
-    print(f"✅ запись #{record_id}: слой {now_in} → {layer}")
+    ask_service(db, "record-layer", role, actor, ids=[record_id], layer=layer, **{"from": row[0]})
+    print(f"✅ запись #{record_id}: слой {row[0]} → {layer}")
     if why:
         print(f"   причина (в печати; в базе не хранится): {why}")
     return 0
@@ -555,10 +541,12 @@ def rebuild(conn, db, role, section, actor):
     # Записи с полями, проставленными рукой. ⚡ СЛОЙ ВХОДИТ В ЭТОТ ОТБОР НАРАВНЕ С ИСТОЧНИКОМ И СРОКОМ
     # ГОДНОСТИ (карточка #781, Э2): иначе унесённая из живого запись, у которой есть ТОЛЬКО слой,
     # терялась бы при правке текста молча.
-    counted = counts_of(conn, role, section)
-    if not counted:
+    before, had_fields = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(COALESCE(source,'')<>'' OR COALESCE(expiry_cond,'')<>'' "
+        "OR alive<>'active'" + (f" OR layer<>'{LAYER_DEFAULT}'" if layer_known else "") + "), 0) "
+        "FROM phoenix_records WHERE role=? AND section=?", (role, section)).fetchone()
+    if not before:
         sys.exit(f"⛔ У {role}·{section} записей нет — это первый разбор, зови --разобрать")
-    before, had_fields = counted[0]["records"], counted[0]["by_hand"]
 
     chunks, method = _ma.блоки(body)
     part = request_part(body)
@@ -614,7 +602,9 @@ def parse(conn, db, role, section, actor):
     body, seen = mezo_memory.read_section(conn, role, section)
     if body is None:
         sys.exit(f"⛔ У роли {role} нет раздела «{section}»")
-    existing_count = sum(r["records"] for r in counts_of(conn, role, section))
+    existing_count = conn.execute(
+        "SELECT COUNT(*) FROM phoenix_records WHERE role=? AND section=?",
+        (role, section)).fetchone()[0]
     if existing_count:
         # ⚖️ ОТКАЗ, А НЕ ПЕРЕЗАПИСЬ. Повторный разбор затёр бы поля, проставленные рукой
         # (источник, условие снятия) — то есть самую дорогую часть работы. Молчаливая
@@ -662,7 +652,13 @@ NO_CONDITION = "никогда"
 
 def show(conn, role, layer=None):
     layer_known = has_layer(conn)
-    rows = records_of(conn, role, layer=layer)
+    rows = conn.execute(
+        "SELECT id, section, subject, body_chars, COALESCE(happened_at,'—'), "
+        "COALESCE(source,'—'), COALESCE(expiry_cond,'—'), alive, "
+        "substr(replace(body, char(10), ' '), 1, 52), body"
+        + (", layer" if layer_known else "") +
+        " FROM phoenix_records WHERE role=?" + (" AND layer=?" if layer else "") +
+        " ORDER BY section, ord", (role, layer) if layer else (role,)).fetchall()
     if not rows and layer:
         print(f"⚪ у роли {role} записей в слое {layer} нет")
         return
@@ -670,40 +666,43 @@ def show(conn, role, layer=None):
         print(f"⚪ у роли {role} записей нет. Разобрать раздел: "
               f"--section <раздел> --разобрать")
         return
-    counted = counts_of(conn, role)
-    total, chars_total, revoked, no_source, undecided, decided_none = (
-        sum(r[name] for r in counted) for name in ("records", "chars", "revoked", "no_source", "undecided", "without_condition"))
-    with_condition = total - undecided - decided_none
+    summary = conn.execute(
+        "SELECT COUNT(*), SUM(body_chars), SUM(alive='revoked'), "
+        "SUM(source IS NULL), SUM(expiry_cond IS NULL), "
+        f"SUM(expiry_cond LIKE '{NO_CONDITION}%') "
+        "FROM phoenix_records WHERE role=?", (role,)).fetchone()
+    decided_none, total = summary[5] or 0, summary[0]
+    with_condition = total - (summary[4] or 0) - decided_none
     print("=" * 100)
-    print(f"ПАМЯТЬ {role} ЗАПИСЯМИ: {total} записей · {chars_total} знаков · "
-          f"снятых {revoked}")
-    print(f"  без источника: {no_source}")
+    print(f"ПАМЯТЬ {role} ЗАПИСЯМИ: {total} записей · {summary[1]} знаков · "
+          f"снятых {summary[2]}")
+    print(f"  без источника: {summary[3]}")
     # ⚡ ТРИ СОСТОЯНИЯ У ПОЛЯ «УСЛОВИЕ СНЯТИЯ», А НЕ ДВА. Сложи «не решено» с «условия
     # нет по природе записи» — и счётчик НИКОГДА не дойдёт до нуля: у замера о прошлом
     # условия устаревания не бывает вовсе. А вечно ненулевой счётчик перестают смотреть,
     # и поле снова замолкает — ровно то, против чего заведён критерий ⑥ карточки #524.
     print(f"  условие снятия: назначено {with_condition} · "
-          f"решено «условия нет» {decided_none} · ⚠️ НЕ РЕШЕНО {undecided}")
+          f"решено «условия нет» {decided_none} · ⚠️ НЕ РЕШЕНО {summary[4]}")
     print("=" * 100)
     print(f"{'id':>4} {'раздел':9} {'предмет':{SUBJECT_WIDTH}} {'знаков':>7} {'час':11} "
           f"{'жив':4} " + (f"{'слой':9} " if layer_known else "") + "начало")
     print("-" * 100)
     disputed, manual = 0, 0
-    for r in rows:
-        mark = "✅" if r["alive"] == "active" else "⚰️"
+    for id_, sect, subj, chars, when, src, cond, alive, started, body, *layer_cell in rows:
+        mark = "✅" if alive == "active" else "⚰️"
         # ⚖️ СПОР ПЕЧАТАЕТСЯ, А НЕ ГЛОТАЕТСЯ (карточка #534). Предмет, назначенный не по
         # примете (рукой через --поля или прежним правилом), помечен ✍ и споров не несёт:
         # у него уже есть автор. Различаю по расхождению с тем, что дала бы примета.
-        by_hint, dispute = subject_and_dispute(r["body"])
-        subj = current_subject(r["subject"])
+        by_hint, dispute = subject_and_dispute(body)
+        subj = current_subject(subj)
         if subj != by_hint:
             tag, manual = "✍", manual + 1
         elif dispute:
             tag, disputed = "?", disputed + 1
         else:
             tag = ""
-        print(f"{r['id']:>4} {r['section']:9} {(subj + tag):{SUBJECT_WIDTH}} {r['body_chars']:>7} {dash(r['happened_at']):11} {mark:4} "
-              + (f"{r['layer']:9} " if layer_known else "") + r["body"].replace("\n", " ")[:52])
+        print(f"{id_:>4} {sect:9} {(subj + tag):{SUBJECT_WIDTH}} {chars:>7} {when:11} {mark:4} "
+              + (f"{layer_cell[0]:9} " if layer_cell else "") + started)
         if tag == "?":
             print(f"{'':4} {'':9} └ спор: {dispute}")
     print("-" * 100)
@@ -737,35 +736,49 @@ def _fold(text):
 
 def select(conn, role, query=None, on_date=None, revoked=False, no_condition=False,
              full=False, layer=None):
-    heading, subjects = [], []
+    clauses, params = ["role=?"], [role]
+    heading = []
     layer_known = has_layer(conn)
     if layer:
+        clauses.append("layer=?")
+        params.append(layer)
         heading.append(f"слой {layer}")
     if query:
-        # регистр сворачивает fold службы — теми же правилами, что _fold: lower() базы кириллицы не знает (карточка #784).
-        # Спрошено новое или прежнее имя предмета — берутся записи под обоими
+        # регистр сворачивает fold службы — теми же правилами, что _fold: lower() базы кириллицы не знает (карточка #784)
+        clauses.append("(fold(subject) LIKE fold(?) OR fold(body) LIKE fold(?))")
+        params += [f"%{query}%", f"%{query}%"]
+        # спрошено новое или прежнее имя предмета — берутся записи под обоими
         for old, new in OLD_SUBJECT_NAMES.items():
             if _fold(query) in old or _fold(query) in new:
-                subjects += [old, new]
+                clauses[-1] = f"({clauses[-1]} OR subject IN (?, ?))"
+                params += [old, new]
         heading.append(f"предмет или слово «{query}»")
         # ⚖️ Запись, у которой «{что}» — ПРОИГРАВШИЙ соперник спора, в выборку тоже
         # попадает: слово-примета лежит в её теле, и второе условие её берёт. Это не
         # случайность, а то, ради чего спор вообще считается по словам тела.
     if on_date:
+        clauses.append("happened_at=?")
+        params.append(on_date)
         heading.append(f"час события {on_date}")
     if revoked:
+        clauses.append("alive='revoked'")
         heading.append("только снятые")
     if no_condition:
+        clauses.append("expiry_cond IS NULL")
         heading.append("без условия снятия")
-    rows = records_of(conn, role, layer=layer, word=f"%{query}%" if query else None, subjects=subjects,
-                      happened_at=on_date or None, revoked=revoked, undecided=no_condition)
+    rows = conn.execute(
+        "SELECT id, section, subject, body_chars, COALESCE(happened_at,'—'), alive, "
+        "COALESCE(source,'—'), COALESCE(expiry_cond,'—'), body"
+        + (", layer" if layer_known else "") + " FROM phoenix_records "
+        f"WHERE {' AND '.join(clauses)} ORDER BY section, ord", params).fetchall()
     print("=" * 96)
     print(f"ОТБОР по памяти {role}: {' · '.join(heading) or 'всё'} → записей {len(rows)}")
     print("=" * 96)
     if not rows:
         # ⚖️ Пустой ответ обязан отличать «не нашлось» от «искать негде»: одно «ничего»
         # на две беды заставляет спрашивающего гадать, и гадает он неверно.
-        total = sum(r["records"] for r in counts_of(conn, role))
+        total = conn.execute("SELECT COUNT(*) FROM phoenix_records WHERE role=?",
+                             (role,)).fetchone()[0]
         if not total:
             print(f"⚪ записей у роли {role} НЕТ ВОВСЕ — память на записи не разобрана,")
             print(f"   то есть искать было НЕГДЕ. Разобрать: --role {role} "
@@ -795,48 +808,52 @@ def select(conn, role, query=None, on_date=None, revoked=False, no_condition=Fal
         print(f"{'id':>4} {'раздел':9} {'предмет':{SUBJECT_WIDTH}} {'знаков':>7} {'час':11} "
               f"{'жив':9} {'усл':4} " + (f"{'слой':9} " if layer_known else "") + "начало")
         print("-" * 96)
-        for r in rows:
-            mark = "✅" if r["alive"] == "active" else "⚰️СНЯТА"
-            cond, text = dash(r["expiry_cond"]), r["body"].strip()
+        for id_, sect, subj, chars, when, alive, src, cond, body, *layer_cell in rows:
+            mark = "✅" if alive == "active" else "⚰️СНЯТА"
             cond_flag = "—" if cond == "—" else ("нет" if cond.startswith(NO_CONDITION) else "да")
-            first_line = text.splitlines()[0] if text else ""
-            print(f"{r['id']:>4} {r['section']:9} {current_subject(r['subject']):{SUBJECT_WIDTH}} {r['body_chars']:>7} "
-                  f"{dash(r['happened_at']):11} {mark:9} {cond_flag:4} "
-                  + (f"{r['layer']:9} " if layer_known else "") + first_line[:40])
+            first_line = body.strip().splitlines()[0] if body.strip() else ""
+            print(f"{id_:>4} {sect:9} {current_subject(subj):{SUBJECT_WIDTH}} {chars:>7} {when:11} {mark:9} {cond_flag:4} "
+                  + (f"{layer_cell[0]:9} " if layer_cell else "") + first_line[:40])
         print("-" * 96)
         # ⚖️ ВОПРОС ВЛАДЕЛЬЦА ЗВУЧИТ «ЧТО СНЯТО И ЧЕМ» — ДВЕ ПОЛОВИНЫ, И ВТОРАЯ ДОРОЖЕ.
         # Список, отвечающий только первой, оставляет снятое без причины: а снятое без
         # причины неотличимо от потерянного, и через месяц никто не скажет, отзывали
         # запись или она пропала. Потому «чем» печатается ЦЕЛИКОМ, без усечения.
-        revoked_rows = [r for r in rows if r["alive"] != "active"]
+        revoked_rows = [line_ for line_ in rows if line_[5] != "active"]
         if revoked_rows:
             print(f"⚰️ СНЯТЫХ В ЭТОМ ОТБОРЕ: {len(revoked_rows)} — чем снята каждая:")
-            for r in revoked_rows:
-                print(f"\n   ⚰️ #{r['id']} · снята {dash(r['revoked_at'])} UTC")
-                for line_ in dash(r["revoked_note"]).splitlines():
+            for id_, *_ in revoked_rows:
+                when_, why_ = conn.execute(
+                    "SELECT COALESCE(revoked_at,'—'), COALESCE(revoked_note,'—') "
+                    "FROM phoenix_records WHERE id=?", (id_,)).fetchone()
+                print(f"\n   ⚰️ #{id_} · снята {when_} UTC")
+                for line_ in why_.splitlines():
                     print(f"      {line_}")
             print("-" * 96)
         print("👉 тела записей целиком — тем же отбором с ключом --целиком")
         return 0
-    for r in rows:
-        mark = "✅" if r["alive"] == "active" else "⚰️ СНЯТА"
-        print(f"\n📄 #{r['id']} · {r['section']} · предмет «{current_subject(r['subject'])}» · {r['body_chars']}б · "
-              f"час {dash(r['happened_at'])} · {mark}" + (f" · слой {r['layer']}" if layer_known else ""))
-        print(f"   источник: {dash(r['source'])}")
-        print(f"   условие снятия: {dash(r['expiry_cond'])}")
+    for id_, sect, subj, chars, when, alive, src, cond, body, *layer_cell in rows:
+        mark = "✅" if alive == "active" else "⚰️ СНЯТА"
+        print(f"\n📄 #{id_} · {sect} · предмет «{current_subject(subj)}» · {chars}б · час {when} · {mark}"
+              + (f" · слой {layer_cell[0]}" if layer_cell else ""))
+        print(f"   источник: {src}")
+        print(f"   условие снятия: {cond}")
         print("   " + "─" * 88)
-        for line_ in r["body"].splitlines():
+        for line_ in body.splitlines():
             print(f"   {line_}")
     return 0
 
 
 def assemble(conn, role, section):
     """Сложить записи обратно в сплошное тело и СВЕРИТЬ с живым (критерий ④)."""
-    rows = records_of(conn, role, section)
+    rows = conn.execute(
+        "SELECT body FROM phoenix_records WHERE role=? AND section=? ORDER BY ord",
+        (role, section)).fetchall()
     if not rows:
         sys.exit(f"⛔ У {role}·{section} записей нет — собирать нечего")
-    assembled = "".join(r["body"] for r in rows)
-    live_body = conn.named("memory-section", role=role, section=section).fetchone()
+    assembled = "".join(r[0] for r in rows)
+    live_body = conn.execute("SELECT body FROM phoenix WHERE role=? AND section=?",
+                         (role, section)).fetchone()
     live_body = live_body[0] if live_body else ""
     print("=" * 84)
     print(f"СБОРКА {role}·{section} ИЗ ЗАПИСЕЙ — встречный критерий карточки #524 ④")

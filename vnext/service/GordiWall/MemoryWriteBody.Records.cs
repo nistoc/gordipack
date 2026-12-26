@@ -280,7 +280,15 @@ internal static partial class MemoryWriteBody
         string[] layers = [LayerDefault, "warm", "permanent"];
         var to = OneOf(r, "layer", layers) ?? throw new BodyRequestException("в запросе нужен ключ «layer» (строка)");
         var from = OneOf(r, "from", layers) ?? throw new BodyRequestException("в запросе нужен ключ «from» (строка)");
-        var ids = ReqIds(r);
+        if (!r.TryGetProperty("ids", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0)
+            throw new BodyRequestException("в запросе нужен ключ «ids» (непустой список номеров)");
+        var ids = new List<long>();
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt64(out var id))
+                throw new BodyRequestException("ключ «ids»: в списке не целое");
+            ids.Add(id);
+        }
         OnlyOwn(io, who, lost);
         return Write(io, who, lost, (conn, p) =>
         {
@@ -297,20 +305,6 @@ internal static partial class MemoryWriteBody
             Commit(conn, p);
             return new JsonObject { ["dry_run"] = who.DryRun, ["changed"] = ids.Count, ["at"] = at };
         });
-    }
-
-    private static List<long> ReqIds(JsonElement r)
-    {
-        if (!r.TryGetProperty("ids", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0)
-            throw new BodyRequestException("в запросе нужен ключ «ids» (непустой список номеров)");
-        var ids = new List<long>();
-        foreach (var item in list.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt64(out var id))
-                throw new BodyRequestException("ключ «ids»: в списке не целое");
-            ids.Add(id);
-        }
-        return ids;
     }
 
     private static long ReqLong(JsonElement r, string key) =>
