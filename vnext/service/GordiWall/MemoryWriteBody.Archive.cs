@@ -10,6 +10,9 @@ namespace GordiWall;
 /// тот же, что клиент прочитал, пишет куски в архив, укороченный текст — в раздел, версию — в историю, и сводит записи
 /// раздела. Час у всех строк один: read-phoenix.py узнаёт перенос по равенству этих часов.
 /// Подтверждать взгляд (confirmed_at) перенос не вправе: роль убирала куски, а не перечитывала раздел.
+///
+/// Подкоманда archive-address — адрес кускам, которые легли в архив сами: строки, исчезнувшие при сохранении раздела
+/// (ArchiveGone). Пока роль не назвала, куда ушло дело, их тема начинается словами «⟨без адреса⟩».
 /// </summary>
 internal static partial class MemoryWriteBody
 {
@@ -19,6 +22,11 @@ internal static partial class MemoryWriteBody
     private const string ShortenSection = "UPDATE phoenix SET body=?, saved_at=? WHERE role=? AND section=?";
     private const string ArchiveTotals =
         "SELECT COUNT(*), COALESCE(SUM(body_chars),0) FROM phoenix_archive WHERE role=? AND section=?";
+
+    // Обе пометки знает и запрос чтения (ReadQueries.cs, memory-archive-lost и memory-archive-origins)
+    private const string NoAddress = "⟨без адреса⟩ ";
+    private const string PieceRow = "SELECT role, topic FROM phoenix_archive WHERE id=?";
+    private const string NameAddress = "UPDATE phoenix_archive SET topic = ? || substr(topic, ?) WHERE id=?";
 
     private sealed record Chunk(string Topic, string Body);
 
@@ -80,6 +88,43 @@ internal static partial class MemoryWriteBody
                 ["records"] = synced,
                 ["stored"] = Stored(conn, who.Role, section),
             };
+        });
+    }
+
+    /// <summary>Назвать адрес кускам без адреса — всем названным или ни одному: половина прочиталась бы как все. Кусок с
+    /// адресом второй раз не правят: прежний ответ «куда ушло» пропал бы. Ответ: changed — сколько кусков, at — час.</summary>
+    private static int RunArchiveAddress(BodyOutput io, Caller who, JsonElement r)
+    {
+        const string lost = "адрес куска архива НЕ назван";
+        var address = Req(r, "address");
+        if (address.Length == 0 || PyText.JoinWords(address) != address)
+            throw new BodyRequestException("ключ «address»: нужна непустая строка без переводов строки и лишних пробелов");
+        var ids = ReqIds(r).Distinct().ToList();
+        OnlyOwn(io, who, lost);
+        return Write(io, who, lost, (conn, p) =>
+        {
+            Begin(conn, p);
+            p.Step = "сверка кусков";
+            if (!HasTable(conn, "phoenix_archive")) throw CardsCommon.Die(io, $"{lost}: архива памяти в этой базе нет");
+            var wrong = new List<string>();
+            foreach (var id in ids)
+            {
+                var row = conn.One(PieceRow, id);
+                if (row is null) wrong.Add($"#{id} — такого куска в архиве нет");
+                else if (!string.Equals(row[0] as string, who.Role, StringComparison.Ordinal))
+                    wrong.Add($"#{id} — кусок роли {row[0]}");
+                else if ((row[1] as string)?.StartsWith(NoAddress, StringComparison.Ordinal) is not true)
+                    wrong.Add($"#{id} — не из кусков без адреса, его тема «{PyText.Head(row[1] as string ?? "", 60)}»");
+            }
+            if (wrong.Count > 0) throw CardsCommon.Die(io, $"{lost}, не изменено ничего: {string.Join("; ", wrong)}");
+            p.Step = "адрес кусков";
+            var at = Now(conn);
+            foreach (var id in ids) conn.Execute(NameAddress, $"⟨адрес: {address}⟩ ", (long)NoAddress.Length + 1, id);
+            p.Step = "журнал";
+            conn.Execute(InsertAudit, who.Actor, "archive_address", $"phoenix_archive.{who.Role}",
+                         $"куски #{string.Join(", #", ids)} — адрес: {address}");
+            Commit(conn, p);
+            return new JsonObject { ["dry_run"] = who.DryRun, ["changed"] = ids.Count, ["at"] = at };
         });
     }
 }

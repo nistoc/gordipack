@@ -275,6 +275,9 @@
 #                ответу на тот же текст SQL), ⑮ (нехватка, лишнее значение, неизвестное имя) и ⑯ (служба без этого вопроса);
 #                bite-memory-read.py 0 37 0 → 0 40 0 — случай ⑪ (текста SQL в программах памяти нет) и две строки случая ⑫
 #                (служба исполняет каждый вызов; запроса, который никто не зовёт, нет).
+#                выпуск 26.12, исчезнувшее из памяти роли: добавлена bite-memory-lost.py (своя: базу строит устройством
+#                bite-memory-write.py). «Было» 0 39 0 — 14 случаев, 24 нарочные поломки (7 службы, 17 клиентов) и строка
+#                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -336,6 +339,7 @@ bite-local-paths.py                      Г1     own  0 63 0
 bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
+bite-memory-lost.py                      Г1     own  0 39 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
