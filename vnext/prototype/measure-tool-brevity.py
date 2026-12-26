@@ -145,7 +145,7 @@ def build_calls(role: str) -> list[dict]:
              args=["add", "--role", role, "--title", TITLE, "--body", BODY_BARE_REF,
                    "--done-when", DONE_WHEN]),
         dict(id="save_phoenix", where="stand", tool="save-phoenix.py",
-             label="save-phoenix.py --section state, тело из 3 строк (без --allow-shrink)",
+             label="save-phoenix.py --section state, тело из 3 строк",
              args=["--role", role, "--section", "state", "--file", "{SAVE_BODY_FILE}"]),
         dict(id="guard_all", where="live", tool="guard-all.py",
              label="guard-all.py — полный прогон проверок (только чтение)",

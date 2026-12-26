@@ -27,12 +27,14 @@ import argparse
 import os
 import sqlite3
 import sys
+import textwrap
 from pathlib import Path
 
 from mezo_paths import resolve_db
 import mezo_hints
 import mezo_read       # чтение базы — через службу
 import mezo_wall
+from mezo_hints import clip      # обрыв текста, который виден
 
 # Формы вызова печатаются от каталога, где лежит САМ наказ: у установленного наказа это и есть
 # скрипты контура, и всё, что формы зовут, лежит рядом. Прежде каталог брался от
@@ -53,18 +55,33 @@ def section(title, fn, out):
                    f"наказ НЕПОЛОН, это не «пусто»")
 
 
-def refusal_text(said, limit=400):
-    """Отказ службы одной строкой. Длинный режется в середине: начало называет причину, конец — команду."""
+def whole(text, start="", indent="       ", width=110):
+    """Содержательный текст целиком: длинный перенесён строками с отступом. Слова, пути и ключи не рвутся."""
+    lines = str(text or "").splitlines() or [""]
+    out = []
+    for i, line in enumerate(lines):
+        out += textwrap.wrap(line, width, initial_indent=indent if i else start, subsequent_indent=indent,
+                             break_long_words=False, break_on_hyphens=False) or [indent if i else start]
+    return out
+
+
+def refusal_text(said, command, limit=400):
+    """Отказ службы одной строкой. У длинного пропущена середина (начало называет причину, конец — команду), и строка
+    говорит, сколько пропущено и чем увидеть всё."""
     text = " ".join(said.split()) or "без вывода"
-    return text if len(text) <= limit else f"{text[:limit // 2]} … {text[-limit // 2:]}"
+    if len(text) <= limit:
+        return text
+    return (f"{text[:limit // 2]} … (пропущено {len(text) - limit} знаков, целиком: {command}) … "
+            f"{text[-limit // 2:]}")
 
 
-def counted_by_service(body, request):
+def counted_by_service(body, request, command):
     """Строки раздела, который считает сама служба. Тело зовётся прямо: программа между сводкой и службой (backlog.py,
-    improve.py) стоила бы ещё одного Python и ещё одного процесса службы на каждый раздел."""
+    improve.py) стоила бы ещё одного Python и ещё одного процесса службы на каждый раздел. command — та самая
+    программа: её роль зовёт руками, когда отказ не поместился в строку."""
     code, out, err = mezo_wall.call_body(__file__, body, request, timeout=120)
     if code != 0:
-        raise RuntimeError(f"код {code}: {refusal_text(err or out)}")
+        raise RuntimeError(f"код {code}: {refusal_text(err or out, command)}")
     return [line for line in out.splitlines() if line.strip()]
 
 
@@ -123,9 +140,10 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             out.append("🔑 ПРАВ ИМЕННЫХ НЕТ — только общие правила свода")
             return
         out.append(f"🔑 ПРАВА (живые, {len(rows)}):")
+        # Право — всегда целиком: границы и сроки обычно стоят в конце текста. Обрезка на 90 знаках молча
+        # прятала их у трёх прав из четырёх, и роль считала право шире, чем его дали.
         for r_, key, scope, kind in rows:
-            out.append(f"   · {key} [{kind}{', общее' if r_ == 'ALL' else ''}]: "
-                       f"{(scope or '')[:90]}")
+            out += whole(scope, f"   · {key} [{kind}{', общее' if r_ == 'ALL' else ''}]: ")
     section("права", rights, out)
 
     def call_forms(out):
@@ -141,18 +159,18 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
                 ("save-phoenix.py", f" --role {role} --section state --file <f>", "сохранить память")]:
             out.append(f"   {purpose:32} python {S}/{name}{tail}")
         # ═══ Карточка #362: уборка памяти — ПОСЛЕ первого отчёта, не внутри старта ═══
-        # Замер 29.08: полный старт роли 41 мин, из них ~13 — сжатие раздутых разделов
+        # Замер 29.08: полный старт роли 41 мин, из них ~13 — уборка больших разделов
         # памяти ДО первого отчёта. Владелец ждёт признака жизни, а роль прибирается.
         # Порядок называется ЗДЕСЬ, а не новым шагом: шаги пробуждения не удлиняются.
         out.append(("_HINT_", "role-brief-порядок-пробуждения",
                     "   ⚖️ порядок пробуждения: гарды → наказ → память → лента → ПЕРВЫЙ "
-                    "ОТЧЁТ владельцу; УБОРКА памяти (сжатие раздутых разделов) — отдельным "
-                    "ходом ПОСЛЕ отчёта: провалы общего прогона о раздутых разделах — "
-                    "долг дня, не приказ убирать немедленно",
+                    "ОТЧЁТ владельцу; УБОРКА памяти (перенос больших разделов в архив) — отдельным "
+                    "ходом ПОСЛЕ отчёта: строки общего прогона о больших разделах — "
+                    "сведение, а не приказ убирать немедленно",
                     "   ⚖️ порядок пробуждения: гарды → наказ → память → лента → ПЕРВЫЙ "
-                    "ОТЧЁТ владельцу; УБОРКА памяти (сжатие раздутых разделов) — отдельным "
-                    "ходом ПОСЛЕ отчёта: провалы общего прогона о раздутых разделах — "
-                    "долг дня, не приказ убирать немедленно"))
+                    "ОТЧЁТ владельцу; УБОРКА памяти (перенос больших разделов в архив) — отдельным "
+                    "ходом ПОСЛЕ отчёта: строки общего прогона о больших разделах — "
+                    "сведение, а не приказ убирать немедленно"))
     section("формы вызова", call_forms, out)
 
     def pool(out):
@@ -181,15 +199,17 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             cards = [m for m in mine if m[3] == tid]
             if not cards:
                 continue
-            out.append(f"🎯 ПУЛ {tid}: «{title[:70]}»")
-            out.append(f"   🧰 скиллы под задачу: {skills[:150] if skills else 'НЕ НАЗВАНЫ — спроси заводившего пул'}")
+            out.append(f"🎯 ПУЛ {tid}: «{clip(title, 70)}»")
+            out += whole(skills or "НЕ НАЗВАНЫ — спроси заводившего пул", "   🧰 скиллы под задачу: ")
             for bid, t, st, _tr in cards:
-                out.append(f"   #{bid} [{st}] {t[:76]}")
+                out.append(f"   #{bid} [{st}] {clip(t, 76)}")
         sys.path.insert(0, str(HERE))  # backlog.py — сосед наказа, а не файл контура вызывающего
         from backlog import live_and_overdue, pool_open_ids
         _, overdue = live_and_overdue(conn, pool_open_ids(conn, set(pools)))
         for bid, actor, _u, note, hours in overdue[:3]:
             out.append(f"   ⏰ {actor} молчит над карточкой #{bid} — шаг истёк {hours} ч")
+        if len(overdue) > 3:
+            out.append(f"   ⏰ … и ещё {len(overdue) - 3} просроченных объявления пула")
         out.append(f"   полнее: python {S}/track.py view")
     section("пул", pool, out)
 
@@ -215,8 +235,9 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         out.append(f"🙋 ЖДУТ СЛОВА ВЛАДЕЛЬЦА: {len(rows)} (старший {age_text(rows[0][3])}) — "
                    f"старое ПЕРВЫМ, неси в отчёт; отвеченное исчезает само")
         for bid, r, why, age_hours in rows[:6]:
-            question = (why or "вопрос в карточке").strip().splitlines()[0]
-            out.append(f"   карточка #{bid} ({r}, {age_text(age_hours)}) — {question[:84]}")
+            question = " ".join((why or "").split()) or "вопрос в карточке"
+            out.append(f"   карточка #{bid} ({r}, {age_text(age_hours)}) — "
+                       f"{clip(question, 84, f'python {S}/backlog.py show {bid}')}")
         if len(rows) > 6:
             out.append(f"   … и ещё {len(rows) - 6}")
     section("вопросы владельцу", owner_questions, out)
@@ -254,7 +275,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         for tool, refused_at, who, released_at, change_note in rows[:5]:
             out.append(f"   {tool} — ждала с {refused_at} UTC, {who} снял(а) в {released_at} UTC")
             if change_note:
-                out.append(f"      что изменилось: {change_note[:90]}")
+                out += whole(change_note, "      что изменилось: ", indent="         ")
         if len(rows) > 5:
             out.append(f"   … и ещё {len(rows) - 5}")
     section("освободилось", released, out)
@@ -303,7 +324,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         out.append(f"🫱 ТЕБЯ ЖДУТ: {len(waiting_cards)} чужих незакрытых карточек называют тебя "
                    f"(на приёмке — первыми, дальше старшие)")
         for i, r, st, t, age in shown:
-            out.append(f"   карточка #{i} [{r} · {st} · {age_text(age)}] {t[:70]}")
+            out.append(f"   карточка #{i} [{r} · {st} · {age_text(age)}] {clip(t, 70)}")
         if len(waiting_cards) > len(shown):
             out.append(f"   … ещё {len(waiting_cards) - len(shown)} — python {S}/role-brief.py "
                        f"--role {role} --waiting")
@@ -318,7 +339,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             if db_path is None:
                 raise RuntimeError("путь базы не передан")
             lines = counted_by_service("backlog-read", {"cmd": "news", "db": str(db_path), "role": role, "full": False,
-                                                        "env_role": os.environ.get("MEZO_ROLE")})
+                                                        "env_role": os.environ.get("MEZO_ROLE")},
+                                       f"python {S}/backlog.py news --role {role}")
         except Exception as e:                         # noqa: BLE001 — любой отказ называется строкой раздела
             out.append(f"🆕 НОВОЕ НА ТВОИХ КАРТОЧКАХ и чужие карточки с твоим ходом: раздел не построен: {e}")
             return
@@ -352,8 +374,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         for i, t, age_hours, who in rows[:6]:
             who = (who or "").strip()
             out.append(f"   карточка #{i} ({age_hours} ч на полке · "
-                       + (f"приёмщик: {who[:28]}" if who else "приёмщик НЕ НАЗНАЧЕН")
-                       + f") {t[:52]}")
+                       + (f"приёмщик: {who}" if who else "приёмщик НЕ НАЗНАЧЕН")
+                       + f") {clip(t, 52)}")
         if len(rows) > 6:
             out.append(f"   … и ещё {len(rows) - 6}")
     section("ты сдал", you_handed_in, out)
@@ -366,7 +388,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         # База — та же, что у самой сводки (её --db): иначе служба считала бы чужую базу.
         if db_path is None:
             raise RuntimeError("путь базы сводки не передан — счесть улучшения не по чему")
-        out.extend(counted_by_service("improve", {"cmd": "brief", "db": str(db_path)}))
+        out.extend(counted_by_service("improve", {"cmd": "brief", "db": str(db_path)}, f"python {S}/improve.py brief"))
     section("улучшения", improvements, out)
 
     def role_skills(out):
@@ -384,8 +406,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
                    + (f"; протухших скрыто {expired} — напоминание о протухшем вреднее "
                       f"отсутствия" if expired else "") + "):")
         for skill, mat, cond in rows[:6]:
-            out.append(f"   · {skill[:80]} (замер {mat[:10]}"
-                       + (f"; протухнет: {cond[:50]}" if cond else "") + ")")
+            out += whole(f"{skill} (замер {mat[:10]}" + (f"; протухнет: {cond}" if cond else "") + ")", "   · ",
+                         indent="     ")
         if len(rows) > 6:
             out.append(f"   … и ещё {len(rows) - 6}")
     section("умения", role_skills, out)
