@@ -54,7 +54,6 @@ scripts/mezo_memory.py
 scripts/mezo_paths.py
 scripts/mezo_read.py
 scripts/mezo_refs.py
-scripts/mezo_refusals.py
 scripts/mezo_sessions.py
 scripts/mezo_stand.py
 scripts/mezo_wall.py
@@ -87,7 +86,6 @@ scripts/update-tools.py
 scripts/urgency.py
 scripts/verify-install.py
 scripts/write-message.py
-scripts/write-refusals.py
 vnext/prototype/init-group-vnext.py
 vnext/prototype/guard-printed-forms.py
 vnext/prototype/measure-memory-search.py

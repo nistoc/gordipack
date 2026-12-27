@@ -9,7 +9,8 @@
 ЧЕМ СУДИТСЯ. Счётчик открытий: sitecustomize.py в PYTHONPATH ставит в каждый процесс Python обработчик событий аудита и пишет
 в файл, КАКОЙ модуль позвал sqlite3.connect. Поимённый перечень NEIGHBOURS — программы и общие модули, которые ещё открывают
 базу сами: перевели такой — случай ② велит убрать его отсюда. Прямое чтение для сличения — та же программа, у которой одна
-строка import заменена: вместо службы строки отдаёт sqlite3.
+строка import заменена: вместо службы строки отдаёт sqlite3. Тексты именованных запросов для него — из исходников службы; нет
+их рядом (установленный контур) — программу, которая зовёт запросы по именам, случай ④ не судит и говорит об этом.
 
 ЧТО СУДИТСЯ — на стенде, живая база не нужна:
   ① каждая программа отвечает по делу и пишет свои файлы, а базу сама не открывает
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib
 import json
 import os
 import re
@@ -43,6 +45,7 @@ sys.path.insert(0, str(HERE))
 import mezo_paths    # noqa: E402
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
+named_queries = importlib.import_module("bite-read-session").named_queries    # тексты именованных запросов службы
 
 # В дереве пакета испытуются его же программы, а база строится из его схемы: контура рядом может не быть (задание Windows в CI).
 # В контуре — установленные программы и схема его базы.
@@ -105,12 +108,19 @@ sys.addaudithook(note)
 
 # Вместо службы строки отдаёт sqlite3: с этим сличается ответ и выгрузка
 DIRECT = '''# -*- coding: utf-8 -*-
+import json
 import sqlite3
+from pathlib import Path
 from mezo_read import *
 
 
+class Direct(sqlite3.Connection):
+    def named(self, name, /, **values):
+        return self.execute(json.loads((Path(__file__).parent / "named.json").read_text(encoding="utf-8"))[name], values)
+
+
 def connect(db, script_file, *, timeout=5.0, quiet=False):
-    return sqlite3.connect("file:" + str(db).replace(chr(92), "/") + "?mode=ro", uri=True, timeout=timeout)
+    return sqlite3.connect("file:" + str(db).replace(chr(92), "/") + "?mode=ro", uri=True, timeout=timeout, factory=Direct)
 '''
 
 # Служба умирает перед вопросом с номером PROBE_DIES_AT (0 — приветствие, 1 — открытие базы, дальше запросы и порции)
@@ -338,7 +348,12 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: t
     if wanted("④"):
         # обе копии базы свежие, имена каталогов одной длины: отметки показанных подсказок и длина путей у обоих одинаковы
         served, direct, signs = Bench(root / "single", seeded, edits), Bench(root / "direct", seeded, edits, "direct"), 0
+        texts = {name: sql for name, sql, _values in named_queries()}
+        (direct.tools / "named.json").write_text(json.dumps(texts), encoding="utf-8", newline="\n")
         for tool, args, _words in calls:
+            if not texts and ".named(" in (direct.tools / tool).read_text(encoding="utf-8"):
+                print(f"⚪ ④ НЕ ПРОВЕРЕНО: {tool} — исходников службы рядом нет, текстов именованных запросов взять негде")
+                continue
             for _attempt in range(2):          # часы могли перевалить за минуту между двумя прогонами — тогда ещё раз оба
                 mine, my_files = served.call(tool, args)
                 theirs, their_files = direct.call(tool, args)
