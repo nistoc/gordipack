@@ -178,7 +178,7 @@ check	bite-pack-copy-paths.py	файл=vnext/prototype/mezo_paths.py	поля=BR
 check	bite-pack-rule-expiry.py	файл=rules/universal.sql,scripts/rules-from-pack.py	мимо=strip_expiry	не-прочитано=2	поля=BREAKS:2	без-образца=insert-drops-expiry	поломок=BREAKS
 # мимо: breaks — вставляет в замену условие «действует эта поломка» вместо знака «@@», не копия файла
 # мимо: build — помощник сборки: образцы и замены ему передают из BREAKS, там они и сверены
-check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[8]@periscope-alive.py	мимо=breaks,build	поля=BREAKS:3,4
+check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[8]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[9]@periscope-alive.py	мимо=breaks,build	поля=BREAKS:3,4
 check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-changed-vs-gone.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
@@ -365,6 +365,7 @@ ci	bite-memory-lost.py	поломки службы вкладываются в �
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-answer.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки обработчика — замена в копии scripts; anchored сверяет образцы всех поломок до первого случая
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
+ci	bite-read-guard.py	поломки — замены в копиях программ контура и двух программ пакета; main() сверяет образцы всех поломок до первого случая, прогон без ключа тоже; образец не ровно один — отказ, код 2
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
 ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 ci	bite-write-checks.py	поломки службы вкладываются в одну копию и включаются переменной среды; service_edits и broken_script сверяют образцы всех поломок до прогона
