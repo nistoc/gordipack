@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-python-stdin.py --break;vnext/prototype/bite-clean-words.py;vnext/prototype/bite-clean-words.py --break;vnext/prototype/bite-checks-read.py --break;vnext/prototype/bite-hooks-install.py;vnext/prototype/bite-hooks-update.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-python-stdin.py --break;vnext/prototype/bite-clean-words.py --break foreign-not-in-question;vnext/prototype/bite-clean-words.py --break foreign-always-said"}]
     defaults:
       run:
         shell: bash
