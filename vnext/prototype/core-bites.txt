@@ -279,15 +279,17 @@
 #                check-errors.py --resolve и о правилах, которые share-rules.py кладёт в базу соседа, по строке прибавили ⑬, ⑭
 #                и ⑮; нарочных поломок стало 30.
 #                выпуск именованных запросов к ленте и карточкам: добавлена bite-feed-named.py (своя: базу строит из схемы
-#                источника, сеет её посевом bite-read-session.py). «Было» 0 5 0 — 4 случая и строка итога; девять нарочных
-#                поломок — только с ключом --break, он стоит в шаге CI.
+#                источника, сеет её посевом bite-read-session.py). «Было» 0 7 0 — 6 случаев и строка итога; 21 нарочная
+#                поломка — только с ключом --break, он стоит в шаге CI. Тем же выпуском bite-feed-commands-read.py
+#                0 24 0 → 0 29 0 — случаи ㉔–㉘: отставание памяти без представления ленты, числа контура и ошибки двойной
+#                записи, просроченное взятие, границы повтора записки, служба прежнего выпуска; нарочных поломок стало 57.
 #                выпуск 26.12, перенос памяти вместо вырезания: добавлена bite-memory-archive-lines.py (своя: базу строит из
 #                схемы источника и сеет сама). «Было» 0 14 0 — 8 случаев, у ③–⑦ по строке на отказ; 8 нарочных поломок —
 #                только с ключом --break, он стоит в шаге CI. bite-feed-commands-read.py 0 21 0 → 0 24 0 — случаи ㉑ (право
 #                целиком, обрыв виден), ㉒ (все открытые карточки при пробуждении) и ㉓ (совет один — перенос в архив).
 #                bite-checks-read.py: проверка объёма отвечает на большой раздел кодом 0, а не 1, число знаков прежнее.
 #                выпуск 26.12, исчезнувшее из памяти роли: добавлена bite-memory-lost.py (своя: базу строит устройством
-#                bite-memory-write.py). «Было» 0 39 0 — 14 случаев, 24 нарочные поломки (7 службы, 17 клиентов) и строка
+#                bite-memory-write.py). «Было» 0 45 0 — 15 случаев, 29 нарочных поломок (7 службы, 22 клиентов) и строка
 #                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 #                выпуск именованных запросов к правилам, правам и ролям: добавлена bite-rules-named.py (своя: базу строит из
 #                схемы источника, сеет её посевом bite-read-session.py). «Было» 0 5 0 — 4 случая и строка итога; десять
@@ -325,8 +327,8 @@ bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
 bite-exports-read.py                     Г1     own  0 74 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
-bite-feed-commands-read.py               Г1     own  0 24 0
-bite-feed-named.py                       Г1     own  0 5 0
+bite-feed-commands-read.py               Г1     own  0 29 0
+bite-feed-named.py                       Г1     own  0 7 0
 bite-feed-narrow-view.py                 Г1     own  0 60 0
 bite-feed-note.py                        Г1     own  0 36 0
 bite-feed-read-ack.py                    Г1     own  0 45 0
@@ -356,7 +358,7 @@ bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-archive-lines.py             Г1     own  0 14 0
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-lost.py                      Г1     own  0 39 0
+bite-memory-lost.py                      Г1     own  0 45 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0

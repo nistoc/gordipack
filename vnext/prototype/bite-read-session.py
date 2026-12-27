@@ -418,6 +418,18 @@ def seed_feed(con: sqlite3.Connection) -> None:
         (2, "2026-01-02 09:00:00", other, "claim", None, "до 2026-01-02 10:00:00 UTC · смотрю"),
         (2, "2026-01-02 09:30:00", other, "claim_release", None, "")])
     con.execute("INSERT INTO backlog_events (backlog_id, actor_role, event_type, body_md) VALUES (3, ?, 'claim', 'до вечера')", (other,))
+    # Порядок виден там, где строк больше одной: вопрос давнее прежнего и вопрос той же давности, два взятия одной секунды,
+    # второй идущий пул. Последняя записка лежит в архиве, и такого автора в живой ленте нет
+    con.executemany("INSERT INTO backlog (id, role, title, body_md, status, tags, created_at, updated_at) VALUES "
+                    "(?, ?, 'карточка awaiting_word', 'текст', 'awaiting_word', ?, '2026-01-01 10:00:00', '2026-01-02 10:00:00')",
+                    [(12, me, "[]"), (13, me, '["заявка #1"]')])
+    con.executemany("INSERT INTO backlog_events (backlog_id, at, actor_role, event_type, to_status, body_md) VALUES (?, ?, ?, 'status', 'awaiting_word', '')",
+                    [(12, "2026-01-01 09:00:00", me), (13, "2026-01-02 09:00:00", me)])
+    con.execute("INSERT INTO backlog_events (backlog_id, at, actor_role, event_type, body_md) VALUES "
+                "(13, datetime('now', '-2 hours'), ?, 'claim', 'до вечера'), (12, datetime('now', '-2 hours'), ?, 'claim', 'до вечера')", (me, me))
+    con.execute("INSERT INTO tracks (track_id, title, status, updated_at) VALUES ('ПУЛ-0', 'второй идущий', 'active', '2026-01-01 10:00:00')")
+    con.execute("INSERT INTO messages_archive (id, writer_role, timestamp, body_md, moved_by, rule) "
+                "VALUES (200, 'УНЕСЕНА', datetime('now'), 'унесена сегодня', ?, 'проба')", (me,))
 
 
 def seed_rules(con: sqlite3.Connection) -> None:

@@ -77,9 +77,11 @@ check	bite-export-source.py
 # мимо: __init__ — подменяет читателя строк в копиях программ (одна строка import), не нарочная поломка
 # мимо: normal — убирает из ответов пути стенда и часы прогона перед сличением
 check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
-check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/backlog_view.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
+check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/backlog_view.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/stats.py,scripts/check-errors.py,scripts/backlog.py,scripts/phoenix_lag.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,vnext/prototype/signal-templates.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
-check	bite-feed-named.py	файл=scripts/role-prompts.py,scripts/mezo_paths.py,vnext/service/GordiWall/CardsCommon.cs,vnext/service/GordiWall/ReadQueries.Cards.cs,vnext/service/GordiWall/ReadQueries.Feed.cs	мимо=breaks	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
+# мимо: breaks — ставит поломки из таблицы, которую передали: своей или соседней приёмки (bite-rules-named.py)
+# мимо: without_order — убирает из текста запроса вложенные скобки, чтобы увидеть его собственный ORDER BY
+check	bite-feed-named.py	файл=scripts/role-prompts.py,scripts/mezo_paths.py,scripts/read-messages.py,vnext/service/GordiWall/CardsCommon.cs,vnext/service/GordiWall/ReadQueries.Cards.cs,vnext/service/GordiWall/ReadQueries.Feed.cs	мимо=breaks,without_order	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
 check	bite-find-phoenix-layouts.py	файл=scripts/find-phoenix.py
 check	bite-finder-hang.py	файл=vnext/prototype/find-owner-word.py	поля=BREAKS:3
@@ -293,7 +295,7 @@ check	bite-wall-writers.py	файл=main#1@scripts/remove-rows.py,main#2@scripts
 
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 # мимо: MUTANTS — реестр поломок стоит ниже sys.exit снятой приёмки и не исполняется; файл оставлен как след
-none	bite-breaks-in-copies.py	своих поломок нет: запускает приёмки, которые ставят поломки сами; сверку судит на файлах стенда
+none	bite-breaks-in-copies.py	своих поломок нет: запускает приёмки, которые ставят поломки сами; сверку судит на файлах стенда, а правка приёмки перед запуском (случай ⑤) сверяет образец сама
 none	bite-closure.py	мимо=MUTANTS	приёмка снята 2026-09-26: печатает «СНЯТА» и выходит кодом 2 до первой поломки; реестр поломок ниже sys.exit — прежний текст, образцы в нём не сверяются
 none	bite-correction-target.py	поломки под ключом --break меняют поведение самой приёмки (выбор ветки суда), текст испытуемого не правится
 # мимо: make_mutant_analyzer — правит копию текста самой приёмки, образец приходит параметром
