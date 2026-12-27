@@ -85,6 +85,7 @@ def build():
             target TEXT, diff_md TEXT);
         CREATE TABLE message_addressee (message_id INTEGER, role TEXT, kind TEXT,
             linked_by TEXT DEFAULT 'field', PRIMARY KEY (message_id, role, kind));
+        CREATE TABLE backlog_events (id INTEGER PRIMARY KEY, backlog_id INTEGER, at TEXT, actor_role TEXT);
         CREATE TABLE roles (role TEXT PRIMARY KEY, status TEXT);
         CREATE TABLE role_status (role TEXT PRIMARY KEY, status TEXT, updated_at TEXT);
     """)
@@ -154,7 +155,7 @@ def main() -> int:
 
     out4, _ = write(db, d, NOTES[3])
     ok &= case("⑥ подсказка об отставании МОЛЧИТ, когда память свежа",
-               "НЕ ПОДТВЕРЖДАЛАСЬ" not in out4,
+               "⏳ память роли" not in out4 and "узнать не удалось" not in out4,
                "признак, который горит всегда, перестаёт значить что-либо", differ=True)
 
     traces_after, _ = live_traces()
