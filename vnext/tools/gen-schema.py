@@ -49,7 +49,7 @@ def main(argv=None):
     ap.add_argument("--db", help="база-источник (по умолчанию — живая база этого контура)")
     ap.add_argument("--out-dir", help="каталог для файла схемы (по умолчанию — schema/ пакета)")
     a = ap.parse_args(argv)
-    live = a.db if a.db else str(mezo_paths.live_db())
+    live = str(mezo_paths.real_db(a.db or mezo_paths.live_db()))
     out_dir = _P(a.out_dir) if a.out_dir else SCHEMA_DIR
     src = sqlite3.connect(f"file:{live.replace(chr(92), '/')}?mode=ro", uri=True)
     src.execute("PRAGMA query_only=ON")

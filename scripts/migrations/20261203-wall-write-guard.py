@@ -57,6 +57,7 @@ sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
 sys.path.insert(0, SCRIPTS)
+import mezo_paths  # noqa: E402
 
 # клиенты службы, которые пишут в таблицы под отказом; REQUIRED — без них писать в контуре некому
 REQUIRED = ("set-rule.py", "save-phoenix.py", "write-message.py", "backlog.py", "track.py", "role-rights.py")
@@ -171,7 +172,6 @@ def install_folders(db):
     """Каталоги, где лежат инструменты контура: рабочие скрипты и второй каталог установки, если он назван в файле путей."""
     folders = [SCRIPTS]
     try:
-        import mezo_paths
         res = mezo_paths.local_path("prototype_install_dir", mezo_dir=os.path.dirname(os.path.abspath(db)))
         if res.path is not None and os.path.isdir(str(res.path)):
             folders.append(str(res.path))
@@ -238,7 +238,7 @@ def check_conditions(db):
                 problems.append(f"{p.replace(os.sep, '/')} — не клиент службы: {why}")
     if absent:
         notes.append(f"в контуре не найдены {', '.join(absent)}: их запись пойдёт, когда они будут поставлены")
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"file:{mezo_paths.real_db(db)}?mode=ro", uri=True)
     try:
         # (в) шаги схемы
         steps = missing_schema_steps(conn)
@@ -271,7 +271,7 @@ def main(argv=None) -> int:
     if not hasattr(mezo_wall, "guard_state"):
         print("⛔ не запустился: этот mezo_wall.py не знает отказа записи (старый выпуск)")
         return 2
-    conn = sqlite3.connect(a.db)
+    conn = sqlite3.connect(mezo_paths.real_db(a.db))
     try:
         try:
             state, found, words = mezo_wall.guard_state(conn)
