@@ -129,11 +129,6 @@ MERGE_LABEL_OURS = "ваш текст"
 MERGE_LABEL_THEIRS = "пакет сейчас"
 
 
-def connect(db) -> sqlite3.Connection:
-    """Соединение с базой контура. Установщик открывает файл сам: он ставит и меняет саму службу и работает без неё."""
-    return sqlite3.connect(str(mezo_paths.real_db(db)))
-
-
 def conflict_marker_lines(data: bytes) -> list[bytes]:
     """Строки данных, у которых пересечение НАЧИНАЕТСЯ или ЗАКАНЧИВАЕТСЯ — то есть строка
     начинается РОВНО с нашей подписи git merge-file (`<<<<<<< ваш текст` / `>>>>>>> пакет
@@ -875,7 +870,7 @@ def cmd_accept_merge(db_path: pathlib.Path, tools: pathlib.Path, rel_arg: str,
     mine.parent.mkdir(parents=True, exist_ok=True)
     mine.write_bytes(draft_bytes)
 
-    conn = connect(db_path)
+    conn = sqlite3.connect(str(db_path))
     got = {k: v for k, v in conn.execute("SELECT key, value FROM meta")}
     fingerprints = json.loads(got.get("template_files_sha") or "{}")
     fingerprints[meta["rel"]] = meta["pack_fingerprint"]
@@ -956,7 +951,7 @@ def refusal_against_version(db: pathlib.Path, src_dir: pathlib.Path) -> tuple[li
     ищется поиском по тексту: таблицу, чьё имя подставлено из переменной, он не видит."""
     wall_mod = load_wall_module(src_dir)
     prefix = getattr(wall_mod, "GUARD_PREFIX", "gordi_wall_guard_")
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     try:
         triggers = conn.execute(
             "SELECT tbl_name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB ?", (prefix + "*",)).fetchall()
@@ -976,12 +971,6 @@ def refusal_against_version(db: pathlib.Path, src_dir: pathlib.Path) -> tuple[li
         "инструменты этой версии пишут в них сами и остановились бы на первой записи"
 
 
-def knows_pointer(src_dir: pathlib.Path) -> bool:
-    """Умеет ли версия пакета работать при включённом отказе чтения мимо службы: находит ли она базу за указателем."""
-    paths = src_dir / "scripts" / "mezo_paths.py"
-    return paths.is_file() and "def real_db(" in paths.read_text(encoding="utf-8", errors="replace")
-
-
 def put_manifest(conn, pairs) -> None:
     """Записать пары «ключ, значение» в meta. Ключ не из MANIFEST_KEYS — ошибка программы, такая пара не пишется."""
     for key, value in pairs:
@@ -997,7 +986,7 @@ def damaged_refusal(db: pathlib.Path, tools: pathlib.Path) -> str | None:
     wall_mod = load_wall_module(tools.parent) if (tools / "mezo_wall.py").is_file() and tools.name == "scripts" else None
     if not hasattr(wall_mod, "guard_state"):
         return None
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     try:
         state, _found, words = wall_mod.guard_state(conn)
     finally:
@@ -1020,7 +1009,7 @@ def reads_the_base(tools: pathlib.Path, db: pathlib.Path) -> str | None:
 
 def applied_steps(db: pathlib.Path) -> set[str]:
     """Имена шагов схемы, записанных в журнале базы. Журнала нет — пусто."""
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     try:
         return {str(row[0]) for row in conn.execute("SELECT version FROM schema_migrations")}
     except sqlite3.OperationalError:
@@ -1138,7 +1127,7 @@ def main() -> int:
                  "--accept-merge его не зовут. Другую версию ставит --rev <commit>")
 
     db = a.db or mezo_paths.live_db()
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     got = {k: v for k, v in conn.execute("SELECT key, value FROM meta")}
     conn.close()
 
@@ -1218,7 +1207,7 @@ def main() -> int:
                     if f.name in linked_names:
                         fingerprints[fingerprint_key(second_rel(f.name))] = digest(f.read_bytes())
                         second_taken += 1
-            conn = connect(db)
+            conn = sqlite3.connect(str(db))
             put_manifest(conn, [("template_source", source), ("template_commit", rev),
                                 ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)),
                                 ("template_recorded_at",
@@ -1624,12 +1613,6 @@ def main() -> int:
             print(f"   Сначала снять отказ: python {(tools / step).as_posix()} --remove")
             print("   Он снимается со всех таблиц разом. Контур не тронут.")
             return 1
-        if mezo_paths.is_pointer(db) and not knows_pointer(src_dir):
-            print(f"⛔ НЕ СТАВЛЮ {rev}: отказ чтения мимо службы включён, а эта версия не знает, где тогда лежит база, — контур "
-                  f"остался бы без неё.")
-            print(f'   Сначала вернуть базу на место: python "{(tools / "read-guard.py").as_posix()}" --remove --db "{pathlib.Path(db).as_posix()}"')
-            print("   Контур не тронут.")
-            return 1
 
         if not a.apply:
             # находка AIA 05.10: «Ничего не записано» и через три строки «🧹 убрано временных
@@ -1724,7 +1707,7 @@ def main() -> int:
         # ничего не привозит, и «обновление, обязанное привезти звено, уже было» про него неправда.
         if closure is not None:
             meta_updates.append(("template_closure", json.dumps(sorted(closure), ensure_ascii=False)))
-        conn = connect(db)
+        conn = sqlite3.connect(str(db))
         now = conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')").fetchone()[0] + " UTC"
         meta_updates.append(("template_recorded_at", now))
         replaced = got.get("template_commit")
