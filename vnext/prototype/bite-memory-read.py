@@ -39,6 +39,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -194,9 +195,9 @@ def programs(edits: dict[str, str]) -> dict[str, str]:
     return {name: edits.get(name) or path.read_text(encoding="utf-8") for name, path in found.items()}
 
 
-def sql_places(source: str, pattern: re.Pattern) -> set[str]:
-    """Функции, в строках которых есть обращение к таблице памяти; описания функций и модулей не в счёт."""
-    found = set()
+def sql_places(source: str, pattern: re.Pattern) -> Counter[str]:
+    """Функции, в строках которых есть обращение к таблице памяти, и сколько таких строк; описания функций и модулей не в счёт."""
+    found = Counter()
 
     def walk(node, function: str) -> None:
         if isinstance(node, ast.FunctionDef):
@@ -208,7 +209,7 @@ def sql_places(source: str, pattern: re.Pattern) -> set[str]:
         else:
             text = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
         if pattern.search(text):
-            found.add(function)
+            found[function] += 1
         for child in () if isinstance(node, ast.JoinedStr) else ast.iter_child_nodes(node):
             walk(child, function)
 
