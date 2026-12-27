@@ -41,6 +41,10 @@ scripts/guard-stub-expectations.py
 scripts/guard-utc.py
 scripts/guard-wall.py
 scripts/guard-write-without-read.py
+scripts/hooks/entry.py
+scripts/hooks/helper_lines.py
+scripts/hooks/pipe_output.py
+scripts/hooks/shared_repo.py
 scripts/improve.py
 scripts/init-group.py
 scripts/lease.py
@@ -52,6 +56,7 @@ scripts/mezo_hints.py
 scripts/mezo_improve.py
 scripts/mezo_memory.py
 scripts/mezo_paths.py
+scripts/mezo_hooks.py
 scripts/mezo_read.py
 scripts/mezo_refs.py
 scripts/mezo_sessions.py

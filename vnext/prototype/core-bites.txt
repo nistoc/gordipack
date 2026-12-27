@@ -334,6 +334,10 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
+bite-helper-lines.py                     Г1     own  0 6 0
+bite-hooks-entry.py                      Г1     own  0 38 0
+bite-hooks-install.py                    Г1     own  0 40 0
+bite-hooks-update.py                     Г1     own  0 14 0
 bite-house-marks.py                      Г1     own  0 81 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
@@ -370,6 +374,7 @@ bite-phoenix-dry-run.py                  Г1     done  0 7 0
 bite-periscope-read.py                   Г1     own  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
+bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
@@ -388,6 +393,7 @@ bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
 bite-session-store-choice.py             Г1     done  0 30 0
 bite-set-rule-revoke.py                  Г1     done  0 28 0
 bite-shared-read.py                      Г1     own  0 15 0
+bite-shared-repo-guard.py                Г1     own  0 26 0
 bite-shown-count.py                      Г1     done  0 9 1
 bite-sleeping-addressee.py               Г1     done  0 11 0
 bite-stand-cleanup.py                    Г1     own  0 0 0

@@ -1,37 +1,54 @@
 {
   "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/vnext-tools/hook-pipe-tool-output.py\""
-          },
-          {
-            "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/vnext-tools/hook-shared-repo-guard.py\" --judge"
-          }
-        ]
-      }
-    ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Write|Edit|NotebookEdit",
+        "matcher": "Bash|Edit|NotebookEdit|PowerShell|Write",
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/vnext-tools/hook-shared-repo-guard.py\" --record"
+            "command": "python",
+            "timeout": 20,
+            "args": [
+              "-I",
+              "-c",
+              "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')",
+              "${CLAUDE_PROJECT_DIR}/.mezosync/scripts/hooks/entry.py"
+            ]
           }
         ]
       }
     ],
-    "UserPromptSubmit": [
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "timeout": 20,
+            "args": [
+              "-I",
+              "-c",
+              "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')",
+              "${CLAUDE_PROJECT_DIR}/.mezosync/scripts/hooks/entry.py"
+            ]
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/vnext-tools/hook-unread-digest.py\""
+            "command": "python",
+            "timeout": 20,
+            "args": [
+              "-I",
+              "-c",
+              "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')",
+              "${CLAUDE_PROJECT_DIR}/.mezosync/scripts/hooks/entry.py"
+            ]
           }
         ]
       }

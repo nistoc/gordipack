@@ -32,6 +32,18 @@
 #         (build_broken_service) у этой приёмки не читается; прочитанные сверяются с исходниками службы у всех приёмок
 
 # ── check: образцы сверяет проверка ─────────────────────────────────────────────────────────────────────────────
+# мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-helper-lines.py	файл=scripts/hooks/helper_lines.py	мимо=breaks	поля=BREAKS:2,3
+# мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-pipe-hook.py	файл=scripts/hooks/pipe_output.py	мимо=breaks	поля=BREAKS:2,3
+# мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями; judge — правит текст отказа перед сравнением
+check	bite-shared-repo-guard.py	файл=scripts/hooks/shared_repo.py	мимо=breaks,judge	поля=BREAKS:2,3
+# мимо: main — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-hooks-entry.py	файл=scripts/hooks/entry.py	мимо=main	поля=BREAKS:1,2
+# мимо: main — замены берутся из таблиц, их образцы читаются полями; run_line — подставляет корень контура в команду, не копию файла
+check	bite-hooks-install.py	файл=BREAKS@scripts/mezo_hooks.py,VERIFY_BREAKS@scripts/verify-install.py	мимо=main,run_line	поля=BREAKS:1,2;VERIFY_BREAKS:1,2
+# мимо: main — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-hooks-update.py	файл=scripts/update-tools.py	мимо=main	поля=BREAKS:1,2
 check	bite-acceptance-env.py	файл=vnext/prototype/check-acceptance-env.py
 # мимо: check_synonyms — правит вывод испытуемого перед сравнением («#<номер>» → «#N»), не копию файла
 check	bite-actor-role-hint.py	файл=scripts/backlog.py	мимо=check_synonyms
@@ -314,8 +326,6 @@ none	bite-rule-status.py	мимо=load	замена «.py» → «» строи�
 none	bite-rules-mirror.py	мимо=main	замена по шаблону вырезает правило из копии зеркала — правка входных данных стенда, не испытуемого
 # мимо: main — замена стоит в выражении проверки и ничего не пишет
 none	bite-schema-journal.py	мимо=main	замена стоит в выражении случая ⑦ и ничего не пишет; образец совпадает со строкой schema_journal.py, но прогон этот файл не правит
-# мимо: main — замена правит текст вывода испытуемого
-none	bite-shared-repo-guard.py	мимо=main	замена правит текст вывода испытуемого перед сравнением; образец совпадает со строкой hook-shared-repo-guard.py, но прогон этот файл не правит
 none	bite-sleeping-addressee.py	мимо=sleeping_section	поломки (⑨⑩) правят копию службы, их образцы читаются сами; sleeping_section режет вывод испытуемого, не его текст
 # мимо: main — замены правят заголовки копий проверок, входные данные испытуемого
 none	bite-surface-map.py	мимо=main	замены правят заголовки копий проверок — входные данные испытуемого map-surface-guards; текст испытуемого не правится
