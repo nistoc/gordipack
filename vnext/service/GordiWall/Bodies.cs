@@ -259,6 +259,42 @@ internal static class Bodies
             }
         });
 
+        allOk &= RunStep(io, 4, "отказ чтения мимо службы: прежним путём открывается база, лежащая за указателем", () =>
+        {
+            var sub = Path.Combine(dir, "папка проверки указателя " + Guid.NewGuid().ToString("N")[..8]);
+            var file = Path.Combine(sub, "база.db");
+            var moved = Path.Combine(sub, SqliteDb.MovedFolder, "база.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+            try
+            {
+                using (var real = SqliteDb.CreateNew(moved)) real.Exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('из базы')");
+                using (var pointer = SqliteDb.CreateNew(file + ".new"))
+                    pointer.Exec($"PRAGMA application_id = {SqliteDb.PointerId}; CREATE VIEW t AS SELECT 'из указателя' AS v");
+                string? early = null;
+                try { using var _ = SqliteDb.OpenExisting(file); } catch (SqliteException e) { early = e.Message; }
+                if (early?.Contains("read-guard.py", StringComparison.Ordinal) != true) return $"база только на новом месте, а отказ не назвал команду: {early}";
+                File.Move(file + ".new", file);
+                string? Read(Func<SqliteDb> open)
+                {
+                    using var db = open();
+                    return db.Query("SELECT v FROM t")[0][0] as string;
+                }
+                if (Read(() => SqliteDb.OpenExisting(file)) is var got && got != "из базы") return $"открыто на запись: прочитано «{got}»";
+                if (Read(() => SqliteDb.OpenReadOnly(file, 1000)) is var seen && seen != "из базы") return $"открыто на чтение: прочитано «{seen}»";
+                // отказ сняли, а процесс тот же: на прежнем месте снова база, и помнить об указателе нельзя
+                File.Move(moved, file, overwrite: true);
+                if (Read(() => SqliteDb.OpenExisting(file)) is var back && back != "из базы") return $"после снятия прочитано «{back}»";
+                File.Copy(file, moved);
+                string? two = null;
+                try { using var _ = SqliteDb.OpenExisting(file); } catch (SqliteException e) { two = e.Message; }
+                return two?.Contains("баз две", StringComparison.Ordinal) == true ? null : $"баз две, а открытие не отказало: {two}";
+            }
+            finally
+            {
+                try { Directory.Delete(sub, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        });
+
         io.Print($"версия SQLite: {SqliteNative.Version()}");
         return allOk ? 0 : 1;
     }

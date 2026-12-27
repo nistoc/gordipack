@@ -46,7 +46,7 @@ SELF = Path(__file__).name
 # которым спрашивают «освободилось ли». Поймала проба на трёх инструментах.
 # ⇒ Признак библиотеки — «не имеет своего запуска», а не «кто-то её импортирует».
 LIBS = {"mezo_paths.py", "dryrun.py", "rule_status.py", "backlog_view.py", "machine_layer.py",
-        "urgency.py", "schema_journal.py", "mezo_target.py", SELF}
+        "urgency.py", "schema_journal.py", "mezo_target.py", "db_opens.py", SELF}
 
 
 def tools() -> dict[str, Path]:

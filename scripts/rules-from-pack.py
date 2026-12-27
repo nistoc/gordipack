@@ -245,7 +245,8 @@ def _conn_mezo_dir(conn):
     try:
         for _seq, name, file in conn.execute("PRAGMA database_list").fetchall():
             if name == "main" and file:
-                return Path(file).resolve().parent
+                path = Path(file).resolve()
+                return (mezo_paths.pointer_of(path) or path).parent
     except sqlite3.Error:
         pass
     return None
@@ -413,7 +414,7 @@ def open_pack_db(source: Path) -> sqlite3.Connection:
             f"⛔ в пакете нет базы правил: пакет старее этой возможности или собран без "
             f"неё (ждал {db_path})."
         )
-    return sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    return sqlite3.connect(mezo_paths.file_uri(db_path), uri=True)
 
 
 def subprocess_env() -> dict:

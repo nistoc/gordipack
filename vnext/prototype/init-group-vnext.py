@@ -39,6 +39,7 @@ import argparse
 import sqlite3
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 # Порядок поиска — от «рядом со мной» к «в репозитории». Ни одного пути от CWD:
@@ -80,7 +81,7 @@ def find(candidates, what):
 
 def verify(db: Path, roles, expect_rules: bool) -> int:
     """Перечитать созданное и сверить. Своей же записи не верим."""
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = sqlite3.connect("file:" + quote(db.as_posix(), safe="/:") + "?mode=ro", uri=True)
     problems = []
     tabs = {n for n, in con.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}

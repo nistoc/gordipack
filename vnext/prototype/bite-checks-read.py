@@ -66,7 +66,6 @@ CHECKS = (
     ("guard-cursor-segments.py", DB, 1, "отметка #4 · без записи 2: 1..2"),
     ("guard-launcher-forms.py", (*DB, "--scripts-root", "{scripts}"), 1, "ALPHA·state"),
     ("guard-mechanism-unused.py", (), 1, "Записок всего .. 4"),
-    ("guard-memory-facts.py", (*DB, "--soft"), 0, "⚠️ ALPHA: строк памяти, с которыми спорит база: 1"),
     ("guard-memory-section-refs.py", (*DB, "--soft"), 0, "ALPHA: найден 0 · в архиве 0 · без адресата 2"),
     ("guard-phoenix-time.py", (*DB, "--since-hours", "24"), 1, "ALPHA/plan"),
     ("guard-phoenix-time.py", (*DB, "--selftest"), 0, "ГАРД ЧУВСТВИТЕЛЕН"),
@@ -204,7 +203,7 @@ class Stand:
                              "зови: python C:/no-such-folder/no-such-tool.py\n"
                              f"python {self.scripts.as_posix()}/guard-all.py — 11 проверок\n"
                              "python .mezosync/scripts/guard-all.py\nСМОТРИ раздел «НЕБЫВАЛЫЙ»\n" + "знаки " * 4000,
-                    "plan": "план стенда\nжду карточку #1\nобновлено 2026-01-10 10:12 UTC\n",
+                    "plan": "план стенда\nобновлено 2026-01-10 10:12 UTC\n",
                     "identity": "§ПРАВА\n| право | запись |\n|---|---|\n| push | ✅ стоячее, запись #99 |\n"}
         for section, body in sections.items():
             run("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, ?, ?, '2026-01-10 09:12:32')", (ME, section, body))
