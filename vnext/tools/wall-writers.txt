@@ -75,6 +75,7 @@ vnext/prototype/bite-house-marks.py · стенд
 vnext/prototype/bite-md-phase.py · стенд
 vnext/prototype/bite-memory-facts.py · стенд
 vnext/prototype/bite-measure-yardstick.py · стенд
+vnext/prototype/bite-owner-answer.py · стенд
 vnext/prototype/bite-owner-word-case.py · стенд
 vnext/prototype/bite-owner-word-source.py · стенд
 vnext/prototype/bite-pack-rule-expiry.py · стенд

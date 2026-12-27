@@ -19,10 +19,12 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -49,6 +51,7 @@ class Contour:
 
     def __init__(self, source: str, handlers: dict[str, str]):
         self.root = ROOT / f"контур {next(COUNT)}"
+        self.env = dict(os.environ)
         self.hooks = self.root / ".mezosync" / "scripts" / "hooks"
         self.state = self.root / ".mezosync" / ".hook-state"
         self.hooks.mkdir(parents=True)
@@ -63,7 +66,7 @@ class Contour:
         below = self.root / "каталог ниже корня"        # чат мог уйти в подкаталог: корень берётся не отсюда
         below.mkdir(exist_ok=True)
         r = subprocess.run([sys.executable, "-I", "-c", mezo_hooks.RUN, str(self.hooks / "entry.py"), *([off] if off else [])],
-                           input=told, capture_output=True, timeout=120, cwd=below)
+                           input=told, capture_output=True, timeout=120, cwd=below, env=self.env)
         try:
             reply = json.loads(r.stdout) if r.stdout else {}
         except ValueError:
@@ -141,10 +144,11 @@ def both_refusals_are_told(source):
 
 
 def failure_is_told_once(source):
-    c = Contour(source, {"fails": handler(FAILS)})
+    c = Contour(source, {"fails": handler(FAILS), "two_lines": handler('raise ValueError("первая\\nвторая")')})
     first, second = c.bash()[1], c.bash()[1]
     other = c.bash(session_id="чат-2")[1]
-    return ("учебный сбой" in context(first) and second == {} and "учебный сбой" in context(other)
+    return (all(words in context(first) for words in ("учебный сбой", "первая", "вторая")) and second == {}
+            and "учебный сбой" in context(other)
             ), f"первый раз {context(first)!r}, второй {second}, другой чат {context(other)!r}"
 
 
@@ -225,10 +229,12 @@ def tools_are_selected(source):
 
 def hour_is_marked(source):
     c = Contour(source, {"silent": handler("return None")})
+    c.env["TZ"] = "XXX-9"           # местное время — на девять часов впереди: на машине с поясом UTC подмены не видно
     code, reply, _ = c.bash()
     mark = c.state / "ran-PreToolUse"
     text = mark.read_text(encoding="utf-8") if mark.is_file() else ""
-    return code == 0 and reply == {} and len(text) == 23 and text.endswith(" UTC"), f"код {code}, отметка {text!r}"
+    hour = calendar.timegm(time.strptime(text, "%Y-%m-%d %H:%M:%S UTC")) if len(text) == 23 else 0
+    return code == 0 and reply == {} and abs(time.time() - hour) < 300, f"код {code}, отметка {text!r}"
 
 
 def answer_survives_the_state(source):
@@ -246,7 +252,7 @@ CASES = {
     "④": ("застрявший назван по истечении срока; отказ и слова соседей дошли", stuck_one_stops_nobody),
     "⑤": ("текст длиннее предела обрезан, названо, чей", long_text_is_cut),
     "⑥": ("два отказа сразу — видны обе причины", both_refusals_are_told),
-    "⑦": ("одни и те же слова о сбое чат слышит один раз, другой чат — свой раз", failure_is_told_once),
+    "⑦": ("одни и те же слова о сбое, и в две строки тоже, чат слышит один раз, другой чат — свой раз", failure_is_told_once),
     "⑧": ("сбой и слова на конце хода приходят со следующим сообщением своего чата", failure_at_stop_waits),
     "⑨": ("о сбое в помощнике узнаёт чат, а не помощник", helper_is_not_told),
     "⑩": ("негодный вход — код 1 и тишина в ответе, а не «запретить»", bad_input_is_code_one),
@@ -255,7 +261,7 @@ CASES = {
     "⑬": ("ответ не по договору и отказ не на PreToolUse — сбой, а не ответ", wrong_replies_are_failures),
     "⑭": ("проба загружает каждого, handle не зовёт, ничего не пишет; первыми — умеющие запрещать", probe_loads_and_writes_nothing),
     "⑮": ("обработчик зовётся только для своих инструментов", tools_are_selected),
-    "⑯": ("час последнего запуска отмечен", hour_is_marked),
+    "⑯": ("час последнего запуска отмечен, и это UTC, а не местное время", hour_is_marked),
     "⑰": ("каталог состояния не создать — ответ и отказ всё равно даны", answer_survives_the_state),
 }
 # имя → (что заменить в копии, на что, случай, который обязан это заметить)
@@ -284,6 +290,9 @@ BREAKS = {
     "инструмент не смотрят": ('or tool in events[name].split("|")', "or True", "⑮"),
     "час не отмечен": ('.write_text(stamp, encoding="utf-8")', ".exists()", "⑯"),
     "беда с состоянием роняет ответ": ("    except OSError as e:\n        print(", "    except KeyError as e:\n        print(", "⑰"),
+    "причина в две строки не узнаётся": ('" ".join(f"hook контура {n} не отработал ({name}): {why}".split())',
+                                         'f"hook контура {n} не отработал ({name}): {why}"', "⑦"),
+    "час отмечен местный": ("time.gmtime()", "time.localtime()", "⑯"),
 }
 
 
