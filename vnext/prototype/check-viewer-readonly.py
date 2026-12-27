@@ -227,6 +227,7 @@ def probe_round(api: str, prefix: str, plan: list) -> dict:
 
 
 def fingerprint(db: Path) -> str:
+    db = mezo_paths.real_db(db)                        # включён отказ чтения мимо службы — по адресу базы лежит указатель
     parts = []
     for suffix in ("", "-wal", "-shm"):
         p = Path(str(db) + suffix)

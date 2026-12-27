@@ -775,7 +775,7 @@ BREAKS = {
              "        holders = same_body  # ПОЛОМКА Л4: имя другой пары записи считается переименованием\n")],
            {"В7б"}, {"В7б": "удалённый файл выдан за переименование"}),
     "Л5": ("«нечем сверять» поставлено выше «расходится»: при несверенных парах изменённое тело не даёт исхода «расходится»",
-           [("    if changed or gone or wall_fail:\n        parts = [", "    if (changed or gone or wall_fail) and not unverified:  # ПОЛОМКА Л5: нечем сверять выше расходится\n        parts = [")],
+           [("    if changed or gone or wall_fail or hook_findings:\n        parts = [", "    if (changed or gone or wall_fail) and not unverified:  # ПОЛОМКА Л5: нечем сверять выше расходится\n        parts = [")],
            {"В11"}, {"В11": "старшинство исходов нарушено"}),
     "Л6": ("отказ службы выдан за «нечем сверять»",
            [("    except mezo_read.NoService as refusal:\n", "    except mezo_read.NoService as refusal:\n        return nothing_to_check(str(refusal))  # ПОЛОМКА Л6\n")],

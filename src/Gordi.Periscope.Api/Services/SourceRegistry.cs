@@ -17,6 +17,7 @@ namespace Gordi.Periscope.Api.Services;
 public sealed class SourceRegistry
 {
     private static readonly string[] Patterns = ["*.db", "*.sqlite", "*.sqlite3"];
+    private static readonly string MovedFolder = Path.Combine("wall", "base");
 
     private readonly PeriscopeOptions _options;
     private readonly ILogger<SourceRegistry> _log;
@@ -87,11 +88,14 @@ public sealed class SourceRegistry
             {
                 foreach (var path in Directory.EnumerateFiles(root, pattern, opts))
                 {
+                    // Сам файл за указателем вторым источником не показывается: его открывают по прежнему адресу
+                    if (Path.GetDirectoryName(path)!.EndsWith(MovedFolder, StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
                         var fi = new FileInfo(path);
-                        result.Add(new SourceInfo(fi.FullName, fi.Name, fi.Length,
-                            new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero),
+                        var real = new FileInfo(ReadOnlyDb.RealFile(fi.FullName));
+                        result.Add(new SourceInfo(fi.FullName, fi.Name, real.Length,
+                            new DateTimeOffset(real.LastWriteTimeUtc, TimeSpan.Zero),
                             string.Equals(fi.FullName, active, StringComparison.OrdinalIgnoreCase)));
                     }
                     catch (IOException)
@@ -108,9 +112,10 @@ public sealed class SourceRegistry
         if (active is not null && !result.Any(x => string.Equals(x.Path, active, StringComparison.OrdinalIgnoreCase)))
         {
             var fi = new FileInfo(active);
+            var real = new FileInfo(ReadOnlyDb.RealFile(active));
             if (fi.Exists)
-                result.Insert(0, new SourceInfo(fi.FullName, fi.Name, fi.Length,
-                    new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero), true));
+                result.Insert(0, new SourceInfo(fi.FullName, fi.Name, real.Length,
+                    new DateTimeOffset(real.LastWriteTimeUtc, TimeSpan.Zero), true));
         }
 
         return result

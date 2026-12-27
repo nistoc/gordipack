@@ -30,6 +30,7 @@ import mezo_stand  # noqa: E402 — временный каталог убира
 
 PACK = HERE.parent.parent
 GUARD = PACK / "vnext" / "tools" / "guard-wall-readers.py"
+OPENS = PACK / "scripts" / "db_opens.py"          # разбор кода, который проверка берёт у пакета
 COUNTER = PACK / "vnext" / "tools" / "count-db-opens.py"
 LIST = PACK / "vnext" / "tools" / "wall-readers.txt"
 
@@ -37,15 +38,15 @@ LIST = PACK / "vnext" / "tools" / "wall-readers.txt"
 BREAKS = {
     "summary-once": ("guard-wall-readers.py", "    print(summary)\n    return 1 if findings else 0", "    return 1 if findings else 0", "②"),
     "left-by-files": ("guard-wall-readers.py", "мест открытия {sum(places_of[MOVE])}", "мест открытия {len(places_of[MOVE])}", "②"),
-    "import-as": ("guard-wall-readers.py", "modules |= {a.asname for a in n.names if a.asname and a.name in MODULES}", "pass", "③"),
-    "from-import": ("guard-wall-readers.py", "if n.module in MODULES and a.name in OPENERS:", "if False:", "④"),
-    "dryrun": ("guard-wall-readers.py", 'modules, functions, bindings = {"sqlite3", "dryrun"}', 'modules, functions, bindings = {"sqlite3"}', "⑤"),
-    "assigned": ("guard-wall-readers.py", "for name, value in bindings:", "for name, value in ():", "⑥"),
-    "handed-over": ("guard-wall-readers.py", "            lines.append(n.lineno)\n    return sorted(lines)", "            pass\n    return sorted(lines)", "⑦"),
+    "import-as": ("db_opens.py", "modules |= {a.asname for a in n.names if a.asname and a.name in MODULES}", "pass", "③"),
+    "from-import": ("db_opens.py", "if n.module in MODULES and a.name in OPENERS:", "if False:", "④"),
+    "dryrun": ("db_opens.py", 'modules, functions, bindings = {"sqlite3", "dryrun"}', 'modules, functions, bindings = {"sqlite3"}', "⑤"),
+    "assigned": ("db_opens.py", "for name, value in bindings:", "for name, value in ():", "⑥"),
+    "handed-over": ("db_opens.py", "            places.append((n.lineno, None))\n    return places", "            pass\n    return places", "⑦"),
     "cs-short-new": ("guard-wall-readers.py", r"|\bSqliteConnection\??\s+\w+\s*=\s*new\s*\(", "", "⑧"),
     "cs-comments": ("guard-wall-readers.py", "CS_OPEN.finditer(code)", "CS_OPEN.finditer(text)", "⑧"),
-    "memory-counted": ("guard-wall-readers.py", "if not (isinstance(target, ast.Constant) and target.value == MEMORY):", "if True:", "⑨"),
-    "any-connect": ("guard-wall-readers.py", "e.attr in OPENERS and is_module(e.value)", "e.attr in OPENERS", "⑨"),
+    "memory-counted": ("db_opens.py", "if not (isinstance(target, ast.Constant) and target.value == MEMORY):", "if True:", "⑨"),
+    "any-connect": ("db_opens.py", "e.attr in OPENERS and is_module(e.value)", "e.attr in OPENERS", "⑨"),
     "judges-all": ("guard-wall-readers.py", " and is_judged(relpath.as_posix())", "", "⑩"),
     "unjudged-row": ("guard-wall-readers.py", "        if relpath not in opens:\n", "        if relpath not in opens:\n            continue\n        if False:\n", "⑩"),
     "unlisted": ("guard-wall-readers.py", "if found and relpath not in named:", "if False:", "⑪"),
@@ -81,6 +82,7 @@ class Run:
     def __init__(self, folder, guard=GUARD, counter=COUNTER):
         self.folder, self.guard, self.counter, self.trees = folder, guard, counter, 0
         folder.mkdir(parents=True)
+        sys.modules.pop(OPENS.stem, None)            # у копии проверки свой разбор кода, а не тот, что загружен раньше
         spec = importlib.util.spec_from_file_location("wall_readers_under_test", guard)
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
@@ -309,13 +311,15 @@ def run_cases(run, names):
 def run_break(stand, name):
     """(поймана, подробность): копия программы с поломкой, случаи этой программы."""
     file, anchor, change, expected = BREAKS[name]
-    tool = GUARD if file == GUARD.name else COUNTER
+    tool = next(p for p in (GUARD, OPENS, COUNTER) if p.name == file)
     text = tool.read_text(encoding="utf-8")
     if text.count(anchor) != 1:
         return False, f"поломка не применилась: образец найден {text.count(anchor)} раз (ждём 1)"
-    broken = put(stand / f"tool-{name}" / file, text.replace(anchor, change))
+    home = stand / f"tool-{name}"
+    for source in (GUARD, OPENS, COUNTER):
+        put(home / source.relative_to(PACK), text.replace(anchor, change) if source is tool else source.read_text(encoding="utf-8"))
     names = [c for c in CASES if (c in COUNTER_CASES) == (tool is COUNTER) and c != "①"]      # ① судит настоящий пакет
-    results = run_cases(Run(stand / f"break-{name}", **{"guard" if tool is GUARD else "counter": broken}), names)
+    results = run_cases(Run(stand / f"break-{name}", *(home / p.relative_to(PACK) for p in (GUARD, COUNTER))), names)
     fell = [c for c, (ok, _d) in results.items() if not ok]
     crashed = [c for c in fell if results[c][0] is None]
     detail = f"провалились {' '.join(fell) or 'никто'}, ждали ровно {expected}" + (f", упали с трассировкой {' '.join(crashed)}" if crashed else "")
@@ -326,7 +330,7 @@ def main():
     ap = argparse.ArgumentParser(description="Приёмка guard-wall-readers.py и count-db-opens.py")
     ap.add_argument("--break", dest="only", choices=sorted(BREAKS), help="прогнать одну нарочную поломку вместо всех")
     a = ap.parse_args()
-    missing = [p.name for p in (GUARD, COUNTER, LIST) if not p.is_file()]
+    missing = [p.name for p in (GUARD, OPENS, COUNTER, LIST) if not p.is_file()]
     if missing:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в {GUARD.parent} нет {', '.join(missing)} — мерить нечего")
     stand = mezo_stand.new("bite-wall-readers-")
