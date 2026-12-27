@@ -42,14 +42,14 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent / "scripts"))
-from db_opens import python_opens  # noqa: E402 — тот же разбор берёт команда контура read-guard.py
-
 LIST_NAME = "wall-readers.txt"
 SKIP_DIRS = {"wall-build", "bin", "obj", "local", "__pycache__", ".git"}
 TOP_DIRS = ("scripts", "vnext", "plugins", "hooks", "src", "templates", "rules", "schema")
 MOVE, STAYS, DROP = "перенести", "остаётся", "снять"
 KINDS = (MOVE, STAYS, DROP)
+MODULES = {"sqlite3", "sqlite3.dbapi2", "dryrun"}      # модули, чей connect открывает файл базы
+OPENERS = {"connect", "Connection"}
+MEMORY = ":memory:"
 # в C# комментарии и строки убираются до поиска; порядок веток важен: строка раньше комментария («http://…» — не комментарий)
 CS_TEXT = re.compile(r'"""[\s\S]*?"""|@"(?:""|[^"])*"|"(?:\\.|[^"\\\n])*"|' r"'(?:\\.|[^'\\\n])*'" r"|//[^\n]*|/\*[\s\S]*?\*/")
 CS_OPEN = re.compile(r"\bnew\s+(?:\w+\.)*SqliteConnection\s*\(|\bSqliteConnection\??\s+\w+\s*=\s*new\s*\(")
@@ -67,6 +67,56 @@ def judged_files(root):
             relpath = p.relative_to(root)
             if p.suffix in (".py", ".cs") and p.is_file() and not set(relpath.parts) & SKIP_DIRS and is_judged(relpath.as_posix()):
                 yield relpath.as_posix(), p
+
+
+def python_opens(tree):
+    """Номера строк, где код открывает базу."""
+    nodes = list(ast.walk(tree))
+    modules, functions, bindings = {"sqlite3", "dryrun"}, set(), []
+    for n in nodes:
+        if isinstance(n, ast.Import):
+            modules |= {a.asname for a in n.names if a.asname and a.name in MODULES}
+        elif isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                if n.module in MODULES and a.name in OPENERS:
+                    functions.add(a.asname or a.name)
+                elif n.module in MODULES and a.name == "*":
+                    functions |= OPENERS
+                elif a.name in ("sqlite3", "dryrun", "dbapi2"):
+                    modules.add(a.asname or a.name)
+        elif isinstance(n, ast.Assign):
+            bindings += [(t.id, n.value) for t in n.targets if isinstance(t, ast.Name)]
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and isinstance(n.target, ast.Name):
+            bindings.append((n.target.id, n.value))
+
+    def is_module(e):
+        return (isinstance(e, ast.Name) and e.id in modules) or (isinstance(e, ast.Attribute) and e.attr in ("sqlite3", "dryrun", "dbapi2"))
+
+    def is_opener(e):
+        return (isinstance(e, ast.Name) and e.id in functions) or (isinstance(e, ast.Attribute) and e.attr in OPENERS and is_module(e.value))
+
+    aliased, grown = set(), True
+    while grown:                                       # псевдоним псевдонима: круг, пока находятся новые имена
+        grown = False
+        for name, value in bindings:
+            for known, fits in ((functions, is_opener), (modules, is_module)):
+                if value is not None and fits(value):
+                    aliased.add(id(value))
+                    grown |= name not in known
+                    known.add(name)
+
+    lines, called = [], set()
+    for n in nodes:
+        if isinstance(n, ast.Call) and is_opener(n.func):
+            called.add(id(n.func))
+            target = n.args[0] if n.args else next((k.value for k in n.keywords if k.arg in ("database", "db")), None)
+            if not (isinstance(target, ast.Constant) and target.value == MEMORY):
+                lines.append(n.lineno)
+    for n in nodes:                                    # функция открытия отдана дальше; имя класса Connection — обычная пометка типа
+        if isinstance(n, (ast.Name, ast.Attribute)) and isinstance(n.ctx, ast.Load) and is_opener(n) \
+                and id(n) not in called | aliased and "Connection" not in (getattr(n, "id", ""), getattr(n, "attr", "")):
+            lines.append(n.lineno)
+    return sorted(lines)
 
 
 def file_opens(path):

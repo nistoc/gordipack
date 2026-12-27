@@ -81,15 +81,13 @@ def versions(circuit, role, section):
 
 def dump_db(circuit, skip=()):
     """Всё содержимое всех обычных таблиц — для проверки «база не изменилась».
-    skip — таблицы, которые в сверку не идут: их судит отдельная строка теста. Не идёт и счёт отказов записи: отказ
-    сам пишет в audit_log строку 'write_refused' (та же мерка — mezo_stand.content_digest)."""
+    skip — таблицы, которые в сверку не идут: их судит отдельная строка теста."""
     conn = circuit.connect()
     try:
         names = [r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
             "AND COALESCE(sql, '') NOT LIKE 'CREATE VIRTUAL%' ORDER BY name")]
-        return {n: sorted(row for row in map(repr, conn.execute(f'SELECT * FROM "{n}"').fetchall())
-                          if n != "audit_log" or ", 'write_refused', " not in row)
+        return {n: sorted(map(repr, conn.execute(f'SELECT * FROM "{n}"').fetchall()))
                 for n in names if n not in skip}
     finally:
         conn.close()
