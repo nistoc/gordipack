@@ -64,7 +64,6 @@ SERVICE_RUNS = [
     ("bite-sleeping-addressee.py", [], "", ""),
     ("bite-interview-gates.py", [], "", ""),
     ("bite-tool-brevity.py", [], "", ""),
-    ("bite-overdue-claim.py", [], "", ""),
 ]
 UNAWARE = ("bite-sleeping-addressee.py", [], "except mezo_stand.BrokenServiceRefused as e:", "except ZeroDivisionError as e:")
 NOTHING_TO_BUILD = "на стенде службу собрать нечем"

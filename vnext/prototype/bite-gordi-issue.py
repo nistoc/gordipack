@@ -33,7 +33,7 @@ r"""bite-gordi-issue.py — приёмка гейта писателя кана�
 2026-10-17 10:48 UTC: под этой поломкой красны ③ и ③-бис, ④ цел); поправлено при правке #699.
 ВТОРАЯ НАРОЧНАЯ ПОЛОМКА (--porcha revert-to-like): ОБЩАЯ функция поиска координатора
 (mezo_paths.find_coordinator — с карточки #677, этап Э3, отбор живёт там, а не в gordi-issue.py)
-ищет слово без casefold(), как искал прежний запрос LIKE. Портится копия mezo_paths.py В СТЕНДЕ, а не
+ищет слово запросом LIKE вместо casefold(). Портится копия mezo_paths.py В СТЕНДЕ, а не
 gordi-issue.py: поломка, оставшаяся в старом месте, молча перестала бы что-либо ломать.
 Ждём красным РОВНО ⑤ и ⑤-бис; ①–④ целы (там причина записана строчными).
 ТРЕТЬЯ (--porcha common-first): при двух ролях общая функция берёт первую — ждём красным
@@ -83,14 +83,14 @@ BODY = "## ЗАМЕР\nтест\n## КЛАСС\nтест\n## ПРЕДЛОЖЕН�
 
 # Нарочные поломки ОБЩЕЙ функции mezo_paths.find_coordinator (карточка #677, этап Э3):
 # (якорь — строка самой функции, порча, что печатаем). Якорь обязан найтись РОВНО один раз.
-CASE_ANCHOR = "if reason and COORDINATOR_WORD in reason.casefold())"
-CASE_BROKEN = "if reason and COORDINATOR_WORD in reason)"
+LIKE_ANCHOR = "\"WHERE lifecycle='alive' AND lifecycle_reason IS NOT NULL\")"
+LIKE_BROKEN = "\"WHERE lifecycle='alive' AND lifecycle_reason LIKE '%координатор%'\")"
 PICK_ANCHOR = "    name = found[0] if len(found) == 1 else None"
 COMMON_BREAKS = {
     "revert-to-like": (
-        CASE_ANCHOR, CASE_BROKEN,
+        LIKE_ANCHOR, LIKE_BROKEN,
         "🧪 НАРОЧНАЯ ПОЛОМКА «revert-to-like»: ОБЩАЯ функция поиска координатора ищет слово "
-        "без свёртки регистра (слепа к заглавной кириллице), портится копия mezo_paths.py в стенде. "
+        "запросом LIKE (слеп к заглавной кириллице), портится копия mezo_paths.py в стенде. "
         "Ждём провала РОВНО ⑤ и ⑤-бис; ①–④ целы"),
     "common-first": (
         PICK_ANCHOR, "    name = found[0] if found else None",
@@ -193,7 +193,7 @@ def main() -> int:
     ap.add_argument("--porcha", choices=["revert-to-literal", *COMMON_BREAKS, "seed-without-clear", "advice-always"],
                     help="нарочная поломка: revert-to-literal — вернуть проверку писателя "
                          "к литералу «COORD»; revert-to-like — общая функция поиска координатора "
-                         "ищет слово без свёртки регистра, слепа к заглавной кириллице; common-first — "
+                         "ищет слово запросом LIKE, слепым к заглавной кириллице; common-first — "
                          "при двух ролях берёт первую; common-literal — отвечает литералом «COORD»; "
                          "seed-without-clear — стенд сеет роли, не сняв слово «координатор» "
                          "у ролей копии; advice-always — непрочитанная таблица ролей даёт совет "
@@ -281,8 +281,8 @@ def main() -> int:
             # (этап Э3) отбор координатора живёт в mezo_paths.find_coordinator, и прежняя
             # поломка «регистр не сворачивается», оставленная в gordi-issue.py, молча
             # перестала бы что-либо ломать: искать там стало бы нечего.
-            # revert-to-like возвращает ВТОРУЮ половину карточки #645 — поиск без свёртки регистра
-            # (прежний запрос LIKE сворачивал его только у латиницы): краснеют РОВНО ⑤ и ⑤-бис (причина с
+            # revert-to-like возвращает ВТОРУЮ половину карточки #645 — запрос LIKE (в SQLite
+            # он сворачивает регистр только у латиницы): краснеют РОВНО ⑤ и ⑤-бис (причина с
             # заглавной кириллицы); ①–④ целы, там причина записана строчными.
             anchor, broken, said = COMMON_BREAKS[a.porcha]
             shared_copy = scripts_dir / "mezo_paths.py"

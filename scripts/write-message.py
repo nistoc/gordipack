@@ -663,9 +663,13 @@ def check_addressees(conn, to, cc):
     # адресатами: записка им ложилась молча и выглядела в ленте адресованной. Это ровно
     # тот случай-призрак, ради которого словарь и заводился, только спрятанный на этаж ниже.
     try:
-        role_registry = {r[0]: (r[1] or "alive") for r in conn.named("role-list", role=None)}
+        role_registry = {r: (l or "alive") for r, l in
+                  conn.execute("SELECT role, lifecycle FROM roles")}
     except sqlite3.OperationalError:
-        return to, cc, to_all, None      # старая база без реестра — сверять нечем
+        try:
+            role_registry = {r: "alive" for (r,) in conn.execute("SELECT role FROM roles")}
+        except sqlite3.OperationalError:
+            return to, cc, to_all, None      # старая база без реестра — сверять нечем
     alive_roles = {r for r, l in role_registry.items() if l != "closed"} | SPECIAL_ADDRESSEES
     closed_set = {r for r, l in role_registry.items() if l == "closed"}
     for r in to + cc:
@@ -829,7 +833,7 @@ def reviewed_authorship(names, db_path):
     try:
         con = _open_before_write(db_path, "записка НЕ записана")
         try:
-            row = con.named("meta-value", key="group_name").fetchone()
+            row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
             con.close()
         own_name = (row[0] if row else "") or None
