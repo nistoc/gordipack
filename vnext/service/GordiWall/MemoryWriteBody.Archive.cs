@@ -10,6 +10,7 @@ namespace GordiWall;
 /// тот же, что клиент прочитал, пишет куски в архив, укороченный текст — в раздел, версию — в историю, и сводит записи
 /// раздела. Час у всех строк один: read-phoenix.py узнаёт перенос по равенству этих часов.
 /// Подтверждать взгляд (confirmed_at) перенос не вправе: роль убирала куски, а не перечитывала раздел.
+/// Строки ключа «kept» (запреты) стоят и в архиве, и в оставшемся тексте: счёт знаков их вычитает.
 ///
 /// Подкоманда archive-address — адрес кускам, которые легли в архив сами: строки, исчезнувшие при сохранении раздела
 /// (ArchiveGone). Пока роль не назвала, куда ушло дело, их тема начинается словами «⟨без адреса⟩».
@@ -48,6 +49,8 @@ internal static partial class MemoryWriteBody
             if (item.ValueKind != JsonValueKind.Object) throw new BodyRequestException("ключ «moved»: в списке не объект");
             moved.Add(new Chunk(Req(item, "topic"), Req(item, "body")));
         }
+        var kept = ParseKept(r);
+        var chat = Later(r, "chat");
         OnlyOwn(io, who, lost);
         return Write(io, who, lost, (conn, p) =>
         {
@@ -56,7 +59,11 @@ internal static partial class MemoryWriteBody
             var (before, savedAt) = CheckSeen(io, conn, who, section, seen, lost);
             if (before is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{section} нет");
             // Счёт знаков ДО записи: унесённое и оставшееся обязаны составить прежний текст, иначе перенос потерял бы часть
-            var total = PyText.Length(rest) + moved.Sum(m => PyText.Length(m.Body));
+            if (kept.Find(line => !rest.Contains(line, StringComparison.Ordinal)
+                                  || !moved.Exists(m => m.Body.Contains(line, StringComparison.Ordinal))) is { } stray)
+                throw CardsCommon.Die(io, $"{lost}: строка «{PyText.Head(stray.Trim(), 100)}» названа оставшейся, но стоит не в "
+                                          + "обоих текстах — унесённом и оставшемся");
+            var total = PyText.Length(rest) + moved.Sum(m => PyText.Length(m.Body)) - kept.Sum(line => PyText.Length(line));
             if (total != PyText.Length(before))
                 throw CardsCommon.Die(io, $"{lost}: унесённое и оставшееся — {total} знаков, а в разделе "
                                           + $"{PyText.Length(before)}. Знаки не сошлись");
@@ -74,6 +81,7 @@ internal static partial class MemoryWriteBody
                 conn.Execute(InsertVersion, who.Role, section, rest, (long)PyText.Length(rest), at, who.Actor, reason,
                              (long)PyText.Length(before));
                 version = conn.LastRowId;
+                RememberChat(conn, p, who, version, chat);
             }
             var synced = SyncRecords(conn, p, who, section, rest, records);
             Commit(conn, p);
@@ -89,6 +97,21 @@ internal static partial class MemoryWriteBody
                 ["stored"] = Stored(conn, who.Role, section),
             };
         });
+    }
+
+    /// <summary>Ключ «kept» (необязательный): строки унесённых кусков, оставленные в разделе, — вместе с концом строки.</summary>
+    private static List<string> ParseKept(JsonElement r)
+    {
+        if (!r.TryGetProperty("kept", out var list) || list.ValueKind == JsonValueKind.Null) return [];
+        if (list.ValueKind != JsonValueKind.Array) throw new BodyRequestException("ключ «kept»: нужен список строк");
+        var kept = new List<string>();
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 } line)
+                throw new BodyRequestException("ключ «kept»: в списке не строка или строка пуста");
+            kept.Add(line);
+        }
+        return kept;
     }
 
     /// <summary>Назвать адрес кускам без адреса — всем названным или ни одному: половина прочиталась бы как все. Кусок с

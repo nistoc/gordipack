@@ -73,6 +73,7 @@ vnext/prototype/bite-local-paths.py · стенд
 vnext/prototype/bite-machine-layer.py · стенд
 vnext/prototype/bite-house-marks.py · стенд
 vnext/prototype/bite-md-phase.py · стенд
+vnext/prototype/bite-memory-facts.py · стенд
 vnext/prototype/bite-measure-yardstick.py · стенд
 vnext/prototype/bite-owner-word-case.py · стенд
 vnext/prototype/bite-owner-word-source.py · стенд
@@ -83,7 +84,6 @@ vnext/prototype/bite-phoenix-volume.py · стенд
 vnext/prototype/bite-pool-brief.py · стенд
 vnext/prototype/bite-printed-forms-sources.py · стенд
 vnext/prototype/bite-prompt-file-choice.py · стенд
-vnext/prototype/bite-read-session.py · стенд
 vnext/prototype/bite-remove-rows-shrink.py · стенд
 vnext/prototype/bite-retired-mechanism.py · стенд
 vnext/prototype/bite-retired-prescription.py · стенд

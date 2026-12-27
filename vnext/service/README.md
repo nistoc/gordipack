@@ -43,12 +43,10 @@ gordi-wall help [<вызов>]                   # справка: общая и
 служба тоже не снимает: отказ тот же, что на запись. Судят режим `vnext/prototype/bite-read-session.py` и
 `vnext/prototype/bite-house-marks.py`.
 
-Рабочие программы памяти ролей, ленты, карточек, правил, прав и ролей зовут запросы по именам: вопрос `named` передаёт имя и
-значения, а тексты лежат в службе по предметам — `GordiWall/ReadQueries.Memory.cs`, `ReadQueries.Feed.cs`, `ReadQueries.Cards.cs`,
-`ReadQueries.Rules.cs`, `ReadQueries.Roles.cs`. Имя — договор: столбцы, порядок строк и значения под ним не меняются, другому ответу
-дают новое имя (`ReadQueries.cs`). Действует ли правило, отвечает столбец `in_force`: условие на все запросы одно, `RuleStatus.cs`.
-Судят запросы `vnext/prototype/bite-memory-read.py`, `bite-feed-named.py` и `bite-rules-named.py`. Где текст SQL в программах ещё
-остался и почему, печатает `python vnext/prototype/bite-rules-named.py --left`.
+Рабочие программы памяти ролей, ленты и карточек зовут запросы по именам: вопрос `named` передаёт имя и значения, а тексты лежат в
+службе по предметам — `GordiWall/ReadQueries.Memory.cs`, `ReadQueries.Feed.cs`, `ReadQueries.Cards.cs`. Имя — договор: столбцы,
+порядок строк и значения под ним не меняются, другому ответу дают новое имя (`ReadQueries.cs`). Где текст SQL ещё остался и почему,
+перечисляют `LEFT` в `vnext/prototype/bite-memory-read.py` и `vnext/prototype/bite-feed-named.py` — эти же приёмки судят запросы.
 
 ## Справка
 
