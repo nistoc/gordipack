@@ -22,7 +22,6 @@ import io
 import os
 import sys
 
-import mezo_paths
 import mezo_read                    # чтение базы — через службу
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
@@ -56,7 +55,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--db', default=DEFAULT_DB)
     a = ap.parse_args()
-    if not mezo_paths.has_db(a.db):
+    if not os.path.exists(a.db):
         print(f'⛔ НЕ ЗАПУСТИЛСЯ: базы нет по пути {a.db}')
         return 2
     conn = mezo_read.connect(a.db, __file__, check=True)

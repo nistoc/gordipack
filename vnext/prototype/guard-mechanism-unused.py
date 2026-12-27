@@ -350,7 +350,7 @@ def main():
         sys.exit(_self_test())
 
     db = Path(a.db)
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         print(f"ERR: базы нет: {db}", file=sys.stderr)
         sys.exit(2)
     sys.exit(run(db, a.window))

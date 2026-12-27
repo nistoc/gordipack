@@ -227,7 +227,6 @@ def probe_round(api: str, prefix: str, plan: list) -> dict:
 
 
 def fingerprint(db: Path) -> str:
-    db = mezo_paths.real_db(db)                        # включён отказ чтения мимо службы — по адресу базы лежит указатель
     parts = []
     for suffix in ("", "-wal", "-shm"):
         p = Path(str(db) + suffix)
@@ -286,7 +285,7 @@ def main() -> int:
               " «address already in use», а health ответил сосед). Проверять её read-only"
               " — доказывать не тот предмет")
         return 2
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         print(f"⚪ НЕ СМОГЛА ПРОВЕРИТЬ: служба назвала базу, которой нет на диске: {db}")
         return 2
 

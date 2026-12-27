@@ -58,7 +58,7 @@ if len(sys.argv) <= 1:                       # живая база — точк�
     # его как один файл, без vnext-tools/.mezosync/scripts рядом — второй проект,
     # чужая машина) — поэтому резервное копирование SQLite сделано прямо тут, тем же
     # приёмом (Connection.backup, источник строго на чтение), каким его делает snapshot_db.
-    backup_src = sqlite3.connect(mezo_paths.file_uri(DB), uri=True)
+    backup_src = sqlite3.connect(f"file:{Path(DB).as_posix()}?mode=ro", uri=True)
     backup_dst = sqlite3.connect(str(backup))
     try:
         with backup_dst:

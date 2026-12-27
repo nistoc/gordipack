@@ -92,7 +92,7 @@ def main():
     # live_db(), не resolve_db: скрипт живёт в vnext-tools, и корень «от расположения»
     # указал бы мимо базы (поймано первым же прогоном).
     db = Path(a.db) if a.db else mezo_paths.live_db()
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         sys.exit(f"⛔ СРОКИ НЕ ПРОВЕРЕНЫ: базы нет ({db}) — это не «чисто»")
     conn = mezo_read.connect(db, __file__, check=True)
     red, yellow, skipped, total = judge(conn, a.days)

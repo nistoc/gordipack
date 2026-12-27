@@ -43,7 +43,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import mezo_paths  # noqa: E402
 from schema_journal import record_step  # noqa: E402
 
 DDL = """
@@ -60,7 +59,7 @@ def main() -> int:
     if not db.exists():
         sys.exit(f"⛔ базы нет: {db}")
 
-    conn = sqlite3.connect(mezo_paths.file_uri(db, "rw"), uri=True, timeout=10)
+    conn = sqlite3.connect(f"file:{str(db).replace(chr(92), '/')}?mode=rw", uri=True, timeout=10)
 
     # Частичный индекс ниже стоит на колонке acked_at, а этот шаг её не заводит (карточка #510).
     # На базе, где чтение ленты ещё не звали, шаг прежде падал ошибкой SQLite без единого слова.
