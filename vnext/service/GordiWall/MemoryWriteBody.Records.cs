@@ -78,7 +78,7 @@ internal static partial class MemoryWriteBody
     {
         if (part is null) return new JsonObject { ["state"] = "skipped" };
         p.Step = "записи раздела";
-        if (!BiteBroken("no-table-as-failure") && !HasTable(conn, "phoenix_records")) return new JsonObject { ["state"] = "no-table" };
+        if (!HasTable(conn, "phoenix_records")) return new JsonObject { ["state"] = "no-table" };
         conn.Savepoint("memory_records");
         try
         {
@@ -88,8 +88,7 @@ internal static partial class MemoryWriteBody
         }
         catch (Exception e) when (OnlyThisPart(conn, e))
         {
-            if (BiteBroken("records-failure-loses-text")) conn.Rollback();
-            else conn.RollbackTo("memory_records");
+            conn.RollbackTo("memory_records");
             return new JsonObject { ["state"] = "failed", ["reason"] = OneLine(e.Message) };
         }
     }
@@ -101,20 +100,19 @@ internal static partial class MemoryWriteBody
     {
         // Куски обязаны складываться в текст раздела знак в знак: иначе записи помнили бы не то, что лежит в разделе
         var joined = string.Concat(part.Pieces.Select(x => x.Body));
-        if (!string.Equals(joined, body, StringComparison.Ordinal) && !BiteBroken("pieces-not-checked"))
+        if (!string.Equals(joined, body, StringComparison.Ordinal))
             throw new InvalidOperationException($"куски не складываются в текст раздела: {PyText.Length(joined)} знаков "
                                                 + $"против {PyText.Length(body)}");
         var layered = HasColumn(conn, "phoenix_records", "layer");
         var rows = conn.Execute(
             "SELECT id, created_at, " + RecordFields + (layered ? ", layer" : "")
-            + " FROM phoenix_records WHERE role=? AND section=? ORDER BY "
-            + (BiteBroken("twins-order-lost") ? "ord DESC" : "ord, id"), who.Role, section);
+            + " FROM phoenix_records WHERE role=? AND section=? ORDER BY ord, id", who.Role, section);
         var wanted = part.Pieces.CountBy(x => x.Body, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal);
         var free = new Dictionary<string, Queue<SqliteRow>>(StringComparer.Ordinal);
         var same = new Dictionary<string, SqliteRow>(StringComparer.Ordinal);
         foreach (var twins in rows.GroupBy(x => TextOf(x["body"], "phoenix_records.body"), StringComparer.Ordinal))
         {
-            var stay = twins.OrderBy(x => !BiteBroken("filled-twin-dropped") && HandFields(x, layered) == NoHandFields ? 1 : 0)
+            var stay = twins.OrderBy(x => HandFields(x, layered) == NoHandFields ? 1 : 0)
                 .Take(wanted.GetValueOrDefault(twins.Key)).ToHashSet();
             free[twins.Key] = new Queue<SqliteRow>(twins.Where(stay.Contains));
             same[twins.Key] = twins.First();
@@ -127,10 +125,10 @@ internal static partial class MemoryWriteBody
         {
             place++;
             var chars = (long)PyText.Length(piece.Body);
-            if (!BiteBroken("records-rebuilt-anew") && free.TryGetValue(piece.Body, out var queue) && queue.TryDequeue(out var row))
+            if (free.TryGetValue(piece.Body, out var queue) && queue.TryDequeue(out var row))
             {
                 kept.Add(row);
-                var subject = BiteBroken("subject-guessed-again") ? piece.Subject : Renamed(row["subject"], part);
+                var subject = Renamed(row["subject"], part);
                 var hour = HourOf(row, piece.HappenedAt);
                 if (Equals(row["subject"], subject) && Equals(row["body_chars"], chars) && Equals(row["happened_at"], hour)
                     && Equals(row["ord"], place) && Equals(row["origin_chars"], length)) continue;
@@ -139,7 +137,7 @@ internal static partial class MemoryWriteBody
             }
             added++;
             // Одинаковых кусков больше, чем прежних записей: лишнему куску достаются поля его двойника, а не пустые
-            var twin = BiteBroken("twin-fields-empty") ? null : same.GetValueOrDefault(piece.Body);
+            var twin = same.GetValueOrDefault(piece.Body);
             object?[] fields =
             [
                 who.Role, section, twin is null ? piece.Subject : Renamed(twin["subject"], part), piece.Body, chars,
@@ -164,8 +162,7 @@ internal static partial class MemoryWriteBody
                 ["expiry_cond"] = row["expiry_cond"] as string,
                 ["alive"] = row["alive"] as string,
                 ["layer"] = layered ? row["layer"] as string : null,
-                ["twin_kept"] = kept.Any(x => Equals(x["body"], row["body"])
-                    && (BiteBroken("twin-fields-not-compared") || HandFields(x, layered) == fields)),
+                ["twin_kept"] = kept.Any(x => Equals(x["body"], row["body"]) && HandFields(x, layered) == fields),
             });
         }
         return new JsonObject
@@ -180,7 +177,7 @@ internal static partial class MemoryWriteBody
     }
 
     private static object? Renamed(object? subject, RecordsPart part) =>
-        !BiteBroken("old-name-kept") && subject is string name && part.Renamed.TryGetValue(name, out var current) ? current : subject;
+        subject is string name && part.Renamed.TryGetValue(name, out var current) ? current : subject;
 
     private static readonly (string, string, string, string, string) NoHandFields = ("", "", "active", "", LayerDefault);
 
@@ -197,8 +194,8 @@ internal static partial class MemoryWriteBody
     private static object? HourOf(SqliteRow row, string? guess)
     {
         var written = row["created_at"] as string ?? "";
-        return guess is { Length: >= 4 } && written.Length >= 4 && (BiteBroken("later-year-taken") || string.CompareOrdinal(guess, 0, written, 0, 4) <= 0)
-            ? (BiteBroken("old-hour-kept") ? row["happened_at"] : guess)
+        return guess is { Length: >= 4 } && written.Length >= 4 && string.CompareOrdinal(guess, 0, written, 0, 4) <= 0
+            ? guess
             : row["happened_at"];
     }
 
@@ -245,9 +242,7 @@ internal static partial class MemoryWriteBody
             throw new BodyRequestException("в запросе нет ни источника, ни условия, ни предмета — дописывать нечего");
         OnlyOwn(io, who, lost);
         return OneRecord(io, who, lost, id,
-                         conn => conn.Execute(BiteBroken("fields-wiped")
-                             ? FieldsUpdate.Replace("COALESCE(?, source)", "?", StringComparison.Ordinal)
-                             : FieldsUpdate, source, condition, subject, id, who.Role));
+                         conn => conn.Execute(FieldsUpdate, source, condition, subject, id, who.Role));
     }
 
     /// <summary>record-revoke: пометить запись снятой. Текст записи остаётся: чем снято, важнее самого снятия.</summary>
@@ -257,8 +252,7 @@ internal static partial class MemoryWriteBody
         var id = ReqLong(r, "id");
         var note = Req(r, "note");
         OnlyOwn(io, who, lost);
-        return OneRecord(io, who, lost, id, conn => conn.Execute(BiteBroken("stranger-record-revoked")
-            ? RevokeUpdate.Replace("role=?", "? IS NOT NULL", StringComparison.Ordinal) : RevokeUpdate, Now(conn), note, id, who.Role));
+        return OneRecord(io, who, lost, id, conn => conn.Execute(RevokeUpdate, Now(conn), note, id, who.Role));
     }
 
     /// <summary>Правка одной записи. Ответ: changed (1 или 0) и owner — чья это запись, когда у роли такой нет (null — записи
@@ -296,7 +290,7 @@ internal static partial class MemoryWriteBody
             {
                 p.Step = $"запись #{id}";
                 conn.Execute(LayerUpdate, to, at, who.Actor, id, who.Role, from);
-                if (conn.RowCount != 1 && !BiteBroken("layer-half-moved"))
+                if (conn.RowCount != 1)
                     throw CardsCommon.Die(io, $"{lost}: запись #{id} роли {who.Role} больше не в слое {from} — память "
                                               + "изменена другим вызовом, пока шёл этот. Повтори вызов");
             }

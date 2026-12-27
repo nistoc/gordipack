@@ -28,9 +28,6 @@ namespace GordiWall;
 /// </summary>
 internal static partial class MemoryWriteBody
 {
-    internal static bool BiteBroken(string name) =>
-        Environment.GetEnvironmentVariable("BITE_MEMORY_WRITE_BREAK") == name;
-
     private static readonly string[] Commands =
         ["save", "look", "archive-move", "archive-address", "records", "record-fields", "record-revoke", "record-layer"];
 
@@ -46,8 +43,8 @@ internal static partial class MemoryWriteBody
 
     // ───────────── запрос ─────────────
 
-    /// <summary>Общее у всех подкоманд: база, холостой ли прогон, чья память, чья рука пишет и что — для проверок записи.</summary>
-    private sealed record Caller(string Db, bool DryRun, string Role, string Actor, WriteItem Item);
+    /// <summary>Общее у всех подкоманд: база, холостой ли прогон, чья память и чья рука пишет.</summary>
+    private sealed record Caller(string Db, bool DryRun, string Role, string Actor);
 
     /// <summary>Что клиент прочитал перед записью: отпечаток текста (null — раздела не было) и номер последней версии
     /// (null — версий нет или нет самой истории).</summary>
@@ -58,8 +55,7 @@ internal static partial class MemoryWriteBody
     {
         if (request.ValueKind != JsonValueKind.Object) throw new BodyRequestException("запрос должен быть объектом JSON");
         var cmd = Req(request, "cmd");
-        var (db, dry, actor) = (Req(request, "db"), Flag(request, "dry_run"), Req(request, "actor"));
-        var who = new Caller(db, dry, Req(request, "role"), actor, ItemOf(request, cmd, db, dry, actor));
+        var who = new Caller(Req(request, "db"), Flag(request, "dry_run"), Req(request, "role"), Req(request, "actor"));
         if (who.Role.Length == 0 || who.Actor.Length == 0)
             throw new BodyRequestException("ключи «role» и «actor»: имя роли не может быть пустым");
         try
@@ -80,7 +76,7 @@ internal static partial class MemoryWriteBody
         }
         catch (CardsExit e)
         {
-            return WriteRefusals.Count(who.Item, e);
+            return e.Code;
         }
     }
 
@@ -141,7 +137,6 @@ internal static partial class MemoryWriteBody
         {
             try
             {
-                WriteChecks.Before(io, conn, who.Item, lost);
                 answer = work(conn, p);
             }
             catch (Exception e) when (e is not CardsExit)
@@ -190,19 +185,16 @@ internal static partial class MemoryWriteBody
         var body = row is null ? null : TextOf(row[0], "phoenix.body");
         var last = HasTable(conn, "phoenix_history") ? conn.One(LastVersion, who.Role, section) : null;
         var version = last?[0] as long?;
-        if (!BiteBroken("seen-not-checked")
-            && (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal)
-                || (version != seen.Version && !BiteBroken("version-not-checked"))))
+        if (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal) || version != seen.Version)
         {
             // Называем версию, которая успела раньше: по номеру и часу её находят одной командой. Номер прежний —
             // значит, текст сменили мимо истории версий: называть прочитанную версию «последней» было бы неправдой
-            var now = version is { } v && v != seen.Version ? (BiteBroken("winner-not-named") ? "версия уже другая"
-                    : $"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})")
+            var now = version is { } v && v != seen.Version ? $"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})"
                 : row is null ? "раздела больше нет"
                 : $"текст сохранён {row[1]} UTC, новой версии у него нет";
             io.PrintErr($"{lost}: раздел {who.Role}/{section} изменён другим вызовом, пока шёл этот — {now}; "
                         // по словам «версии id=» договор узнаёт исход «расхождение» (memory_write, mismatch_when)
-                        + $"запись готовилась от {(seen.Version is { } s ? (BiteBroken("read-version-not-named") ? "прежнего текста" : $"версии id={s}") : "версии без номера")}. "
+                        + $"запись готовилась от {(seen.Version is { } s ? $"версии id={s}" : "версии без номера")}. "
                         + "Прочитай раздел заново, внеси правку и повтори");
             throw new CardsExit(1);
         }
@@ -212,7 +204,7 @@ internal static partial class MemoryWriteBody
     /// <summary>Роль разбирает и сжимает только свою память; правка чужого раздела — только подкомандой save.</summary>
     private static void OnlyOwn(BodyOutput io, Caller who, string lost)
     {
-        if (BiteBroken("foreign-hand-allowed") || string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;
+        if (string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;
         throw CardsCommon.Die(io, $"{lost}: {who.Actor} правит память роли {who.Role}, а роль разбирает только свою");
     }
 
@@ -220,7 +212,7 @@ internal static partial class MemoryWriteBody
     {
         p.Step = "начало записи";
         // в холостом прогоне фиксации нет, и транзакция прежнего шага может быть ещё открыта
-        if (!conn.InTransaction) conn.Db.Exec(BiteBroken("lock-not-taken") ? "BEGIN" : "BEGIN IMMEDIATE");
+        if (!conn.InTransaction) conn.Db.Exec("BEGIN IMMEDIATE");
     }
 
     private static void Commit(CardsConn conn, Progress p)

@@ -8,12 +8,9 @@ namespace GordiWall;
 /// sys.exit(код) и sys.exit(текст) у инструментов карточек: прерывает команду, не трогая уже напечатанное.
 /// Бросают общие куски (CardsCommon, RefsCheck); тело ловит его в Run и возвращает <see cref="Code"/>.
 /// </summary>
-internal sealed class CardsExit(int code, string? check = null) : Exception
+internal sealed class CardsExit(int code) : Exception
 {
     public int Code { get; } = code;
-
-    /// <summary>Имена проверок записи, которые отказали (WriteChecks); null — отказало само тело.</summary>
-    public string? Check { get; } = check;
 }
 
 /// <summary>
@@ -96,7 +93,7 @@ internal sealed class CardsConn : IDisposable
     /// </summary>
     public void Savepoint(string name)
     {
-        if (!InTransaction && !MemoryWriteBody.BiteBroken("write-goes-on"))
+        if (!InTransaction)
             throw new InvalidOperationException("транзакция записи оборвалась, точку возврата ставить не в чем");
         Db.Exec($"SAVEPOINT {name}");
     }
@@ -225,8 +222,7 @@ internal static class CardsCommon
     /// Отказ, унёсший открытую транзакцию, сюда не входит: по этому признаку отказ глушат и пишут дальше.
     /// </summary>
     public static bool IsOperationalError(SqliteException e) =>
-        (MemoryWriteBody.BiteBroken("disk-failure-swallowed") || MemoryWriteBody.BiteBroken("write-goes-on")
-         || !e.TransactionLost) && (e.Code & 0xff) is 1 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 13 or 14 or 15 or 16 or 17;
+        !e.TransactionLost && (e.Code & 0xff) is 1 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 13 or 14 or 15 or 16 or 17;
 
     // ───────────── набор задач (пул) и направление ─────────────
 

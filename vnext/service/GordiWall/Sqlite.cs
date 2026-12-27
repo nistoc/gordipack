@@ -58,7 +58,6 @@ internal static class SqliteNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int sqlite3_value_bytes(IntPtr val);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void sqlite3_result_text(IntPtr ctx, byte[] s, int n, IntPtr destructor);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void sqlite3_result_int64(IntPtr ctx, long v);
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void sqlite3_result_error_code(IntPtr ctx, int code);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern void sqlite3_result_error(IntPtr ctx, byte[] msg, int n);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int sqlite3_busy_timeout(IntPtr db, int ms);
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] public static extern int sqlite3_exec(IntPtr db, byte[] sql, IntPtr cb, IntPtr arg, out IntPtr err);
@@ -202,8 +201,6 @@ internal sealed class SqliteDb : IDisposable
     /// флаг правдив, побочных действий у функции нет; только у неё одной.</summary>
     public void RegisterWritesOnlyFunction()
     {
-        Register("bite_disk_failure", 0, FlagUtf8 | FlagInnocuous,
-                 (ctx, _, _) => SqliteNative.sqlite3_result_error_code(ctx, 10));
         foreach (var argCount in new[] { 0, 1 })
             RegisterIntFunction(WritesOnlyFunctionName, () => 1, FlagUtf8 | FlagInnocuous, argCount);
     }

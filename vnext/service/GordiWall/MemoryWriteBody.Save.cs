@@ -60,25 +60,14 @@ internal static partial class MemoryWriteBody
                              Req(r, "reason"), OptLong(r, "keep_versions") ?? 0, Req(r, "archive_rule"),
                              Req(r, "audit_diff"), OneOf(r, "snapshot", "save"), ParseRecords(r), ParseGone(r));
         if (a.KeepVersions < 1) throw new BodyRequestException("ключ «keep_versions»: нужно целое не меньше 1");
-        if (PyText.Strip(a.Body).Length == 0 && !BiteBroken("empty-text-saved")) throw new BodyRequestException("ключ «body»: текст раздела пуст");
+        if (PyText.Strip(a.Body).Length == 0) throw new BodyRequestException("ключ «body»: текст раздела пуст");
         const string lost = "память роли НЕ записана";
         return Write(io, who, lost, (conn, p) =>
         {
             Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
-            if (BiteBroken("touch-survives-refusal"))
-            {
-                Touch(conn, p, who, a.Touch, a.Chat);
-                conn.Commit();
-                Begin(conn, p);
-            }
             var (before, savedAt) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
             CheckGone(io, before, a.Gone, lost);
-            if (BiteBroken("snapshot-before-touch"))
-            {
-                Snapshot(conn, p, a.Chat, who.Actor, a.Snapshot, Now(conn));
-                a = a with { Snapshot = null };
-            }
             var touched = Touch(conn, p, who, a.Touch, a.Chat);
             var at = Now(conn);
 
@@ -97,21 +86,14 @@ internal static partial class MemoryWriteBody
                 if (HasTable(conn, "phoenix_history_archive"))
                 {
                     p.Step = "вынос лишних версий в архив";
-                    if (!BiteBroken("versions-not-archived")) conn.Execute(MoveVersions, who.Actor, a.ArchiveRule, who.Role, a.Section, who.Role, a.Section,
+                    conn.Execute(MoveVersions, who.Actor, a.ArchiveRule, who.Role, a.Section, who.Role, a.Section,
                                  a.KeepVersions, who.Role, a.Section);
-                    conn.Execute(BiteBroken("longest-version-lost")
-                        ? DropMovedVersions.Replace("body_chars DESC", "body_chars", StringComparison.Ordinal)
-                        : DropMovedVersions, who.Role, a.Section, who.Role, a.Section, a.KeepVersions, who.Role,
+                    conn.Execute(DropMovedVersions, who.Role, a.Section, who.Role, a.Section, a.KeepVersions, who.Role,
                                  a.Section);
                     archived = conn.RowCount;
                 }
             }
 
-            if (BiteBroken("save-in-parts"))
-            {
-                conn.Commit();
-                Begin(conn, p);
-            }
             p.Step = "журнал";
             conn.Execute(InsertAudit, who.Actor, "save_phoenix", $"phoenix.{who.Role}.{a.Section}", a.AuditDiff);
             var gone = ArchiveGone(conn, p, who, a.Section, a.Gone, savedAt, at);
@@ -201,9 +183,7 @@ internal static partial class MemoryWriteBody
             var at = Now(conn);
             p.Step = "отметка взгляда";
             var looked = HasColumn(conn, "phoenix", "confirmed_at");
-            if (looked) conn.Execute(BiteBroken("look-renews-text-age")
-                ? UpdateLook.Replace("confirmed_at = ?", "confirmed_at = ?1, saved_at = ?1", StringComparison.Ordinal)
-                : UpdateLook, at, who.Role, a.Section);
+            if (looked) conn.Execute(UpdateLook, at, who.Role, a.Section);
             if (a.AuditDiff is not null)
             {
                 p.Step = "журнал";
@@ -239,8 +219,7 @@ internal static partial class MemoryWriteBody
     }
 
     /// <summary>Отменил ли сбой только свою часть записи. Транзакции уже нет — отменено всё, и продолжать нельзя.</summary>
-    private static bool OnlyThisPart(CardsConn conn, Exception e) =>
-        e is not CardsExit && (BiteBroken("disk-failure-as-part") || conn.InTransaction);
+    private static bool OnlyThisPart(CardsConn conn, Exception e) => e is not CardsExit && conn.InTransaction;
 
     /// <summary>Снимок отметки прочитанного в точке возврата: его сбой — строка, память сохраняется без него.</summary>
     private static List<string> Snapshot(CardsConn conn, Progress p, TouchArgs chat, string actor, string? how, string at)

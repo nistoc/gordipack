@@ -58,6 +58,9 @@ import mezo_paths  # noqa: E402
 import mezo_target  # noqa: E402 — какую копию испытываем, решается ОДНИМ местом
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
+sys.path.insert(0, str(mezo_target.scripts_root()))
+import mezo_read  # noqa: E402 — свои записки функция спрашивает у службы
+
 LAG = mezo_target.script("phoenix_lag.py")
 # У собранного контура проверка лежит рядом с phoenix_lag.py в .mezosync/scripts — испытуем эту пару;
 # в пакете её там нет (она в vnext/prototype) — тогда копия из каталога приёмки.
@@ -250,7 +253,7 @@ def main() -> int:
     spec = importlib.util.spec_from_file_location("phoenix_lag_copy", lag_copy)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    con = sqlite3.connect(f"file:{db2}?mode=ro", uri=True)
+    con = mezo_read.connect(db2, lag_copy)
     line = module.lag_line(con)
     con.close()
     case("⑪", "строка hook (lag_line) на базе случая ② молчит",

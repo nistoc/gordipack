@@ -45,6 +45,7 @@ import mezo_target  # noqa: E402 — какую копию испытываем,
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
 sys.path.insert(0, str(mezo_target.scripts_root()))
+import mezo_read  # noqa: E402
 import phoenix_lag as pl  # noqa: E402
 
 CASES = DIFFER = 0
@@ -63,8 +64,9 @@ def build(db, phoenix=True):
     """База стенда: лента, отметки прочитанного, реестр ролей и (по желанию) память."""
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, writer_role TEXT, "
-                "timestamp TEXT, body_md TEXT, priority TEXT DEFAULT 'normal')")
-    con.execute("CREATE TABLE read_cursors (reader_role TEXT PRIMARY KEY, last_read_id INTEGER)")
+                "timestamp TEXT, body_md TEXT, priority TEXT DEFAULT 'normal', tags TEXT)")
+    con.execute("CREATE VIEW messages_all AS SELECT *, 'live' AS source FROM messages")
+    con.execute("CREATE TABLE read_cursors (reader_role TEXT PRIMARY KEY, last_read_id INTEGER, updated_at TEXT)")
     con.execute("CREATE TABLE roles (role TEXT PRIMARY KEY, lifecycle TEXT)")
     if phoenix:
         con.execute("CREATE TABLE phoenix (role TEXT, section TEXT, body TEXT, saved_at TEXT, "
@@ -75,7 +77,7 @@ def build(db, phoenix=True):
 
 def role(con, name, lifecycle="alive"):
     con.execute("INSERT INTO roles VALUES (?, ?)", (name, lifecycle))
-    con.execute("INSERT INTO read_cursors VALUES (?, 0)", (name,))
+    con.execute("INSERT INTO read_cursors VALUES (?, 0, NULL)", (name,))
 
 
 def save(con, name, section, at):
@@ -94,6 +96,16 @@ def note(con, name, at, body=WORK):
 def confirm(con, name, section, at):
     """«Перечитал, правок нет» — то, что пишет save-phoenix.py --confirm: двигается только взгляд."""
     con.execute("UPDATE phoenix SET confirmed_at=? WHERE role=? AND section=?", (at, name, section))
+
+
+def lag_line(con):
+    """Строка hook по базе стенда. Свои записки функция спрашивает у службы по имени запроса — соединение ей даёт она."""
+    con.commit()
+    service = mezo_read.connect(con.execute("PRAGMA database_list").fetchone()[2], pl.__file__)
+    try:
+        return pl.lag_line(service)
+    finally:
+        service.close()
 
 
 def stand_db(tmp, name, phoenix=True):
@@ -129,7 +141,7 @@ def main() -> int:
     role(con, "COORD")
     note(con, "COORD", "2026-09-26 09:00:00")
     save(con, "COORD", "state", "2026-09-26 10:00:00")
-    r1 = pl.lag_line(con)
+    r1 = lag_line(con)
     ok &= case("① роль сохранилась после своей последней записки — строки нет (контроль)",
                r1 is None, f"строка: {r1!r}")
 
@@ -138,7 +150,7 @@ def main() -> int:
     save(con, "COORD", "state", "2026-09-26 10:00:00")
     note(con, "COORD", "2026-09-26 11:00:00")
     note(con, "COORD", "2026-09-26 15:00:00")
-    r2 = pl.lag_line(con) or ""
+    r2 = lag_line(con) or ""
     ok &= case("② работа 5 ч после сохранения state — роль, часы, число записок, признак и --confirm",
                "COORD 5 ч, записок со сменой состояния после 2 (commit)" in r2 and "💾" in r2
                and "--section state --confirm" in r2,
@@ -148,7 +160,7 @@ def main() -> int:
     role(con, "ING")
     save(con, "ING", "state", "2026-09-20 10:00:00")
     note(con, "ING", "2026-09-20 10:00:10")
-    r3 = pl.lag_line(con)
+    r3 = lag_line(con)
     ok &= case("③ записка через секунды после сохранения (давнего) — не отставание",
                r3 is None,
                "сохранение шестидневной давности само по себе не крик: роль с тех пор не работала",
@@ -159,7 +171,7 @@ def main() -> int:
     save(con, "TAXO", "state", "2026-09-26 10:00:00")
     save(con, "TAXO", "plan", "2026-09-26 18:00:00")
     note(con, "TAXO", "2026-09-26 16:00:00")
-    r4 = pl.lag_line(con) or ""
+    r4 = lag_line(con) or ""
     ok &= case("④ state старый, другой раздел свежий — отставание ЕСТЬ: мерим по state",
                "TAXO 6 ч" in r4,
                "запись мелкого раздела не глушит строку при устаревшем положении дел",
@@ -169,7 +181,7 @@ def main() -> int:
     role(con, "STUD")
     save(con, "STUD", "plan", "2026-09-26 10:00:00")
     note(con, "STUD", "2026-09-26 15:00:00")
-    r5 = pl.lag_line(con) or ""
+    r5 = lag_line(con) or ""
     ok &= case("⑤ раздела state нет — мерим по самому свежему и говорим это",
                "STUD 5 ч" in r5 and "раздела state нет — по plan" in r5,
                r5.splitlines()[0][-70:] if r5 else "строки нет", differ=True)
@@ -180,14 +192,14 @@ def main() -> int:
     for who in ("EYE", "CORE"):
         save(con, who, "state", "2026-09-26 10:00:00")
         note(con, who, "2026-09-26 16:00:00")
-    r6 = pl.lag_line(con) or ""
+    r6 = lag_line(con) or ""
     ok &= case("⑥ закрытая роль в строку не попадает",
                "CORE 6 ч" in r6 and "EYE" not in r6,
                "закрытая роль не проснётся: крик о ней — шум для всех", differ=True)
 
     con = stand_db(tmp, "c7", phoenix=False)
     role(con, "RCC")
-    r7 = pl.lag_line(con) or ""
+    r7 = lag_line(con) or ""
     ok &= case("⑦ таблицы памяти нет — строка о сбое, а не молчание",
                "НЕ посчитано" in r7,
                r7.strip()[:90] if r7 else "молчание — прочлось бы как «все сохранены»", differ=True)
@@ -220,7 +232,7 @@ def main() -> int:
     role(con, "STUD")
     save(con, "STUD", "state", "2026-09-26 10:00:00")
     note(con, "STUD", "2026-09-26 16:00:00", ACK)
-    r10 = pl.lag_line(con)
+    r10 = lag_line(con)
     ok &= case("⑩ после сохранения только «принято» — строки нет",
                r10 is None,
                "ответ на опрос состояния роли не меняет; прежде это было «6 ч отставания»"
@@ -230,7 +242,7 @@ def main() -> int:
     role(con, "TAXO")
     save(con, "TAXO", "state", "2026-09-26 10:00:00")
     note(con, "TAXO", "2026-09-26 15:00:00", "по слову владельца 14:50 UTC беру заявку")
-    r11 = pl.lag_line(con) or ""
+    r11 = lag_line(con) or ""
     ok &= case("⑪ «слово владельца» — смена состояния, признак назван в строке",
                "TAXO 5 ч" in r11 and "(слово владельца)" in r11,
                r11.splitlines()[0][-80:] if r11 else "строки нет", differ=True)
@@ -240,7 +252,7 @@ def main() -> int:
     save(con, "CORE", "state", "2026-09-26 10:00:00")
     note(con, "CORE", "2026-09-26 15:00:00")
     confirm(con, "CORE", "state", "2026-09-26 16:00:00")
-    r12 = pl.lag_line(con)
+    r12 = lag_line(con)
     ok &= case("⑫ подтверждение (--confirm) позже записки гасит отставание",
                r12 is None,
                "честное «перечитал, правок нет» не требует пересохранять неизменный текст"

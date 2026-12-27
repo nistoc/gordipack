@@ -57,7 +57,7 @@ internal static partial class MemoryWriteBody
             if (before is null) throw CardsCommon.Die(io, $"{lost}: раздела {who.Role}/{section} нет");
             // Счёт знаков ДО записи: унесённое и оставшееся обязаны составить прежний текст, иначе перенос потерял бы часть
             var total = PyText.Length(rest) + moved.Sum(m => PyText.Length(m.Body));
-            if (total != PyText.Length(before) && !BiteBroken("chars-not-counted"))
+            if (total != PyText.Length(before))
                 throw CardsCommon.Die(io, $"{lost}: унесённое и оставшееся — {total} знаков, а в разделе "
                                           + $"{PyText.Length(before)}. Знаки не сошлись");
             var at = Now(conn);
@@ -70,14 +70,8 @@ internal static partial class MemoryWriteBody
             long? version = null;
             if (HasTable(conn, "phoenix_history"))
             {
-                if (BiteBroken("archive-in-parts"))
-                {
-                    conn.Commit();
-                    Begin(conn, p);
-                }
                 p.Step = "версия раздела";
-                conn.Execute(InsertVersion, who.Role, section, rest, (long)PyText.Length(rest),
-                             BiteBroken("archive-hours-differ") ? "2001-01-01 00:00:00" : at, who.Actor, reason,
+                conn.Execute(InsertVersion, who.Role, section, rest, (long)PyText.Length(rest), at, who.Actor, reason,
                              (long)PyText.Length(before));
                 version = conn.LastRowId;
             }

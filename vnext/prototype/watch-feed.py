@@ -85,7 +85,7 @@ def poll_feed(db: pathlib.Path, role: str, st: dict, service: dict) -> list[str]
         events.append(f"⚠️ наблюдатель {role}: служба чтения умерла после прошлого опроса — заведена новая")
     service["pid"] = con.service_pid
     if "last_seen" not in st:
-        st["last_seen"] = con.named("feed-last", not_by=None).fetchone()[0] or 0
+        st["last_seen"] = con.named("feed-last-live", not_by=None).fetchone()[0] or 0
         con.close()
         return events + [f"👁 наблюдатель {role} взведён (пилот): опрос ленты, точка отсчёта — "
                 f"записка #{st['last_seen']}. Событие = указатель; читать штатно: "
