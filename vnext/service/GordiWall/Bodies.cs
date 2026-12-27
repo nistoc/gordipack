@@ -259,36 +259,6 @@ internal static class Bodies
             }
         });
 
-        allOk &= RunStep(io, 4, "отказ чтения мимо службы: прежним путём открывается база, лежащая за указателем", () =>
-        {
-            var sub = Path.Combine(dir, "папка проверки указателя " + Guid.NewGuid().ToString("N")[..8]);
-            var file = Path.Combine(sub, "база.db");
-            var moved = Path.Combine(sub, SqliteDb.MovedFolder, "база.db");
-            Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
-            try
-            {
-                using (var real = SqliteDb.CreateNew(moved)) real.Exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('из базы')");
-                using (var pointer = SqliteDb.CreateNew(file + ".new"))
-                    pointer.Exec($"PRAGMA application_id = {SqliteDb.PointerId}; CREATE VIEW t AS SELECT 'из указателя' AS v");
-                string? early = null;
-                try { using var _ = SqliteDb.OpenExisting(file); } catch (SqliteException e) { early = e.Message; }
-                if (early?.Contains("read-guard.py", StringComparison.Ordinal) != true) return $"база только на новом месте, а отказ не назвал команду: {early}";
-                File.Move(file + ".new", file);
-                var uri = $"file:{file.Replace('\\', '/')}?mode=ro";
-                foreach (var (how, open) in new (string, Func<SqliteDb>)[] {
-                    ("путём", () => SqliteDb.OpenExisting(file)), ("только на чтение", () => SqliteDb.OpenReadOnly(file, 1000)), ("строкой file:", () => SqliteDb.OpenUri(uri)) })
-                {
-                    using var db = open();
-                    if (db.Query("SELECT v FROM t")[0][0] as string is var got && got != "из базы") return $"открыто {how}: прочитано «{got}»";
-                }
-                return null;
-            }
-            finally
-            {
-                try { Directory.Delete(sub, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            }
-        });
-
         io.Print($"версия SQLite: {SqliteNative.Version()}");
         return allOk ? 0 : 1;
     }

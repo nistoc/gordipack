@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -215,70 +214,9 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>База в памяти — для проверок самой библиотеки (версия, FTS5).</summary>
     public static SqliteDb OpenMemory() => Open(":memory:", OpenReadWrite | OpenCreate);
 
-    // ОТКАЗ ЧТЕНИЯ МИМО СЛУЖБЫ (scripts/read-guard.py, по умолчанию выключен). Когда он включён, база лежит в wall/base/, а на её прежнем
-    // месте — указатель: файл с этим числом в заголовке (application_id). То же число — в scripts/mezo_paths.py (READ_GUARD_ID).
-    internal const uint PointerId = 0x4D5A5244;
-    internal const string MovedFolder = "wall/base/";
-    private const int PointerIdAt = 68, CannotOpen = 14;
-
-    // Файл → указатель ли это. На Linux закрытие файла снимает все замки процесса на нём, поэтому заголовок читается один раз — до первого
-    // соединения процесса с этим файлом.
-    private static readonly ConcurrentDictionary<string, bool> Pointers = new();
-
-    /// <summary>Что открывать: на названном месте указатель — настоящий файл базы, иначе то, что назвал вызывающий. Программы и роли
-    /// называют прежний путь; куда переехала база, знает только этот метод.</summary>
-    private static string RealFile(string path, int flags)
-    {
-        if (path is "" or ":memory:") return path;
-        var isUri = (flags & OpenUriFlag) != 0 && path.StartsWith("file:", StringComparison.Ordinal);
-        var end = isUri ? path.IndexOfAny(['?', '#']) : -1;
-        var name = end < 0 ? path : path[..end];
-        var moved = name.Insert(Math.Max(name.LastIndexOfAny(['/', '\\']) + 1, isUri ? "file:".Length : 0), MovedFolder);
-        var file = isUri ? UriFile(name) : name;
-        try
-        {
-            if (!Pointers.TryGetValue(Path.GetFullPath(file), out var pointer))
-            {
-                var head = new byte[PointerIdAt + 4];
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
-                if (stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false) == 0) throw new FileNotFoundException();
-                pointer = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(PointerIdAt)) == PointerId;
-                Pointers[Path.GetFullPath(file)] = pointer;
-            }
-            if (!pointer) return path;
-            var real = isUri ? UriFile(moved) : moved;
-            if (File.Exists(real)) return moved + path[name.Length..];
-            throw new SqliteException(CannotOpen, $"база контура не на месте: в {file} только указатель, а самого файла {real} нет");
-        }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
-        {
-            // Нет файла или он пуст: либо базы нет вовсе (скажет сама SQLite), либо включение отказа чтения оборвалось между двумя переносами
-            var real = isUri ? UriFile(moved) : moved;
-            if (!File.Exists(real)) return path;
-            var command = $"python \"{Path.GetDirectoryName(Path.GetFullPath(file))}/scripts/read-guard.py\" --db \"{file}\"".Replace('\\', '/');
-            throw new SqliteException(CannotOpen, $"база цела и лежит в {real}, а на прежнем месте её нет: включение отказа чтения оборвалось. " +
-                $"Довести до конца: {command}");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return path;                                 // не прочесть — причину назовёт сама SQLite
-        }
-    }
-
-    /// <summary>Файл из строки «file:…» — как её понимает SQLite: без узла, без «/» перед буквой диска, «%XX» раскрыты.</summary>
-    private static string UriFile(string uri)
-    {
-        var name = uri["file:".Length..];
-        if (name.StartsWith("//", StringComparison.Ordinal))
-            name = name.IndexOf('/', 2) is var slash and >= 0 ? name[slash..] : "";
-        if (OperatingSystem.IsWindows() && name is ['/', _, ':', ..]) name = name[1..];
-        return Uri.UnescapeDataString(name);
-    }
-
     private static SqliteDb Open(string path, int flags, int busyMs = BusyTimeoutMs)
     {
         SqliteNative.Init();
-        path = RealFile(path, flags);
         var rc = SqliteNative.sqlite3_open_v2(SqliteNative.ZeroTerminated(path), out var handle, flags, IntPtr.Zero);
         if (rc != 0)
         {

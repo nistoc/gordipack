@@ -129,7 +129,6 @@ def main():
     ap.add_argument('--live', default=LIVE_DEFAULT)
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
-    a.live = str(mezo_paths.real_db(a.live))
     if a.selftest:
         sys.exit(selftest(a.live))
     live = sqlite3.connect(f'file:{a.live}?mode=ro', uri=True)
