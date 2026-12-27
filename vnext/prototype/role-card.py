@@ -33,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read  # noqa: E402 — чтение базы через службу
 
 # Куда кладётся карточка. Имя — ЧЕТВЁРТЫЙ вид в договоре обмена, рядом с ask/answer/status.
 # Порождаемое имя отличают по приставке `card.`: сосед по нему видит, что файл собран
@@ -47,7 +48,7 @@ def bridges_root(container: Path) -> Path:
 def _group_name(db: Path) -> str:
     """Имя нашей группы — из базы. Впечатать его сюда значило бы отдать соседу наш образец
     с нашим же именем внутри: у него он молча выберет не те папки."""
-    con = sqlite3.connect(str(db))
+    con = mezo_read.connect(db, __file__)
     try:
         row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
     except sqlite3.OperationalError:
@@ -58,7 +59,7 @@ def _group_name(db: Path) -> str:
 
 def collect(db: Path, role: str) -> dict:
     """Всё, что база знает о роли. Пустое поле остаётся ПУСТЫМ и называется вслух."""
-    con = sqlite3.connect(str(db))
+    con = mezo_read.connect(db, __file__)
     con.row_factory = sqlite3.Row
     r = con.execute("SELECT role, lifecycle, lifecycle_at, lifecycle_by, lifecycle_reason,"
                     " zone, seen_in FROM roles WHERE role = ?", (role,)).fetchone()
@@ -83,9 +84,9 @@ def collect(db: Path, role: str) -> dict:
         skills = con.execute(
             "SELECT skill, evidence, measured_at, until_cond, written_by FROM role_skill"
             " WHERE role = ? ORDER BY measured_at DESC, id", (role,)).fetchall()
-        место_есть = True
+        has_skill_table = True
     except sqlite3.OperationalError:
-        skills, место_есть = [], False
+        skills, has_skill_table = [], False
 
     card = {
         "роль": r["role"],
@@ -94,7 +95,7 @@ def collect(db: Path, role: str) -> dict:
         "зона": r["zone"] or "",
         "права": [dict(x) for x in rights],
         "умения": [dict(x) for x in skills],
-        "место_под_умения": место_есть,
+        "место_под_умения": has_skill_table,
     }
     con.close()
     return card

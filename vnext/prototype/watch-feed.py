@@ -25,6 +25,9 @@ r"""Наблюдатель ленты (ПИЛОТ, слово владельца
 в каждом ходу — мёртвый наблюдатель ВИДЕН, а не молчит (условие устойчивости ③
 из разбора: авто-остановку среды роль обязана замечать).
 
+СЛУЖБА. Базу читает служба контура: один её процесс на всё время наблюдения. Умерла — это
+названо строкой, следующий опрос заводит новую.
+
 ⚠️ ПЕРВЫЙ ЗАПУСК НЕ ВЫВАЛИВАЕТ ИСТОРИЮ: точка отсчёта — нынешняя голова ленты.
 Долг прошлого виден хуком и штатным чтением; наблюдатель отвечает за НОВОЕ.
 
@@ -43,9 +46,10 @@ r"""Наблюдатель ленты (ПИЛОТ, слово владельца
 import argparse
 import json
 import pathlib
-import sqlite3
 import sys
 import time
+
+import mezo_read       # чтение базы — через службу
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 HERE = pathlib.Path(__file__).resolve().parent
@@ -72,20 +76,24 @@ def save_state(role: str, st: dict, stand: bool = False) -> None:
     state_path(role, stand).write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
 
 
-def опрос(db: pathlib.Path, role: str, st: dict) -> list[str]:
-    """→ строки-события. Двигает last_seen по ВСЕМ просмотренным, не только подходящим."""
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=2.0)
-    con.execute("PRAGMA query_only=ON")
+def poll_feed(db: pathlib.Path, role: str, st: dict, service: dict) -> list[str]:
+    """→ строки-события. Двигает last_seen по ВСЕМ просмотренным, не только подходящим.
+    service — номер процесса службы с прошлого опроса: сменился — прежняя умерла, и об этом строка."""
+    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)
+    events = []
+    if service.get("pid", con.service_pid) != con.service_pid:
+        events.append(f"⚠️ наблюдатель {role}: служба чтения умерла после прошлого опроса — заведена новая")
+    service["pid"] = con.service_pid
     if "last_seen" not in st:
         st["last_seen"] = con.execute("SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0]
         con.close()
-        return [f"👁 наблюдатель {role} взведён (пилот): опрос ленты, точка отсчёта — "
+        return events + [f"👁 наблюдатель {role} взведён (пилот): опрос ленты, точка отсчёта — "
                 f"записка #{st['last_seen']}. Событие = указатель; читать штатно: "
                 f"read-messages + ack"]
-    есть_поле = bool(con.execute(
+    has_field = bool(con.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table'"
         " AND name='message_addressee'").fetchone())
-    if есть_поле:
+    if has_field:
         # «адресовано» = поле (kind='to') ИЛИ @РОЛЬ в шапке — объединение, см. шапку ①.
         rows = con.execute(
             "SELECT m.id, m.writer_role, m.priority, SUBSTR(m.body_md,1,200), m.timestamp,"
@@ -98,24 +106,23 @@ def опрос(db: pathlib.Path, role: str, st: dict) -> list[str]:
             "SELECT id, writer_role, priority, SUBSTR(body_md,1,200), timestamp"
             " FROM messages WHERE id > ? ORDER BY id", (st["last_seen"],))]
     con.close()
-    события = []
-    for mid, writer, prio, шапка, ts, полем in rows:
+    for mid, writer, prio, header, ts, by_field in rows:
         st["last_seen"] = mid
         if writer == role:
             continue
-        адресовано = bool(полем) or f"@{role}" in (шапка or "")
+        addressed = bool(by_field) or f"@{role}" in (header or "")
         # 🩸 high И critical — важности взяты замером по базе (normal·high·critical),
         # первая редакция знала только high: та же щель, что в строке сводки, найденная
         # @OPSSRE (записка #3788). Одно место починки мало — меряй по каталогу.
-        важно = (prio or "") in ("high", "critical")
-        if not (адресовано or важно):
+        urgent = (prio or "") in ("high", "critical")
+        if not (addressed or urgent):
             continue
-        первая = next((l.strip() for l in (шапка or "").splitlines() if l.strip()), "")[:100]
-        признак = "адресовано тебе" if адресовано else f"важность {prio}"
-        события.append(f"📨 лента: #{mid} от {writer} ({ts[:16]} UTC, {признак}"
-                       f"{', high' if важно and адресовано else ''}): {первая} … "
-                       f"— читай штатно: read-messages --role {role} + ack")
-    return события
+        first_line = next((l.strip() for l in (header or "").splitlines() if l.strip()), "")[:100]
+        why = "адресовано тебе" if addressed else f"важность {prio}"
+        events.append(f"📨 лента: #{mid} от {writer} ({ts[:16]} UTC, {why}"
+                      f"{', high' if urgent and addressed else ''}): {first_line} … "
+                      f"— читай штатно: read-messages --role {role} + ack")
+    return events
 
 
 def main() -> int:
@@ -132,19 +139,23 @@ def main() -> int:
               flush=True)
         return 2
 
-    стенд = bool(a.db)
-    st = load_state(role, стенд)
-    проба = HERE / f".watch-probe-{role}"
+    stand = bool(a.db)
+    st = load_state(role, stand)
+    service: dict = {}
+    probe = HERE / f".watch-probe-{role}"
     while True:
         try:
-            for строка in опрос(db, role, st):
-                print(строка, flush=True)
-            if проба.exists():
-                проба.unlink()
+            for line in poll_feed(db, role, st, service):
+                print(line, flush=True)
+            if probe.exists():
+                probe.unlink()
                 print(f"🔔 ПРОБА ДОСТАВКИ (замер З1): опрос живой, голова ленты #{st.get('last_seen', '?')}, "
                       f"путь база→событие→разговор пройден. Если ты читаешь это, ожидая человека, — "
                       f"событие БУДИТ. Проба одноразовая, файл-флаг удалён", flush=True)
-            save_state(role, st, стенд)
+            save_state(role, st, stand)
+        except mezo_read.NoService as exc:
+            print(f"⚠️ наблюдатель {role}: опрос не удался, служба контура не ответила: {exc} "
+                  f"— следующая попытка через {a.interval}с", flush=True)
         except Exception as exc:  # noqa: BLE001 — сбой опроса называется, цикл живёт
             print(f"⚠️ наблюдатель {role}: опрос не удался ({exc.__class__.__name__}: {exc}) "
                   f"— следующая попытка через {a.interval}с", flush=True)
