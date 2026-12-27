@@ -48,8 +48,7 @@ git -C <стенд>/gp rev-parse HEAD
 База — одним из двух способов:
 
 ```bash
-# копия живой базы — средствами sqlite, а не копированием файла. Включён отказ чтения мимо службы (говорит guard-wall.py) —
-# живая база лежит в <контур>/.mezosync/wall/base/mezosync.db, а по прежнему адресу копировать нечего
+# копия живой базы — средствами sqlite, а не копированием файла
 python -c "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close(); s.close()" <живая база> <стенд>/.mezosync/mezosync.db
 ```
 

@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mezo_paths import resolve_db, live_scripts, container_root  # noqa: E402
+import mezo_memory  # noqa: E402 — не пора ли проверить память экзаменом
 import mezo_read  # noqa: E402 — чтение базы через службу
 from mezo_hints import clip  # noqa: E402 — обрыв текста, который виден
 
@@ -219,6 +220,7 @@ def main():
     backlog_debt, bloated, cards, rhythm_status = counts(conn, role)
     rhythm_active = rhythm_status == "active"
     group_name = group_label(conn)
+    exam = mezo_memory.exam_lines(conn, role, db)
     conn.close()
     if not rhythm_active:
         # Будильника не будет — и файл-поручение ему не нужен. Отказ «файла нет» здесь
@@ -267,6 +269,9 @@ def main():
                              "(vnext/prototype) либо сохраняй как есть.\n")
     else:
         volume_block = "   (больших разделов нет — сохраняй как есть)\n"
+    # Чат, который закрывается, — последний, кто помнит сверх памяти: чего в ней не хватает, дописать может только он
+    exam_block = "".join(f"   {line}\n" for line in (
+        "Сохранив память, проверь её: после закрытия чата дописать недостающее будет некому.", *exam)) if exam else ""
     tasks_block = "".join(f"   карточка #{i} — {clip(t, 70)}\n" for i, t in cards) \
         or "   (карточек пула на роли нет — первое дело возьми из ленты и стартовой сводки)\n"
 
@@ -309,7 +314,7 @@ def main():
 1. Сохрани память — все разделы свежими. Сначала перечитай СВОЮ последнюю записку
    в ленте (память отстаёт от неё), затем обнови отставшие разделы:
    python {S}/save-phoenix.py --role {role} --section <раздел> --file <файл>
-{volume_block}2. Прощальная записка в ленту: что сделано, что открыто, где след:
+{volume_block}{exam_block}2. Прощальная записка в ленту: что сделано, что открыто, где след:
    python {S}/write-message.py --role {role} --file <нота.md>
 3. Долг ленты (~{backlog_debt} записок) НЕ разбирай — его примет новый чат.
 После записки — стоп: не бери карточки, не правь файлы.

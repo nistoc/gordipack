@@ -24,6 +24,6 @@ jobs:
       - run: python scripts/mezo_wall.py build
       - uses: actions/upload-artifact@v5
         with:
-          name: service-af6c05a5e01a431a
-          path: vnext/service/wall-build/af6c05a5e01a431a
+          name: service-3a648a1c90916f80
+          path: vnext/service/wall-build/3a648a1c90916f80
           if-no-files-found: error

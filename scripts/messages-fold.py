@@ -86,7 +86,6 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import mezo_paths  # noqa: E402
 import mezo_refs  # noqa: E402
 try:
     import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
@@ -335,10 +334,9 @@ def main() -> int:
         return 2
 
     db = os.path.abspath(a.db or os.path.join(os.path.dirname(HERE), "mezosync.db"))
-    base = mezo_paths.real_db(db)
-    if not os.path.isfile(base):
+    if not os.path.isfile(db):
         sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: базы нет: {db}")
-    conn = sqlite3.connect(base)
+    conn = sqlite3.connect(db)
     if mezo_wall is not None:
         mezo_wall.register_writer(conn)
     if "messages_archive" not in {r[0] for r in conn.execute(
