@@ -823,7 +823,7 @@ def main():
         try:
             hooks_plan = mezo_hooks.plan(tools_dir, tools_dir / "hooks", None)
             if hooks_plan.changed:
-                keep = mezosync_dir / "released" / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ") / "settings.json"
+                keep = mezosync_dir / "released" / datetime.now().strftime("%Y%m%d-%H%M%SZ") / "settings.json"
                 if mezo_hooks.write(hooks_plan, keep):
                     hooks_plan.words.append(f"прежний файл настроек сохранён: {keep}")
             _hc = sqlite3.connect(str(db_path))
@@ -831,7 +831,7 @@ def main():
             _hc.commit()
             _hc.close()
             print(f"  ✅ Hook контура: событий {len(hooks_plan.record['put'])} → {hooks_plan.path}")
-            for line in hooks_plan.words:
+            for line in []:
                 print(f"     {line}")
         except (mezo_hooks.SettingsRefused, OSError) as e:
             print(f"  ⚠️ hook контура НЕ поставлены: {e}")

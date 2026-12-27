@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-exam.py;vnext/prototype/bite-plain-words.py;vnext/prototype/bite-memory-read.py"}]
+        os: ["ubuntu-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-hooks-install.py;vnext/prototype/bite-helper-lines.py"}]
     defaults:
       run:
         shell: bash

@@ -31,7 +31,9 @@ scripts/verify-install.py и печатает её исход ОДНОЙ стр�
   Г2 расходится: один значащий байт в установленном файле; строка несёт признак предупреждения, в ней нет
      знака прохода и слов «совпало», «прошло»; код выхода общего прогона прежний. Строка называет ЧИСЛО
      изменённых тел («тело изменено: 1» — по числу файлов, испорченных состоянием) и после слова «разбор:»
-     команду сверки; сами файлы называет команда (это судят случаи В4а и В4б приёмки bite-verify-install.py)
+     команду сверки; сами файлы называет команда (это судят случаи В4а и В4б приёмки bite-verify-install.py).
+     Строк hook в настройках в этом состоянии нет: названы события, команда, что их поставит, и вторая строка —
+     что часть проверок в чатах не работает
   Г3 нечем сверять: запись установки удалена; признак предупреждения, причина из вывода команды, ни знака
      прохода, ни слов «совпало», «прошло»
   Г4 команды нет рядом: строка «сверка тел НЕ ВЫПОЛНЕНА … это не ноль», без знака прохода
@@ -53,6 +55,8 @@ scripts/verify-install.py и печатает её исход ОДНОЙ стр�
   ЛГ5 сбой команды напечатан как расхождение (любой код 1 идёт в ветку «РАСХОДИТСЯ»)  → Г7, Г8
   ЛГ6 в строке расхождения нет чисел команды (число изменённых тел не названо)        → Г2
   ЛГ7 код команды сверки меняет код общего прогона, строки те же: ловится по коду    → Г2, Г3, Г7, Г8
+  ЛГ8 о неработающих проверках чатов не предупреждает                                 → Г2
+  ЛГ9 находка о hook в строку общего прогона не попадает                              → Г2
 
     MEZO_SCRIPTS_ROOT=<клон пакета>/scripts python <клон пакета>/vnext/prototype/bite-guard-verify-line.py
 """
@@ -114,8 +118,8 @@ def own_digest(data: bytes) -> str:
 
 
 if not (GUARD_ALL.parent / "verify-install.py").is_file():
-    print(f"🔴 команды нет: {GUARD_ALL.parent / 'verify-install.py'} не найден — случаи Г0–Г8 и поломки ЛГ1–ЛГ6 не пройдены, испытывать нечего")
-    print("\n🔴 ИТОГ: 0 из 15")
+    print(f"🔴 команды нет: {GUARD_ALL.parent / 'verify-install.py'} не найден — случаи Г0–Г8 и поломки ЛГ1–ЛГ9 не пройдены, испытывать нечего")
+    print("\n🔴 ИТОГ: 0 из 18")
     sys.exit(mezo_stand.finish(1))
 
 STAND = mezo_stand.new("bite-guard-verify-line-")
@@ -238,6 +242,11 @@ def lay_out_hooks() -> str:
 
 
 print(f"ℹ️ hook в контуре стенда: {lay_out_hooks()}")
+SETTINGS = c_root / ".claude" / "settings.json"
+con = sqlite3.connect(str(DB))
+HOOKS_RECORD = con.execute("SELECT value FROM meta WHERE key = 'template_hooks'").fetchone()[0]
+con.close()
+HOOK_EVENTS = set(json.loads(HOOKS_RECORD)["put"])
 write_record(record_of_disk())
 PAIRS = len(record_of_disk())
 C_GUARD = SCRIPTS / "guard-all.py"
@@ -276,6 +285,7 @@ def full_run(skip_check: bool, guard_bytes: bytes | None = None) -> tuple[int, l
     return r.returncode, out.splitlines(), out
 
 
+HOOK_WARNING = "   о hook контура сказанное выше не успокаивает: пока это не исправлено, часть проверок в чатах не работает"
 SUMMARY = re.compile(r"^(.*)\((\d+) проверок\)\s*$")
 
 
@@ -293,6 +303,7 @@ def pair_compare(off: tuple, on: tuple) -> tuple[list[str], list[str]]:
     if rc_on != rc_off:
         notes.append(f"код выхода общего прогона разный: со снятой проверкой {rc_off}, с включённой {rc_on}")
     mine = [l for l in lines_on if "сверка тел" in l]
+    lines_on = [l for l in lines_on if l != HOOK_WARNING]       # вторая строка о том же, судит её Г2
     if len(mine) != 1:
         notes.append(f"в прогоне с включённой проверкой строк о сверке тел {len(mine)}, ждали одну")
     skip_line = f"⏭️ {CHECK_NAME} — пропущен по --skip"
@@ -346,6 +357,11 @@ def judge(name: str, off: tuple, on: tuple, state_notes=()) -> tuple[bool, str]:
                 notes.append(f"ждали «тело изменено: {G2_SPOILED}» — по числу файлов, испорченных состоянием: {line[:160]}")
             if "разбор:" not in line or COMMAND.name not in line.split("разбор:", 1)[-1]:
                 notes.append(f"ждали слово «разбор:» и после него команду {COMMAND.name}: …{line[-140:]}")
+            m = re.search(r"hook контура: строки не ставились или прежней версии \((.*?)\); поставить: (.*? --apply)", line)
+            command = f'python "{(SCRIPTS.resolve() / "update-tools.py").as_posix()}" --apply'
+            if not m or set(m[1].split(", ")) != HOOK_EVENTS or m[2] != command or on[1][on[1].index(line) + 1:][:1] != [HOOK_WARNING]:
+                notes.append(f"ждали «hook контура: строки не ставились…» с событиями {sorted(HOOK_EVENTS)} и командой {command}, "
+                             f"следующей строкой — что проверки в чатах не работают: …{line[-300:]}")
             notes += [f"в строке {w}" for w in no_pass_words(line)]
         elif name == "Г3":
             if not line.lstrip().startswith("⚠️") or "нечем сверять" not in line or "записи установки нет" not in line:
@@ -395,13 +411,18 @@ G2_SPOILED = 1          # состояние Г2 портит ровно оди�
 
 
 class StateG2(State):
+    """Испорчен файл, а строк hook нет — как после обновления прежним установщиком."""
     def apply(self):
+        SETTINGS.rename(SETTINGS.with_name("settings.off"))
+        db_exec("DELETE FROM meta WHERE key = 'template_hooks'")
         data = FIXTURE_A.read_bytes()
         assert data.count(b"A = 1") == 1
         FIXTURE_A.write_bytes(data.replace(b"A = 1", b"A = 2"))
 
     def undo(self):
         FIXTURE_A.write_bytes(b"# fixture a\nA = 1\n")
+        SETTINGS.with_name("settings.off").rename(SETTINGS)
+        db_exec("INSERT INTO meta (key, value) VALUES ('template_hooks', ?)", (HOOKS_RECORD,))
 
 
 class StateG3(State):
@@ -480,7 +501,7 @@ def direct_run_notes(name: str) -> list[str]:
 STATES = [StateG1("Г1"), StateG2("Г2"), StateG3("Г3"), StateG4("Г4"), StateG5("Г5"), StateG6("Г6"), StateG7("Г7"), StateG8("Г8")]
 TITLES = {
     "Г1": "совпало: строка со словом «совпало» и числом файлов, равным числу пар записи",
-    "Г2": "расходится: один значащий байт — строка с признаком предупреждения, без знака прохода и слов «совпало», «прошло»; названо число изменённых тел и команда разбора; код выхода прежний",
+    "Г2": "расходится: один значащий байт — строка с признаком предупреждения, без знака прохода и слов «совпало», «прошло»; названо число изменённых тел и команда разбора; строк hook нет — названы события, команда и что проверки в чатах не работают; код выхода прежний",
     "Г3": "нечем сверять: запись установки удалена — признак предупреждения и причина команды, без знака прохода; код выхода прежний",
     "Г4": "команды нет рядом: «сверка тел НЕ ВЫПОЛНЕНА … это не ноль», без знака прохода; код выхода прежний",
     "Г5": "код 0 при переименовании: строка с признаком предупреждения и числом файлов под другим именем, без «совпало» без оговорки",
@@ -519,6 +540,15 @@ BREAKS = {
     "ЛГ7": ("код команды сверки меняет код общего прогона, а строки те же", {"Г2", "Г3", "Г7", "Г8"},
             [('    sys.exit(1 if bad else 0)\n', '    sys.exit(1 if bad or v_code else 0)  # ПОЛОМКА ЛГ7\n')]),
 }
+# Эти две живут в ветке «РАСХОДИТСЯ» и других состояний не касаются: каждый лишний прогон — секунды
+ONLY_OWN_STATE = {
+    "ЛГ8": ("о неработающих проверках чатов не предупреждает", {"Г2"},
+            [('            if "hook контура: " in tail:\n', '            if False:  # ПОЛОМКА ЛГ8\n')]),
+    "ЛГ9": ("находка о hook в строку не попадает", {"Г2"},
+            [('            tail = v_tail.split("РАСХОДИТСЯ — ", 1)[-1]\n',
+              '            tail = v_tail.split("РАСХОДИТСЯ — ", 1)[-1].split(" · hook контура: ")[0]  # ПОЛОМКА ЛГ9\n')]),
+}
+BREAKS |= ONLY_OWN_STATE
 BROKEN_TEXT = {}
 for tag, (what, target, pairs) in BREAKS.items():
     patched = replaced(GUARD_TEXT, pairs, tag)
@@ -537,6 +567,8 @@ for st in STATES:
         ok, detail = judge(st.name, off, on, direct_run_notes(st.name))
         base_ok[st.name] = (ok, detail)
         for tag, blob in BROKEN_TEXT.items():
+            if tag in ONLY_OWN_STATE and st.name not in BREAKS[tag][1]:
+                continue
             if blob is None:
                 broken_failed[tag].add("не наложилась")
                 continue
