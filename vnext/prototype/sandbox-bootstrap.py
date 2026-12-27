@@ -109,7 +109,7 @@ def main():
     ap.add_argument("--verify", action="store_true", help="только сверить, не пересоздавать")
     ap.add_argument("--no-scripts", action="store_true", help="не копировать скрипты")
     args = ap.parse_args()
-    live, root = Path(args.live), Path(args.root)
+    live, root = mezo_paths.real_db(args.live), Path(args.root)
     dest = root / "mezosync.db"          # имя как в живом: прототипы ищут БД по имени
 
     if not args.verify:

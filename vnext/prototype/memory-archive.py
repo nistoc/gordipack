@@ -66,7 +66,6 @@ def current_subject(name):
 HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
 HOT_TARGET_CHARS = 4000        # знаков на раздел — цель карточки #523, не запрет
 TOPIC_CHARS = 70               # знаков в теме куска: темы печатаются списком
-CHAT_ENV = "CLAUDE_CODE_SESSION_ID"      # номер чата: по нему служба узнаёт второй чат той же роли
 
 # ── ПРИМЕТЫ ПРАВИЛА ПЕРЕНОСА ───────────────────────────────────────────────────────
 # ⚖️ Это ПОДСКАЗКА, а не приговор: приметы ищут слова, а решает смысл. Инструмент
@@ -522,82 +521,6 @@ def show(conn, role, section):
 показать = show
 
 
-BAN_KEEP_CHARS = 600           # запрет длиннее — уже рассказ: остаётся только с меткой
-SIMILAR = 0.60                 # та же мера похожести, что у отчёта о сохранении (save-phoenix.py)
-
-
-def keep_bans(conn, role, section, layout):
-    """Запреты уносимых кусков остаются в разделе: на месте куска, дословно, под своим заголовком.
-
-    layout — раздел по порядку: [(тема уносимого куска | None, текст)]; None — остаётся. → (новый layout, оставленные
-    строки, ушедшие с куском [(строка, почему)], темы кусков, оставшихся целиком).
-    ⚖️ Остаются строки с меткой и запреты, узнанные по слову; обязательство по слову, запрет-рассказ и повтор уходят и
-    печатаются. Замер за 30 суток, 130 переносов: оставляй всё узнанное — в 104 из них что-то вернулось бы в раздел,
-    97 тысяч знаков; так — в 27, меньше 12 тысяч."""
-    left = [line for topic, text in layout if topic is None for line in text.splitlines()]
-    left += [line for _role, name, *_, text in conn.named("memory-sections", role=role, texts=True) if name != section
-             for line in text.splitlines()]
-    here = {mezo_memory.bare(line) for line in left}
-    marked = [line.strip() for line in left if mezo_memory.mark_of(line)]
-
-    def goes(line, mark):
-        if mezo_memory.LABEL.match(line):
-            return None
-        if mark == "обязательство":
-            return "обязательство остаётся только с меткой [обязательство]"
-        if len(line.strip()) > BAN_KEEP_CHARS:
-            return f"длиннее {BAN_KEEP_CHARS} знаков: такой запрет остаётся только с меткой [запрет]"
-        similar = mezo_memory.similar_line(line.strip(), marked, SIMILAR)
-        return similar and f"в памяти остаётся похожая: {similar[:100]}"
-
-    after, kept, gone, whole = [], [], [], []
-    for topic, text in layout:
-        if topic is None:
-            after.append((None, text))
-            continue
-        heading, stay, rest = None, [], []
-        for line in text.splitlines(keepends=True):
-            is_heading = HEADING_RE.match(line.rstrip("\n"))
-            mark = mezo_memory.mark_of(line)
-            if is_heading:
-                heading = line
-            if not mark or mezo_memory.bare(line) in here:
-                if not is_heading:
-                    rest.append(line)
-                continue
-            why = goes(line, mark)
-            if why:
-                gone.append((line.strip(), why))
-                rest.append(line)
-                continue
-            stay += [line] if heading in (None, line) else [heading, line]
-            heading = None
-            here.add(mezo_memory.bare(line))
-            marked.append(line.strip())
-        if stay and not any(c.isalnum() for line in rest for c in line):
-            whole.append(topic)                  # кроме запретов, в куске ничего: уносить нечего
-            after.append((None, text))
-            continue
-        kept += stay
-        after += [(None, "".join(stay)), (topic, text)]
-    return after, kept, gone, whole
-
-
-def say_kept(kept, gone, whole):
-    if kept:
-        print(f"  🔒 остаются в разделе, на месте куска: запреты и их заголовки, строк {len(kept)}")
-        for line in kept:
-            print(f"       {line.strip()}")
-    for topic in whole:
-        print(f"  🔒 остаётся целиком: «{topic[:64]}» — кроме запретов, в нём ничего нет")
-    if kept or whole:
-        print("     Запрет отслужил — убери строку при сохранении раздела; вовсе не запрет — начни её с [обычная].")
-    if gone:
-        print(f"  ⚠️ ушли с куском, хотя похожи на запрет или обязательство: {len(gone)}")
-        for line, why in gone:
-            print(f"       {line[:300]}{'…' if len(line) > 300 else ''}\n         └ {why}")
-
-
 def move_to_archive(conn, db_path, role, section, numbers, actor):
     # Что прочитано, запоминается ДО самого текста: запись между двумя чтениями кончится отказом службы
     _, seen = mezo_memory.read_section(conn, role, section)
@@ -609,13 +532,25 @@ def move_to_archive(conn, db_path, role, section, numbers, actor):
                  "Отказ целиком, а не частично: перенос половины названного роль "
                  "прочла бы как перенос всего.")
     taken = sorted(set(numbers))
+    remaining = [chunk for i, chunk in enumerate(chunks, 1) if i not in taken]
+    new_body = "".join(chunk["тело"] for chunk in remaining)
+    moved_chars = sum(chunks[i - 1]["знаков"] for i in taken)
+
     print(f"РОЛЬ {role} · РАЗДЕЛ {section} · резано {method}")
-    print(f"  блоков:  {len(chunks)} → {len(chunks) - len(taken)}")
+    print(f"  горячее: {len(body)} → {len(new_body)} знаков (унесено {moved_chars})")
+    print(f"  блоков:  {len(chunks)} → {len(remaining)}")
     print("  уносим:")
     for i in taken:
         print(f"    📦 {chunks[i-1]['знаков']:>6}б  {chunks[i-1]['тема'][:64]}")
-    write_move(conn, db_path, role, section, actor, seen, body,
-               [(chunk["тема"] if i in taken else None, chunk["тело"]) for i, chunk in enumerate(chunks, 1)])
+    # ⚖️ ВСТРЕЧНАЯ ПРОВЕРКА ЗДЕСЬ, А НЕ В ПРИЁМКЕ: сумма обязана сойтись ДО записи.
+    # Приёмка проверяет то, что уже случилось; здесь мы отказываемся случаться.
+    if len(new_body) + moved_chars != len(body):
+        sys.exit(f"⛔ НЕ ЗАПИСАНО: {len(new_body)} + {moved_chars} ≠ {len(body)}. "
+                 "Знаки не сошлись — значит разбор на блоки потерял текст. "
+                 "Это отказ по построению: память не место для «почти сошлось».")
+    print("  ✅ сумма сошлась: горячее + унесённое = прежнее тело, знак в знак")
+    write_move(conn, db_path, role, section, actor, seen, new_body,
+               [(chunks[i - 1]["тема"], chunks[i - 1]["тело"]) for i in taken])
 
 
 def line_ranges(words):
@@ -690,41 +625,31 @@ def move_lines(conn, db_path, role, section, words, expected, actor):
         trouble = open_fence(lines, first, last)
         if trouble:
             sys.exit(f"{nothing}: в отрезке {first}-{last} {trouble}.")
-    layout, passed = [], 0
+    pieces, rest, kept = [], [], 0
     for first, last in ranges:
-        layout += [(None, "".join(lines[passed:first - 1])),
-                   (topic_of(lines[first - 1:last]), "".join(lines[first - 1:last]))]
-        passed = last
-    layout.append((None, "".join(lines[passed:])))
-    if not any(text.strip() for topic, text in layout if topic is None):
+        rest += lines[kept:first - 1]
+        pieces.append((topic_of(lines[first - 1:last]), "".join(lines[first - 1:last])))
+        kept = last
+    new_body = "".join(rest + lines[kept:])
+    if not new_body.strip():
         sys.exit(f"{nothing}: в разделе не осталось бы ни слова. Оставь в нём то, что роль обязана знать при пробуждении.")
+    moved_chars = sum(len(text) for _, text in pieces)
     print(f"РОЛЬ {role} · РАЗДЕЛ {section} · строки названы рукой, версия {version}")
+    print(f"  горячее: {len(body)} → {len(new_body)} знаков (унесено {moved_chars})")
     print("  уносим:")
-    for (first, last), (topic, text) in zip(ranges, layout[1::2]):
+    for (first, last), (topic, text) in zip(ranges, pieces):
         print(f"    📦 {len(text):>6}б  строки {first}–{last}  {topic[:64]}")
+    if len(new_body) + moved_chars != len(body):
+        sys.exit(f"⛔ НЕ ЗАПИСАНО: {len(new_body)} + {moved_chars} ≠ {len(body)} — разбор на строки потерял текст.")
+    print("  ✅ сумма сошлась: горячее + унесённое = прежнее тело, знак в знак")
     seen = {"body_sha256": mezo_memory.text_sha(body), "version_id": version}
-    write_move(conn, db_path, role, section, actor, seen, body, layout)
+    write_move(conn, db_path, role, section, actor, seen, new_body, pieces)
     print("👉 Строки сдвинулись, версия новая: перед следующим переносом возьми --preview заново.")
 
 
-def write_move(conn, db_path, role, section, actor, seen, body, layout):
-    """Запись переноса — одна на оба способа (--move и --move-lines). layout — раздел по порядку (см. keep_bans)."""
-    layout, kept, gone, whole = keep_bans(conn, role, section, layout)
-    say_kept(kept, gone, whole)
-    pieces = [(topic, text) for topic, text in layout if topic is not None]
-    if not pieces:
-        sys.exit("⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: кроме запретов, в названном ничего нет, а запреты остаются в разделе.")
-    new_body = "".join(text for topic, text in layout if topic is None)
-    moved_chars, kept_chars = sum(len(text) for _, text in pieces), sum(map(len, kept))
-    print(f"  горячее: {len(body)} → {len(new_body)} знаков (унесено {moved_chars}"
-          + (f", из них осталось и в разделе {kept_chars}" if kept else "") + ")")
-    # ⚖️ ВСТРЕЧНАЯ ПРОВЕРКА ЗДЕСЬ, А НЕ В ПРИЁМКЕ: сумма обязана сойтись ДО записи.
-    # Приёмка проверяет то, что уже случилось; здесь мы отказываемся случаться.
-    if len(new_body) + moved_chars - kept_chars != len(body):
-        sys.exit(f"⛔ НЕ ЗАПИСАНО: {len(new_body)} + {moved_chars} − {kept_chars} ≠ {len(body)}. "
-                 "Знаки не сошлись — значит разбор раздела потерял текст. "
-                 "Это отказ по построению: память не место для «почти сошлось».")
-    print("  ✅ сумма сошлась: горячее + унесённое" + (" − оставленное в обоих" if kept else "") + " = прежнее тело, знак в знак")
+def write_move(conn, db_path, role, section, actor, seen, new_body, pieces):
+    """Запись переноса — одна на оба способа (--move и --move-lines). pieces — [(тема, текст), …] по порядку."""
+    moved_chars = sum(len(text) for _, text in pieces)
     # Дальше пишет служба, одной транзакцией и ОДНИМ часом: куски в phoenix_archive, укороченный текст
     # раздела, версия в историю и записи раздела. Час один нарочно (возврат COORD, карточка #605):
     # read-phoenix.py (archive_move_look) узнаёт перенос по равенству часов архива, раздела и истории.
@@ -737,7 +662,6 @@ def write_move(conn, db_path, role, section, actor, seen, body, layout):
         "section": section, "seen": seen, "body": new_body,
         "reason": f"archive-move: унесено {len(pieces)} кусков, {moved_chars} знаков", "records": part,
         "moved": [{"topic": topic, "body": text} for topic, text in pieces],
-        **({"kept": kept} if kept else {}), "chat": os.environ.get(CHAT_ENV),
     }, f"python {pathlib.Path(__file__).resolve().as_posix()} --db {base} --role {role} --list")
     if answer["version"] is None:
         print("⚠️ ИСТОРИИ РАЗДЕЛОВ В ЭТОЙ БАЗЕ НЕТ — перенос НЕобратим штатным путём. "
@@ -801,18 +725,6 @@ def find_in_archive(conn, role, word):
 найти = find_in_archive
 
 
-def still_standing(conn, role, section, piece):
-    """Строки куска, оставленные переносом в разделе: запреты и заголовок прямо над ними. → {строка: её номер в разделе}"""
-    row = conn.named("memory-section", role=role, section=section).fetchone()
-    lines, inside, found, below = row[0].splitlines() if row else [], set(piece.splitlines()), {}, False
-    for n in range(len(lines), 0, -1):
-        line = lines[n - 1]
-        below = line in inside and bool(mezo_memory.mark_of(line) or (below and HEADING_RE.match(line)))
-        if below:
-            found[line] = n
-    return found
-
-
 def show_piece(conn, role, number, out):
     """Текст куска дословно, без отступов и рамок: --find печатает его с отступом, и вернуть такой текст в память нельзя."""
     row = next((r for r in conn.named("memory-archive", role=role, texts=True) if r[0] == number), None)
@@ -827,17 +739,10 @@ def show_piece(conn, role, number, out):
         sys.stdout.buffer.write(body.encode("utf-8"))
         sys.stdout.flush()
         return
-    stays = still_standing(conn, role, section, body)
-    pathlib.Path(out).write_text("".join(whole for whole, line in zip(body.splitlines(keepends=True), body.splitlines())
-                                         if line not in stays), encoding="utf-8", newline="")
+    pathlib.Path(out).write_text(body, encoding="utf-8", newline="")
     print(about)
-    print(f"   записано в {out}{'' if stays else ' дословно'}. Вернуть в память: возьми раздел файлом (номер версии — там же), "
-          f"вставь кусок и сохрани:")
-    if stays:
-        print("   в файл НЕ вошли строки, которые при переносе остались в разделе, — иначе встали бы дважды; вставь кусок сразу "
-              "под ними. Строки раздела:")
-        for line, n in sorted(stays.items(), key=lambda pair: pair[1]):
-            print(f"      {n}: {line.strip()[:100]}")
+    print(f"   записано в {out} дословно. Вернуть в память: возьми раздел файлом (номер версии — там же), вставь кусок "
+          f"и сохрани:")
     print(f"   python {mezo_paths.live_scripts(__file__).as_posix()}/save-phoenix.py --role {role} --section {section} "
           f"--read --out <файл>")
 

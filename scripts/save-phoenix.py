@@ -503,60 +503,17 @@ def gone_lines(conn, role, section, prev_body, body, has_archive):
             gone.difference_update(l.strip() for l in text.splitlines())
     if gone and not classified:      # оставшихся меньше — похожесть, не считанная сверх потолка, могла стать по силам
         gone = set(classify_gone_lines(lines_of(prev_body), lines_of(body), sorted(gone))[1])
-    return whole_lines(prev_body, gone)
+    found = []
+    for line in prev_body.splitlines():
+        if line.strip() in gone:
+            found.append(line)
+            gone.discard(line.strip())      # одинаковые строки — один раз
+    return found
 
 
-def whole_lines(text, wanted):
-    """Строки text как есть и по порядку — те, что без крайних пробелов стоят в wanted; одинаковые — один раз."""
-    first = {}
-    for line in text.splitlines():
-        if line.strip() in wanted:
-            first.setdefault(line.strip(), line)
-    return list(first.values())
-
-
-def marked_changes(conn, role, section, prev_body, body):
-    """Запреты и обязательства прежнего текста (mezo_memory.mark_of), которых дословно больше нет ни в новом тексте, ни в
-    других разделах: [(строка, похожая новая | None)]. Для отчёта выше «нельзя» → «можно» — правка одного слова, а роль
-    обязана увидеть её целиком. Заголовок «## СЕЙЧАС — жду …», смененный начатым тем же словом, — не пропажа (см. gone_lines)."""
-    if body == prev_body:
-        return []
-    kept = {mezo_memory.bare(l) for l in body.splitlines()}
-    changed = [l for l in dict.fromkeys(prev_body.splitlines()) if mezo_memory.mark_of(l) and mezo_memory.bare(l) not in kept]
-    if not changed:
-        return []
-    others = [text for _role, name, *_, text in conn.named("memory-sections", role=role, texts=True) if name != section]
-    kept.update(mezo_memory.bare(l) for text in others for l in text.splitlines())
-    changed = [l for l in changed if mezo_memory.bare(l) not in kept]
-    old = set(prev_body.splitlines())
-    fresh = [l.strip() for l in body.splitlines() if l.strip() and l not in old]
-    renewed = {heading_name(l) for l in fresh} - {None}
-    changed = [l for l in changed if mezo_memory.mark_of(l) == "запрет" or heading_name(l) not in renewed]
-    if len(changed) * len(fresh) > CLASSIFY_PAIR_CEILING:      # переписан весь раздел: пары искать дорого
-        fresh = []
-    return [(l, mezo_memory.similar_line(l.strip(), fresh, CHANGED_SIMILARITY)) for l in changed]
-
-
-def marked_report(marked):
-    """Пары «было → стало» целиком: обрезанный запрет читается как другой запрет."""
-    if not marked:
-        return []
-    lines = [f"⛔ ЗАПРЕТЫ И ОБЯЗАТЕЛЬСТВА, которых дословно больше нет в памяти: {len(marked)}"]
-    for line, now in marked:
-        lines += [f"   было:  {line.strip()}", f"   стало: {now or '— такой строки в новом тексте нет'}"]
-    return lines + ["   Задумано — ничего не делай; нет — верни строку. Строка вовсе не запрет — начни её с [обычная]."]
-
-
-def chat_line(last):
-    """Строка о том, что сверить чаты не вышло, — или None. last — ответ службы о прошлой версии раздела."""
-    why = {None: "служба контура старше этой программы", "unknown": "номер её чата или этого не записан",
-           "foreign": "её записала другая роль"}.get(last and last["state"])
-    return why and f"ℹ️ не записал ли прошлую версию раздела другой чат этой роли, НЕ ПРОВЕРЕНО: {why}"
-
-
-def gone_report(gone, shown, lost, role, section, actor, db_option, dry):
-    """Строки для роли об исчезнувшем: сколько, где оно теперь и какой командой назвать, куда ушло дело. shown — строки,
-    которые роль уже видела парами. lost — ответ службы; None — служба старше этой программы и строк в архив не положила."""
+def gone_report(gone, lost, role, section, actor, db_option, dry):
+    """Строки для роли об исчезнувшем: сколько, где оно теперь и какой командой назвать, куда ушло дело. lost — ответ
+    службы; None — служба старше этой программы и строк в архив не положила."""
     if not gone:
         return []
     tool = f"python {vnext_tool('memory-archive.py').as_posix()} --role {role}{db_option}"
@@ -572,12 +529,9 @@ def gone_report(gone, shown, lost, role, section, actor, db_option, dry):
         head = (f"⚠️ {head[2:]}, и в архив они НЕ ЛЕГЛИ: {why.get(state) or mezo_memory.one_line(lost['reason'])}. "
                 f"Прежний текст целиком: python {here}/save-phoenix.py --role {role} --section {section}"
                 f"{db_option} --history")
-    rest = [l for l in gone if l not in shown]
-    lines = [head] + [f"      · {l.strip()[:100]}" for l in rest[:3]]
-    if len(rest) > 3:
-        lines.append(f"      · … и ещё {len(rest) - 3}")
-    if len(rest) < len(gone):
-        lines.append(f"      · запреты и обязательства, показанные выше: {len(gone) - len(rest)}")
+    lines = [head] + [f"      · {l.strip()[:100]}" for l in gone[:3]]
+    if len(gone) > 3:
+        lines.append(f"      · … и ещё {len(gone) - 3}")
     if state == "done" and not dry:
         lines.append(f"   👉 {'назови адрес' if actor == role else f'адрес называет сама {role}'}: {tool} --actor {role} "
                      f"--address {lost['id']} --to \"карточка #…\" (или «право #…», «сделано <дата>», «не нужно: <почему>»); "
@@ -1450,26 +1404,15 @@ def main():
     # 🎯 КАРТОЧКА #702: второй раздел (state или plan) читается ДО вызова службы — пока соединение открыто.
     shift_lines = shift_end_lines(conn, role, args.section, body)
     # Исчезнувшее ищется тоже сейчас. ⚖️ Сбой поиска сохранения не роняет: он назван строкой.
-    # Прежний текст изменённых запретов и обязательств ложится в архив тем же куском — даже если он там уже есть: перенос
-    # оставляет запрет в разделе, и его пропажу оттуда роль обязана увидеть среди кусков без адреса.
     try:
         gone, gone_trouble = gone_lines(conn, role, args.section, prev_body or "", body, "archive" in parts), []
-        marked = marked_changes(conn, role, args.section, prev_body or "", body)
-        gone = whole_lines(prev_body or "", {l.strip() for l in gone} | {l.strip() for l, _ in marked})
     except Exception as e:                    # noqa: BLE001 — причина важнее вида беды
-        gone, marked, gone_trouble = [], [], [f"⚠️ исчезнувшие строки НЕ СОСЧИТАНЫ и в архив не легли: {e}"]
+        gone, gone_trouble = [], [f"⚠️ исчезнувшие строки НЕ СОСЧИТАНЫ и в архив не легли: {e}"]
     reader = reader_keys("save")
     restored = restore_mark_line(args.restore, reader)
-    # Второй чат той же роли прочитал раздел раньше, чем первый его сохранил, и молча затёр бы его строки: рука у обоих
-    # одна. Кто писал прошлую версию, судит служба под замком записи; здесь — команда, которую она назовёт в отказе.
-    # Возврат версии (--restore) задуман, у чужой руки (--actor) — своё предупреждение.
-    unseen = actor == role and args.expect_version is None and not args.restore
-    read_again = (f"python {Path(__file__).resolve().as_posix()} --role {role} --section {args.section}"
-                  f"{reader['db_option'] or ''} --read --out <файл>")
     answer, record_lines = ask_service(
         "save", body, reader, body=body, reason=reason, audit_diff=diff_note, keep_versions=KEEP_VERSIONS,
         archive_rule=f"save-phoenix: сверх {KEEP_VERSIONS} последних и самой длинной",
-        other_chat=read_again if unseen else None,
         lost={"topic": NO_ADDRESS + gone[0].strip()[:70], "body": "\n".join(gone)} if gone else None)
 
     if answer["version"] is None:
@@ -1512,9 +1455,6 @@ def main():
           f"({len(body)} знаков, sha256 {body_fingerprint(body)[:12]})")
     for line in foreign_lines:     # карточка #701 — сразу под «OK», до прочих строк
         print(line)
-    chats = chat_line(answer.get("last_chat")) if unseen and prev_body is not None else None
-    if chats:
-        print(chats)
     for line in shift_lines:       # карточка #702 — блок «КОНЕЦ СМЕНЫ», если он есть в state
         print(line)
     for line in restored + answer["mark"]:   # карточка #466 — снимок отметки прочитанного
@@ -1523,9 +1463,8 @@ def main():
     # транзакцией. Их сбой сохранения не отменяет: он назван строкой, а пересобрать записи можно и рукой.
     for line in record_lines:
         print(line)
-    for line in (gone_trouble + marked_report(marked)
-                 + gone_report(gone, {l for l, _ in marked}, answer.get("lost"), role, args.section, actor,
-                               reader["db_option"] or "", args.dry_run)):
+    for line in gone_trouble + gone_report(gone, answer.get("lost"), role, args.section, actor, reader["db_option"] or "",
+                                           args.dry_run):
         print(line)
     # ⚖️ Строка о пороге стои́т ПОСЛЕ «OK», а не вместо него: запись прошла, и об этом
     # сказано первым словом. И она САМА говорит, что не является отказом, — иначе роль

@@ -77,7 +77,7 @@ check	bite-export-source.py
 # мимо: __init__ — подменяет читателя строк в копиях программ (одна строка import), не нарочная поломка
 # мимо: normal — убирает из ответов пути стенда и часы прогона перед сличением
 check	bite-exports-read.py	файл=scripts/export-rules.py,scripts/dashboard.py,scripts/export-markdown.py,scripts/mezo_read.py,vnext/prototype/measure-context-cost.py,vnext/prototype/rules-to-skills.py,vnext/prototype/measure-rhythm.py,vnext/prototype/measure-improve-baseline.py	поля=BREAKS:3,4,2	мимо=__init__,normal
-check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/backlog_view.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/mezo_memory.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
+check	bite-feed-commands-read.py	файл=scripts/role-brief.py,scripts/role-prompts.py,scripts/read-phoenix.py,scripts/save-phoenix.py,scripts/backlog_view.py,scripts/gordi-issue.py,scripts/new-bridge-letter.py,scripts/read-messages.py,scripts/write-message.py,scripts/dryrun.py,scripts/migrations/20261203-wall-write-guard.py,vnext/prototype/role-card.py,vnext/prototype/hook-unread-digest.py,vnext/prototype/watch-feed.py,plugins/turn-status/examples/unread-notes.py	мимо=breaks	поля=BREAKS:3,4,2
 # не-прочитано: breakage#5 — образец собран вызовом chr()
 check	bite-feed-named.py	файл=scripts/role-prompts.py,scripts/mezo_paths.py,vnext/service/GordiWall/CardsCommon.cs,vnext/service/GordiWall/ReadQueries.Cards.cs,vnext/service/GordiWall/ReadQueries.Feed.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
 check	bite-find-owner-word.py	файл=vnext/prototype/find-owner-word.py	не-прочитано=1
@@ -166,7 +166,7 @@ check	bite-pack-copy-paths.py	файл=vnext/prototype/mezo_paths.py	поля=BR
 check	bite-pack-rule-expiry.py	файл=rules/universal.sql,scripts/rules-from-pack.py	мимо=strip_expiry	не-прочитано=2	поля=BREAKS:2	без-образца=insert-drops-expiry	поломок=BREAKS
 # мимо: breaks — вставляет в замену условие «действует эта поломка» вместо знака «@@», не копия файла
 # мимо: build — помощник сборки: образцы и замены ему передают из BREAKS, там они и сверены
-check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[8]@periscope-alive.py	мимо=breaks,build	поля=BREAKS:3,4
+check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[8]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[9]@periscope-alive.py	мимо=breaks,build	поля=BREAKS:3,4
 check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-changed-vs-gone.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
@@ -347,16 +347,14 @@ ci	bite-improve-close.py	поломки службы вкладываются ц
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
-ci	bite-memory-facts.py	поломки — замена в копии guard-memory-facts.py или scripts/read-phoenix.py; broken_text сверяет образцы всех поломок до первого случая, без ключа идут все
-ci	bite-memory-keep.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая
 ci	bite-memory-lost.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
+ci	bite-read-guard.py	поломки — замены в копиях программ контура; main() сверяет образцы всех поломок до первого случая, прогон без ключа тоже; образец не ровно один — отказ, код 2
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
 ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 
 # ── service: правки копии службы, которые проверка не читает (сверх строки состояния) ─────────────────────
-service	bite-memory-keep.py	не-прочитано=2	правки службы собирает включение из реестра SERVICE_BREAKS; образцы всех поломок anchored сверяет до первого случая
 service	bite-feed-named.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-memory-read.py	не-прочитано=1	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-read-session.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
