@@ -41,6 +41,7 @@ scripts/guard-stub-expectations.py
 scripts/guard-utc.py
 scripts/guard-wall.py
 scripts/guard-write-without-read.py
+scripts/hooks/owner_answer.py
 scripts/improve.py
 scripts/init-group.py
 scripts/lease.py
