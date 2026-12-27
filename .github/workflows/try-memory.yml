@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-write-checks.py --break"}, {"n": 3, "calls": "vnext/prototype/bite-bridge-layouts.py --break"}, {"n": 4, "calls": "vnext/prototype/bite-memory-read.py"}]
     defaults:
       run:
         shell: bash
