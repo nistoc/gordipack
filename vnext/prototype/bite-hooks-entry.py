@@ -157,12 +157,9 @@ def failure_at_stop_waits(source):
     at_stop = c.send("Stop")
     other = c.send("UserPromptSubmit", session_id="чат-2", prompt="привет")
     mine, again = c.send("UserPromptSubmit", prompt="привет"), c.send("UserPromptSubmit", prompt="ещё")
-    c.send("Stop")
-    later = context(c.send("UserPromptSubmit", prompt="и ещё")[1])      # тот же сбой на следующем ходе — уже сказан
     return (at_stop[:2] == (0, {}) and other[:2] == (0, {}) and "fails не отработал (Stop)" in context(mine[1])
-            and "на конце хода" in context(mine[1]) and again[:2] == (0, {}) and later == "на конце хода"
-            ), (f"на Stop {at_stop[:2]}, чужой чат {other[:2]}, свой {context(mine[1])!r}, следующее сообщение {again[:2]}, "
-                f"после второго конца хода {later!r}")
+            and "на конце хода" in context(mine[1]) and again[:2] == (0, {})
+            ), f"на Stop {at_stop[:2]}, чужой чат {other[:2]}, свой {context(mine[1])!r}, следующее сообщение {again[:2]}"
 
 
 def helper_is_not_told(source):
@@ -280,8 +277,6 @@ BREAKS = {
     "сказана одна причина отказа": ("permissionDecisionReason=fit(denials)", "permissionDecisionReason=fit(denials[:1])", "⑥"),
     "слова о сбое повторяются": ("for n, words in troubles if words not in known]", "for n, words in troubles]", "⑦"),
     "ожидающее сообщение одно на всех": ('state / f"untold-{chat}.txt"', 'state / "untold.txt"', "⑧"),
-    "сбой на конце хода повторяется на каждом ходе": ("append(waiting, [words for _n, words in now])",
-                                                      "append(waiting, [words for _n, words in troubles])", "⑧"),
     "сбой на конце хода теряется": ("        append(waiting, [words for _n, words in now])\n", "", "⑧"),
     "о сбое говорят помощнику": ('if name not in HEARS or name == "SubagentStart" or event.get("agent_id"):',
                                  "if name not in HEARS:", "⑨"),

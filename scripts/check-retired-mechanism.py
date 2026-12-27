@@ -302,7 +302,7 @@ def main() -> int:
     import mezo_paths        # #157: дефолт выводится, а не впечатан
     db = Path(a.db) if a.db else mezo_paths.default_db(__file__)
     root = Path(a.root)
-    if not db.exists():
+    if not mezo_paths.has_db(db):
         print(f"⛔ базы нет: {db} — сверять нечем (это НЕ «чисто»)")
         return 2
     conn = mezo_read.connect(db, __file__, check=True)
