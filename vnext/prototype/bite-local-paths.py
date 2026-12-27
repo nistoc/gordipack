@@ -372,11 +372,11 @@ BREAKS = {
         "        return checkout.path")], {"P1"},
         "template_checkout из файла путей не читается"),
     "pack-meta-fallback": ("rules-from-pack.py", [(
-        "    src_row = conn.execute(\"SELECT value FROM meta WHERE key='template_source'\").fetchone()",
-        "    _old = conn.execute(\"SELECT value FROM meta WHERE key='template_checkout'\").fetchone()" + "\n"
+        "    src_row = conn.named(\"meta-value\", key=\"template_source\").fetchone()",
+        "    _old = conn.named(\"meta-value\", key=\"template_checkout\").fetchone()" + "\n"
         "    if _old and _old[0] and Path(_old[0]).is_dir():" + "\n"
         "        return Path(_old[0])" + "\n"
-        "    src_row = conn.execute(\"SELECT value FROM meta WHERE key='template_source'\").fetchone()")],
+        "    src_row = conn.named(\"meta-value\", key=\"template_source\").fetchone()")],
         {"P2"}, "прежняя запись meta берётся запасным значением"),
     # ── L: инструменты, читавшие впечатанный путь (карточка #677, Э3-Р4; заявка №29 пакета) ───────────
     # У каждого места: «вернуть литерал» (валит L<n> — случай с приманкой) и «слить исходы»
@@ -1147,11 +1147,10 @@ def group_drift(run: Run):
 def pack_probe(run: Run, c: Path, db: Path):
     tool = run.scripts / "rules-from-pack.py"
     body = ("import importlib.util\n"
-            "import sqlite3\n"
             f"spec = importlib.util.spec_from_file_location('rfp', {str(tool)!r})\n"
             "mod = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(mod)\n"
-            f"conn = sqlite3.connect({str(db)!r})\n"
+            f"conn = mod.mezo_read.connect({str(db)!r}, {str(tool)!r})\n"
             "print(mod.find_pack_source(None, conn))\n")
     return run.probe(c, body, drop_container=False)
 

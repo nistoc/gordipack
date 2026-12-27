@@ -50,7 +50,7 @@ def _group_name(db: Path) -> str:
     с нашим же именем внутри: у него он молча выберет не те папки."""
     con = mezo_read.connect(db, __file__)
     try:
-        row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
+        row = con.named("meta-value", key="group_name").fetchone()
     except sqlite3.OperationalError:
         row = None
     con.close()
@@ -61,29 +61,20 @@ def collect(db: Path, role: str) -> dict:
     """Всё, что база знает о роли. Пустое поле остаётся ПУСТЫМ и называется вслух."""
     con = mezo_read.connect(db, __file__)
     con.row_factory = sqlite3.Row
-    r = con.execute("SELECT role, lifecycle, lifecycle_at, lifecycle_by, lifecycle_reason,"
-                    " zone, seen_in FROM roles WHERE role = ?", (role,)).fetchone()
+    r = con.named("role-list", role=role).fetchone()
     if r is None:
         con.close()
         sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: роли «{role}» нет в базе. Это отказ собрать карточку,\n"
                  f"   а не пустая карточка: несуществующей роли нельзя писать.")
     # Только ЖИВЫЕ права: снятое и потраченное в карточку не идёт — иначе сосед прочитает
     # отменённое разрешение как действующее, а это худший род неправды в такой записи.
-    rights = con.execute(
-        "SELECT role, right_key, scope, kind, authorized_by, granted_at, source_ref, note"
-        " FROM role_rights"
-        " WHERE (role = ? OR role = 'ALL')"
-        "   AND (revoked_at IS NULL OR revoked_at = '')"
-        "   AND (spent_at IS NULL OR spent_at = '')"
-        " ORDER BY id", (role,)).fetchall()
+    rights = con.named("right-live", role=role).fetchall()
     # Умения — таблица role_skill (заведена @COORD 2026-08-20 по заявке #3698).
     # ⚖️ Её может не быть у контура, собранного раньше: отсутствие таблицы — НЕ «умений нет»,
     # и карточка обязана эти два случая различать, иначе сосед прочитает старую сборку
     # как роль без умений.
     try:
-        skills = con.execute(
-            "SELECT skill, evidence, measured_at, until_cond, written_by FROM role_skill"
-            " WHERE role = ? ORDER BY measured_at DESC, id", (role,)).fetchall()
+        skills = con.named("role-skills", role=role).fetchall()
         has_skill_table = True
     except sqlite3.OperationalError:
         skills, has_skill_table = [], False
