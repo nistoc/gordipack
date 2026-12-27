@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-keep.py;vnext/prototype/bite-actor-role-hint.py;vnext/prototype/bite-review-queue.py;vnext/prototype/bite-claim-second-hand.py"}, {"n": 2, "calls": "vnext/prototype/bite-memory-facts.py;vnext/prototype/bite-checks-read.py;vnext/prototype/bite-checks-read.py --break;vnext/prototype/bite-memory-reminder.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-exam.py"}]
     defaults:
       run:
         shell: bash

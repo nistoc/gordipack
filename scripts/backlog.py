@@ -607,14 +607,13 @@ def main():
         sys.exit(mezo_wall.run_body(__file__, "backlog-read", build_read_request(a)))
     code = (write_with_turn(mezo_wall, a) if getattr(a, "turn", None) is not None
             else mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
-    hand = a.actor or getattr(a, "role", None)      # add без --actor записывает на роль из --role
-    if code == 0 and hand and not getattr(a, "dry_run", False):
+    if code == 0 and a.actor and not getattr(a, "dry_run", False):
         try:                                # карточка уже записана: без напоминания она цела, и код вызова прежний
             import mezo_memory
         except ImportError as e:
             print(f"  (давно ли сохранена память, узнать не удалось: {e}; чинит update-tools.py --apply)")
         else:
-            mezo_memory.print_save_reminder(__file__, a.db, hand.upper())
+            mezo_memory.print_save_reminder(__file__, a.db, a.actor.upper())
     sys.exit(code)
 
 
