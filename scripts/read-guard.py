@@ -244,7 +244,10 @@ def service_trouble(db) -> str | None:
         return f"служба контура не открывает базу за указателем ({str(e).strip()}): сначала обновить контур — update-tools.py --apply"
     finally:
         mezo_read.shutdown()                           # служба держит файлы пробы, а дальше держала бы и базу
-        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            shutil.rmtree(folder)
+        except OSError as e:
+            print(f"⚠️ папка пробы осталась, убрать её самому: {folder.as_posix()} ({e})")
 
 
 def moving_trouble(db) -> str | None:

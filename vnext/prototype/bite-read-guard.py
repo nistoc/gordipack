@@ -843,10 +843,11 @@ def after_abort(w: World) -> None:
 
 def stand_cleanup(w: World) -> None:
     c = w.copy(enabled=True)
-    stand = Path(c.env["TEMP"]) / "pointer-check-abcdefgh"       # без единого старого каталога уборка базу не спрашивает
-    stand.mkdir()
+    temp = c.root / "temp"              # временная папка своя: в общей лежат чужие каталоги
+    stand = temp / "pointer-check-abcdefgh"                 # нет ни одного старого каталога — уборка базу не спрашивает
+    stand.mkdir(parents=True)
     os.utime(stand, (0, 0))
-    code, out = c.run("janitor-stands.py")
+    code, out = run([c.scripts / "janitor-stands.py"], c.env | dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(temp)), c.root)
     told = [ln for ln in out.splitlines() if "по базе контура" in ln]
     w.case("уборка временных каталогов читает признаки «нужен» из базы за указателем", код=(code == 0, out),
            строка=(bool(told) and "не прочитана" not in told[0] and "прочитана" in told[0], told or out))
@@ -873,7 +874,8 @@ def same_words(w: World) -> None:
     def put(what, at_old, behind):
         for path, data in ((c.db, at_old), (c.moved, behind)):
             path.write_bytes(data) if data else path.unlink(missing_ok=True)
-        code, out = run([ask, c.db, c.scripts / "set-rule.py"], dict(c.env, PYTHONPATH=str(c.scripts)), c.root)
+        # каталог — полным именем: короткое имя Windows служба разворачивает, а Python оставляет
+        code, out = run([ask, c.mez.resolve() / c.db.name, c.scripts / "set-rule.py"], dict(c.env, PYTHONPATH=str(c.scripts)), c.root)
         client, service = json.loads(out.strip().splitlines()[-1]) if code == 0 else (None, out)
         checks[what] = (bool(client) and client in service, (client, service))
 
@@ -974,7 +976,7 @@ BREAKS = {
     "новый контур об обрыве не спрашивает": (
         [("scripts/init-group.py", "    if astray or mezo_paths.is_pointer(db_path):\n", "    if False:\n")], after_abort,
         {"включение оборвалось: новый контур на этом месте не заводится"}),
-    "уборка читает указатель вместо базы": ([("mezo_stand.py", "        path = _real_db(Path(path))\n", "        path = Path(path)\n")], stand_cleanup,
+    "уборка читает указатель вместо базы": ([("mezo_stand.py", "        return mezo_paths.real_db(src)\n", "        return src\n")], stand_cleanup,
                                             {"уборка временных каталогов читает признаки «нужен» из базы за указателем"}),
     "путь в адресе базы не экранирован": ([("mezo_paths.py", "quote(path, safe='/:')", "path")], odd_path, {"в пути к контуру «#», «%» и пробел"}),
     "слова клиента разошлись со службой": ([("mezo_paths.py", "баз две: на прежнем месте", "две базы: на прежнем месте")], same_words,
