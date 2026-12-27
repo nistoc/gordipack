@@ -627,8 +627,8 @@ def case_linked_records(run) -> tuple:
                       (f"повтор строки не прибавил: {again}", again == ["берём оба"]), ("файл ответа убран", not files),
                       (f"source дописал номер (код {r.code}{kit.tail(r)}): {after}", r.code == 0 and after == expected),
                       (f"ссылка ниже каталога записей осталась: {named}", named.parent.name == project.name),
-                      (f"каталог записей назван {short} — в адресе настоящий: {named}", not short or named.parent.parent == project.parent))
-    return ok, detail + ("" if short else " · каталог записей с коротким именем Windows здесь не проверить")
+                      (f"каталог записей в адресе настоящий: {named}", named.parent.parent == project.parent))
+    return ok, detail + ("" if short else " · ⚪ НЕ ПРОВЕРЕНО: короткое имя каталога записей — здесь таких имён Windows нет")
 
 
 CASES = {"①": case_one, "②": case_choices, "③": case_same_answers, "④": case_no_answer, "⑤": case_interrupted, "⑥": case_compacted,
