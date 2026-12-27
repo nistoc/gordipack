@@ -209,7 +209,7 @@ def _known_roles(conn) -> set:
     """Имена ролей контура: реестр ролей и авторы ленты. Без этого «UTC» и «AIA»
     из шапки письма читались бы как адресаты."""
     names = set()
-    for read in (lambda: conn.execute("SELECT role FROM roles"), lambda: conn.named("feed-writers")):
+    for read in (lambda: conn.execute("SELECT role FROM roles"), lambda: conn.named("feed-authors-live")):
         try:
             names.update((r[0] or "").upper() for r in read())
         except sqlite3.OperationalError:
@@ -315,7 +315,7 @@ def next_sleep(db_path, role: str, prev_sec: int = None, silent: bool = False) -
     conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=silent)
     row = _saved(conn, role)
     # Новизну считаем по ЧУЖИМ запискам: своя свежая записка — не повод будить себя чаще.
-    head = conn.named("feed-last", not_by=role).fetchone()[0] or 0
+    head = conn.named("feed-last-live", not_by=role).fetchone()[0] or 0
     bridge_head, bridge_outcome = _foreign_bridge_head(conn, db_path)
 
     if row is None:
@@ -431,7 +431,7 @@ def news(db_path, role: str, silent: bool = False) -> dict:
         raise ValueError("роль не названа: счёт нового ведётся ПО РОЛИ")
     conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=silent)
     row = _saved(conn, role)
-    head = conn.named("feed-last", not_by=role).fetchone()[0] or 0
+    head = conn.named("feed-last-live", not_by=role).fetchone()[0] or 0
     bridge_head, bridge_outcome = _foreign_bridge_head(conn, db_path)
     first = row is None
     seen, seen_bridge = (0, None) if first else row[2:]

@@ -30,6 +30,8 @@ import mezo_target  # noqa: E402 — какую копию испытываем,
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
 SCRIPTS = str(mezo_target.scripts_root())
+# Что сеет приёмка и читает слой: messages_all — вид, он есть не на всякой ранней схеме
+NEEDED = ("messages", "messages_all", "read_cursors", "phoenix", "rules", "backlog", "backlog_events")
 
 
 def load_live():
@@ -48,6 +50,10 @@ def build(msgs, cursor=None, phoenix=(), rules=(), cards=()):
     # а у своих таблиц стенда столбцов уже не хватало дважды (вид messages_all, rules.status)
     mezo_stand.empty_db(mezo_paths.live_db(), path)
     con = sqlite3.connect(path)
+    named = {name for name, in con.execute("SELECT name FROM sqlite_master")}
+    if absent := [name for name in NEEDED if name not in named]:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в схеме базы контура нет {', '.join(absent)} — слою памяти нечего читать.\n"
+                          "   👉 сведи шаги схемы этого контура или позови приёмку на другом (MEZO_CONTAINER)")
     for cid, st, title, crit in cards:
         con.execute("INSERT INTO backlog (id, role, title, body_md, status, done_when) VALUES (?, 'PROTO', ?, '', ?, ?)",
                     (cid, title, st, crit))

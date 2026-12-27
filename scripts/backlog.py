@@ -3,9 +3,8 @@ backlog.py — durable per-role backlog (переживает перезапус
 
 ⚙️ С Э4 (карточка #806) этот файл — ТОНКИЙ КЛИЕНТ: здесь разбор аргументов, а каждую подкоманду исполняет
 служба (vnext/service/GordiWall): читающие — тело backlog-read, пишущие — тело backlog-write. Прежний Python
-команд убран 05.12.2026. Оставлены предикаты и порядок, которые импортируют соседи (backlog_view.py,
-role-brief.py, sync_backoff.py): STATUSES, OPEN_STATUSES, PRIORITY_ORDER, active_pool_tracks, pool_sort_key,
-live_and_overdue, pool_open_ids.
+команд убран 05.12.2026. Оставлены порядок и просрочка, которые импортируют соседи (backlog_view.py,
+role-brief.py, sync_backoff.py): PRIORITY_ORDER, active_pool_tracks, pool_sort_key, live_and_overdue, pool_open_ids.
 
 Первое на пробуждении роли:
     python <КОНТУР>/.mezosync/scripts/backlog.py list --role CORE        # мои открытые задачи + SHARED
@@ -85,7 +84,8 @@ except Exception:                          # noqa: BLE001 — любая пол�
 #     в сводке). frozen НЕ входит в открытые: открытый список — то, что живо сейчас.
 STATUSES = ["open", "in_progress", "blocked", "awaiting_word", "in_review", "done",
             "failed", "dropped", "frozen"]
-# Тот же перечень — в запросе службы card-list (ReadQueries.Cards.cs); совпадение сверяет приёмка bite-feed-named.py
+# Программы пакета его больше не берут: открытые отбирает служба. Имя оставлено для программ контура; что перечень тот же,
+# что у службы, сверяет приёмка bite-feed-named.py
 OPEN_STATUSES = ["open", "in_progress", "blocked", "awaiting_word", "in_review"]
 PRIORITY_ORDER = {"critical": 0, "high": 1, "normal": 2, "low": 3}
 

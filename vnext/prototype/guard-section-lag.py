@@ -257,10 +257,10 @@ def selftest():
         # (карточка #606: самопроверка раньше заводила «messages» и падала на своём же
         # запросе «no such table: messages_all» ДО первого случая — беда пре-существующая,
         # не от этой правки, но раз файл тронут, чинится тем же ходом).
-        con.execute("CREATE TABLE messages_all (id INTEGER, writer_role TEXT, body_md TEXT, timestamp TEXT)")
+        con.execute("CREATE TABLE messages_all (id INTEGER, writer_role TEXT, body_md TEXT, timestamp TEXT, tags TEXT)")
         con.executemany("INSERT INTO phoenix VALUES (?,?,'x',?,?)",
                         [(x[0], x[1], x[2], x[3] if len(x) > 3 else None) for x in rows_phx])
-        con.executemany("INSERT INTO messages_all VALUES (1,?,?,?)",
+        con.executemany("INSERT INTO messages_all VALUES (1,?,?,?,NULL)",
                         [(x[0], x[2] if len(x) > 2 else work, x[1]) for x in rows_msg])
         con.commit(); con.close()
         return p

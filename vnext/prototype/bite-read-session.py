@@ -216,7 +216,8 @@ elif part == "opened":
         ("признак на открытой и на запись", asks_write(sqlite3.connect(":memory:")), [1])) if got != want]
 elif part == "write":
     # режим журнала меняется и под запретом записи: его держит только открытие на чтение. Ответ не судится: пока базу держит
-    # ещё одно соединение, смена получает «database is locked» при любом открытии. Судят случай «opened» и файл базы
+    # ещё одно соединение, смена не проходит при любом открытии: открытая на запись получает «database is locked», открытая
+    # только на чтение — «disk I/O error». Судят случай «opened» и файл базы
     now = direct().execute("PRAGMA journal_mode").fetchone()[0]
     outcome(mezo_read.connect(db, __file__), f"PRAGMA journal_mode={'DELETE' if now == 'wal' else 'WAL'}", ())
     result = []

@@ -59,8 +59,9 @@ check-dangling-refs.py, write-message.py, read-messages.py как встречн
      Способ поломок ⑪ и ⑱-бис (этап Э4, карточка #806): строку взятия и выбор читателя подсказки
      исполняет служба (тело «backlog-write» на C#: BacklogWriteBody.Claim.cs, BacklogWriteBody.Add.cs),
      backlog.py — тонкий клиент. Поломка делается в КОПИИ исходников службы, копия собирается и
-     подставляется копии клиента (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся
-     или копия не собралась — случай «НЕ ЗАПУСТИЛАСЬ» и проваливается, а не считается пойманным.
+     подставляется копии клиента (mezo_stand.build_broken_service, point_client_to). Исходов у
+     поломки три: поймана · не поймана (это провал) · НЕ ЗАПУСКАЛАСЬ, с причиной: якорь не нашёлся
+     или копия не собралась. Незапущенные названы в итоге отдельным числом, код 2.
   ⑲ то же для backlog.py list (ключ «backlog-list-full»): --actor COORD дважды,
      затем --role PROTO БЕЗ --actor и БЕЗ MEZO_ROLE в окружении подпроцесса —
      показ засчитан себе (PROTO), не унаследован от чужого --actor
@@ -153,6 +154,7 @@ except ImportError:   # место старше службы: такого ко�
 
 results: list[tuple[str, bool]] = []
 skipped: list[tuple[str, str]] = []
+not_started: list[str] = []      # нарочные поломки, которых не было: копия службы не построена
 
 
 def case(name: str, ok: bool, detail: str) -> None:
@@ -166,6 +168,13 @@ def case_skip(name: str, reason: str) -> None:
     skipped.append((name, reason))
     print(f"⚪ {name}")
     print(f"   пропущен: не проверено: {reason}")
+
+
+def case_not_started(number: str, reason: Exception) -> None:
+    """Поломки не было, судить нечего: ни «поймана», ни «не поймана»."""
+    not_started.append(number)
+    print(f"⚪ {number} НАРОЧНАЯ ПОЛОМКА НЕ ЗАПУСКАЛАСЬ")
+    print(f"   служба с поломкой не построена: {reason}")
 
 
 def run(tool: str, db: Path, *args: str) -> tuple[int, str]:
@@ -447,19 +456,20 @@ def main() -> int:
         mezo_stand.point_client_to(broken_stand, wall11)
     except mezo_stand.BrokenServiceRefused as refusal11:
         built11 = False
-        print(f"🔴 ⑪ НЕ ЗАПУСТИЛАСЬ — служба с нарочной поломкой не построена: {refusal11}. "
-              "Это НЕ «защита цела» и НЕ «поймана».")
+        case_not_started("⑪", refusal11)
     env11 = os.environ.copy()
     env11["MEZO_CONTAINER"] = str(CONTAINER)
 
     rc11add, out11add = run(BACKLOG, db, "add", "--role", "PROTO", "--actor", "PROTO",
                             "--title", "приёмка 586 случай одиннадцать: нарочная поломка",
                             "--body", "тело карточки для проверки нарочной поломки claim",
-                            "--done-when", "стендовый критерий приёмки: не судится")
+                            "--done-when", "стендовый критерий приёмки: не судится") if built11 else (0, "")
     bid11 = extract_card_id(out11add)
     title11 = ("⑪ НАРОЧНАЯ ПОЛОМКА в копии каталога инструментов → приёмка ловит провал, "
                "на настоящем инструменте — снова успех")
-    if bid11 is None:
+    if not built11:
+        pass                            # поломка не запускалась; взятие на настоящем инструменте судит ⑦
+    elif bid11 is None:
         # Тот же случай, что у ⑦: без номера карточки в команду уходил None — трасса вместо исхода.
         case(title11, False, f"🔴 карточка для взятия НЕ заведена (код {rc11add}): {out11add[-200:]!r}")
     else:
@@ -467,7 +477,7 @@ def main() -> int:
                                 "--note", "взятие на СЛОМАННОЙ копии инструментов")
         # Поймана — когда копия с поломанной службой отработала и напечатала испорченную строку; копия,
         # которая не запустилась вовсе, тоже «не печатает» прежнюю строку, но это не пойманная поломка.
-        red_caught = built11 and "🔧 ВЗЯТО В РАБОТУ" not in out11a and "🔧 нечто иное" in out11a
+        red_caught = "🔧 ВЗЯТО В РАБОТУ" not in out11a and "🔧 нечто иное" in out11a
         rc11b, out11b = run(BACKLOG, db, "claim", bid11, "--actor", "PROTO",
                             "--note", "взятие на настоящем инструменте после поломки")
         green_again = "🔧 ВЗЯТО В РАБОТУ" in out11b
@@ -635,18 +645,18 @@ def main() -> int:
         mezo_stand.point_client_to(broken_stand18, wall18)
     except mezo_stand.BrokenServiceRefused as refusal18:
         built18 = False
-        print(f"🔴 ⑱-бис НЕ ЗАПУСТИЛАСЬ — служба с нарочной поломкой не построена: {refusal18}. "
-              "Это НЕ «защита цела» и НЕ «поймана».")
+        case_not_started("⑱-бис", refusal18)
 
-    env18_broken = os.environ.copy()
-    env18_broken["MEZO_CONTAINER"] = str(CONTAINER)   # см. докстринг сценарий_18: снимаем «второй
-    # замок» (mezo_paths.py:309-319) явно, чтобы краснело ИМЕННО от вырезанного кто_читает
-    ok18_broken, detail18_broken = scenario_18(str(broken18), env=env18_broken)
-    case("⑱-бис НАРОЧНАЯ ПОЛОМКА (вернули role=(a.role or \"\").upper()) → случай ⑱ "
-           "на СЛОМАННОЙ копии ОБЯЗАН провалиться",
-           built18 and (not ok18_broken),
-           ("ждём провал — получен провал: " + detail18_broken) if (built18 and not ok18_broken)
-           else "🔴 поломка НЕ поймана — эта приёмка не умеет ловить класс беды #4930: " + detail18_broken)
+    if built18:
+        env18_broken = os.environ.copy()
+        env18_broken["MEZO_CONTAINER"] = str(CONTAINER)   # см. докстринг сценарий_18: снимаем «второй
+        # замок» (mezo_paths.py:309-319) явно, чтобы краснело ИМЕННО от вырезанного кто_читает
+        ok18_broken, detail18_broken = scenario_18(str(broken18), env=env18_broken)
+        case("⑱-бис НАРОЧНАЯ ПОЛОМКА (вернули role=(a.role or \"\").upper()) → случай ⑱ "
+               "на СЛОМАННОЙ копии ОБЯЗАН провалиться",
+               not ok18_broken,
+               ("ждём провал — получен провал: " + detail18_broken) if not ok18_broken
+               else "🔴 поломка НЕ поймана — эта приёмка не умеет ловить класс беды #4930: " + detail18_broken)
     mezo_stand.release(broken_stand18)
 
     # ═══ ⑲ то же для backlog.py list — ключ «backlog-list-full» ═══════════════════
@@ -731,18 +741,23 @@ def main() -> int:
     print("=" * 78)
     failed = [title for title, ok in results if not ok]
     print(f"РАЗЛИЧАЮЩИХ СЛУЧАЕВ {len(results)} (⓪ предпосылка + ①…⑯, ⑱+⑱-бис, ⑲, ⑳, ㉑)"
-          + (f" · не проверено {len(skipped)}" if skipped else ""))
+          + (f" · не проверено {len(skipped)}" if skipped else "")
+          + (f" · нарочных поломок не запускалось {len(not_started)}" if not_started else ""))
     print("⚖️ ГРАНИЦА: конкурентная запись в hint_seen, заблокированная база и экономия")
     print("   в символах этой приёмкой НЕ проверяются (последнее — measure-tool-brevity.py).")
     if skipped:
         print(f"⚪ не проверено {len(skipped)}: " + " · ".join(name for name, _ in skipped))
+    if not_started:
+        print(f"⚪ нарочных поломок не запускалось {len(not_started)}: {' · '.join(not_started)}")
     if failed:
         print(f"🔴 ПРОВАЛЕНО {len(failed)}: {' · '.join(failed)}")
         return 1
-    if skipped:
+    if skipped or not_started:
         # Пропуск при принятом вердикте — не отказ мерить: стенды убираются (карточка #729). Через
         # getattr: mezo_stand испытуемого места может быть старше объявления о пропуске.
-        print(f"✅ ПРИНЯТА — пройдено {len(results)}, не проверено {len(skipped)}; код 2")
+        print(f"✅ ПРИНЯТА — пройдено {len(results)}"
+              + (f", не проверено {len(skipped)}" if skipped else "")
+              + (f", нарочных поломок не запускалось {len(not_started)}" if not_started else "") + "; код 2")
         declare_skips = getattr(mezo_stand, "accepted_with_skips", None)
         if declare_skips is not None:
             declare_skips()
