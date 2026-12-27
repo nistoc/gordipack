@@ -24,6 +24,10 @@
   ⑱ наблюдение: два опроса — одна служба; служба умерла между опросами — следующий заводит новую и говорит об этом
   ⑲ служба зависла: напоминание отпускает ход человека в срок и говорит об этом
   ⑳ шаг, включающий отказ записи мимо службы, признаёт write-message.py клиентом службы: иначе новый контур не собрать
+  ㉑ сводка печатает целиком право, навыки под задачу, умение и срок его годности, приёмщика и что изменилось в освободившемся
+     инструменте; у длинного вопроса владельцу названы число оставшихся знаков и команда, у заголовка — «…»
+  ㉒ при пробуждении названы все открытые карточки роли, при чтении ленты — пять и число остальных
+  ㉓ большой раздел памяти: текст для закрытия чата и отказ при потере раздела ведут в архив, а не к вырезанию
 
 Открытия и запуски службы считает ловушка sys.addaudithook: она подключается к каждому запуску через sitecustomize.
 
@@ -36,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -56,6 +61,7 @@ SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
 SCRIPTS = PACK / "scripts" if SCHEMAS else mezo_target.scripts_root()
 EXAMPLE = PACK / "plugins" / "turn-status" / "examples" / "unread-notes.py"
 SECOND = ("role-card.py", "hook-unread-digest.py", "watch-feed.py")      # живут в каталоге vnext-tools контура
+MEMORY = ("guard-phoenix-volume.py", "memory-records.py", "memory-archive.py")      # их зовёт запись памяти роли, оттуда же
 OWN = ("role-brief.py", "role-prompts.py", "gordi-issue.py", "new-bridge-letter.py", "read-messages.py", "write-message.py",
        "dryrun.py", "unread-notes.py", *SECOND)
 NO_SERVICE = 69
@@ -152,7 +158,7 @@ class Stand:
         self.bridge = root / "bridges" / "stand-onto"
         self.bridge.mkdir(parents=True)
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("__pycache__", "bite-*", ORIGIN + "*"))
-        for name in SECOND:
+        for name in (*SECOND, *MEMORY):
             mezo_stand.copy_tool(tool(name), self.second)
         (self.second / "watch_probe.py").write_text(WATCH, encoding="utf-8", newline="\n")
         (self.second / "verdict_probe.py").write_text(VERDICT, encoding="utf-8", newline="\n")
@@ -253,6 +259,12 @@ class Stand:
 
     def started(self) -> int:
         return sum(x.startswith("служба:") for x in self.log.read_text(encoding="utf-8").splitlines())
+
+    def add(self, sql: str, values) -> None:
+        con = sqlite3.connect(self.db)
+        con.execute(sql, values)
+        con.commit()
+        con.close()
 
     def rows(self, sql: str, *values) -> list:
         con = sqlite3.connect(self.db)
@@ -451,6 +463,56 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         r = stand.writer_verdict()
         case("⑳", "шаг, включающий отказ записи мимо службы, признаёт писателя ленты клиентом службы", {
             **answered(r), "признан": r.stdout.strip() == "True клиент службы"}, r)
+    if wanted("㉑"):
+        stand.add("INSERT INTO role_rights (role, right_key, scope, kind, authorized_by, granted_at, source_ref) "
+                  "VALUES (?, 'right-of-stand', ?, 'standing', 'владелец', '2026-01-01 00:00:00', 'стенд')",
+                  (ME, "Отправлять записи стенда. " + "Слова права. " * 30 + "Кроме отправки за пределы стенда."))
+        stand.add("INSERT INTO backlog (id, role, title, status, blocked_reason) VALUES (3, ?, ?, 'awaiting_word', ?)",
+                  (ME, "Вопрос стенда", "Первая строка вопроса.\n" + "Довод стенда. " * 20))
+        stand.add("INSERT INTO backlog (id, role, title, body_md) VALUES (4, ?, ?, 'ждёт ALPHA')", (OTHER, "Длинный заголовок " * 10))
+        long = {name: f"{name}: " + "слова стенда " * 12 + f"конец — {name}." for name in
+                ("навыки", "умение", "срок умения", "приёмщик", "перемена")}          # длиннее прежней обрезки, короче 200
+        stand.add("INSERT INTO tracks (track_id, title, status, skills) VALUES ('TRACK-STAND', 'набор стенда', 'active', ?)", (long["навыки"],))
+        stand.add("UPDATE backlog SET parent_track = 'TRACK-STAND' WHERE id = ?", (1,))
+        stand.add("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by, until_cond) "
+                  "VALUES (?, ?, 'проверено на стенде', '2026-01-02 00:00:00 UTC', ?, ?)", (ME, long["умение"], ME, long["срок умения"]))
+        stand.add("INSERT INTO backlog (id, role, title, status, reviewer) VALUES (5, ?, 'сдано на стенде', 'in_review', ?)", (ME, long["приёмщик"]))
+        stand.add("INSERT INTO tool_leases (id, role, tools, reason, until_utc, released_at, note) "
+                  "VALUES (1, ?, 'stand.py', 'правка стенда', '2026-01-01 00:00:00', datetime('now'), ?)", (OTHER, long["перемена"]))
+        stand.add("INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (1, ?, 'stand.py')", (ME,))
+        r = stand.command(*commands["①"])
+        text = " ".join(r.stdout.split())
+        asked = next((line for line in r.stdout.splitlines() if "Первая строка вопроса." in line), "")
+        named = next((line for line in r.stdout.splitlines() if "карточка #4 " in line), "")
+        case("㉑", "сводка: содержательное целиком, обрыв остального виден", {
+            **answered(r), "право до последних слов": "Слова права. " * 30 + "Кроме отправки за пределы стенда." in text,
+            **{f"{name} до последних слов": said in text for name, said in long.items()},
+            "у вопроса — сколько осталось и команда": " знаков: python " in asked and asked.endswith("backlog.py show 3"),
+            "у заголовка — «…»": named.endswith("…")}, r)
+    if wanted("㉒"):
+        for number in range(11, 18):
+            stand.add("INSERT INTO backlog (id, role, title, done_when) VALUES (?, ?, 'дело стенда', 'сделано')", (number, ME))
+        numbers = [1, *range(11, 18)]
+        woke, read = stand.command("read-phoenix.py", "--role", ME), stand.command(*commands["⑤"])
+        listed = [[n for n in numbers if f"#{n} ○" in r.stdout] for r in (woke, read)]
+        case("㉒", "при пробуждении видны все открытые карточки, при чтении ленты — пять", {
+            **answered(read), "код чтения памяти 0": woke.returncode == 0, "при пробуждении все восемь": listed[0] == numbers,
+            "остатка при пробуждении нет": "… и ещё 3" not in woke.stdout,
+            "в ленте пять и число остальных": len(listed[1]) == 5 and "… и ещё 3" in read.stdout}, woke, read)
+    if wanted("㉓"):
+        stand.add("UPDATE phoenix SET body = ? WHERE role = ? AND section = 'state'", ("строка памяти стенда\n" * 1200, ME))
+        farewell = stand.command(*commands["②"])
+        lost = stand.command("save-phoenix.py", "--role", ME, "--section", "state", "--body", "строка памяти стенда\n" * 100)
+        kept = stand.command("save-phoenix.py", "--role", ME, "--section", "state", "--confirm")
+        move = f"memory-archive.py --role {ME} --section state --preview"
+        case("㉓", "большой раздел: совет один — перенос в архив", {
+            **answered(farewell), "закрытие чата: команда переноса": move in farewell.stdout,
+            "закрытие чата: сохранить можно любой объём": "сохраняй как есть: сохранение проходит при" in farewell.stdout,
+            "закрытие чата: резать не велено": not re.search("сожми|allow-shrink", farewell.stdout, re.I),
+            "потеря раздела — отказ": lost.returncode == 1 and "⛔ ОТКАЗ: секция теряет" in lost.stderr,
+            "в отказе перенос назван раньше ключа": 0 <= lost.stderr.find(move) < lost.stderr.find("скажи это словом: --allow-shrink"),
+            "большой раздел при записи — сведение и перенос": kept.returncode == 0 and "ℹ️ РАЗДЕЛ ВЕЛИК" in kept.stdout and move in kept.stdout
+            and "🔴" not in kept.stdout}, farewell, lost, kept)
     return failed
 
 
@@ -499,6 +561,22 @@ BREAKS = (
     ("чтение через службу сочтено записью мимо неё", GUARD_STEP, ' and not source.startswith("mezo_read.connect(")', "", "⑳"),
     ("писатель ленты открывает базу сам", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
      "con = sqlite3.connect(db_path)", "⑳"),
+    ("право печатается началом", "role-brief.py", "out += whole(scope, ", "out += whole((scope or '')[:90], ", "㉑"),
+    ("навыки под задачу печатаются началом", "role-brief.py", "out += whole(skills or ", "out += whole((skills or '')[:150] or ", "㉑"),
+    ("умение печатается началом", "role-brief.py", 'out += whole(f"{skill} (замер {mat[:10]}"', 'out += whole(f"{skill[:80]} (замер {mat[:10]}"', "㉑"),
+    ("срок умения печатается началом", "role-brief.py", "протухнет: {cond}", "протухнет: {cond[:50]}", "㉑"),
+    ("приёмщик печатается началом", "role-brief.py", 'f"приёмщик: {who}"', 'f"приёмщик: {who[:28]}"', "㉑"),
+    ("перемена в инструменте печатается началом", "role-brief.py", "out += whole(change_note, ", "out += whole(change_note[:90], ", "㉑"),
+    ("вопрос владельцу обрывается молча", "role-brief.py", "{clip(question, 84, f'python {S}/backlog.py show {bid}')}", "{question[:84]}", "㉑"),
+    ("заголовок обрывается молча", "role-brief.py", "{age_text(age)}] {clip(t, 70)}", "{age_text(age)}] {t[:70]}", "㉑"),
+    ("при пробуждении карточек пять", "read-phoenix.py", "            lines = reminder_block(args.db, role, top=None)\n"
+     "            print(f\"\\n{'─' * 79}\\n## §4½ ОТКРЫТЫЕ КАРТОЧКИ   [живой запрос к базе, НЕ",
+     "            lines = reminder_block(args.db, role)\n"
+     "            print(f\"\\n{'─' * 79}\\n## §4½ ОТКРЫТЫЕ КАРТОЧКИ   [живой запрос к базе, НЕ", "㉒"),
+    ("в ленте карточки все", "backlog_view.py", "def reminder_block(db_path, role, top=5)", "def reminder_block(db_path, role, top=None)", "㉒"),
+    ("закрытие чата велит резать", "role-prompts.py", "Унеси отработанные куски в архив:", "СОЖМИ ниже порога, сохраняй с --allow-shrink:", "㉓"),
+    ("большой раздел при записи назван ошибкой", "save-phoenix.py", "ℹ️ РАЗДЕЛ ВЕЛИК", "🔴 СВЕРХ ПОРОГА ОБЪЁМА", "㉓"),
+    ("отказ при потере не ведёт в архив", "save-phoenix.py", "f\"--role {role} --section {args.section} --preview\",", "\"\",", "㉓"),
 )
 
 
