@@ -28,6 +28,9 @@ namespace GordiWall;
 /// </summary>
 internal static partial class MemoryWriteBody
 {
+    internal static bool BiteBroken(string name) =>
+        Environment.GetEnvironmentVariable("BITE_MEMORY_WRITE_BREAK") == name;
+
     private static readonly string[] Commands =
         ["save", "look", "archive-move", "archive-address", "records", "record-fields", "record-revoke", "record-layer"];
 
@@ -187,16 +190,19 @@ internal static partial class MemoryWriteBody
         var body = row is null ? null : TextOf(row[0], "phoenix.body");
         var last = HasTable(conn, "phoenix_history") ? conn.One(LastVersion, who.Role, section) : null;
         var version = last?[0] as long?;
-        if (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal) || version != seen.Version)
+        if (!BiteBroken("seen-not-checked")
+            && (!string.Equals(Sha(body), seen.BodySha, StringComparison.Ordinal)
+                || (version != seen.Version && !BiteBroken("version-not-checked"))))
         {
             // Называем версию, которая успела раньше: по номеру и часу её находят одной командой. Номер прежний —
             // значит, текст сменили мимо истории версий: называть прочитанную версию «последней» было бы неправдой
-            var now = version is { } v && v != seen.Version ? $"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})"
+            var now = version is { } v && v != seen.Version ? (BiteBroken("winner-not-named") ? "версия уже другая"
+                    : $"последняя версия id={v}, сохранена {last![1]} UTC (сохранил {last[2]})")
                 : row is null ? "раздела больше нет"
                 : $"текст сохранён {row[1]} UTC, новой версии у него нет";
             io.PrintErr($"{lost}: раздел {who.Role}/{section} изменён другим вызовом, пока шёл этот — {now}; "
                         // по словам «версии id=» договор узнаёт исход «расхождение» (memory_write, mismatch_when)
-                        + $"запись готовилась от {(seen.Version is { } s ? $"версии id={s}" : "версии без номера")}. "
+                        + $"запись готовилась от {(seen.Version is { } s ? (BiteBroken("read-version-not-named") ? "прежнего текста" : $"версии id={s}") : "версии без номера")}. "
                         + "Прочитай раздел заново, внеси правку и повтори");
             throw new CardsExit(1);
         }
@@ -206,7 +212,7 @@ internal static partial class MemoryWriteBody
     /// <summary>Роль разбирает и сжимает только свою память; правка чужого раздела — только подкомандой save.</summary>
     private static void OnlyOwn(BodyOutput io, Caller who, string lost)
     {
-        if (string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;
+        if (BiteBroken("foreign-hand-allowed") || string.Equals(who.Actor, who.Role, StringComparison.Ordinal)) return;
         throw CardsCommon.Die(io, $"{lost}: {who.Actor} правит память роли {who.Role}, а роль разбирает только свою");
     }
 
@@ -214,7 +220,7 @@ internal static partial class MemoryWriteBody
     {
         p.Step = "начало записи";
         // в холостом прогоне фиксации нет, и транзакция прежнего шага может быть ещё открыта
-        if (!conn.InTransaction) conn.Db.Exec("BEGIN IMMEDIATE");
+        if (!conn.InTransaction) conn.Db.Exec(BiteBroken("lock-not-taken") ? "BEGIN" : "BEGIN IMMEDIATE");
     }
 
     private static void Commit(CardsConn conn, Progress p)

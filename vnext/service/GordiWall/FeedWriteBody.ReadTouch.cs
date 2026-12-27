@@ -258,7 +258,7 @@ internal static partial class FeedWriteBody
         List<object?> owners;
         try
         {
-            var rows = conn.Execute(conn.One(ChatOwnerHistory, chat) is null ? ChatOwners : ChatOwnerHistory, chat);
+            var rows = conn.Execute(ChatOwners, chat);
             if (rows.Count > 0)
             {
                 owners = rows.Select(r => r[0]).ToList();
