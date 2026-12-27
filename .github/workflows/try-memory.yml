@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-feed-narrow-view.py"}, {"n": 2, "calls": "vnext/prototype/bite-feed-read-ack.py"}, {"n": 3, "calls": "vnext/prototype/bite-feed-note.py"}, {"n": 4, "calls": "vnext/prototype/bite-feed-read-broadcasts.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-update-tools-merge.py;vnext/prototype/bite-tasks-by-track.py;vnext/prototype/bite-dryrun-tool-boundary.py;vnext/prototype/bite-memory-layers.py;vnext/prototype/bite-viewer-outcomes.py"}, {"n": 2, "calls": "vnext/prototype/bite-r16.py selftest;vnext/prototype/bite-update-tools-rev.py;vnext/prototype/bite-dry-run.py;vnext/prototype/bite-cursor-segments-step.py;vnext/prototype/bite-self-update.py;vnext/prototype/bite-stand-keep-last.py"}, {"n": 3, "calls": "vnext/prototype/bite-read-mark.py --break;vnext/prototype/bite-guard-verify-line.py;vnext/prototype/bite-dryrun-commit-paths.py;vnext/prototype/bite-migration-idempotent.py;vnext/prototype/bite-rules-annex.py"}, {"n": 4, "calls": "vnext/prototype/bite-brief-views.py;vnext/prototype/bite-periscope-steps-births.py;vnext/prototype/bite-dryrun-confirmation.py;vnext/prototype/bite-phoenix-records-autoincrement.py;vnext/prototype/bite-launcher-forms.py"}]
     defaults:
       run:
         shell: bash

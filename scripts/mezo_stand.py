@@ -726,6 +726,15 @@ def _refuse_source(func: str, src, dst, why: str) -> None:
     raise SystemExit(finish(2))
 
 
+def _real_db(src: Path) -> Path:
+    """Файл самой базы: при включённом отказе чтения мимо службы на прежнем месте лежит указатель, и копия вышла бы пустой."""
+    try:
+        import mezo_paths  # здесь, а не наверху: этот помощник кладут в стенд и без соседей
+        return mezo_paths.real_db(src)
+    except (ImportError, AttributeError):
+        return src
+
+
 def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     """Открыть источник копии СТРОГО НА ЧТЕНИЕ и убедиться, что он отвечает как база.
 
@@ -736,7 +745,7 @@ def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     """
     conn = None
     try:
-        conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{_real_db(src).as_posix()}?mode=ro", uri=True)
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as e:
         if conn is not None:

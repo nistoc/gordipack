@@ -47,8 +47,8 @@ def main():
                     help="разрешить работу по боевой БД (нужно живое слово владельца)")
     args = ap.parse_args()
 
-    db = Path(args.db).resolve()
-    if db == LIVE_DB.resolve() and not args.i_know_its_live:
+    db = mezo_paths.real_db(Path(args.db).resolve())
+    if db == mezo_paths.real_db(LIVE_DB).resolve() and not args.i_know_its_live:
         sys.exit("⛔ ОТКАЗ: это ЖИВАЯ mezosync.db. Правка живого субстрата — зона COORD "
                  "и требует слова владельца. Прогони по песочнице.")
 
