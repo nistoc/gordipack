@@ -15,6 +15,8 @@ role-brief.py — СОБИРАЕМЫЙ НАКАЗ РОЛИ + ПАЁК ПУЛА (
     отказ — строка «раздел не построен: …»
   · улучшения — строка службы (её же печатает improve.py brief): классы событий без оценки, меры с вышедшим
     сроком; при нулях раздела нет вовсе
+  · экзамен памяти — пока его не было, память с тех пор переписана или на нём осталось неназванное: готовая команда
+    (условие — mezo_memory.exam_lines); говорить не о чем — раздела нет
 
 СЛУЖБЫ НЕТ — НЕТ И СВОДКИ: все источники лежат в базе, а её читает служба. Ответ — код 69 и причина, а не
 заголовок с пустыми разделами под ним.
@@ -32,6 +34,7 @@ from pathlib import Path
 
 from mezo_paths import resolve_db
 import mezo_hints
+import mezo_memory
 import mezo_read       # чтение базы — через службу
 import mezo_wall
 from mezo_hints import clip      # обрыв текста, который виден
@@ -370,6 +373,14 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             raise RuntimeError("путь базы сводки не передан — счесть улучшения не по чему")
         out.extend(counted_by_service("improve", {"cmd": "brief", "db": str(db_path)}, f"python {S}/improve.py brief"))
     section("улучшения", improvements, out)
+
+    def memory_exam(out):
+        # Проверить память ролью самой нельзя: она помнит то, чего в памяти нет. Поэтому об экзамене говорит программа — по
+        # состоянию базы, а не правило по сроку. Проверена и с тех пор не переписана — раздел молчит, как и улучшения
+        if db_path is None:
+            raise RuntimeError("путь базы сводки не передан — команду экзамена не составить")
+        out.extend(mezo_memory.exam_lines(conn, role, db_path))
+    section("экзамен памяти", memory_exam, out)
 
     def role_skills(out):
         rows = conn.execute(
