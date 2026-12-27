@@ -284,7 +284,7 @@
 #                целиком, обрыв виден), ㉒ (все открытые карточки при пробуждении) и ㉓ (совет один — перенос в архив).
 #                bite-checks-read.py: проверка объёма отвечает на большой раздел кодом 0, а не 1, число знаков прежнее.
 #                выпуск 26.12, исчезнувшее из памяти роли: добавлена bite-memory-lost.py (своя: базу строит устройством
-#                bite-memory-write.py). «Было» 0 39 0 — 14 случаев, 24 нарочные поломки (7 службы, 17 клиентов) и строка
+#                bite-memory-write.py). «Было» 0 45 0 — 15 случаев, 29 нарочных поломок (7 службы, 22 клиентов) и строка
 #                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
@@ -348,7 +348,7 @@ bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-archive-lines.py             Г1     own  0 14 0
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-lost.py                      Г1     own  0 39 0
+bite-memory-lost.py                      Г1     own  0 45 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
 bite-memory-search.py                    Г4     done  0 16 0
