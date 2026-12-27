@@ -11,9 +11,12 @@ ReadQueries.Roles.cs), а программа — имя запроса, его �
     названа причина; место, которого уже нет, — тоже провал. Проверки, замеры, выгрузки, приёмки и переносы не судятся
   ② каждый запрос службы к правилам и ролям отдаёт обещанное: столбцы, их порядок, строки и порядок строк записаны в ANSWERS;
     запрос без записанного ответа и ответ без запроса — провал
-  ③ база, где поздние шаги схемы не сведены: столбца нет — вместо него пусто, таблицы нет — meta-columns её не показывает
+  ③ база, где поздние шаги схемы не сведены: столбца нет — вместо него пусто, таблицы нет — meta-columns её не показывает; трём
+    запросам поздние столбцы обязательны — rule-status, rule-terms и rule-changed называют недостающий столбец
   ④ «правило действует» решает одно место: rule_status.py и служба отвечают одинаково о каждом правиле посева, в том числе без
     поля состояния, и второго условия на состояние в запросах к правилам нет
+  ⑤ таблицы заведены в базе в обратном порядке — ответы те же; запрос, у которого порядок строк не назван, отдаёт не больше одной
+  ⑥ перечень --left: каждое место названо один раз и под своей причиной, числа сходятся
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
 запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
 
@@ -109,6 +112,8 @@ SKILLS = "skill evidence measured_at until_cond written_by expired_at"
 RIGHTS = "role right_key scope kind authorized_by granted_at source_ref note"
 MINE = (ME, "alive", D1, "Координатор стенда", "проверки")
 SHARED = ("ALL", "общее", "всем", "standing", "owner", D1, "чат", None)
+# Право, где в отметке об отзыве или о трате стоит пустая строка, живое
+BLANK = ((ME, "отзыв пуст", None, "standing", "owner", D1, "чат", None), (ME, "трата пуста", None, "once", "owner", D1, "чат", None))
 # Запрос, значения · столбцы · строки
 ANSWERS = (
     ("rule-status", {"key": "проба"}, "status", [("active",)]),
@@ -132,7 +137,7 @@ ANSWERS = (
     ("role-list", {"role": "НИКТО"}, ROLES, []),
     ("role-skills", {"role": ME}, SKILLS, [("строить стенд", "карточка", D2, None, OTHER, None), ("мерить время", "замер", D2, None, ME, D3),
                                            ("читать базу", "записка", D1, "до смены службы", ME, None)]),
-    ("right-live", {"role": ME}, RIGHTS, [SHARED, (ME, "своё", "стенд", "once", "owner", D2, "чат", "до вечера")]),
+    ("right-live", {"role": ME}, RIGHTS, [SHARED, (ME, "своё", "стенд", "once", "owner", D2, "чат", "до вечера"), *BLANK]),
     ("right-live", {"role": OTHER}, RIGHTS, [SHARED, (OTHER, "чужое", None, "standing", "owner", D1, "чат", None)]),
     ("meta-value", {"key": "проба"}, "value", [("значение",)]),
     ("meta-value", {"key": "такого нет"}, "value", []),
@@ -148,6 +153,9 @@ EARLIER = ("CREATE TABLE kept AS SELECT rule_key, body, locked_by, version, upda
 EARLIER_ANSWERS = (
     ("rule-one", {"key": "снятое"}, ONE, [("снятое", CANCELLED, "coord", D3, None, None)]),
     ("rule-list", {}, LISTED, [("проба", "действующее", "owner", None), ("снятое", CANCELLED, "coord", None), ("заменённое", "прежняя редакция", "coord", None)]),
+    ("rule-status", {"key": "проба"}, "OperationalError: no such column: status", []),
+    ("rule-terms", {"key": "проба"}, "OperationalError: no such column: basis", []),
+    ("rule-changed", {"after": D1}, "OperationalError: no such column: status", []),
     ("role-list", {"role": None}, ROLES, [(OTHER, None, None, None, None), (ME, None, None, None, None)]),
     ("role-skills", {"role": OTHER}, SKILLS, [("молчать", "замер", D3, None, OTHER, None)]),
     ("meta-columns", {"table": "role_rights"}, "name", []),
@@ -158,10 +166,10 @@ IN_FORCE = ({"проба": True, "снятое": False, "заменённое": 
 OWN_CONDITION = re.compile(r"\bstatus\s*(?:=|<>|!=|IS\b|IN\b|LIKE\b)")
 
 
-def seed(root: Path) -> tuple[Path, Path]:
-    """База по последней схеме с посевом и она же без поздних шагов схемы."""
+def seed(root: Path) -> tuple[Path, Path, Path]:
+    """База по последней схеме с посевом, она же без поздних шагов схемы и она же с таблицами в обратном порядке."""
     session = neighbour("bite-read-session")
-    now, earlier = root / "now.db", root / "earlier.db"
+    now, earlier, turned = root / "now.db", root / "earlier.db", root / "turned.db"
     session.new_base(now)
     con = sqlite3.connect(now)
     session.seed_rules(con)
@@ -173,7 +181,9 @@ def seed(root: Path) -> tuple[Path, Path]:
         con.execute(sql)
     con.commit()
     con.close()
-    return now, earlier
+    shutil.copyfile(now, turned)
+    FEED.turn_over(turned)
+    return now, earlier, turned
 
 
 def left_places(texts: dict[str, str]) -> dict[tuple[str, str], str]:
@@ -190,9 +200,20 @@ def left_places(texts: dict[str, str]) -> dict[tuple[str, str], str]:
     return found
 
 
-def judge(root: Path, bases: tuple[Path, Path], edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
+def left_report(found: dict[tuple[str, str], str]) -> str:
+    """Перечень оставшихся мест для человека: причина, программы, функции."""
+    lines = []
+    for why in dict.fromkeys(why for _place, why in sorted(found.items(), key=lambda p: [w for w, _ in LEFT].index(p[1]) if p[1] else -1)):
+        places = sorted(place for place, reason in found.items() if reason == why)
+        lines += ["", f"{why or 'БЕЗ ПРИЧИНЫ'} — мест {len(places)}"]
+        lines += [f"   {program}: {', '.join(function for name, function in places if name == program)}"
+                  for program in dict.fromkeys(name for name, _function in places)]
+    return "\n".join([*lines, "", f"ВСЕГО мест {len(found)}, программ {len({name for name, _ in found})}"])
+
+
+def judge(root: Path, bases: tuple[Path, ...], edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
           exe: Path | None = None) -> list[str]:
-    """Прогнать случаи; вернуть номера не прошедших."""
+    """Прогнать случаи; вернуть номера не прошедших, а у ② — и имена запросов: «② right-live»."""
     failed: list[str] = []
     texts = FEED.sources(edits or {})
     in_pack = any(name.startswith("ReadQueries.") for name in texts)
@@ -218,6 +239,7 @@ def judge(root: Path, bases: tuple[Path, Path], edits: dict[str, str] | None = N
         mezo_stand.point_client_to(root / "tools", exe)
     if wanted("②"):
         bad = FEED.differences(tool, bases[0], ANSWERS)
+        failed += [f"② {line.split()[0]}" for line in bad]
         if in_pack:
             known = {name for file in ("ReadQueries.Rules.cs", "ReadQueries.Roles.cs")
                      for name in re.findall(r'^ +\["([^"]+)"\] = ', texts[file], re.M)}
@@ -237,6 +259,30 @@ def judge(root: Path, bases: tuple[Path, Path], edits: dict[str, str] | None = N
         own = OWN_CONDITION.findall(texts["ReadQueries.Rules.cs"]) if in_pack else []
         bad += [f"ReadQueries.Rules.cs: своё условие на состояние правила, мимо RuleStatus.cs: мест {len(own)}"] if own else []
         case("④", "действует ли правило — решает одно место, с полем состояния и без него", bad)
+    if wanted("⑤"):
+        bad = FEED.differences(tool, bases[2], ANSWERS)
+        bad += [f"{name}: порядок строк не назван, а строк в ответе {len(rows)}" for name, _values, _columns, rows in ANSWERS
+                if name in FEED.SINGLE and len(rows) > 1]
+        case("⑤", f"таблицы заведены в обратном порядке — ответы те же: вопросов {len(ANSWERS)}", bad)
+    if wanted("⑥") and in_pack:
+        why, counted, printed = "", 0, []
+        *report, total = left_report(left_places(texts)).splitlines()
+        for line in report:
+            if heading := re.fullmatch(r"(\S.*) — мест (\d+)", line):
+                why, counted = heading[1], counted + int(heading[2])
+            elif place := re.fullmatch(r"   (\S+): (.+)", line):
+                printed += [(why, place[1], function) for function in place[2].split(", ")]
+        named = {(why, program, f) for why, programs in LEFT for program, functions in programs.items() for f in functions or ()}
+        whole = {(why, program) for why, programs in LEFT for program, functions in programs.items() if not functions}
+        bad = [f"{program}, {function}: в LEFT названо, а в перечне нет" for _why, program, function in sorted(named - set(printed))]
+        bad += [f"{program}: в LEFT названа вся, а в перечне её нет" for _why, program in sorted(whole - {p[:2] for p in printed})]
+        bad += [f"{program}, {function}: напечатано под «{why}», а LEFT этого не говорит" for why, program, function in printed
+                if (why, program, function) not in named and (why, program) not in whole]
+        bad += [f"напечатано мест {len(printed)}, разных {len(set(printed))}, по причинам {counted}, а в конце: {total}"] if not (
+            total == f"ВСЕГО мест {counted}, программ {len({p[1] for p in printed})}" and counted == len(printed) == len(set(printed))) else []
+        case("⑥", f"перечень --left называет каждое место под его причиной: мест {len(printed)}", bad)
+    elif wanted("⑥"):
+        print("⚪ ⑥ НЕ ПРОВЕРЕНО: по той же причине, что ①")
     return failed
 
 
@@ -247,14 +293,22 @@ BREAKS = (
     ("запрос службы остался без записанного ответа", "ReadQueries.Rules.cs", '["rule-changed"] = ', '["rule-edited"] = ', "②"),
     ("состояние правила судит сам текст", "rule_status.py", "return bool(answer) if answer is not None else not is_revoked_body(body)", "return not is_revoked_body(body)", "④"),
     ("у запроса своё условие на состояние", "ReadQueries.Rules.cs", "WHERE updated_at > :after ORDER BY", "WHERE updated_at > :after AND status = 'active' ORDER BY", "④"),
+    ("в перечне --left место без причины", "rebirth-mark.py", 'conn.named("role-list", role=role)', 'conn.execute("SELECT 1 FROM roles WHERE role=?", (role,))', "⑥"),
 )
-# То же в копиях исходников службы: каждая собирается, без .NET SDK поломка не проверена
+# То же в копиях исходников службы: каждая собирается, без .NET SDK поломка не проверена. Назван и запрос («② имя») — поломки
+# разных запросов стоят в одной копии
 SERVICE_BREAKS = (
-    ("заменённое правило названо действующим", "RuleStatus.cs", "SELECT status = 'active' FROM rules", "SELECT status <> 'revoked' FROM rules", "②"),
+    ("заменённое правило названо действующим", "RuleStatus.cs", "SELECT status = 'active' FROM rules", "SELECT status <> 'revoked' FROM rules", "② rule-list"),
     ("состояния нет, а запрос этого не заменяет", "ReadQueries.Rules.cs", "SELECT rule_key, body, locked_by, updated_at, {Status} AS status", "SELECT rule_key, body, locked_by, updated_at, status", "③"),
-    ("потраченное право названо живым", "ReadQueries.Roles.cs", "coalesce(spent_at, '') = ''", "1", "②"),
-    ("права, общие всем, роли не названы", "ReadQueries.Roles.cs", "role IN (:role, 'ALL')", "role = :role", "②"),
-    ("умения не по часу замера", "ReadQueries.Roles.cs", "ORDER BY measured_at DESC, id", "ORDER BY id", "②"),
+    ("потраченное право названо живым", "ReadQueries.Roles.cs", "coalesce(spent_at, '') = ''", "1", "② right-live"),
+    ("права, общие всем, роли не названы", "ReadQueries.Roles.cs", "role IN (:role, 'ALL')", "role = :role", "② right-live"),
+    ("умения не по часу замера", "ReadQueries.Roles.cs", "ORDER BY measured_at DESC, id", "ORDER BY id", "② role-skills"),
+    ("право с пустой отметкой об отзыве сочтено отозванным", "ReadQueries.Roles.cs", "coalesce(revoked_at, '') = ''", "revoked_at IS NULL", "② right-live"),
+    ("право с пустой отметкой о трате сочтено потраченным", "ReadQueries.Roles.cs", "coalesce(spent_at, '') = ''", "spent_at IS NULL", "② right-live"),
+    ("недостающее состояние правила отдано пустым", "ReadQueries.Rules.cs", '"SELECT status FROM rules WHERE rule_key = :key"',
+     '$"SELECT {Status} AS status FROM rules x WHERE rule_key = :key"', "③"),
+    ("порядок строк зависит от того, какая таблица заведена раньше", "ReadQueries.Roles.cs", "ORDER BY cid",
+     "ORDER BY cid * ((SELECT rowid FROM sqlite_master WHERE name = 'rules') - (SELECT rowid FROM sqlite_master WHERE name = 'meta'))", "⑤"),
 )
 
 
@@ -264,13 +318,7 @@ def main() -> int:
     parser.add_argument("--left", action="store_true", help="только перечень мест, где текст SQL в программах остался")
     args = parser.parse_args()
     if args.left:
-        found = left_places(FEED.sources({}))
-        for why in dict.fromkeys(why for _place, why in sorted(found.items(), key=lambda p: [w for w, _ in LEFT].index(p[1]) if p[1] else -1)):
-            places = sorted(place for place, reason in found.items() if reason == why)
-            print(f"\n{why or 'БЕЗ ПРИЧИНЫ'} — мест {len(places)}")
-            for program in dict.fromkeys(name for name, _function in places):
-                print(f"   {program}: {', '.join(function for name, function in places if name == program)}")
-        print(f"\nВСЕГО мест {len(found)}, программ {len({name for name, _ in found})}")
+        print(left_report(left_places(FEED.sources({}))))
         return 0
     print(f"⚖️ испытуется: {mezo_target.label()}")
     root = mezo_stand.new("rules-named-")
