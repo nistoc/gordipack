@@ -59,10 +59,10 @@ SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
     (PACK / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]))
 SCRIPTS = PACK / "scripts" if SCHEMAS else mezo_target.scripts_root()
 EXAMPLE = PACK / "plugins" / "turn-status" / "examples" / "unread-notes.py"
-SECOND = ("role-card.py", "hook-unread-digest.py", "watch-feed.py")      # живут в каталоге vnext-tools контура
+SECOND = ("role-card.py", "watch-feed.py")      # живут в каталоге vnext-tools контура
 MEMORY = ("guard-phoenix-volume.py", "memory-records.py", "memory-archive.py")      # их зовёт запись памяти роли, оттуда же
 OWN = ("role-brief.py", "role-prompts.py", "gordi-issue.py", "new-bridge-letter.py", "read-messages.py", "write-message.py",
-       "dryrun.py", "unread-notes.py", *SECOND)
+       "dryrun.py", "unread-notes.py", "unread_digest.py", *SECOND)
 NO_SERVICE = 69
 ME, OTHER = "ALPHA", "BETA"
 ORIGIN = "wall-origin.txt"
@@ -234,21 +234,28 @@ class Stand:
             env.pop(name, None)
         return env
 
-    def run(self, script: str, *args: str, limit: float = 180, **extra) -> subprocess.CompletedProcess:
+    def run(self, script: str, *args: str, limit: float = 180, said: str = "", **extra) -> subprocess.CompletedProcess:
         self.log.write_text("", encoding="utf-8")
         command = [sys.executable, str(self.root / script), *args]
         try:
             return subprocess.run(command, env=self.env(**extra), cwd=self.root, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=limit)
+                                  encoding="utf-8", errors="replace", input=said, timeout=limit)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(command, -1, "", f"не ответила за {limit} с")
 
     def command(self, name: str, *args: str, **extra) -> subprocess.CompletedProcess:
         return self.run(f".mezosync/scripts/{name}", *args, **extra)
 
+    def digest(self, **extra) -> subprocess.CompletedProcess:
+        """Строка о непрочитанном так, как её получает чат: сообщение человека — на вход entry.py, текст — из её ответа."""
+        r = self.run(".mezosync/scripts/hooks/entry.py", limit=60, said='{"hook_event_name": "UserPromptSubmit", "session_id": "stand"}', **extra)
+        r.stdout = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout else ""
+        return r
+
     def copy_of(self, name: str) -> Path:
         """Копия программы, которую зовут случаи."""
-        folder = {EXAMPLE.name: self.root / "tools", GUARD_STEP: self.scripts / "migrations"}.get(name, self.scripts)
+        folder = {EXAMPLE.name: self.root / "tools", GUARD_STEP: self.scripts / "migrations",
+                  "unread_digest.py": self.scripts / "hooks"}.get(name, self.scripts)
         return (self.second if name in SECOND else folder) / name
 
     def writer_verdict(self) -> subprocess.CompletedProcess:
@@ -365,7 +372,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         r = stand.run("vnext-tools/role-card.py", "--role", ME)
         case("⑦", "карточка роли собрана по базе", {**answered(r), "зона": "зона стенда" in r.stdout, "умение": "умение стенда" in r.stdout}, r)
     if wanted("⑧"):
-        r = stand.run("vnext-tools/hook-unread-digest.py")
+        r = stand.digest()
         case("⑧", "напоминание считает непрочитанное", {**answered(r), "счёт роли": f"{ME} 2 ✉1 ⚠1" in r.stdout,
                                                         "поток ошибок пуст": not r.stderr}, r)
     if wanted("⑨"):
@@ -393,7 +400,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             "сводка: это не пустой наказ": "НАКАЗ НЕ СОБРАН" in done["①"].stderr}, *done.values())
     if wanted("⑫"):
         stand.service(nowhere)
-        r = stand.run("vnext-tools/hook-unread-digest.py")
+        r = stand.digest()
         stand.service(stand.exe)
         case("⑫", "службы нет: напоминание говорит одной строкой, код 0", {
             **answered(r), "одна строка с причиной": len(r.stdout.splitlines()) == 1 and "счёт непрочитанного не снят: " in r.stdout
@@ -457,7 +464,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             "третий опрос назвал замену": len(said[2]) == 1 and "умерла после прошлого опроса — заведена новая" in said[2][0]}, r)
     if wanted("⑲"):
         stand.service(sys.executable)
-        r = stand.run("vnext-tools/hook-unread-digest.py", limit=60, FEED_SERVICE=stand.exe, FEED_HANG="1")
+        r = stand.digest(FEED_SERVICE=stand.exe, FEED_HANG="1")
         stand.service(stand.exe)
         case("⑲", "служба зависла: напоминание отпускает ход в срок", {
             **answered(r), "сказано о сроке": "счёт непрочитанного не снят: служба не ответила за " in r.stdout}, r)
@@ -535,11 +542,11 @@ BREAKS = (
      "    except ZeroDivisionError as e:\n        print(f\"  (давно ли", "⑯"),
     ("карточка роли открывает базу сама", "role-card.py", "con = mezo_read.connect(db, __file__)\n    con.row_factory",
      "con = " + OPEN_ITSELF + "\n    con.row_factory", "⑦"),
-    ("напоминание открывает базу само", "hook-unread-digest.py", "con = mezo_read.connect(db, __file__, timeout=1.0, quiet=True)",
-     "import sqlite3; con = " + OPEN_ITSELF, "⑧"),
-    ("без службы напоминание роняет ход", "hook-unread-digest.py", "    except mezo_read.NoService as exc:", "    except ZeroDivisionError as exc:", "⑫"),
-    ("без службы напоминание печатает и в поток ошибок", "hook-unread-digest.py", "timeout=1.0, quiet=True)", "timeout=1.0)", "⑫"),
-    ("зависшую службу ждут без срока", "hook-unread-digest.py", "    watchdog.start()\n", "", "⑲"),
+    ("напоминание открывает базу само", "unread_digest.py", "mezo_read.connect(db, mezo_read.__file__, timeout=1.0, quiet=True)",
+     "__import__('sqlite3').connect(db)", "⑧"),
+    ("без службы напоминание не называет причины", "unread_digest.py", "    except mezo_read.NoService as e:", "    except ZeroDivisionError as e:", "⑫"),
+    ("без службы напоминание печатает и в поток ошибок", "unread_digest.py", "timeout=1.0, quiet=True)", "timeout=1.0)", "⑫"),
+    ("зависшую службу ждут без срока", "unread_digest.py", "reader.join(LIMIT_S)", "reader.join()", "⑲"),
     ("наблюдение открывает базу само", "watch-feed.py", "    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n",
      "    import sqlite3\n    sqlite3.connect(db).close()\n    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n", "⑨"),
     ("без службы наблюдение падает", "watch-feed.py", "        except mezo_read.NoService as exc:", "        except ZeroDivisionError as exc:", "⑬"),
