@@ -108,6 +108,7 @@ MEZO_STAND_MAX_AGE_H=0, MEZO_CONTAINER — каталог случая.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -320,8 +321,12 @@ def read_rows(db: Path, sql: str, *params) -> list:
 
 
 def fingerprint(db: Path) -> str:
-    """Отпечаток СОДЕРЖИМОГО базы (схема и строки всех таблиц, кроме счёта отказов записи), а не байтов файла."""
-    return mezo_stand.content_digest(db)
+    """Отпечаток СОДЕРЖИМОГО базы (схема и строки всех таблиц), а не байтов файла."""
+    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        return hashlib.sha256("\n".join(con.iterdump()).encode("utf-8")).hexdigest()
+    finally:
+        con.close()
 
 
 def table_counts(db: Path) -> dict:
