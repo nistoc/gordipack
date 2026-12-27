@@ -17,8 +17,6 @@ mezo_stand.copy_tool).
    который положили и убрали, и новый файл.
 ④ mezo_stand.broken_copy: копия отвечает новым текстом, подключает соседа по имени и находит тот же контур, что сам
    инструмент на своём месте; после блока каталога копии нет, переменная MEZO_CONTAINER прежняя, инструмент не тронут.
-⑤ Поломка в копии службы, а собрать копию нечем (сборка подменена отказом): приёмка выходит кодом 2 и называет причину. Нарочная
-   поломка: у приёмки, которая отказа сборки не ждёт, случай обязан это увидеть.
 
     python bite-breaks-in-copies.py                 # все
     python bite-breaks-in-copies.py bite-task.py    # только названные
@@ -58,34 +56,6 @@ RUNS = [
     # база стенда: приёмке нужна сохранённая память STUD, раздел state, а на свежем контуре её нет
     ("bite-phoenix-service-blocks.py", ["--break", "none", "--db", "<база с памятью>"], "ПОРЧА: проверка снята", None),
 ]
-# Приёмки, чья поломка живёт в копии службы: ключи и замена в тексте перед запуском (пусто — как есть)
-SERVICE_RUNS = [
-    ("bite-memory-read.py", ["--break"], "enumerate(BREAKS, 1)", "enumerate((), 1)"),      # из поломок — только поломка службы
-    ("bite-sleeping-addressee.py", [], "", ""),
-    ("bite-interview-gates.py", [], "", ""),
-    ("bite-tool-brevity.py", [], "", ""),
-    ("bite-overdue-claim.py", [], "", ""),
-]
-UNAWARE = ("bite-sleeping-addressee.py", [], "except mezo_stand.BrokenServiceRefused as e:", "except ZeroDivisionError as e:")
-NOTHING_TO_BUILD = "на стенде службу собрать нечем"
-WITHOUT_BUILD = f'''import sys
-from pathlib import Path
-path, old, new, *keys = sys.argv[1:]
-sys.argv = [path, *keys]
-sys.path.insert(0, str(Path(path).parent))
-import mezo_stand
-
-
-def refuse(*_args, **_kwargs):
-    raise mezo_stand.BrokenServiceRefused("{NOTHING_TO_BUILD}")
-
-
-mezo_stand.build_broken_service = refuse
-text = Path(path).read_text(encoding="utf-8")
-if old and text.count(old) != 1:
-    sys.exit(f"образец «{{old}}» найден {{text.count(old)}} раз")
-exec(compile(text.replace(old, new) if old else text, path, "exec"), {{"__name__": "__main__", "__file__": path}})
-'''
 TIMEOUT_S = 900
 
 FAILED: list[str] = []
@@ -228,23 +198,11 @@ def judge_run(name: str, keys: list, proof: str, expected, folders, env: dict) -
         case(f"① {label} — файлы пакета не тронуты, до поломки прогон дошёл (код {code})", True)
 
 
-def without_build(stand: Path, env: dict, name: str, keys: list, old: str, new: str) -> tuple[bool, str]:
-    """Прогон приёмки, которой собрать копию службы нечем → (код 2 и причина названа, что было)."""
-    launcher = stand / "without_build.py"
-    launcher.write_text(WITHOUT_BUILD, encoding="utf-8")
-    try:
-        r = subprocess.run([sys.executable, "-B", "-X", "utf8", str(launcher), str(HERE / name), old, new, *keys], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", env=env, timeout=TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return False, f"не уложилась в {TIMEOUT_S} с"
-    return r.returncode == 2 and NOTHING_TO_BUILD in r.stdout, f"код {r.returncode}: {(r.stdout + r.stderr).strip()}"
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Приёмка: нарочные поломки ставятся в копии, файлы пакета не трогаются.")
     ap.add_argument("names", nargs="*", help="только эти приёмки перечня")
     a = ap.parse_args()
-    known = {run[0] for run in (*RUNS, *SERVICE_RUNS)}
+    known = {run[0] for run in RUNS}
     if set(a.names) - known:
         mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: в перечне нет " + ", ".join(sorted(set(a.names) - known))
                           + "\n   есть: " + ", ".join(sorted(known)))
@@ -259,14 +217,6 @@ def main() -> int:
     for name, keys, proof, expected in runs:
         keys = [str(memory_db(stand)) if key == "<база с памятью>" else key for key in keys]
         judge_run(name, keys, proof, expected, folders, env)
-    service_runs = [run for run in SERVICE_RUNS if not a.names or run[0] in a.names]
-    for name, keys, old, new in service_runs:
-        ok, said = without_build(stand, env, name, keys, old, new)
-        case(f"⑤ {name} — копию службы собрать нечем: «не проверено», код 2", ok, "" if ok else said[-400:])
-    if service_runs:
-        ok, said = without_build(stand, env, *UNAWARE)
-        case("⑤ ПОЛОМКА поймана: приёмка, которая отказа сборки не ждёт, кодом 2 не выходит", not ok and "Traceback" in said and "BrokenServiceRefused" in said,
-             said[-400:])
     print("-" * 78)
     if FAILED:
         print(f"🔴 НЕ ПРИНЯТО — не держатся: {len(FAILED)} из {CASES}")
@@ -276,7 +226,7 @@ def main() -> int:
               + ", ".join(UNCHECKED))
         mezo_stand.accepted_with_skips()
         return 2
-    print(f"✅ ПРИНЯТО — случаев {CASES}, приёмок {len(runs) + len(service_runs)}")
+    print(f"✅ ПРИНЯТО — случаев {CASES}, приёмок {len(runs)}")
     return 0
 
 

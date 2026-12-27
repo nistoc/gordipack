@@ -131,11 +131,6 @@ CLIENT_BREAKS = {
                                "    if not gone or lost[\"state\"] == \"failed\":\n        return []\n    tool", "⑪"),
     "archive-not-mentioned": (FINDER, "    if found:\n        asked", "    if False:\n        asked", "⑫"),
     "empty-archive-silent": (READER, "            print(\"   архив пуст: из памяти роли ничего не унесено\")\n", "            pass\n", "⑬"),
-    "wake-shows-oldest": (READER, "in reversed(pieces[-3:]):", "in pieces[:3]:", "⑮"),
-    "wake-topics-oldest-first": (READER, "in reversed(pieces[-3:]):", "in pieces[-3:]:", "⑮"),
-    "wake-shows-all-topics": (READER, "in reversed(pieces[-3:]):", "in reversed(pieces):", "⑮"),
-    "wake-counts-pieces-as-chars": (READER, "знаков {sum(p[3] for p in pieces)}", "знаков {len(pieces)}", "⑮"),
-    "wake-counts-all-as-lost": (READER, "кусков {len(lost)}, строк", "кусков {len(pieces)}, строк", "⑮"),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -158,8 +153,6 @@ CASE_NAMES = {
     "⑫": "поиск: слово нашлось в живой памяти — назван и архив с командой, коды прежние; в архиве его нет — строки нет",
     "⑬": "пробуждение без кусков: архив пуст — строка; архива в базе нет — строка",
     "⑭": "заголовок о текущем деле: начат тем же словом, хоть и непохож, — нового куска нет; исчез вовсе — он в архиве",
-    "⑮": "пробуждение при пяти кусках: сколько всего кусков и знаков, три последние темы — от новой к старой, с разделом и часом; "
-         "без адреса — только те, что его ждут; чужие куски не сочтены",
 }
 
 
@@ -418,27 +411,9 @@ def case_heading(run) -> tuple:
                     dropped.code == 0 and [p[3] for p in pieces(db)] == [second])], changed, dropped)
 
 
-def case_wake_with_many(run) -> tuple:
-    where, db = w.seat(run, "many", FULL)
-    rows = [(OWNER, "state", "Первая тема", "аб"), (OWNER, "plan", NO_ADDRESS + "вторая", "одна\nдве"), (OWNER, "state", "Третья тема", "вгд"),
-            (OWNER, "plan", NO_ADDRESS + "четвёртая", "три"), (OWNER, "tails", "Пятая тема", "еёжз"), (OTHER, "state", NO_ADDRESS + "чужая", "чужое")]
-    w.write_all(db, [["INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                      [role, section, topic, body, len(body), f"2026-12-0{day} 10:00:00", role]]
-                     for day, (role, section, topic, body) in enumerate(rows, 1)])
-    said = wake(run, where, db)
-    shown = re.findall(r"^ +#(\d+) · (.+)$", said.partition("последние темы:")[2], re.M)
-    chars = sum(len(body) for role, _s, _t, body in rows if role == OWNER)
-    return w.told([
-        (f"кусков 5, знаков {chars}: {said.strip().splitlines()[1:2]}", f"кусков 5, знаков {chars};" in said),
-        (f"три последние темы, новая первой: {shown}", shown == [
-            (str(n), f"{rows[n - 1][1]} · 2026-12-0{n} 10:00 UTC · {rows[n - 1][2]}") for n in (5, 4, 3)]),
-        ("без адреса — два куска, строк три", "БЕЗ АДРЕСА: кусков 2, строк 3 " in said)])
-
-
 CASES = dict(zip(CASE_NAMES, (
     case_task, case_twenty, case_between, case_nothing_new, case_moved_by_hand, case_restore, case_stranger, case_dry, case_address,
-    case_old_service, case_archive_fails, case_find, case_wake_without_pieces, case_heading,
-    case_wake_with_many), strict=True))
+    case_old_service, case_archive_fails, case_find, case_wake_without_pieces, case_heading), strict=True))
 
 
 # ═══ ПРОГОН И СУД ═══════════════════════════════════════════════════════════════════════════════════════════

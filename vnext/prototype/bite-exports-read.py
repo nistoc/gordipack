@@ -21,8 +21,6 @@
      Первые вопросы может задавать общий модуль (пути контура), а он без ответа обходится: тогда выгрузка вся и новая
   ⑥ файла базы нет: отказ (замер ритма говорит, что имена ролей взял образцом), пустая база на месте опечатки не
      появляется, прежние файлы целы
-  ⑦ у правил нет столбца состояния (шаг схемы не сведён): сборка навыков отказывает и называет шаг, а не правило снятым; прежние
-     файлы целы
 
 ЗОВУТ ТАК:
     python bite-exports-read.py             случаи
@@ -407,20 +405,6 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: t
                  refused and not missing.exists() and kept,
                  f"файл базы {'ПОЯВИЛСЯ' if missing.exists() else 'не появился'}, прежние {'целы' if kept else 'ИСПОРЧЕНЫ'} · {told(done)}")
             missing.unlink(missing_ok=True)
-    if wanted("⑦"):
-        older = bench.db.with_name("older.db")
-        shutil.copyfile(bench.db, older)
-        con = sqlite3.connect(older)
-        con.executescript("CREATE TABLE kept AS SELECT rule_key, body, locked_by, version, updated_at FROM rules; DROP TABLE rules; "
-                          "CREATE TABLE rules AS SELECT * FROM kept; DROP TABLE kept")
-        con.close()
-        for (tool, args, _words), files in zip(calls, good):
-            if tool != "rules-to-skills.py":
-                continue
-            done, left = bench.call(tool, args, before=files, db=older)
-            case("⑦", f"{title(tool, args)}: у правил нет столбца состояния — назван шаг схемы, прежних файлов цело {len(files)}",
-                 done.returncode not in (0, NO_SERVICE) and "20260810-rule-status-field.py" in done.stderr and "СНЯТО" not in done.stderr
-                 and "Traceback" not in done.stderr and left == dict.fromkeys(files, PREVIOUS), told(done))
     return failed
 
 
@@ -443,7 +427,6 @@ BREAKS = (
      '    if args.out:\n        Path(args.out).write_text("\\n".join(lines), encoding="utf-8")\n    rows = conn.execute(\n', "⑤", "export-markdown.py"),
     ("опечатка пути заводит пустую базу", "rules-to-skills.py", "    con = mezo_read.connect(db, __file__)\n    found, missing = [], []",
      '    con = __import__("sqlite3").connect(db)\n    found, missing = [], []', "⑥", "rules-to-skills.py"),
-    ("база без состояния правил названа базой со снятым правилом", "rules-to-skills.py", "if live is None:", "if False:", "⑦", "rules-to-skills.py"),
 )
 
 

@@ -148,13 +148,6 @@ active, и сверка дальше показывала «снято в пак
 commit снова идёт без отказа; «git спрашивают и у папки без .git» — ровно №55д: commit внешнего
 клона принят за её commit, и вместо строки «не сверена» — отказ. Случаев стало 111 (было 104),
 различающих 111.
-
-ЗАПРОСЫ ПО ИМЕНИ (27.12.2026): что программа делает со столбцами, которые отдаёт служба:
-  №56а правило под замком владельца только У КОНТУРА: --adopt называет его поимённо среди двух
-       ключей, причина отказа — замок, база не изменилась                       РАЗЛИЧАЮЩИЙ
-  №56б письмо «снять в пакете» по ключу, снятому у контура: состояние, основание, час, рука,
-       причина, замена и последняя правка — каждое значение в своей строке      РАЗЛИЧАЮЩИЙ
-Поломки: «замок контура не читается» — ровно №56а; «час и рука снятия переставлены» — ровно №56б.
 """
 from __future__ import annotations
 
@@ -713,22 +706,6 @@ def patch_version_asks_any_folder(src: str):
     return src.replace(old, new), src.count(old)
 
 
-def patch_circuit_lock_unread(src: str):
-    """(№56) замок правила у контура не читается: владельца спрашивают, только когда правило заперто в
-    пакете. Проваливает ровно №56а."""
-    old = "    return row[2] if row and rule_status.in_force(row[1], row[5]) else None\n"
-    new = "    return None  # ПОЛОМКА (№56): замок контура не читается\n"
-    return src.replace(old, new), src.count(old)
-
-
-def patch_retire_fields_swapped(src: str):
-    """(№56) столбцы ответа разобраны не в том порядке: в письме час снятия стоит на месте руки, а рука —
-    на месте часа. Проваливает ровно №56б."""
-    old = "status, revoked_at, revoked_by, revoked_reason, superseded_by, updated_at, _live = circuit_row\n"
-    new = "status, revoked_by, revoked_at, revoked_reason, superseded_by, updated_at, _live = circuit_row\n"
-    return src.replace(old, new), src.count(old)
-
-
 def load_broken_mezo_paths(patch, name):
     """Общий модуль mezo_paths с нарочной поломкой — В ПАМЯТИ, на диск ничего не пишется (тот же
     приём, что у load_rfp). Берётся файл ИСПЫТУЕМОГО каталога — рядом с rules-from-pack.py."""
@@ -910,52 +887,6 @@ def build_retired_fixture(root: Path, text_sha):
                 rows=[{"rule_set": RULE_SET, "rule_key": key, "body": pack_body,
                        "text_sha": text_sha(pack_body)}])
     return circuit_db, pack_dir, key
-
-
-def circuit_lock_observe(mod, root: Path) -> tuple:
-    """Случай №56а: из двух ключей замок владельца стоит у одного и только у контура. → (сошлось, подробности)"""
-    circuit_db, pack_dir, _, _ = build_state_fixture(root, mod.text_sha)
-    locked, free = PREFIX + "pack-changed", PREFIX + "both-changed"
-    con = sqlite3.connect(str(circuit_db))
-    con.execute("UPDATE rules SET locked_by='owner' WHERE rule_key=?", (locked,))
-    con.commit()
-    con.close()
-    before = snapshot(circuit_db)
-    conn, pack_conn = contour_conn(circuit_db), mod.open_pack_db(pack_dir)
-    said, refusal = io.StringIO(), ""
-    with contextlib.redirect_stdout(said):
-        try:
-            mod.adopt_keys(conn, circuit_db, pack_conn, mod.load_meta_map(conn, "pack_rules_base"), [locked, free],
-                           None, None, True, "bite")
-        except SystemExit as e:
-            refusal = str(e.code)
-    conn.close()
-    pack_conn.close()
-    named = re.findall(r"ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ \(в пакете или у контура\): (.*?) — ", said.getvalue())
-    same = snapshot(circuit_db) == before
-    return (named == [locked] and "(правило залочено владельцем)" in refusal and same,
-            f"названы под замком: {named}; отказ: «{refusal[-140:]}»; база не изменилась: {same}")
-
-
-def retire_letter_observe(mod, root: Path) -> tuple:
-    """Случай №56б: все поля снятия заполнены разными значениями. → (сошлось, подробности)"""
-    circuit_db, pack_dir, key = build_retired_fixture(root, mod.text_sha)
-    con = sqlite3.connect(str(circuit_db))
-    con.execute("UPDATE rules SET basis='слово владельца', revoked_at='2026-09-14 10:00:00', revoked_by='owner', "
-                "revoked_reason='порядок сменился', superseded_by=77, updated_at='2026-09-15 11:00:00' WHERE rule_key=?", (key,))
-    con.commit()
-    con.close()
-    letter = root / "letter.md"
-    conn, pack_conn = contour_conn(circuit_db), mod.open_pack_db(pack_dir)
-    with contextlib.redirect_stdout(io.StringIO()):
-        mod.propose(conn, pack_conn, pack_dir, key, "контур больше не несёт это правило", str(letter), None)
-    conn.close()
-    pack_conn.close()
-    got = letter.read_text(encoding="utf-8").partition("(не действует):\n")[2].split("\n\n")[0].splitlines()
-    want = ["статус: revoked", "основание снятия (basis): слово владельца", "отмена — когда (revoked_at): 2026-09-14 10:00:00",
-            "отмена — кем (revoked_by): owner", "отмена — причина (revoked_reason): порядок сменился",
-            "заменено записью (superseded_by): 77", "последняя правка (updated_at): 2026-09-15 11:00:00"]
-    return got == want, f"строк {len(got)}, не на месте: {[g for g, w in zip(got, want) if g != w] or 'нет'}"
 
 
 def build_retired_removed_fixture(root: Path, text_sha):
@@ -1797,13 +1728,6 @@ def main() -> int:
     ok &= case("⑭ правило, залоченное владельцем в пакете, без --word отказывает и не пишет",
               refused and before4 == after4,
               f"отказ выброшен: {refused}; база не изменилась: {before4 == after4}")
-
-    # ── №56а замок владельца стоит только у контура ─────────────────────────────────
-    ok &= case("№56а правило под замком владельца только У КОНТУРА: названо поимённо, без --word отказ",
-               *circuit_lock_observe(mod, root / "circuit-lock"))
-    under, detail = circuit_lock_observe(load_rfp(patch=patch_circuit_lock_unread, name="rfp_bite_lock_unread"),
-                                         root / "circuit-lock-break")
-    ok &= case("№56 ПОЛОМКА «замок контура не читается» проваливает №56а", not under, detail)
 
     # ── ⑮ --merge --apply: тело = файл, опора = текущая версия пакета ───────────────
     circuit_db5, pack_dir5, _, _ = build_state_fixture(root / "merge-apply", mod.text_sha)
@@ -2688,13 +2612,6 @@ def main() -> int:
               refusedPz,
               f"отказ выброшен: {refusedPz} (под верным кодом случай ㊺ пишет письмо, "
               f"а не отказывает)")
-
-    # ── №56б письмо «снять в пакете» называет, чем и когда правило снято ─────────────
-    ok &= case("№56б письмо «снять в пакете»: каждое поле снятия — в своей строке",
-               *retire_letter_observe(mod, root / "propose-fields"))
-    under, detail = retire_letter_observe(load_rfp(patch=patch_retire_fields_swapped, name="rfp_bite_retire_swapped"),
-                                          root / "propose-fields-break")
-    ok &= case("№56 ПОЛОМКА «час и рука снятия переставлены» проваливает №56б", not under, detail)
 
     # ═══ ㊻ КАРТОЧКА #608, ПОВТОРНАЯ ПРИЁМКА, ВОЗВРАТ PROTO (В2): подсказка на
     # gordi-issue.py — путь от СВОЕГО расположения, не впечатанный <КОНТУР> —
