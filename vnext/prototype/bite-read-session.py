@@ -62,7 +62,7 @@ NO_SERVICE = 69
 SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since": "2000", "until": "3000", "layer": "hot",
            "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
            "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
-           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "open": 1, "card": None, "tag": "заявка #1",
+           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "days": 7, "open": 1, "card": None, "tag": "заявка #1",
            "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
@@ -430,6 +430,8 @@ def seed_feed(con: sqlite3.Connection) -> None:
     con.execute("INSERT INTO tracks (track_id, title, status, updated_at) VALUES ('ПУЛ-0', 'второй идущий', 'active', '2026-01-01 10:00:00')")
     con.execute("INSERT INTO messages_archive (id, writer_role, timestamp, body_md, moved_by, rule) "
                 "VALUES (200, 'УНЕСЕНА', datetime('now'), 'унесена сегодня', ?, 'проба')", (me,))
+    # час — нынешний (умолчание столбца): запрос спрашивает отказы за последние сутки
+    con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?, 'write_refused', 'note:write-message.py', 'secret')", (me,))
 
 
 def seed_rules(con: sqlite3.Connection) -> None:
