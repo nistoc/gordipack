@@ -127,7 +127,7 @@ internal static partial class FeedWriteBody
                   + "не тронута";
 
     /// <summary>read_mark.chat_id: номер чата без пробелов по краям и в нижнем регистре; пустой — нет номера.</summary>
-    private static string? ChatOf(string? raw)
+    internal static string? ChatOf(string? raw)
     {
         var value = PyText.Lower(PyText.Strip(raw ?? ""));
         return value.Length == 0 ? null : value;
@@ -165,7 +165,7 @@ internal static partial class FeedWriteBody
         if (conn.One(ChatSeenRow, role, chat) is not null) return [];
         var (foreign, mineToo) = ForeignOwners(conn, chat, role);
         // чужой чат: ни возврата, ни строки chat_seen
-        if (foreign.Count > 0)
+        if (foreign.Count > 0 && role.Length == 0)
         {
             if (!mineToo) return [];
             return [$"⚠️ отметка прочитанного не возвращается: номер чата {PyText.Head(chat, 8)}… записан в реестре чатов "
@@ -253,7 +253,7 @@ internal static partial class FeedWriteBody
     /// role_sessions решают; история — только последняя запись номера и только когда в role_sessions его нет. Нет колонки
     /// или таблицы (OperationalError) — владельцев нет.
     /// </summary>
-    private static (List<object?> Foreign, bool MineToo) ForeignOwners(CardsConn conn, string chat, string role)
+    internal static (List<object?> Foreign, bool MineToo) ForeignOwners(CardsConn conn, string chat, string role)
     {
         List<object?> owners;
         try
