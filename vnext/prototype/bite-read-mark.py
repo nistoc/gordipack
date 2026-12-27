@@ -219,8 +219,8 @@ BREAKS = {
          "                foreach (var line in touch.Lines) io.Print(line);\n"),
     ], {"KS", "KC"}),
     "forecast-foreign": ("прогноз и для чужого чата", [
-        ("read_mark.py", "    foreign, _ = foreign_owners(conn, chat, role)\n    if foreign:\n        return []\n    n, size, archived",
-         "    n, size, archived"),
+        ("read_mark.py", "    foreign, _ = foreign_owners(conn, chat, role)\n    if foreign:\n        return []\n    counted = ",
+         "    counted = "),
     ], {"K17b"}),
     # ── находки противника 31.10 (R1–R3, M1, M2): ожидания записаны до прогона
     "seed-any-reason": ("посев: причина записи в истории не судится (возврат версии и перенос в архив — в счёт)", [

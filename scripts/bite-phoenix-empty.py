@@ -420,6 +420,7 @@ def main() -> int:
         con.execute("""CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY,
                        writer_role TEXT, timestamp TEXT, body_md TEXT, tags TEXT,
                        priority TEXT, resolved INTEGER, broadcast INTEGER, addressed_by TEXT)""")
+        con.execute("CREATE VIEW IF NOT EXISTS messages_all AS SELECT *, 'live' AS source FROM messages")
         con.commit(); con.close()
         file_path = os.path.join(tmp, "урезанное.md")
         with open(file_path, "w", encoding="utf-8") as f:

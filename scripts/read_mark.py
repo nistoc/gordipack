@@ -96,6 +96,7 @@ def _shared_lines(chat, role, foreign, what):
             f"{', '.join(foreign)} — такой чат чужой для каждой из них. Оставь номер за одной ролью"]
 
 
+# Три чтения ниже — текстом SQL, а не именованным запросом: их зовёт first_touch, а он пишет и идёт соединением sqlite3.
 def _seen(conn, role, chat):
     return conn.execute("SELECT 1 FROM chat_seen WHERE role = ? AND chat_id = ?",
                         (role, chat)).fetchone() is not None
@@ -108,8 +109,7 @@ def _cursor(conn, role):
 
 
 def latest_mark(conn, role):
-    """→ (id, read_mark, at, how) последнего снимка роли или None. Текстом SQL, а не именованным запросом: зовёт её
-    first_touch, а он пишет и идёт соединением sqlite3."""
+    """→ (id, read_mark, at, how) последнего снимка роли или None."""
     return conn.execute("SELECT id, read_mark, at, how FROM phoenix_read_marks WHERE role = ? "
                         "ORDER BY id DESC LIMIT 1", (role,)).fetchone()
 
@@ -245,18 +245,19 @@ def forecast(conn, role):
         return ([f"   ⚠️ возврат отметки прочитанного при новом чате НЕ работает: шаг схемы "
                  f"{STEP} не сведён"] if chat else [])
     mark = conn.named("memory-read-mark", role=role).fetchone()
-    cur = _cursor(conn, role)
+    cur = next((read for _role, read, _at in conn.named("feed-marks", role=role)), None)
     if mark is None or cur is None or mark[1] >= cur:
         return []
     if chat is None:
         return [f"   ⚠️ номер чата неизвестен (нет {CHAT_ENV}): при новом чате отметка "
                 f"прочитанного #{cur} НЕ вернётся к снимку #{mark[1]}"]
-    if _seen(conn, role, chat):
+    if conn.named("feed-chat-seen", role=role, chat=chat).fetchone():
         return []
     foreign, _ = foreign_owners(conn, chat, role)
     if foreign:
         return []
-    n, size, archived = window(conn, mark[1], cur)
+    counted = {source: (n, size) for source, n, size in conn.named("feed-size", after=mark[1], upto=cur)}
+    (n, size), (archived, _) = counted.get("live", (0, 0)), counted.get("archive", (0, 0))
     lines = [f"   ↩ это новый чат роли: при первом чтении ленты или записи памяти отметка вернётся "
              f"#{cur} → #{mark[1]} ({n} записок, {size // 1024} КБ"
              + (f", ещё {archived} в архиве" if archived else "") + ")"]

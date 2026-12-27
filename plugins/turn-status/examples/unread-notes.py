@@ -117,15 +117,10 @@ def role_by_session(con, session_id):
 
 
 def measure(con, role):
-    row = con.execute(
-        'SELECT last_read_id, updated_at FROM read_cursors WHERE reader_role = ?',
-        (role,)).fetchone()
-    last_read, marked_at = (row[0], row[1]) if row else (0, None)
-    unread = con.execute(
-        'SELECT COUNT(*) FROM messages WHERE id > ?', (last_read,)).fetchone()[0]
-    others = con.execute(
-        'SELECT COUNT(*) FROM messages WHERE id > ? AND writer_role <> ?',
-        (last_read, role)).fetchone()[0]
+    # Запросы хранит служба, здесь — их имена; роль '' означает «записки всех, и свои»
+    _role, last_read, marked_at = con.named('feed-marks', role=role).fetchone() or (role, 0, None)
+    unread, others = (con.named('feed-unread', role=who, after=last_read).fetchone()[0]
+                      for who in ('', role))
     return unread, others, marked_at
 
 

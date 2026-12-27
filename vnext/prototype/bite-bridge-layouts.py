@@ -132,7 +132,7 @@ def stand(root: Path, tag: str, neighbours: bool = True) -> Path:
         INSERT INTO meta VALUES ('group_name', 'atlas');
         CREATE TABLE roles (role TEXT PRIMARY KEY);
         INSERT INTO roles VALUES ('PROTO'), ('COORD');
-        CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY, writer_role TEXT, body_md TEXT, priority TEXT);
         CREATE TABLE cross_links (id INTEGER PRIMARY KEY AUTOINCREMENT, source_group TEXT NOT NULL,
             target_group TEXT NOT NULL, target_db_path TEXT NOT NULL, description TEXT,
             last_sync_at TEXT, UNIQUE(source_group, target_group));
