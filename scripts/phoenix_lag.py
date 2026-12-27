@@ -151,7 +151,8 @@ def lag_line(con):
     try:
         found = [x for x in (memory_lag(con, r) for r in _roles(con)) if x]
     except Exception as exc:                                        # noqa: BLE001
-        return (f"   💾 отставание памяти ролей НЕ посчитано ({exc.__class__.__name__}: {exc}) — "
+        advice = "; сперва сведите шаги схемы" if "no such table" in str(exc) else ""
+        return (f"   💾 отставание памяти ролей НЕ посчитано ({exc.__class__.__name__}: {exc}{advice}) — "
                 "это не «все сохранены»")
     if not found:
         return None

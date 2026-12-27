@@ -104,7 +104,6 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote, unquote
 
 BANNER = ("⟨ХОЛОСТОЙ ПРОГОН⟩ база НЕ изменится: инструмент работает с копией в памяти, "
           "живой файл открыт только на чтение.")
@@ -158,16 +157,16 @@ def _source_path(db, is_uri: bool) -> Path:
     Второе нужно живому вызову save-phoenix.py: он зовёт `connect(f"file:{db}?mode=rw",
     dry, uri=True, ...)`, чтобы сам sqlite3.connect не создавал БД-фантом при опечатке пути
     (П1 16.07). Разбор — текстовый (срезать «file:» слева, «?...»/«#...» справа), тем же
-    простым приёмом, каким сама эта URI-строка и собрана на живом вызове; «%XX» раскрываются,
-    как их раскрыла бы сама SQLite. Срезка верно работает и на обратных косых чертах
-    Windows-пути (Path() ниже сам сводит их к прямым — as_posix()).
+    простым приёмом, каким сама эта URI-строка и собрана на живом вызове, — без urllib:
+    у реальных вызовов в пути нет процентных кодировок, а срезка верно работает и на
+    обратных косых чертах Windows-пути (Path() ниже сам сводит их к прямым — as_posix()).
     """
     if not is_uri:
         return Path(db)
     text = str(db)
     if text.lower().startswith("file:"):
         text = text[len("file:"):]
-    return Path(unquote(text.split("?", 1)[0].split("#", 1)[0]))
+    return Path(text.split("?", 1)[0].split("#", 1)[0])
 
 
 def _refuses_missing_file(uri_db) -> bool:
@@ -236,7 +235,7 @@ def _connect_dry(db, **kw):
     source_kw = {"uri": True}
     if timeout is not None:
         source_kw["timeout"] = timeout
-    source = sqlite3.connect("file:" + quote(path.as_posix(), safe="/:") + "?mode=ro", **source_kw)
+    source = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", **source_kw)
     started = time.monotonic()
 
     def _give_up_when_busy(status, remaining, total):

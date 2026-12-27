@@ -874,7 +874,7 @@ def selftest():
                         (role, sec, body))
     con.commit()
     con.close()
-    con = sqlite3.connect(mezo_paths.file_uri(tmp), uri=True)
+    con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
     mt = script_mtimes()
     # 🪤 СЧЁТ СЛУЧАЕВ — норма STUD (#2991): «прогон, не назвавший ЧИСЛО выполненных
     #    проверок, не считается прогоном». Он поймал у себя прогон тестов, вернувший

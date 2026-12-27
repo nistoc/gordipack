@@ -1243,7 +1243,7 @@ def case_c8b_no_temp_files_near_live(before, after):
          f"каталог {LIVE_DB.parent}: до {before}, после {after}", differ=True)
 
 
-TOOL_CONNECT_SOURCE_RE = re.compile(r"sqlite3\.connect\([^\n]*db_path[^\n]*")
+TOOL_CONNECT_SOURCE_RE = re.compile(r"sqlite3\.connect\([^)]*db_path[^)]*\)")
 
 
 def _no_mode_ro(matches):
@@ -1265,8 +1265,7 @@ def case_c8c_static_readonly():
     # работа по срезу в памяти. Проверяем и это статически, тем же ходом.
     tool_text = TOOL.read_text(encoding="utf-8")
     tool_matches = TOOL_CONNECT_SOURCE_RE.findall(tool_text)
-    # file_uri без второго аргумента — тот же mode=ro (mezo_paths.py)
-    tool_bad = [m for m in _no_mode_ro(tool_matches) if "(file_uri(real_db(db_path)), uri=True)" not in m]
+    tool_bad = _no_mode_ro(tool_matches)
     case("С8(в-доп) backup-db.py открывает источник только mode=ro (проверено статически)",
          len(tool_matches) >= 1 and not tool_bad,
          f"обращений к db_path через sqlite3.connect в backup-db.py: {len(tool_matches)};"

@@ -37,8 +37,6 @@ import os
 import sqlite3
 from pathlib import Path
 
-import mezo_paths
-
 CHAT_ENV = "CLAUDE_CODE_SESSION_ID"
 STEP = "20261031-read-mark-at-save"
 TABLES = ("phoenix_read_marks", "chat_seen", "read_batch_voids")
@@ -133,7 +131,6 @@ def _db_option(conn):
     """«--db <путь>» для печатаемых команд, если база не та, что рядом со скриптами."""
     try:
         path = Path(conn.execute("PRAGMA database_list").fetchone()[2]).resolve()
-        path = mezo_paths.pointer_of(path) or path     # база за указателем: в командах её называют прежним адресом
     except (sqlite3.Error, TypeError, OSError):
         return ""
     default = (HERE.parent / "mezosync.db").resolve()
