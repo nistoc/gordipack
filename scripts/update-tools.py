@@ -11,6 +11,7 @@
     python <контур>/.mezosync/scripts/update-tools.py --accept-merge <файл> --apply   # принять черновик сведения
     python <контур>/.mezosync/scripts/update-tools.py --release <файл> --apply        # отдать правленый файл пакету
     python <контур>/.mezosync/scripts/update-tools.py --back                          # вернуть версию, стоявшую раньше
+    python <контур>/.mezosync/scripts/update-tools.py --restore-hooks --apply         # вернуть снятые строки hook
 
 ЗАЧЕМ. Вопрос владельца 2026-08-19 09:22 UTC: «откуда tapas берёт инструментарий? он ведь
 не скачал себе независимый репозиторий, чтобы не зависеть от твоих апгрейдов и чтобы мог
@@ -89,6 +90,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import mezo_hooks  # noqa: E402
 import mezo_paths  # noqa: E402
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
@@ -107,7 +109,7 @@ PREVIOUS_KEY = "template_previous"
 # Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
 # ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
 MANIFEST_KEYS = ("template_commit", "template_source", "template_recorded_at", "template_files_sha", "template_closure",
-                 PREVIOUS_KEY, "wall_digest")
+                 PREVIOUS_KEY, "wall_digest", "template_hooks")
 
 # Файлы scripts/ пакета, которые сборка НЕ кладёт в контур: сборщик живёт в шаблоне, а не в контуре.
 # ⚖️ БЛИЗНЕЦ init-group.py, шаг 7 (BUILDER_ONLY там же) — меняешь список в одном месте, правь
@@ -127,11 +129,6 @@ LF = b"\n"
 # бы другое, и разбор искал бы подпись, которую сама команда больше не печатает.
 MERGE_LABEL_OURS = "ваш текст"
 MERGE_LABEL_THEIRS = "пакет сейчас"
-
-
-def connect(db) -> sqlite3.Connection:
-    """Соединение с базой контура. Установщик открывает файл сам: он ставит и меняет саму службу и работает без неё."""
-    return sqlite3.connect(str(mezo_paths.real_db(db)))
 
 
 def conflict_marker_lines(data: bytes) -> list[bytes]:
@@ -875,7 +872,7 @@ def cmd_accept_merge(db_path: pathlib.Path, tools: pathlib.Path, rel_arg: str,
     mine.parent.mkdir(parents=True, exist_ok=True)
     mine.write_bytes(draft_bytes)
 
-    conn = connect(db_path)
+    conn = sqlite3.connect(str(db_path))
     got = {k: v for k, v in conn.execute("SELECT key, value FROM meta")}
     fingerprints = json.loads(got.get("template_files_sha") or "{}")
     fingerprints[meta["rel"]] = meta["pack_fingerprint"]
@@ -956,7 +953,7 @@ def refusal_against_version(db: pathlib.Path, src_dir: pathlib.Path) -> tuple[li
     ищется поиском по тексту: таблицу, чьё имя подставлено из переменной, он не видит."""
     wall_mod = load_wall_module(src_dir)
     prefix = getattr(wall_mod, "GUARD_PREFIX", "gordi_wall_guard_")
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     try:
         triggers = conn.execute(
             "SELECT tbl_name, sql FROM sqlite_master WHERE type='trigger' AND name GLOB ?", (prefix + "*",)).fetchall()
@@ -976,12 +973,6 @@ def refusal_against_version(db: pathlib.Path, src_dir: pathlib.Path) -> tuple[li
         "инструменты этой версии пишут в них сами и остановились бы на первой записи"
 
 
-def knows_pointer(src_dir: pathlib.Path) -> bool:
-    """Умеет ли версия пакета работать при включённом отказе чтения мимо службы: находит ли она базу за указателем."""
-    paths = src_dir / "scripts" / "mezo_paths.py"
-    return paths.is_file() and "def real_db(" in paths.read_text(encoding="utf-8", errors="replace")
-
-
 def put_manifest(conn, pairs) -> None:
     """Записать пары «ключ, значение» в meta. Ключ не из MANIFEST_KEYS — ошибка программы, такая пара не пишется."""
     for key, value in pairs:
@@ -991,13 +982,65 @@ def put_manifest(conn, pairs) -> None:
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
 
 
+def hooks_module(src_dir: pathlib.Path):
+    """mezo_hooks.py версии, которую ставят. В версии пакета без него — свой: он и снимет строки, которым некуда вести."""
+    path = src_dir / "scripts" / "mezo_hooks.py"
+    if not path.is_file():
+        return mezo_hooks
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mezo_hooks_of_version", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def cmd_hooks(db: pathlib.Path, tools: pathlib.Path, record: dict, a) -> int:
+    """--restore-hooks, --hook-off, --hook-on: строки hook по файлам, которые уже стоят. Источник не нужен, версия не меняется."""
+    record["off"] = sorted((set(record.get("off", mezo_hooks.OFF_AT_BIRTH)) | set(a.hook_off)) - set(a.hook_on))
+    known = mezo_hooks.shipped(tools / "hooks").handlers
+    strangers = [name for name in (*a.hook_off, *a.hook_on) if name not in known]
+    if strangers:
+        print(f"⛔ нет такого обработчика: {', '.join(strangers)}. Есть: {', '.join(known)}. Ничего не записано.")
+        return 2
+    try:
+        planned = mezo_hooks.plan(tools, tools / "hooks", record, a.restore_hooks)
+    except mezo_hooks.SettingsRefused as e:
+        print(f"⛔ hook контура не изменены: {e}")
+        return 1
+    print(f"hook контура ({planned.path.as_posix()}): " + (f"{NEWLINE}   ".join(planned.words) or "менять нечего"))
+    if not a.apply:
+        print("[ПЛАН] Ничего не записано. Записать: тот же вызов с --apply")
+        return 0
+    if not write_hooks(mezo_hooks, planned, db):
+        return 1
+    conn = sqlite3.connect(str(db))
+    put_manifest(conn, [(mezo_hooks.RECORD_KEY, json.dumps(planned.record, ensure_ascii=False))])
+    conn.commit()
+    conn.close()
+    print("✅ Записано. Проверить: verify-install.py; работают ли строки в уже открытом чате, скажет там час последнего запуска")
+    return 0
+
+
+def write_hooks(hooks, planned, db: pathlib.Path) -> bool:
+    """Записать настройки, прежний файл — копией рядом с отданными по --release. False — не вышло, причина напечатана."""
+    keep = (pathlib.Path(db).resolve().parent / RELEASED_DIR_NAME / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime())
+            / "settings.json")
+    try:
+        if planned.changed and hooks.write(planned, keep):
+            print(f"   прежний файл настроек сохранён: {keep.as_posix()}")
+    except OSError as e:
+        print(f"⚠️ hook контура НЕ поставлены: {e}")
+        return False
+    return True
+
+
 def damaged_refusal(db: pathlib.Path, tools: pathlib.Path) -> str | None:
     """Слова о повреждённом отказе записи мимо службы: у части таблиц триггеров нет или их текст чужой. Обычно их унёс шаг схемы,
     пересобравший таблицу. None — отказ цел или не включён."""
     wall_mod = load_wall_module(tools.parent) if (tools / "mezo_wall.py").is_file() and tools.name == "scripts" else None
     if not hasattr(wall_mod, "guard_state"):
         return None
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     try:
         state, _found, words = wall_mod.guard_state(conn)
     finally:
@@ -1020,7 +1063,7 @@ def reads_the_base(tools: pathlib.Path, db: pathlib.Path) -> str | None:
 
 def applied_steps(db: pathlib.Path) -> set[str]:
     """Имена шагов схемы, записанных в журнале базы. Журнала нет — пусто."""
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     try:
         return {str(row[0]) for row in conn.execute("SELECT version FROM schema_migrations")}
     except sqlite3.OperationalError:
@@ -1123,6 +1166,13 @@ def main() -> int:
                          "пакета и её отпечаток. Флаг можно повторять; без --apply — только план. "
                          "Имя, лежащее и в рабочих скриптах, и во втором каталоге, называют с "
                          "каталогом: scripts/<имя> или vnext/prototype/<имя>")
+    ap.add_argument("--restore-hooks", action="store_true",
+                    help="вернуть в .claude/settings.json строки hook, снятые или правленые руками; файлы и версия "
+                         "не меняются. Без --apply — план")
+    ap.add_argument("--hook-off", metavar="ОБРАБОТЧИК", action="append", default=[],
+                    help="выключить обработчик в этом контуре: он не запускается, обновление его не включит (нужен --apply)")
+    ap.add_argument("--hook-on", metavar="ОБРАБОТЧИК", action="append", default=[],
+                    help="включить выключенный обработчик (нужен --apply)")
     ap.add_argument("--db", default=None)
     a = ap.parse_args()
 
@@ -1138,7 +1188,7 @@ def main() -> int:
                  "--accept-merge его не зовут. Другую версию ставит --rev <commit>")
 
     db = a.db or mezo_paths.live_db()
-    conn = connect(db)
+    conn = sqlite3.connect(str(db))
     got = {k: v for k, v in conn.execute("SELECT key, value FROM meta")}
     conn.close()
 
@@ -1161,6 +1211,10 @@ def main() -> int:
         # от доступности источника и не звонит наружу повторно.
         tools = pathlib.Path(mezo_paths.live_scripts())
         return cmd_accept_merge(db, tools, a.accept_merge, a.apply)
+
+    hooks_record = json.loads(got.get("template_hooks") or "{}")
+    if a.restore_hooks or a.hook_off or a.hook_on:
+        return cmd_hooks(db, pathlib.Path(mezo_paths.live_scripts()), hooks_record, a)
 
     source = a.source or got.get("template_source")
     if not source:
@@ -1218,7 +1272,7 @@ def main() -> int:
                     if f.name in linked_names:
                         fingerprints[fingerprint_key(second_rel(f.name))] = digest(f.read_bytes())
                         second_taken += 1
-            conn = connect(db)
+            conn = sqlite3.connect(str(db))
             put_manifest(conn, [("template_source", source), ("template_commit", rev),
                                 ("template_files_sha", json.dumps(fingerprints, ensure_ascii=False)),
                                 ("template_recorded_at",
@@ -1624,12 +1678,16 @@ def main() -> int:
             print(f"   Сначала снять отказ: python {(tools / step).as_posix()} --remove")
             print("   Он снимается со всех таблиц разом. Контур не тронут.")
             return 1
-        if mezo_paths.is_pointer(db) and not knows_pointer(src_dir):
-            print(f"⛔ НЕ СТАВЛЮ {rev}: отказ чтения мимо службы включён, а эта версия не знает, где тогда лежит база, — контур "
-                  f"остался бы без неё.")
-            print(f'   Сначала вернуть базу на место: python "{(tools / "read-guard.py").as_posix()}" --remove --db "{pathlib.Path(db).as_posix()}"')
-            print("   Контур не тронут.")
-            return 1
+
+        # HOOK КОНТУРА. Строка о них печатается всегда, а ставятся они при --apply и тогда, когда забирать нечего:
+        # прежний установщик, привёзший обработчики впервые, о строках настроек ещё не знал.
+        hooks, hooks_plan = hooks_module(src_dir), None
+        try:
+            hooks_plan = hooks.plan(tools, src_dir / "scripts" / "hooks", hooks_record)
+            print("hook контура: " + (f"{NEWLINE}   ".join(hooks_plan.words)
+                                        or f"строк настроек на месте: {len(hooks_plan.record['put'])}"))
+        except hooks.SettingsRefused as e:
+            print(f"⚠️ hook контура останутся как есть: {e}")
 
         if not a.apply:
             # находка AIA 05.10: «Ничего не записано» и через три строки «🧹 убрано временных
@@ -1711,7 +1769,12 @@ def main() -> int:
         # текст равен версии пакета, сличён тем же same_text.
         for rel in stale_fp:
             updated_fingerprints[fingerprint_key(rel)] = digest(dest_of(rel).read_bytes())
-        meta_updates = [("template_commit", rev),
+        # После файлов, до базы: строка не должна вести в файл, которого нет, а поставленное, но не записанное следующий
+        # запуск признает своим.
+        hooks_updates = []
+        if hooks_plan and write_hooks(hooks, hooks_plan, db):
+            hooks_updates = [(hooks.RECORD_KEY, json.dumps(hooks_plan.record, ensure_ascii=False))]
+        meta_updates = [*hooks_updates, ("template_commit", rev),
                         ("template_files_sha", json.dumps(updated_fingerprints, ensure_ascii=False))]
         if write_source:
             meta_updates.append(("template_source", source))
@@ -1724,7 +1787,7 @@ def main() -> int:
         # ничего не привозит, и «обновление, обязанное привезти звено, уже было» про него неправда.
         if closure is not None:
             meta_updates.append(("template_closure", json.dumps(sorted(closure), ensure_ascii=False)))
-        conn = connect(db)
+        conn = sqlite3.connect(str(db))
         now = conn.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')").fetchone()[0] + " UTC"
         meta_updates.append(("template_recorded_at", now))
         replaced = got.get("template_commit")

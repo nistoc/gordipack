@@ -474,12 +474,8 @@ def write_rows(db: Path, sql: str, *params) -> int:
 
 
 def fingerprint(db: Path) -> str:
-    """Отпечаток СОДЕРЖИМОГО базы (схема и строки всех таблиц), а не байтов файла."""
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    try:
-        return hashlib.sha256("\n".join(con.iterdump()).encode("utf-8")).hexdigest()
-    finally:
-        con.close()
+    """Отпечаток СОДЕРЖИМОГО базы (схема и строки всех таблиц, кроме счёта отказов записи), а не байтов файла."""
+    return mezo_stand.content_digest(db)
 
 
 def file_sha(path: Path) -> str:
