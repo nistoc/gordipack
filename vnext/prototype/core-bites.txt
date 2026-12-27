@@ -304,9 +304,9 @@
 #                bite-card-close-answer.py). «Было» 0 137 0 — 51 случай, 85 нарочных поломок (64 службы, 21 программ) и
 #                строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2. bite-improve-guard.py 0 35 0 →
 #                0 36 0 — ⑦ судит и строки «отказы записи» общего прогона, поломка guard-all-no-refusals.
-#                выпуск 26.12, сверка памяти с базой: добавлены две свои — bite-memory-facts.py, «было» 0 35 0: 9 случаев,
-#                25 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 76 0: 12 случаев, 63 поломки (11 службы,
-#                52 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
+#                выпуск 26.12, сверка памяти с базой: добавлены две свои — bite-memory-facts.py, «было» 0 40 0: 9 случаев,
+#                30 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 95 0: 12 случаев, 82 поломки (17 службы,
+#                65 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
 #                проверка guard-memory-facts.py в случаях ① и ②.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
@@ -371,8 +371,8 @@ bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-archive-lines.py             Г1     own  0 14 0
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-facts.py                     Г1     own  0 35 0
-bite-memory-keep.py                      Г1     own  0 76 0
+bite-memory-facts.py                     Г1     own  0 40 0
+bite-memory-keep.py                      Г1     own  0 95 0
 bite-memory-lost.py                      Г1     own  0 45 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
