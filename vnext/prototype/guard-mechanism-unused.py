@@ -52,6 +52,7 @@ import sqlite3
 import sys
 from pathlib import Path
 import mezo_paths  # пути машины выводятся, не впечатаны (#153)
+import mezo_read   # чтение базы — через службу
 
 LIVE_DB = mezo_paths.live_db()
 DEFAULT_WINDOW = 120
@@ -129,20 +130,18 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return f"{n} {word}"
 
 
-def open_ro(db: Path) -> sqlite3.Connection:
-    """Три замка на чтение: режим соединения, запрет записи, и ни одного не-SELECT ниже."""
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    con.execute("PRAGMA query_only = ON")
-    return con
+def open_ro(db: Path) -> mezo_read.Connection:
+    """Чтение через службу: базу она открывает только на чтение, и ни одного не-SELECT ниже."""
+    return mezo_read.connect(db, __file__, check=True)
 
 
-def window_bounds(con: sqlite3.Connection, size: int):
+def window_bounds(con, size: int):
     """Границы окна — идентификаторы, а не время: у идентификатора нет часового пояса."""
     hi = con.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
     return max(1, hi - size + 1), hi
 
 
-def probe(con: sqlite3.Connection, mech: dict, lo: int, hi: int) -> dict:
+def probe(con, mech: dict, lo: int, hi: int) -> dict:
     """Один механизм → вердикт. Порядок проверок важен: сосуд → ответ → употребление."""
     has_vessel = con.execute(mech["vessel_sql"]).fetchone() is not None
     if not has_vessel:

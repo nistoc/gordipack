@@ -167,6 +167,12 @@ shutil.copytree(GUARD_ALL.parent, c_root / ".mezosync" / "scripts",
                 ignore=shutil.ignore_patterns("__pycache__"))
 shutil.copytree(Path(__file__).resolve().parent, c_root / "vnext-tools",
                 ignore=shutil.ignore_patterns("__pycache__"))
+# адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении;
+# звенья из vnext-tools ищут её от своего каталога
+for folder in (c_root / ".mezosync" / "scripts", c_root / "vnext-tools"):
+    lost = mezo_stand.give_service(GUARD_ALL.parent, folder)
+    if lost:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
 c_db = mezo_stand.empty_db(live_mezo / "mezosync.db", c_root / ".mezosync" / "mezosync.db")
 # Своя память ролей (Э6): три замера памяти и «память ПО РАЗДЕЛАМ» печатают строки, только когда
 # память есть, — а их отсутствие под --skip судят С3, С3б и С5. До Э6 память давала копия живой базы.

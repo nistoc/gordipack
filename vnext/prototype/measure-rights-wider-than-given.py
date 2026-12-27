@@ -26,13 +26,13 @@ r"""ЗАМЕР: право отправки кода, розданное ШИР�
 """
 import pathlib
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_read   # noqa: E402 — чтение базы — через службу
 
-БАЗА = mezo_paths.live_db()   # путь выводится, не впечатан (#248)
+DB = mezo_paths.live_db()   # путь выводится, не впечатан (#248)
 ДАНО = re.compile(r"(push|отправк\w*|пушить).{0,90}(разрешён|разрешен|разрешено|можно|✅)"
                   r".{0,50}(без отдельного слова|без отдельного вопроса|без вопроса|без слова)"
                   r"|(разрешён|разрешена|разрешено)\s+без\s+(отдельного\s+)?(слова|вопроса)",
@@ -40,12 +40,12 @@ import mezo_paths  # noqa: E402
 ИСКЛ = re.compile(r"de-live|db_falcon|db-falcon|чужой команды|DE/DWH|именн\w+ исключ", re.I)
 СУЖЕНО = re.compile(r"\bНАШ\w*\b|\bСВОИ\w*\b|\bсвоих\b|\bСВОЁ\b", re.I)
 
-con = sqlite3.connect(f"file:{БАЗА}?mode=ro", uri=True)
-строки = con.execute("SELECT role, section, body FROM phoenix ORDER BY role, section").fetchall()
+con = mezo_read.connect(DB, __file__)
+sections = con.execute("SELECT role, section, body FROM phoenix ORDER BY role, section").fetchall()
 con.close()
 
 раздают, wider = [], []
-for роль, раздел, тело in строки:
+for роль, раздел, тело in sections:
     if not ДАНО.search(тело):
         continue
     раздают.append((роль, раздел))

@@ -70,7 +70,7 @@ found на слове, случайно содержащем чужой коре
 двух устойчивых словосочетаний («кто я» → identity, «строка запуска» → launcher) —
 ЗАМЕРЕННЫЙ, не исчерпывающий: новая форма потребует нового замера, как и здесь.
 
-READ-ONLY. Живую БД открывает `mode=ro`, ничего не пишет.
+READ-ONLY. Базу читает через службу (mezo_read), ничего не пишет. Служба не ответила — «не проверено», код 69, и с `--soft`.
 
     python guard-memory-section-refs.py                  # все роли
     python guard-memory-section-refs.py --role CORE      # одна роль
@@ -87,6 +87,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 ORDER = ("identity", "rebirth", "sources", "state", "plan", "history", "launcher")
 LATIN_UPPER = {s.upper(): s for s in ORDER}
@@ -275,7 +276,7 @@ def main() -> int:
     a = ap.parse_args()
     db = Path(a.db) if a.db else mezo_paths.live_db()
     try:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        con = mezo_read.connect(db, __file__, check=True)
         con.execute("SELECT 1 FROM phoenix LIMIT 1")
     except sqlite3.Error as e:
         print(f"⛔ память не прочитана ({e}) — НЕ ПРОВЕРЕНО, это не «чисто»")

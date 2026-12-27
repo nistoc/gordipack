@@ -125,11 +125,8 @@ def main() -> int:
 def run_cases(live_tool: Path, porcha) -> None:
     stand = Path(tempfile.mkdtemp(prefix="bite-rules-lock-"))
     try:
-        tool = stand / "check-rules-mirror.py"
-        shutil.copy2(live_tool, tool)
-        # mezo_paths импортируется модулем на верхнем уровне (для LIVE/MIRROR по умолчанию,
-        # оба перебиваются явными --db/--file) — копируем рядом, как и другие bite-*.
-        shutil.copy2(Path(__file__).resolve().parent / "mezo_paths.py", stand / "mezo_paths.py")
+        # вместе с соседями и адресом службы: базу проверка читает через службу
+        tool = mezo_stand.copy_tool(live_tool, stand)
 
         if porcha == "revert-to-\\w":
             text = tool.read_text(encoding="utf-8")

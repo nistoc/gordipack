@@ -70,7 +70,6 @@ import argparse
 import hashlib
 import json
 import re
-import sqlite3
 import sys
 import time
 import urllib.error
@@ -79,6 +78,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — ожидание по умолчанию выводится, не впечатано
+import mezo_read   # noqa: E402 — чтение базы через службу
 
 
 def normalized_path(p) -> str:
@@ -239,7 +239,7 @@ def fingerprint(db: Path) -> str:
 
 
 def integrity(db: Path) -> str:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = mezo_read.connect(db, __file__, check=True)
     try:
         return con.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
