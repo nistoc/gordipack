@@ -66,7 +66,6 @@ CHECKS = (
     ("guard-cursor-segments.py", DB, 1, "отметка #4 · без записи 2: 1..2"),
     ("guard-launcher-forms.py", (*DB, "--scripts-root", "{scripts}"), 1, "ALPHA·state"),
     ("guard-mechanism-unused.py", (), 1, "Записок всего .. 4"),
-    ("guard-memory-facts.py", (*DB, "--soft"), 0, "⚠️ ALPHA: строк памяти, с которыми спорит база: 1"),
     ("guard-memory-section-refs.py", (*DB, "--soft"), 0, "ALPHA: найден 0 · в архиве 0 · без адресата 2"),
     ("guard-phoenix-time.py", (*DB, "--since-hours", "24"), 1, "ALPHA/plan"),
     ("guard-phoenix-time.py", (*DB, "--selftest"), 0, "ГАРД ЧУВСТВИТЕЛЕН"),
@@ -204,7 +203,7 @@ class Stand:
                              "зови: python C:/no-such-folder/no-such-tool.py\n"
                              f"python {self.scripts.as_posix()}/guard-all.py — 11 проверок\n"
                              "python .mezosync/scripts/guard-all.py\nСМОТРИ раздел «НЕБЫВАЛЫЙ»\n" + "знаки " * 4000,
-                    "plan": "план стенда\nжду карточку #1\nобновлено 2026-01-10 10:12 UTC\n",
+                    "plan": "план стенда\nобновлено 2026-01-10 10:12 UTC\n",
                     "identity": "§ПРАВА\n| право | запись |\n|---|---|\n| push | ✅ стоячее, запись #99 |\n"}
         for section, body in sections.items():
             run("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, ?, ?, '2026-01-10 09:12:32')", (ME, section, body))
@@ -259,7 +258,8 @@ class Stand:
         rows = [line.split("\t", 3) for line in self.trace.read_text(encoding="utf-8").splitlines()]
         rows = [r for r in rows if r[1] == event and (name is None or r[0] == name)]
         if event == "sqlite3.connect":
-            rows = [r for r in rows if r[2] not in MAY_OPEN and self.is_db(r[3])]
+            rows = [r for r in rows if r[2] not in MAY_OPEN and self.is_db(r[3])
+                    and not (r[2] == "mezo_paths.py" and r[3].endswith("immutable=1"))]     # вопрос «указатель ли здесь», данных не читает
         return [f"{r[0]} ({r[2]}): {r[3]}" for r in rows]
 
 

@@ -391,7 +391,10 @@ def patch_status_blind(src: str):
     (status≠'active'), снова классифицируется как «new», как в живом случае, который
     PROTO нашла: «--state new» звало вернуть осознанно отключённое правило."""
     old = (
-        '    return {k for k, b, _locked, live in conn.named("rule-list") if not rule_status.in_force(b, live)}\n'
+        '    active = {k for (k,) in conn.execute("SELECT rule_key FROM rules WHERE '
+        'status=\'active\'")}\n'
+        '    any_row = {k for (k,) in conn.execute("SELECT DISTINCT rule_key FROM rules")}\n'
+        '    return any_row - active\n'
     )
     new = '    return set()  # ПОЛОМКА (Ж): статус контура не читается вовсе\n'
     return src.replace(old, new), src.count(old)
@@ -463,12 +466,12 @@ def patch_no_remote_clone(src: str):
     find_pack_source() снова отказывает без --source, как ДО правки. Должен провалиться
     случай ㊾ (новый контур из пакета, template_source = адрес удалёнки, без --source)."""
     old = (
-        "    src_row = conn.named(\"meta-value\", key=\"template_source\").fetchone()\n"
+        "    src_row = conn.execute(\"SELECT value FROM meta WHERE key='template_source'\").fetchone()\n"
         '    source = ((src_row[0] if src_row else "") or "").strip()\n'
         "    if source:\n"
     )
     new = (
-        "    src_row = conn.named(\"meta-value\", key=\"template_source\").fetchone()\n"
+        "    src_row = conn.execute(\"SELECT value FROM meta WHERE key='template_source'\").fetchone()\n"
         '    source = ((src_row[0] if src_row else "") or "").strip()\n'
         "    if False:  # ПОЛОМКА (М): template_source больше не читается\n"
     )
@@ -600,10 +603,11 @@ def patch_propose_section_empty(src: str):
 # найтись РОВНО один раз: иначе испытуемое изменилось и поломка бьёт мимо цели.
 
 def patch_common_like(src: str):
-    """(У) ОБЩАЯ функция ищет слово без свёртки регистра, как прежний запрос LIKE: причина «Координатор контура…» с заглавной не находится. Красит №52 (оба вида
+    """(У) ОБЩАЯ функция снова ищет слово запросом LIKE: в SQLite он не сворачивает регистр
+    кириллицы, причина «Координатор контура…» с заглавной не находится. Красит №52 (оба вида
     записи); №52-бис и №52-тер целы — строчная пометка находится и так."""
-    old = "if reason and COORDINATOR_WORD in reason.casefold())"
-    new = "if reason and COORDINATOR_WORD in reason)"
+    old = "\"WHERE lifecycle='alive' AND lifecycle_reason IS NOT NULL\")"
+    new = "\"WHERE lifecycle='alive' AND lifecycle_reason LIKE '%координатор%'\")"
     return src.replace(old, new), src.count(old)
 
 
@@ -936,7 +940,7 @@ def skip_new_key_states(mod, root: Path) -> tuple:
 
 def rows_for_fixture(mod, circuit_db: Path, pack_dir: Path) -> tuple:
     """Строки списка и сводка для одной фикстуры — тот же путь, что у самого инструмента."""
-    conn = contour_conn(circuit_db)
+    conn = sqlite3.connect(f"file:{circuit_db.as_posix()}?mode=ro", uri=True)
     pconn = mod.open_pack_db(pack_dir)
     circ = mod.load_circuit_rules(conn)
     pack = mod.load_pack_rows(pconn)
@@ -1582,7 +1586,7 @@ def main() -> int:
 
     # ── ①–⑩ девять состояний + опора по истории ────────────────────────────────
     circuit_db, pack_dir, expected, only_yours = build_state_fixture(root / "states", mod.text_sha)
-    conn = contour_conn(circuit_db)
+    conn = sqlite3.connect(f"file:{circuit_db.as_posix()}?mode=ro", uri=True)
     pack_conn = mod.open_pack_db(pack_dir)
     circuit_rules = mod.load_circuit_rules(conn)
     pack_rows_loaded = mod.load_pack_rows(pack_conn)
@@ -1633,7 +1637,7 @@ def main() -> int:
     # ── ⑫ --adopt БЕЗ --apply ничего не пишет ──────────────────────────────────────
     circuit_db2, pack_dir2, expected2, _ = build_state_fixture(root / "adopt-dry", mod.text_sha)
     before2 = snapshot(circuit_db2)
-    conn2 = contour_conn(circuit_db2)
+    conn2 = sqlite3.connect(f"file:{circuit_db2.as_posix()}?mode=ro", uri=True)
     pack_conn2 = mod.open_pack_db(pack_dir2)
     base2 = mod.load_meta_map(conn2, "pack_rules_base")
     mod.adopt_keys(conn2, circuit_db2, pack_conn2, base2, [PREFIX + "pack-changed"], None,
@@ -1761,7 +1765,7 @@ def main() -> int:
                         "владелец, приёмка, тест ⑯", True)
     conn6.close(); pack_conn6.close()
 
-    conn6b = contour_conn(circuit_db6)
+    conn6b = sqlite3.connect(f"file:{circuit_db6.as_posix()}?mode=ro", uri=True)
     pack_conn6b = mod.open_pack_db(pack_dir6)
     circuit6 = mod.load_circuit_rules(conn6b)
     pack6 = mod.load_pack_rows(pack_conn6b)
@@ -1779,7 +1783,7 @@ def main() -> int:
     pconn6.execute("UPDATE pack_rules SET body=?, text_sha=? WHERE rule_key=?",
                    (new_pack_text, mod.text_sha(new_pack_text), skip_key_name))
     pconn6.commit(); pconn6.close()
-    conn6c = contour_conn(circuit_db6)
+    conn6c = sqlite3.connect(f"file:{circuit_db6.as_posix()}?mode=ro", uri=True)
     pack_conn6c = mod.open_pack_db(pack_dir6)
     circuit6c = mod.load_circuit_rules(conn6c)
     pack6c = mod.load_pack_rows(pack_conn6c)
@@ -1814,7 +1818,7 @@ def main() -> int:
 
     # ── ⑰ --propose: три непустых раздела, без путей машины, и gordi-issue.py --dry-run ─
     circuit_db7, pack_dir7, _, _ = build_state_fixture(root / "propose", mod.text_sha)
-    conn7 = contour_conn(circuit_db7)
+    conn7 = sqlite3.connect(f"file:{circuit_db7.as_posix()}?mode=ro", uri=True)
     pack_conn7 = mod.open_pack_db(pack_dir7)
     out_file = root / "proposal.md"
     mod.propose(conn7, pack_conn7, pack_dir7, PREFIX + "local-changed",
@@ -1858,7 +1862,7 @@ def main() -> int:
     # базы координатора. ⑰а эту поломку не видит (её проверка ищет заголовок подстрокой),
     # gordi-issue.py — ловит (её проверка смотрит текст под заголовком).
     mod_c = load_rfp(patch=patch_propose_section_empty, name="rfp_bite_17b_c")
-    conn7c = contour_conn(circuit_db7)
+    conn7c = sqlite3.connect(f"file:{circuit_db7.as_posix()}?mode=ro", uri=True)
     pack_conn7c = mod_c.open_pack_db(pack_dir7)
     out_file_c = root / "proposal-break-c.md"
     mod_c.propose(conn7c, pack_conn7c, pack_dir7, PREFIX + "local-changed",
@@ -2035,7 +2039,7 @@ def main() -> int:
         edit.executemany("INSERT INTO roles(role, lifecycle, lifecycle_reason) VALUES (?,?,?)", roles)
         edit.commit()
         edit.close()
-        conn_p = contour_conn(circuit)
+        conn_p = sqlite3.connect(f"file:{circuit.as_posix()}?mode=ro", uri=True)
         pack_p = tested.open_pack_db(pack)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -2087,7 +2091,7 @@ def main() -> int:
     breaks52 = [
         ("Ф", "rules-from-pack.py снова ищет координатора своим запросом LIKE",
          patch_own_like, None, (False, True, True)),
-        ("У", "общая функция ищет без свёртки регистра", None, patch_common_like, (False, True, True)),
+        ("У", "общая функция ищет запросом LIKE", None, patch_common_like, (False, True, True)),
         ("Х", "предупреждение не называет найденных", patch_names_hidden, None,
          (True, True, False)),
         ("Ц", "общая функция отвечает литералом COORD", None, patch_common_literal,
@@ -2267,7 +2271,7 @@ def main() -> int:
     # ── ㉜ ПОЛОМКА (А) красит именно pack-changed и local-changed, не остальные ──────
     mod_a = load_rfp(patch=patch_a, name="rfp_bite_a")
     circuit_dbA, pack_dirA, expectedA, _ = build_state_fixture(root / "break-a", mod_a.text_sha)
-    connA = contour_conn(circuit_dbA)
+    connA = sqlite3.connect(f"file:{circuit_dbA.as_posix()}?mode=ro", uri=True)
     pack_connA = mod_a.open_pack_db(pack_dirA)
     circuit_rulesA_ = mod_a.load_circuit_rules(connA)
     pack_rowsA_ = mod_a.load_pack_rows(pack_connA)
@@ -2341,7 +2345,7 @@ def main() -> int:
     # ── ㊱ новорождённый контур С ДОМЕНОМ: сплошной ноль ──────────────────────────────
     rsA_db, rsA_pack, rsA_keys = build_rule_sets_fixture(root / "rs-with-domain", mod.text_sha,
                                                          with_domain=True)
-    connA_ = contour_conn(rsA_db)
+    connA_ = sqlite3.connect(f"file:{rsA_db.as_posix()}?mode=ro", uri=True)
     pconnA_ = mod.open_pack_db(rsA_pack)
     circA_ = mod.load_circuit_rules(connA_)
     packA_ = mod.load_pack_rows(pconnA_)
@@ -2363,7 +2367,7 @@ def main() -> int:
     # ── ㊲ новорождённый контур БЕЗ ДОМЕНА: чужие наборы не «новые» — их вовсе нет ──────
     rsB_db, rsB_pack, rsB_keys = build_rule_sets_fixture(root / "rs-no-domain", mod.text_sha,
                                                          with_domain=False)
-    connB_ = contour_conn(rsB_db)
+    connB_ = sqlite3.connect(f"file:{rsB_db.as_posix()}?mode=ro", uri=True)
     pconnB_ = mod.open_pack_db(rsB_pack)
     circB_ = mod.load_circuit_rules(connB_)
     packB_ = mod.load_pack_rows(pconnB_)
@@ -2389,7 +2393,7 @@ def main() -> int:
     pconnC_w.execute("UPDATE pack_rules SET body=?, text_sha=? WHERE rule_key=? AND rule_set=?",
                      (new_domain_text, mod.text_sha(new_domain_text), ov1, "data-platform"))
     pconnC_w.commit(); pconnC_w.close()
-    connC_ = contour_conn(rsC_db)
+    connC_ = sqlite3.connect(f"file:{rsC_db.as_posix()}?mode=ro", uri=True)
     pconnC_ = mod.open_pack_db(rsC_pack)
     circC_ = mod.load_circuit_rules(connC_)
     packC_ = mod.load_pack_rows(pconnC_)
@@ -2414,7 +2418,7 @@ def main() -> int:
     pconnD_w.execute("UPDATE pack_rules SET body=?, text_sha=? WHERE rule_key=? AND rule_set=?",
                      (new_universal_text, mod.text_sha(new_universal_text), ov2, "universal"))
     pconnD_w.commit(); pconnD_w.close()
-    connD_ = contour_conn(rsD_db)
+    connD_ = sqlite3.connect(f"file:{rsD_db.as_posix()}?mode=ro", uri=True)
     pconnD_ = mod.open_pack_db(rsD_pack)
     circD_ = mod.load_circuit_rules(connD_)
     packD_ = mod.load_pack_rows(pconnD_)
@@ -2434,7 +2438,7 @@ def main() -> int:
     # ── ㊴ контур без meta.pack_rule_sets — вывод по наличию, и строка об этом ──────────
     rsE_db, rsE_pack, rsE_keys = build_rule_sets_fixture(root / "rs-inferred", mod.text_sha,
                                                          with_domain=True, record_meta=False)
-    connE_ = contour_conn(rsE_db)
+    connE_ = sqlite3.connect(f"file:{rsE_db.as_posix()}?mode=ro", uri=True)
     pconnE_ = mod.open_pack_db(rsE_pack)
     circE_ = mod.load_circuit_rules(connE_)
     packE_ = mod.load_pack_rows(pconnE_)
@@ -2451,7 +2455,7 @@ def main() -> int:
     mod_g = load_rfp(patch=patch_scope_off, name="rfp_bite_scope_off")
     rsAg_db, rsAg_pack, rsAg_keys = build_rule_sets_fixture(root / "rs-break-g-a", mod_g.text_sha,
                                                             with_domain=True)
-    connAg = contour_conn(rsAg_db)
+    connAg = sqlite3.connect(f"file:{rsAg_db.as_posix()}?mode=ro", uri=True)
     pconnAg = mod_g.open_pack_db(rsAg_pack)
     circAg = mod_g.load_circuit_rules(connAg)
     packAg = mod_g.load_pack_rows(pconnAg)
@@ -2470,7 +2474,7 @@ def main() -> int:
 
     rsBg_db, rsBg_pack, rsBg_keys = build_rule_sets_fixture(root / "rs-break-g-b", mod_g.text_sha,
                                                             with_domain=False)
-    connBg = contour_conn(rsBg_db)
+    connBg = sqlite3.connect(f"file:{rsBg_db.as_posix()}?mode=ro", uri=True)
     pconnBg = mod_g.open_pack_db(rsBg_pack)
     circBg = mod_g.load_circuit_rules(connBg)
     packBg = mod_g.load_pack_rows(pconnBg)
@@ -2495,7 +2499,7 @@ def main() -> int:
     pconnCd_w.execute("UPDATE pack_rules SET body=?, text_sha=? WHERE rule_key=? AND rule_set=?",
                       (new_domain_text, mod_d.text_sha(new_domain_text), ov1d, "data-platform"))
     pconnCd_w.commit(); pconnCd_w.close()
-    connCd = contour_conn(rsCd_db)
+    connCd = sqlite3.connect(f"file:{rsCd_db.as_posix()}?mode=ro", uri=True)
     pconnCd = mod_d.open_pack_db(rsCd_pack)
     circCd = mod_d.load_circuit_rules(connCd)
     packCd = mod_d.load_pack_rows(pconnCd)
@@ -2516,7 +2520,7 @@ def main() -> int:
     mod_e = load_rfp(patch=patch_infer_off, name="rfp_bite_infer_off")
     rsEe_db, rsEe_pack, rsEe_keys = build_rule_sets_fixture(root / "rs-break-e", mod_e.text_sha,
                                                             with_domain=True, record_meta=False)
-    connEe = contour_conn(rsEe_db)
+    connEe = sqlite3.connect(f"file:{rsEe_db.as_posix()}?mode=ro", uri=True)
     pconnEe = mod_e.open_pack_db(rsEe_pack)
     circEe = mod_e.load_circuit_rules(connEe)
     packEe = mod_e.load_pack_rows(pconnEe)
@@ -2532,7 +2536,7 @@ def main() -> int:
     # то, что контур осознанно отключил. Живой случай: «--state new» на живой базе называл
     # no-push-without-owner и timestamp-in-replies — оба у контура ЕСТЬ, оба status='revoked'.
     ret_db, ret_pack, ret_key = build_retired_fixture(root / "retired", mod.text_sha)
-    connRet = contour_conn(ret_db)
+    connRet = sqlite3.connect(f"file:{ret_db.as_posix()}?mode=ro", uri=True)
     pconnRet = mod.open_pack_db(ret_pack)
     circRet = mod.load_circuit_rules(connRet)
     packRet = mod.load_pack_rows(pconnRet)
@@ -2557,7 +2561,7 @@ def main() -> int:
     # ── ㊹ ПОЛОМКА (Ж): статус контура не читается — правило уходит обратно в «new» ────
     mod_ret = load_rfp(patch=patch_status_blind, name="rfp_bite_status_blind")
     ret_db2, ret_pack2, ret_key2 = build_retired_fixture(root / "retired-break", mod_ret.text_sha)
-    connRet2 = contour_conn(ret_db2)
+    connRet2 = sqlite3.connect(f"file:{ret_db2.as_posix()}?mode=ro", uri=True)
     pconnRet2 = mod_ret.open_pack_db(ret_pack2)
     circRet2 = mod_ret.load_circuit_rules(connRet2)
     packRet2 = mod_ret.load_pack_rows(pconnRet2)
@@ -2577,7 +2581,7 @@ def main() -> int:
     # который контур сам снял (retired-here), пишет письмо «снять в пакете», а не
     # отказывает «предлагать нечего» — раньше отказывал, хотя предложить есть что.
     retP_db, retP_pack, retP_key = build_retired_fixture(root / "propose-retired", mod.text_sha)
-    connP = contour_conn(retP_db)
+    connP = sqlite3.connect(f"file:{retP_db.as_posix()}?mode=ro", uri=True)
     pconnP = mod.open_pack_db(retP_pack)
     letterP = root / "propose-retired" / "letter.md"
     rcP = mod.propose(connP, pconnP, retP_pack, retP_key,
@@ -2597,7 +2601,7 @@ def main() -> int:
     mod_z = load_rfp(patch=patch_propose_retire_off, name="rfp_bite_propose_retire_off")
     retPz_db, retPz_pack, retPz_key = build_retired_fixture(root / "propose-retired-break",
                                                              mod_z.text_sha)
-    connPz = contour_conn(retPz_db)
+    connPz = sqlite3.connect(f"file:{retPz_db.as_posix()}?mode=ro", uri=True)
     pconnPz = mod_z.open_pack_db(retPz_pack)
     refusedPz = False
     try:
@@ -2719,7 +2723,7 @@ def main() -> int:
     # исправном коде), а САМУ ПОДПИСЬ «— текст пакета сейчас» — она печатается только там,
     # где текст пакета показывается целиком, и diff её не несёт.
     circuit_db7, pack_dir7, _, _ = build_state_fixture(root / "show-once", mod.text_sha)
-    conn7 = contour_conn(circuit_db7)
+    conn7 = sqlite3.connect(f"file:{circuit_db7.as_posix()}?mode=ro", uri=True)
     pack_conn7 = mod.open_pack_db(pack_dir7)
     base7 = mod.load_meta_map(conn7, "pack_rules_base")
     key_bc = PREFIX + "both-changed"
@@ -2735,7 +2739,7 @@ def main() -> int:
 
     # ── ㊼ ПОЛОМКА (К): печать текста пакета задвоена — тот самый прежний дефект ────────
     mod_k = load_rfp(patch=patch_show_duplicate_pack_text, name="rfp_bite_show_dup")
-    conn7k = contour_conn(circuit_db7)
+    conn7k = sqlite3.connect(f"file:{circuit_db7.as_posix()}?mode=ro", uri=True)
     pack_conn7k = mod_k.open_pack_db(pack_dir7)
     base7k = mod_k.load_meta_map(conn7k, "pack_rules_base")
     buf7k = io.StringIO()
@@ -2755,7 +2759,7 @@ def main() -> int:
     # «тело правила пакета», что для --merge вообще неверно; теперь роль видит настоящий
     # --body-file, который получит НАСТОЯЩИЙ вызов set-rule.py).
     circuit_db8, pack_dir8, _, _ = build_state_fixture(root / "merge-dry", mod.text_sha)
-    conn8 = contour_conn(circuit_db8)
+    conn8 = sqlite3.connect(f"file:{circuit_db8.as_posix()}?mode=ro", uri=True)
     pack_conn8 = mod.open_pack_db(pack_dir8)
     base8 = mod.load_meta_map(conn8, "pack_rules_base")
     merge_key8 = PREFIX + "both-changed"
@@ -2774,7 +2778,7 @@ def main() -> int:
 
     # ── ㊽ ПОЛОМКА (Л): подпись-заглушка возвращена ─────────────────────────────────────
     mod_l = load_rfp(patch=patch_merge_dry_run_label, name="rfp_bite_merge_label")
-    conn8l = contour_conn(circuit_db8)
+    conn8l = sqlite3.connect(f"file:{circuit_db8.as_posix()}?mode=ro", uri=True)
     pack_conn8l = mod_l.open_pack_db(pack_dir8)
     base8l = mod_l.load_meta_map(conn8l, "pack_rules_base")
     buf8l = io.StringIO()
@@ -2798,7 +2802,7 @@ def main() -> int:
     remote_root = root / "remote-614"
     remote_root.mkdir()
     circuit_dbM, file_url, remote_key = build_remote_pack_fixture(remote_root, mod.text_sha)
-    connM = contour_conn(circuit_dbM)
+    connM = sqlite3.connect(f"file:{circuit_dbM.as_posix()}?mode=ro", uri=True)
     # ⚖️ Тот же приём, что у случая ⑭ (владелец без --word): SystemExit ловим САМИ, а не
     # даём ему уронить весь прогон — на коде ДО правки find_pack_source() без --source
     # отказывает именно так, и это ОБЯЗАНО читаться как «случай не прошёл», не как крах.
@@ -2888,7 +2892,7 @@ def main() -> int:
     # ДВА пути вместо пустого "—", и --skip теперь принимает такую строку (и отпускает,
     # если пакет когда-нибудь сменит отпечаток снова — симметрично обычному «skipped»).
     circuit_dbR2, pack_dirR2, removed_key = build_removed_fixture(root / "removed-614", mod.text_sha)
-    connR2 = contour_conn(circuit_dbR2)
+    connR2 = sqlite3.connect(f"file:{circuit_dbR2.as_posix()}?mode=ro", uri=True)
     pconnR2 = mod.open_pack_db(pack_dirR2)
     circR2 = mod.load_circuit_rules(connR2)
     packR2 = mod.load_pack_rows(pconnR2)
@@ -2939,7 +2943,7 @@ def main() -> int:
         print(f"   (SystemExit: {e})")
     conn3.close(); pconn3.close()
 
-    conn3b = contour_conn(circuit_dbR3)
+    conn3b = sqlite3.connect(f"file:{circuit_dbR3.as_posix()}?mode=ro", uri=True)
     pconn3b = mod.open_pack_db(pack_dirR3)
     circ3b = mod.load_circuit_rules(conn3b)
     pack3b = mod.load_pack_rows(pconn3b)
@@ -2963,7 +2967,7 @@ def main() -> int:
     pconn3c.execute("UPDATE pack_rules SET body=?, text_sha=? WHERE rule_key=?",
                     (new_removed_text, mod.text_sha(new_removed_text), removed_key3))
     pconn3c.commit(); pconn3c.close()
-    conn3c = contour_conn(circuit_dbR3)
+    conn3c = sqlite3.connect(f"file:{circuit_dbR3.as_posix()}?mode=ro", uri=True)
     pconn3d = mod.open_pack_db(pack_dirR3)
     circ3c = mod.load_circuit_rules(conn3c)
     pack3c = mod.load_pack_rows(pconn3d)
@@ -2998,7 +3002,7 @@ def main() -> int:
     # попытке применить первую же поломку (load_rfp сама откажет: «поломка не нашла
     # ровно одну строку-цель») — а не наоборот.
     mod_m = load_rfp(patch=patch_no_remote_clone, name="rfp_bite_no_remote_clone")
-    connMb = contour_conn(circuit_dbM)
+    connMb = sqlite3.connect(f"file:{circuit_dbM.as_posix()}?mode=ro", uri=True)
     refused_m = False
     try:
         mod_m.find_pack_source(None, connMb)
@@ -3015,7 +3019,7 @@ def main() -> int:
     # find_pack_source(); фикстура из ㊾в переиспользуется — второй такой же беды из ㊾г
     # искать не нужно, поломка одна на весь блок).
     mod_r = load_rfp(patch=patch_no_ready_command, name="rfp_bite_no_ready_command")
-    connRb = contour_conn(circuit_dbU)
+    connRb = sqlite3.connect(f"file:{circuit_dbU.as_posix()}?mode=ro", uri=True)
     caught_r = None
     try:
         mod_r.find_pack_source(None, connRb)
@@ -3061,7 +3065,7 @@ def main() -> int:
     mod_p.skip_key(connP2, pconnP2, skipP, removed_keyP, None,
                    "владелец, приёмка, тест ㊿-П", True)
     connP2.close(); pconnP2.close()
-    connP3 = contour_conn(circuit_dbP)
+    connP3 = sqlite3.connect(f"file:{circuit_dbP.as_posix()}?mode=ro", uri=True)
     pconnP3 = mod_p.open_pack_db(pack_dirP)
     circP3 = mod_p.load_circuit_rules(connP3)
     packP3 = mod_p.load_pack_rows(pconnP3)
@@ -3182,7 +3186,7 @@ def main() -> int:
                f"{cpVe.stderr.strip()[:160]!r}")
 
     mod_ver = load_rfp(patch=patch_version_unchecked, name="rfp_bite_version_unchecked")
-    connVa = contour_conn(ver_dbs['other'])
+    connVa = sqlite3.connect(f"file:{ver_dbs['other'].as_posix()}?mode=ro", uri=True)
     taken_ver = refused_ver = None
     try:
         taken_ver = mod_ver.find_pack_source(None, connVa)
@@ -3196,7 +3200,7 @@ def main() -> int:
                f"обоими commit)")
 
     mod_any = load_rfp(patch=patch_version_asks_any_folder, name="rfp_bite_version_any_folder")
-    connVe = contour_conn(ver_dbs['plain'])
+    connVe = sqlite3.connect(f"file:{ver_dbs['plain'].as_posix()}?mode=ro", uri=True)
     refused_any = None
     try:
         mod_any.find_pack_source(None, connVe)

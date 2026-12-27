@@ -207,10 +207,7 @@ class Stand:
             ("INSERT INTO backlog (id, role, title, body_md) VALUES (2, ?, 'чужая карточка', 'ждёт ALPHA')", OTHER),
             ("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, 'state', 'память стенда', '2026-01-01 00:00:00')", ME),
             ("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by) "
-             "VALUES (?, 'умение стенда', 'проверено на стенде', '2026-01-01 00:00:00 UTC', ?)", ME, ME),
-            # записей роли после сохранения памяти — четыре, записка случая ⑥ станет пятой: тогда и звучит напоминание
-            *(("INSERT INTO backlog_events (backlog_id, at, actor_role, event_type) VALUES (1, ?, ?, 'comment')",
-               f"2026-01-02 00:0{i}:00", ME) for i in range(4))):
+             "VALUES (?, 'умение стенда', 'проверено на стенде', '2026-01-01 00:00:00 UTC', ?)", ME, ME)):
             con.execute(sql, values)
         con.commit()
         con.close()
@@ -360,7 +357,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             "номер назван": f"OK #3 [{ME}]" in sent.stdout, "записка одна": stand.rows("SELECT count(*) FROM messages") == [(3,)],
             "повтор называет её номер": "ЧТО #3 " in again.stderr,
             "молчащий адресат назван": "НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ" in sent.stdout,
-            "память роли названа": f"⏳ память роли {ME} (раздел state) сохранена" in sent.stdout}, dry, sent, again)
+            "память роли названа": f"ПАМЯТЬ РОЛИ {ME} НЕ ПОДТВЕРЖДАЛАСЬ" in sent.stdout}, dry, sent, again)
     if wanted("⑦"):
         r = stand.run("vnext-tools/role-card.py", "--role", ME)
         case("⑦", "карточка роли собрана по базе", {**answered(r), "зона": "зона стенда" in r.stdout, "умение": "умение стенда" in r.stdout}, r)
@@ -442,7 +439,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             **answered(r), "записка одна": stand.rows("SELECT count(*) FROM messages") == [(3,)], "номер назван": f"OK #3 [{ME}]" in r.stdout,
             "молчание адресатов не проверено": "давно ли молчат адресаты, не проверено" in r.stderr,
             "достижимость не сверена": "НЕ сверена: служба не ответила — " in r.stdout,
-            "подсказка о памяти не собрана": "давно ли сохранена память, узнать не удалось: " in r.stdout}, r)
+            "подсказка о памяти не собрана": "подсказку о памяти собрать не удалось: служба не ответила — " in r.stdout}, r)
     if wanted("⑰"):
         stand.service(sys.executable)
         r = stand.command(*commands["①"], FEED_SERVICE=stand.exe, FEED_STOP_AFTER="12")
@@ -525,14 +522,14 @@ BREAKS = (
     ("проверки до записи открывают базу сами", "write-message.py", "        return mezo_read.connect(db_path, __file__, timeout=5)\n",
      "        return sqlite3.connect(db_path)\n", "⑥"),
     ("о конце холостого прогона не сказано", "dryrun.py", "    atexit.register(_finish, None)\n", "", "⑥"),
-    ("подсказка о памяти открывает базу сама", "mezo_memory.py", "contextlib.closing(mezo_read.connect(db, script_file, quiet=True))",
-     "contextlib.closing(sqlite3.connect(db))", "⑥"),
+    ("подсказка о памяти открывает базу сама", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
+     "con = sqlite3.connect(db_path)", "⑥"),
     ("службы нет до записи — слова потеряны", "write-message.py", "    except mezo_read.NoService:\n        _stop_without_service(lost)\n",
      "    except ZeroDivisionError:\n        _stop_without_service(lost)\n", "⑮"),
     ("отказ после записи роняет записку", "write-message.py", "    except mezo_read.NoService as e:\n        print(\"⚠️ давно",
      "    except ZeroDivisionError as e:\n        print(\"⚠️ давно", "⑯"),
-    ("отказ подсказки о памяти роняет записку", "mezo_memory.py", "    except (sqlite3.Error, mezo_read.NoService) as e:\n        print(f\"  (давно ли",
-     "    except ZeroDivisionError as e:\n        print(f\"  (давно ли", "⑯"),
+    ("отказ подсказки о памяти роняет записку", "write-message.py", "    except mezo_read.NoService as exc:     # записка уже",
+     "    except ZeroDivisionError as exc:     # записка уже", "⑯"),
     ("карточка роли открывает базу сама", "role-card.py", "con = mezo_read.connect(db, __file__)\n    con.row_factory",
      "con = " + OPEN_ITSELF + "\n    con.row_factory", "⑦"),
     ("напоминание открывает базу само", "hook-unread-digest.py", "con = mezo_read.connect(db, __file__, timeout=1.0, quiet=True)",
@@ -540,8 +537,8 @@ BREAKS = (
     ("без службы напоминание роняет ход", "hook-unread-digest.py", "    except mezo_read.NoService as exc:", "    except ZeroDivisionError as exc:", "⑫"),
     ("без службы напоминание печатает и в поток ошибок", "hook-unread-digest.py", "timeout=1.0, quiet=True)", "timeout=1.0)", "⑫"),
     ("зависшую службу ждут без срока", "hook-unread-digest.py", "    watchdog.start()\n", "", "⑲"),
-    ("наблюдение открывает базу само", "watch-feed.py", "    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n",
-     "    import sqlite3\n    sqlite3.connect(db).close()\n    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n", "⑨"),
+    ("наблюдение открывает базу само", "watch-feed.py", "    with contextlib.closing(mezo_read.connect(db, __file__, timeout=2.0, quiet=True)) as con:",
+     "    import sqlite3\n    sqlite3.connect(db).close()\n    with contextlib.closing(mezo_read.connect(db, __file__, timeout=2.0, quiet=True)) as con:", "⑨"),
     ("без службы наблюдение падает", "watch-feed.py", "        except mezo_read.NoService as exc:", "        except ZeroDivisionError as exc:", "⑬"),
     ("замена службы не названа", "watch-feed.py", '    service["pid"] = con.service_pid\n', "    service.clear()\n", "⑱"),
     ("пример открывает базу сам", "unread-notes.py", "con = mezo_read.connect(args.db, mezo_read.__file__, timeout=0.5, quiet=True)",
@@ -550,8 +547,8 @@ BREAKS = (
     ("без клиента службы пример падает", "unread-notes.py", "    except ImportError as err:", "    except ZeroDivisionError as err:", "⑭"),
     ("без службы пример шумит", "unread-notes.py", "timeout=0.5, quiet=True)", "timeout=0.5)", "⑭"),
     ("чтение через службу сочтено записью мимо неё", GUARD_STEP, ' and not source.startswith("mezo_read.connect(")', "", "⑳"),
-    ("писатель ленты открывает базу сам", "write-message.py", "conn = mezo_read.connect(db_path, __file__, timeout=5, quiet=True)",
-     "conn = sqlite3.connect(db_path)", "⑳"),
+    ("писатель ленты открывает базу сам", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
+     "con = sqlite3.connect(db_path)", "⑳"),
     ("право печатается началом", "role-brief.py", "out += whole(scope, ", "out += whole((scope or '')[:90], ", "㉑"),
     ("вопрос владельцу обрывается молча", "role-brief.py", "{clip(question, 84, f'python {S}/backlog.py show {bid}')}", "{question[:84]}", "㉑"),
     ("заголовок обрывается молча", "role-brief.py", "{age_text(age)}] {clip(t, 70)}", "{age_text(age)}] {t[:70]}", "㉑"),
