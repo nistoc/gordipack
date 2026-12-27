@@ -255,8 +255,6 @@ def build_write_request(a):
         # Модуль refs_check не подключился — null: тело скажет об этом теми же словами, что и прежде.
         "refs_checker": str(refs_check.CHECKER) if refs_check is not None else None,
         "python": sys.executable, "env_role": os.environ.get("MEZO_ROLE"),
-        # Чей это чат: служба сверит номер с рукой, которой пишут (--actor)
-        "chat": os.environ.get("CLAUDE_CODE_SESSION_ID"),
     }
 
 
@@ -605,9 +603,16 @@ def main():
         sys.exit(69)
     if a.cmd in READ_CMDS:
         sys.exit(mezo_wall.run_body(__file__, "backlog-read", build_read_request(a)))
-    if getattr(a, "turn", None) is not None:
-        sys.exit(write_with_turn(mezo_wall, a))
-    sys.exit(mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
+    code = (write_with_turn(mezo_wall, a) if getattr(a, "turn", None) is not None
+            else mezo_wall.run_body(__file__, "backlog-write", build_write_request(a)))
+    if code == 0 and a.actor and not getattr(a, "dry_run", False):
+        try:                                # карточка уже записана: без напоминания она цела, и код вызова прежний
+            import mezo_memory
+        except ImportError as e:
+            print(f"  (давно ли сохранена память, узнать не удалось: {e}; чинит update-tools.py --apply)")
+        else:
+            mezo_memory.print_save_reminder(__file__, a.db, a.actor.upper())
+    sys.exit(code)
 
 
 if __name__ == "__main__":

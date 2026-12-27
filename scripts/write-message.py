@@ -48,7 +48,6 @@ write-message.py — записать сообщение в общую лент�
 
 import argparse
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -58,10 +57,10 @@ from pathlib import Path
 # mezo_paths лежит рядом; каталог скрипта Python кладёт в sys.path[0] сам, поэтому импорт
 # работает независимо от того, откуда скрипт позвали (в этом и смысл R15a).
 from mezo_paths import resolve_db
+import mezo_memory     # напоминание о сохранении памяти — общее с backlog.py
 import mezo_paths      # файл путей контура: каталог каналов (карточка #677, Э3-Р4)
 import mezo_read       # чтение базы — через службу
 import mezo_wall
-import mezo_refusals   # счёт отказов, которые даёт сам скрипт
 import dryrun          # холостой прогон: посмотреть, не сделав (13.08)
 import bridge_letter   # признак «письмо написали мы» — общее место с guard-all.py (карточка #590)
 import mezo_refs       # ОДНО место разрешения номера «#N»: живая лента · архив по возрасту · ретро-импорт (карточка #538 шаг ③)
@@ -541,61 +540,10 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
 
     # Отставание называется ВСЛУХ и с числом — но только когда оно ЕСТЬ. Признак, который
     # горит всегда, перестаёт значить что-либо: это довод COORD против вечно-жёлтого.
-    if getattr(args, "save_state", None) or getattr(args, "save_plan", None):
-        return not_saved, unknown
-    try:
-        con = mezo_read.connect(db_path, __file__, quiet=True)
-        cols = {r[1] for r in con.execute("PRAGMA table_info(phoenix)")}
-        look = "confirmed_at" if "confirmed_at" in cols else "saved_at"
-        # ⚖️ ВОЗРАСТ ПАМЯТИ — ПО РАЗДЕЛУ state, а не по самому свежему разделу (записка #5197,
-        # PROTO, по разбору OPSSRE, записка #5196). Замер 14.09: у COORD самый свежий раздел
-        # был записан за 2,4 ч до замера, а state — за 16 ч, и после него 41 её записка:
-        # запись любого мелкого раздела глушила напоминание при устаревшем положении дел.
-        # Раздела state нет — меряем по самому свежему, как прежде. Тот же отсчёт у сводки
-        # своих записок при пробуждении (machine_layer.py).
-        row = con.execute(
-            f"SELECT section, COALESCE({look}, saved_at) FROM phoenix WHERE role=? AND section='state'",
-            (args.role,)).fetchone()
-        if not row:
-            row = con.execute(
-                f"SELECT section, COALESCE({look}, saved_at) AS seen FROM phoenix WHERE role=? "
-                f"ORDER BY seen DESC LIMIT 1", (args.role,)).fetchone()
-        con.close()
-        if not row or not row[1]:
-            return not_saved, unknown
-        section, seen = row
-        gap = (datetime.now(timezone.utc).replace(tzinfo=None)
-               - datetime.fromisoformat(seen)).total_seconds() / 3600
-        if gap > 3:
-            print(f"\n⏳ ПАМЯТЬ РОЛИ {args.role} НЕ ПОДТВЕРЖДАЛАСЬ {gap:.0f} ч, а работа идёт.")
-            if section == "state":
-                print("   (возраст — по разделу state, положению дел: запись другого раздела его не обновляет)")
-            else:
-                print(f"   (раздела state нет — возраст по самому свежему разделу, {section})")
-            print("   Приложение может закрыться без предупреждения — тогда пропадёт то,")
-            print("   чего нет в базе. Сохранить ТЕМ ЖЕ вызовом:")
-            print("     write-message.py … --save-state <файл> [--save-plan <файл>]")
-            # 🩸 ДВЕ ПРАВДЫ В СОВЕТЕ — записка #5189 (PROTO) по разбору OPSSRE, записка #5188.
-            # 14.09 роль OPSSRE трижды получила это напоминание и трижды отложила запись: считала,
-            # что раздел упёрся в порог объёма и сначала надо резать или уносить в архив. Порог
-            # запись НЕ останавливает (карточка #478) — та же ложная причина у ING 31.08 и RCC
-            # (шапка save-phoenix.py). Совет, молчащий об этом, оставлял роли её ошибку.
-            # Второй путь — «правок нет»: отметка взгляда без записи тела (карточка #160).
-            # ⚖️ Число порога здесь НЕ пишется: оно живёт в guard-phoenix-volume.py (правило
-            # «один источник — один текст»). Путь к save-phoenix.py — от своего расположения;
-            # --db — только когда база не та, что рядом со скриптом: зовущий из песочницы
-            # иначе отметил бы взгляд на ЖИВОЙ памяти.
-            confirm = f"python {(here / 'save-phoenix.py').as_posix()} --role {args.role}"
-            if Path(db_path).resolve() != (here.parent / "mezosync.db").resolve():
-                confirm += f" --db {Path(db_path).as_posix()}"
-            print("   Правок с прошлой записи нет — отметь взгляд, тело не трогая:")
-            print(f"     {confirm} --section {section} --confirm")
-            print("   Порог объёма раздела запись НЕ останавливает — только сообщает о превышении")
-            print("   (карточка #478): резать текст или уносить в архив ПЕРЕД записью не нужно.")
-    except mezo_read.NoService as exc:     # записка уже в базе: молчащая служба подсказку отменяет, а записку — нет
-        print(f"  (подсказку о памяти собрать не удалось: служба не ответила — {exc})")
-    except Exception as exc:  # noqa: BLE001 — подсказка не имеет права ронять запись ноты
-        print(f"  (подсказку о памяти собрать не удалось: {exc.__class__.__name__})")
+    # Строка одна на все пишущие программы (mezo_memory.py). Возраст — по разделу state, а не по самому свежему:
+    # запись мелкого раздела глушила напоминание при устаревшем положении дел.
+    if msg_id is not None and not is_dry_run and not (args.save_state or args.save_plan):
+        mezo_memory.print_save_reminder(__file__, db_path, args.role)
     return not_saved, unknown
 
 
@@ -1048,11 +996,6 @@ def _look_at_addressees(db_path, named, everyone, writer_role):
         return [], None, f"служба не ответила — {e}"
 
 
-def _count_refusal(args, check):
-    """Отказ самого скрипта, до службы: её отказы она считает сама."""
-    mezo_refusals.count(__file__, args.db, args.role, "feed:note", check, dry_run=args.dry_run)
-
-
 def main():
     # ⚰️ БЫЛО: «Записать сообщение в mezosync.db + md-канал». Заявка @RCC 2026-08-13 10:06 UTC,
     # первым же прогоном после воскрешения: печатная форма расходилась с тем, чему учит решето.
@@ -1266,7 +1209,6 @@ def main():
                       f"«{_fence_text}», а закрывающего ограничителя в тексте нет. Записка НЕ "
                       f"записана. Если обрыв намеренный — повтори с флагом --allow-open-fence.",
                       file=sys.stderr)
-                _count_refusal(args, "open-fence")
                 sys.exit(2)
             print(f"⚠️ незакрытый блок кода пропущен по --allow-open-fence: строка {_fence_line} "
                   f"открывает блок «{_fence_text}», закрывающего ограничителя нет")
@@ -1282,7 +1224,6 @@ def main():
             print("   спрашивает «почему это срочно», и ответ обязан быть до текста.")
             print("   Если основания нет — это high, и high не требует ничего.")
             print("   Правило: set-rule.py --key critical-needs-basis --show")
-            _count_refusal(args, "no-basis")
             sys.exit(4)
         args.body = f"[основание critical: {args.basis.strip()}]{NEWLINE}{args.body}"
 
@@ -1318,7 +1259,6 @@ def main():
         print("     Своё письмо разбирать незачем: проверка моста с наших писем разбора не "
               "спрашивает. Записка НЕ записана — убери названное из --reviewed и повтори.",
               file=sys.stderr)
-        _count_refusal(args, "own-letter")
         sys.exit(2)
 
     # ── ЧАС СЛОВА ВЛАДЕЛЬЦА — отказ ДО любой записи, поэтому раньше предупреждения о ссылках: оно
@@ -1329,7 +1269,6 @@ def main():
                 print("ERR: записка НЕ записана: часом слова владельца назван час вопроса. Поставь час из строки «Замена» и "
                       "повтори.\n     Час вопроса назван нарочно — добавь --word-hour-reason \"ПРИЧИНА\": она ляжет строкой "
                       "в саму записку.", file=sys.stderr)
-                _count_refusal(args, "word-hour")
                 sys.exit(1)
         elif _hour_reason:
             print("ℹ️ ключ --word-hour-reason не понадобился: часа вопроса сверка не нашла, причина в записку не вписана",
@@ -1393,7 +1332,6 @@ def main():
     _to_names, _cc_names, _to_all, _refused = check_addressees(conn, _to_names, _cc_names)
     if has_note and _refused:
         print(_refused)
-        _count_refusal(args, "unknown-addressee")
         sys.exit(5)
 
     # ── ⛔ ОДНА И ТА ЖЕ ЗАПИСКА ДВАЖДЫ. Замер @COORD 18.08 (записка #3635 ②): за один день
@@ -1425,7 +1363,6 @@ def main():
                   file=sys.stderr)
             print("     уйдёт в ленту первой строкой, и читающий поймёт, зачем читать дважды.",
                   file=sys.stderr)
-            _count_refusal(args, "duplicate")
             sys.exit(3)
 
     msg_id = None
@@ -1527,8 +1464,7 @@ def main():
     # --ack: подтверждение объявления; номер служба ищет и в архиве по возрасту, как mezo_refs.
     # Таблицу role_status служба на ходу не заводит: её нет — сбой записи, а не повод создать.
     _request = {"cmd": "note", "db": str(db_path), "dry_run": bool(args.dry_run), "role": args.role,
-                "note": _note, "poll": args.poll or None,
-                "chat": os.environ.get("CLAUDE_CODE_SESSION_ID")}   # чей это чат — служба сверит с ролью
+                "note": _note, "poll": args.poll or None}
     # 🔒 Соединение чтения закрывается ДО вызова записи, проверки адресатов после неё открывают своё: незаконченное
     #    чтение держало бы базу, и запись ждала бы его; новое соединение видит то, что записано.
     conn.close()
