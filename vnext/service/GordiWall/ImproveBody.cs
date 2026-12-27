@@ -206,13 +206,22 @@ internal static partial class ImproveBody
     public static int Run(JsonElement request, BodyOutput io)
     {
         var a = Parse(request);
+        WriteItem? measure = null;
+        if (a.Assess is { Skip: false } m)
+        {
+            // Карточка-мера идёт мимо команды карточек: текст из файла читается здесь один раз, как у неё
+            var (body, bodyFile) = WriteChecks.ReadOnce(m.Body, m.BodyFile);
+            a = a with { Assess = m with { Body = body, BodyFile = bodyFile } };
+            measure = new WriteItem(a.Db, false, "improve:assess", a.Actor!, "--actor ", null,
+                WriteChecks.Texts(("название", m.Title), ("тело", body), ("способ проверки", m.Check)));
+        }
         try
         {
             return a.Cmd switch
             {
                 "add" => Add(io, a),
                 "list" => List(io, a),
-                "assess" => Assess(io, a),
+                "assess" => Assess(io, a, measure),
                 "settle" => Settle(io, a),
                 "guard" => Guard(io, a),
                 "brief" => BriefLine(io, a),
@@ -222,7 +231,8 @@ internal static partial class ImproveBody
         }
         catch (CardsExit e)
         {
-            return e.Code;
+            // Отказов записи здесь считается только отказ проверки: прочие отказы improve — не о том, что ложится в карточку
+            return measure is null || e.Check is null ? e.Code : WriteRefusals.Count(measure, e);
         }
         // Остальное (нет таблиц, ошибка библиотеки SQLite, текст не в UTF-8, файла --text-file нет) здесь НЕ ловится:
         // внутренний сбой печатает общий обработчик тел (Bodies.Run) — строка «тело improve: причина» и код 70
