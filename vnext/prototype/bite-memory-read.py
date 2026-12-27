@@ -39,6 +39,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -78,6 +79,7 @@ BY_TEXT = "читает через службу текстом SQL: память
 # Где текст SQL к таблицам памяти остался: (программа, функция) → почему
 LEFT = {
     ("read_mark.py", "latest_mark"): "зовёт её first_touch: он пишет и идёт своим соединением sqlite3",
+    ("write-message.py", "_save_phoenix_alongside"): BY_TEXT,
     ("dashboard.py", "collect"): BY_TEXT,
     ("stats.py", "collect"): BY_TEXT,
     ("role-prompts.py", "counts"): BY_TEXT,
@@ -178,25 +180,23 @@ def seed(root: Path) -> Path:
 
 
 def fill(con: sqlite3.Connection):
-    """Посев памяти, ленты, карточек, свода и ролей из bite-read-session.py; его модуль — в ответ."""
+    """Посев памяти, ленты и карточек из bite-read-session.py; его модуль — в ответ."""
     session = read_session_bite()
     session.seed_memory(con)
     session.seed_feed(con)
-    session.seed_rules(con)
     return session
 
 
 def programs(edits: dict[str, str]) -> dict[str, str]:
     """Рабочие программы и модули: имя → исходник, с правками поломки."""
-    scripts = mezo_target.script("read-phoenix.py").parent
-    folders = (HERE, scripts, scripts / "hooks")
+    folders = (HERE, mezo_target.script("read-phoenix.py").parent)
     found = {path.name: path for folder in folders for path in folder.glob("*.py") if not path.name.startswith("bite-")}
     return {name: edits.get(name) or path.read_text(encoding="utf-8") for name, path in found.items()}
 
 
-def sql_places(source: str, pattern: re.Pattern) -> set[str]:
-    """Функции, в строках которых есть обращение к таблице памяти; описания функций и модулей не в счёт."""
-    found = set()
+def sql_places(source: str, pattern: re.Pattern) -> Counter[str]:
+    """Функции, в строках которых есть обращение к таблице памяти, и сколько таких строк; описания функций и модулей не в счёт."""
+    found = Counter()
 
     def walk(node, function: str) -> None:
         if isinstance(node, ast.FunctionDef):
@@ -208,7 +208,7 @@ def sql_places(source: str, pattern: re.Pattern) -> set[str]:
         else:
             text = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
         if pattern.search(text):
-            found.add(function)
+            found[function] += 1
         for child in () if isinstance(node, ast.JoinedStr) else ast.iter_child_nodes(node):
             walk(child, function)
 

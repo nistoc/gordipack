@@ -142,7 +142,11 @@ def memory_lag(con, role: str):
 def _roles(con) -> list:
     """Роли, о которых говорить: из реестра, кроме закрытых; реестра нет — все, у кого есть память."""
     if _has(con, "roles"):
-        return [r[0] for r in con.named("role-list", role=None) if r[1] != "closed"]
+        cols = {r[1] for r in con.execute("PRAGMA table_info(roles)")}
+        if "lifecycle" in cols:
+            return [r[0] for r in con.execute(
+                "SELECT role FROM roles WHERE lifecycle <> 'closed' ORDER BY role")]
+        return [r[0] for r in con.execute("SELECT role FROM roles ORDER BY role")]
     return [r[0] for r in con.execute("SELECT DISTINCT role FROM phoenix ORDER BY role")]
 
 
@@ -151,7 +155,8 @@ def lag_line(con):
     try:
         found = [x for x in (memory_lag(con, r) for r in _roles(con)) if x]
     except Exception as exc:                                        # noqa: BLE001
-        return (f"   💾 отставание памяти ролей НЕ посчитано ({exc.__class__.__name__}: {exc}) — "
+        advice = "; сперва сведите шаги схемы" if "no such table" in str(exc) else ""
+        return (f"   💾 отставание памяти ролей НЕ посчитано ({exc.__class__.__name__}: {exc}{advice}) — "
                 "это не «все сохранены»")
     if not found:
         return None

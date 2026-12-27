@@ -43,8 +43,8 @@ internal static partial class MemoryWriteBody
 
     // ───────────── запрос ─────────────
 
-    /// <summary>Общее у всех подкоманд: база, холостой ли прогон, чья память, чья рука пишет и что — для проверок записи.</summary>
-    private sealed record Caller(string Db, bool DryRun, string Role, string Actor, WriteItem Item);
+    /// <summary>Общее у всех подкоманд: база, холостой ли прогон, чья память и чья рука пишет.</summary>
+    private sealed record Caller(string Db, bool DryRun, string Role, string Actor);
 
     /// <summary>Что клиент прочитал перед записью: отпечаток текста (null — раздела не было) и номер последней версии
     /// (null — версий нет или нет самой истории).</summary>
@@ -55,8 +55,7 @@ internal static partial class MemoryWriteBody
     {
         if (request.ValueKind != JsonValueKind.Object) throw new BodyRequestException("запрос должен быть объектом JSON");
         var cmd = Req(request, "cmd");
-        var (db, dry, actor) = (Req(request, "db"), Flag(request, "dry_run"), Req(request, "actor"));
-        var who = new Caller(db, dry, Req(request, "role"), actor, ItemOf(request, cmd, db, dry, actor));
+        var who = new Caller(Req(request, "db"), Flag(request, "dry_run"), Req(request, "role"), Req(request, "actor"));
         if (who.Role.Length == 0 || who.Actor.Length == 0)
             throw new BodyRequestException("ключи «role» и «actor»: имя роли не может быть пустым");
         try
@@ -77,7 +76,7 @@ internal static partial class MemoryWriteBody
         }
         catch (CardsExit e)
         {
-            return WriteRefusals.Count(who.Item, e);
+            return e.Code;
         }
     }
 
@@ -138,7 +137,6 @@ internal static partial class MemoryWriteBody
         {
             try
             {
-                WriteChecks.Before(io, conn, who.Item, lost);
                 answer = work(conn, p);
             }
             catch (Exception e) when (e is not CardsExit)

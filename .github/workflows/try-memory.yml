@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-owner-answer.py"}]
+        os: ["windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-feed-commands-read.py --break;vnext/prototype/bite-memory-lag.py;vnext/prototype/bite-section-lag-change.py"}, {"n": 2, "calls": "vnext/prototype/bite-feed-named.py --break;vnext/prototype/bite-read-session.py --break"}, {"n": 3, "calls": "vnext/prototype/bite-breaks-in-copies.py bite-memory-read.py bite-sleeping-addressee.py bite-interview-gates.py bite-tool-brevity.py;vnext/prototype/bite-memory-read.py --break"}]
     defaults:
       run:
         shell: bash

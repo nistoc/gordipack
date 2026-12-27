@@ -746,8 +746,8 @@ def case_unknown(run: Run) -> tuple:
         "записка в базе одна": after_first == 1,
         "повтор без --again — код 3": r2.code == 3,
         "после повтора записка всё ещё одна": len(new_rows(db, before)) == 1,
-        "записать службу просили один раз, отказ повтору посчитан": [c.get("argv") for c in calls] == [[BODY_NAME]] * 2
-        and [c.get("request", {}).get("cmd") for c in calls] == ["note", "refusal"],
+        "служба звалась один раз": len(calls) == 1 and calls[0].get("argv") == [BODY_NAME]
+        and calls[0].get("request", {}).get("cmd") == "note",
     }, f"коды {r1.code} и {r2.code}, записок {len(new_rows(db, before))}, вызовов службы {len(calls)}")
 
 
