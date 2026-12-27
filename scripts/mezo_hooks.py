@@ -117,6 +117,33 @@ def successor(hook: dict) -> str | None:
     return next((name for old, name in REPLACES.items() if old in said_in(hook)), None)
 
 
+def lost_file(hook: dict, root: Path) -> Path | None:
+    """Файл, который зовёт прежняя строка пакета и которого в контуре нет; файл на месте или путь не разобрать — None."""
+    said = said_in(hook)
+    old = next((name for name in REPLACES if name in said), None)
+    found = old and re.search(rf"""["']([^"']*{re.escape(old)})["']|([^"'\s]*{re.escape(old)})""", said)
+    if not found:
+        return None
+    path = root / re.sub(r"\$\{?CLAUDE_PROJECT_DIR\}?|%CLAUDE_PROJECT_DIR%", lambda _: root.as_posix(), found[1] or found[2])
+    return None if path.is_file() else path
+
+
+def settings_places(path: Path) -> tuple[Path, ...]:
+    """Файлы настроек, которые читает Claude Code, по старшинству: местные настройки, настройки контура, человека."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return path.with_name("settings.local.json"), path, home / "settings.json"
+
+
+def unused_old_files(scripts: Path) -> set[str]:
+    """Прежние файлы hook, которых настройки больше не зовут: их работу делает обработчик пакета. Настройки не разобрать — пусто."""
+    try:
+        said = [said_in(hook) for place in settings_places(settings_path(scripts))
+                for groups in read(place).get("hooks", {}).values() for group in groups for hook in group["hooks"]]
+    except SettingsRefused:
+        return set()
+    return {old for old in REPLACES if not any(old in line for line in said)}
+
+
 def take_out(groups: list, gone) -> list:
     """Убрать из групп команды, для которых gone(команда) верно; отдать убранное такими же группами."""
     taken = []
@@ -130,8 +157,8 @@ def take_out(groups: list, gone) -> list:
     return taken
 
 
-def merge(settings: dict, new: Shipped, record: dict | None, restore: bool = False) -> tuple[dict, dict, list[str]]:
-    """(новые настройки, новая запись установки, слова о каждом шаге). Ничего не пишет."""
+def merge(settings: dict, new: Shipped, record: dict | None, restore: bool = False, lost=lambda hook: None) -> tuple[dict, dict, list[str]]:
+    """(новые настройки, новая запись установки, слова о каждом шаге). Ничего не пишет. lost — файл строки, которого в контуре нет."""
     settings, record = copy.deepcopy(settings), copy.deepcopy(record or {})
     hooks = settings.get("hooks", {})
     empty = {event for event, groups in hooks.items() if not groups}
@@ -168,10 +195,13 @@ def merge(settings: dict, new: Shipped, record: dict | None, restore: bool = Fal
                          + (f", инструменты — {want['matcher']}" if "matcher" in want else ""))
         put[event] = want
     for event, groups in list(replaced.items()):        # обработчика больше нет — прежняя строка возвращается на место
-        back = take_out(groups, lambda hook: successor(hook) not in new.handlers)
+        # без своего файла не возвращается: Python вышел бы с кодом 2, а это «запретить» — и сообщения владельца тоже
+        back = take_out(groups, lambda hook: successor(hook) not in new.handlers and not lost(hook))
         if back:
             hooks.setdefault(event, []).extend(back)
             words.append(f"{event}: прежняя строка пакета возвращена — обработчика для неё в этой версии нет")
+        words += [f"{event}: прежняя строка пакета НЕ возвращена — файла, который она зовёт, в контуре нет: {lost(hook).as_posix()}"
+                  for group in groups for hook in group["hooks"] if successor(hook) not in new.handlers and lost(hook)]
         if not groups:
             del replaced[event]
     hooks = {event: groups for event, groups in hooks.items() if groups or event in empty}
@@ -186,7 +216,7 @@ def plan(scripts: Path, source_hooks: Path, record: dict | None, restore: bool =
     path = settings_path(scripts)
     before = read(path)
     new = shipped(source_hooks, (record or {}).get("off", OFF_AT_BIRTH))
-    settings, record, words = merge(before, new, record, restore)
+    settings, record, words = merge(before, new, record, restore, lambda hook: lost_file(hook, path.parent.parent))
     words += [f"файл обработчика {name}.py не годится, строка для него не поставлена: {why}" for name, why in new.broken.items()]
     changed = settings != before
     if changed and in_git(path):
@@ -289,9 +319,8 @@ def probe(path: Path, new: Shipped) -> dict[str, str]:
 
 
 def switched_off_in(path: Path) -> Path | None:
-    """Файл, выключающий все hook разом. Старшинство как у Claude Code: местные настройки, настройки контура, человека."""
-    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    for place in (path.with_name("settings.local.json"), path, home / "settings.json"):
+    """Файл, выключающий все hook разом."""
+    for place in settings_places(path):
         try:
             value = json.loads(place.read_text(encoding="utf-8-sig"))["disableAllHooks"]
         except (OSError, ValueError, KeyError, TypeError):

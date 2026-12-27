@@ -74,8 +74,8 @@ def open_to_read(db):
     """Соединение чтения через службу. Файла базы нет — отказ словами; службы нет — код 69 и причина (mezo_read.NoService)."""
     try:
         return mezo_read.connect(db, __file__)
-    except sqlite3.OperationalError:
-        sys.exit(f"ERR: БД не найдена: {db}")
+    except sqlite3.OperationalError as e:
+        sys.exit(f"ERR: {e}" if Path(db).exists() else f"ERR: БД не найдена: {db}")
 
 
 def text_sha(text):
