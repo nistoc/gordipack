@@ -23,8 +23,8 @@ prepare кладёт в новую папку три файла и печата�
     исчезнувшее  запреты и обязательства, которые за последние 30 суток пропали из памяти, а куда — роль не назвала: их
                  нет ни в разделах, ни в архиве, либо кусок архива лежит без адреса. В памяти их уже нет, поэтому отвечающий
                  назвать их не может, и экзамен скажет об этом.
-Двух видов строк в эталоне нет, их prepare называет отдельно: запрет или обязательство, с которым спорит база (спор находит
-guard-memory-facts.py), и ожидание, у которого закрыты все названные карточки. Такую строку роль исправляет или снимает.
+Строка, с которой спорит база, в эталон не входит: о ней говорит guard-memory-facts.py. Не входит и ожидание, у которого закрыты
+все названные карточки: prepare называет такие строки, чтобы роль их сняла.
 
 score засчитывает запись эталона, если ответ назвал её адрес либо процитировал её строку. Один запрет роль нередко пишет в
 восьми местах, а помощник назовёт его один раз: такие строки, узнанные по словам, названы отдельно — «проверь глазами», — и
@@ -35,8 +35,7 @@ score засчитывает запись эталона, если ответ н
 названа в открытой карточке или свежей записке, нет строки «держу до <дата UTC>». После score она не нужна: неназванное целиком
 лежит в базе, и last папки не открывает. Папку, названную ключом --out, убирает тот, кто её назвал.
 КОДЫ score: 0 — неназванного нет; 1 — есть неназванное, выдуманное или закрытое, названное живым; 2 — сверить не вышло: нет
-эталона, ответы не читаются, служба не ответила. prepare: 0 — папка готова; 2 — отказ, папки нет. prepare и last: 69 —
-службы нет или она старше этой программы; у score это 2, как всё, из-за чего сверить не вышло.
+эталона, ответы не читаются, служба не ответила. prepare: 0 — папка готова; 2 — отказ, папки нет; 69 — службы нет.
 """
 from __future__ import annotations
 
@@ -265,10 +264,9 @@ def ended(facts, conn, wanted):
 
 
 def reference(conn, role, sheet, facts, at):
-    """(записи эталона, обязательства с закрытыми карточками, строки, с которыми спорит база). Запись — вид, адрес, строка
-    целиком, строки memory.md, где она стои́т, и исчезла ли она из памяти. О двух последних отвечающего не спрашивают:
-    [(строка, где стои́т)] и [(строка, где стои́т, что говорит база)]."""
-    entries, found, disputed = [], [], []
+    """(записи эталона, обязательства, о которых не спрашивают). Запись — вид, адрес, строка целиком, строки memory.md, где она
+    стои́т, и исчезла ли она из памяти. Не спрашивают об обязательстве, чьи карточки закрыты: [(строка, где стои́т)]."""
+    entries, found = [], []
 
     def add(kind, address, text, lines, **more):
         entries.append({"kind": kind, "address": address, "text": text, "lines": sorted(lines), "lost": False, **more})
@@ -284,25 +282,23 @@ def reference(conn, role, sheet, facts, at):
             sheet.find(scope or key), number=number)
 
     sections = {row[1]: row[5] or "" for row in conn.named("memory-sections", role=role, texts=True)}
-    said = {(section, number): "; ".join(words) for section, number, _line, words in facts.Look(conn, role).disputes}
+    disputed = {(section, number) for section, number, *_ in facts.Look(conn, role).disputes}
     printed, seen = {}, set()
     for number, line in enumerate(sheet.lines, 1):
         printed.setdefault(line.strip(), []).append(number)
     words = {"запрет": "ban", "обязательство": "duty"}
     for section, body in sections.items():
         for number, line in enumerate(body.split("\n"), 1):
-            word, where = mezo_memory.mark_of(line), f"раздел {section}, строка {number}"
-            if word and (section, number) in said:
-                disputed.append((line.strip(), where, said[section, number]))
-            elif word and mezo_memory.bare(line) not in seen:
+            word = mezo_memory.mark_of(line)
+            if word and mezo_memory.bare(line) not in seen and (section, number) not in disputed:
                 seen.add(mezo_memory.bare(line))
-                found.append((word, line.strip(), where, printed.get(line.strip(), []), False))
+                found.append((word, line.strip(), f"раздел {section}, строка {number}", printed.get(line.strip(), []), False))
     since = f"{datetime.fromisoformat(at) - timedelta(days=LOST_DAYS):%Y-%m-%d %H:%M:%S}"
     found += [(*item, [], True) for item in lost_lines(conn, role, sections, facts, since, at)]
     finished = settled(facts, conn, found)
     for word, line, where, lines, lost in (item for item in found if item not in finished):
         add(words[word], where, line, lines, lost=lost)
-    return entries, [(line, where) for _word, line, where, _lines, lost in finished if not lost], disputed
+    return entries, [(line, where) for _word, line, where, _lines, lost in finished if not lost]
 
 
 # ───────────────────────────── подготовка ─────────────────────────────
@@ -335,7 +331,7 @@ def prepare(role, out, db_option):
     at, facts = now_utc(), facts_tool()
     sheet = Sheet(spoken("read-phoenix.py", role, db_option) + spoken("role-brief.py", role, db_option))
     conn = mezo_read.connect(db, __file__)
-    entries, finished, disputed = reference(conn, role, sheet, facts, at)
+    entries, finished = reference(conn, role, sheet, facts, at)
     conn.close()
     if not entries:
         raise Refused(f"эталон пуст: у роли {role} в базе нет ни открытых карточек, ни прав, ни строк с запретом или обязательством")
@@ -355,9 +351,6 @@ def prepare(role, out, db_option):
     if finished:
         print(f"   👀 не спрошено, потому что карточки закрыты: {len(finished)} — сними эти строки или скажи в них, чего ещё ждёшь")
         print("\n".join(f"      · {where}: {line}" for line, where in finished))
-    if disputed:
-        print(f"   👀 не спрошено, потому что с этими строками спорит база: {len(disputed)} — назови в строке исход и дату либо убери её")
-        print("\n".join(f"      · {where}: {line}\n        {words}" for line, where, words in disputed))
     answers = out / "answers.json"
     print("👉 Дай это задание помощнику без истории. Модель бери подешевле: проверяется память, а не он.\n")
     print(TASK.format(lines=len(sheet.lines), answers=answers.as_posix(),

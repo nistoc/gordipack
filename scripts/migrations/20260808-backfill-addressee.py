@@ -32,6 +32,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import mezo_paths  # noqa: E402
+
 CC_TAIL = re.compile(r"\bcc\s+@", re.I)
 # Строки-цитаты не несут АДРЕСАЦИИ: пересказ чужой шапки адресует не тебе, а в прошлое.
 QUOTE = re.compile(r"^\s*>")
@@ -59,12 +62,12 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true",
                     help="ЗАПИСАТЬ. Без него — только замер, база не трогается")
     args = ap.parse_args()
-    db = Path(args.db)
+    db = mezo_paths.real_db(args.db)
     if not db.exists():
         sys.exit(f"⛔ базы нет: {db}")
 
     mode = "rw" if args.apply else "ro"
-    conn = sqlite3.connect(f"file:{str(db).replace(chr(92), '/')}?mode={mode}", uri=True, timeout=10)
+    conn = sqlite3.connect(mezo_paths.file_uri(db, mode), uri=True, timeout=10)
     if not args.apply:
         conn.execute("PRAGMA query_only=ON")
 

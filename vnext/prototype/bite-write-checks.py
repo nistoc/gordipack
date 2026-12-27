@@ -120,8 +120,8 @@ SERVICE_BREAKS = {
         CHECKS, "WriteRefusals.Count(item, $\"{check.Key}:сбой\");",
         f"if (!{on('crash-not-counted')}) WriteRefusals.Count(item, $\"{{check.Key}}:сбой\");", {"⑨"}),
     "dry-counted": (
-        COUNT, "        if (dryRun || !File.Exists(db)) return;\n",
-        f"        if ((dryRun && !{on('dry-counted')}) || !File.Exists(db)) return;\n", set("⑧⑬")),
+        COUNT, "        if (dryRun || !File.Exists(db) && !SqliteDb.MovedAway(db)) return;\n",
+        f"        if ((dryRun && !{on('dry-counted')}) || !File.Exists(db) && !SqliteDb.MovedAway(db)) return;\n", set("⑧⑬")),
     "count-off": (
         COUNT, "conn.Query(Insert, PyText.Upper(hand), target, check);",
         f"if (!{on('count-off')}) conn.Query(Insert, PyText.Upper(hand), target, check);", set("①②③④⑤⑥⑦⑨⑩⑬")),

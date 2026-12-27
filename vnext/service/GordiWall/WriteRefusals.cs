@@ -65,7 +65,7 @@ internal static class WriteRefusals
     /// <summary>Своё короткое соединение: соединение тела к этому часу закрыто, и отказанная запись откачена.</summary>
     private static void Write(string db, bool dryRun, string hand, string target, string check)
     {
-        if (dryRun || !File.Exists(db)) return;
+        if (dryRun || !File.Exists(db) && !SqliteDb.MovedAway(db)) return;
         using var conn = SqliteDb.OpenExisting(db);
         conn.RegisterWritesOnlyFunction();
         conn.Exec($"PRAGMA busy_timeout={BusyMs}");

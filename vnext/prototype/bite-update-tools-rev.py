@@ -778,6 +778,9 @@ case("② source в meta НЕ меняется от разового --source б
 # стенда, если его отпечаток совпал с установленным (так бывает, когда испытуемый уже лежит
 # в пакете). Второй прогон тогда шёл бы старым инструментом без --record-source. Возвращаем
 # испытуемого на место — поймано PROTO 13.09 сразу после переноса в пакет.
+# Соседей — тоже: копия кладёт только недостающих, а прежний mezo_paths.py испытуемому не подходит.
+for neighbour in mezo_stand.neighbours_of(TARGET):
+    (db1_dir / "scripts" / neighbour.name).unlink(missing_ok=True)
 copy_to_stand_scripts(TARGET, db1_dir / "scripts")
 rc1b, out1b = run(upd1, "--source", str(PACKAGE), "--rev", OLD_REV, "--record-source", "--apply")
 meta_after2 = meta_of(db1)

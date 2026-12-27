@@ -6,8 +6,8 @@
     python vnext/prototype/bite-hooks-install.py --break <имя>    # случаи и одна нарочная поломка
     python vnext/prototype/bite-hooks-install.py --no-build       # без случая ⑱: он собирает контур и ждёт службу
 
-ЧТО СУДИТСЯ. Случаи ①–⑰ зовут scripts/mezo_hooks.py — тот код, что общий у сборки, обновления и проверки установки, — на
-учебных контурах во временной папке: настоящая входная программа, учебные обработчики, свой файл настроек. Случай ⑱ целиком:
+ЧТО СУДИТСЯ. Случаи ①–⑰, ⑲ и ⑳ зовут scripts/mezo_hooks.py — тот код, что общий у сборки, обновления и проверки установки, — на
+учебных контурах во временной папке: настоящая входная программа, учебные обработчики (в ⑳ — обработчики пакета), свой файл настроек. Случай ⑱ целиком:
 init-group.py собирает контур, verify-install.py его судит, строку снимают — и он называет снятое.
 
 Поломки — в BREAKS (копия mezo_hooks.py) и VERIFY_BREAKS (копия verify-install.py рядом с настоящей, в собранном контуре):
@@ -25,6 +25,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -178,6 +179,8 @@ def edited_by_hand(m):
 
 def old_line_is_replaced(m):
     c = Contour(m, pipe_output=BASH)
+    (c.root / "vnext-tools").mkdir()
+    (c.root / "vnext-tools" / "hook-pipe-tool-output.py").write_text("print()\n", encoding="utf-8")
     mine = {"type": "command", "command": "echo рядом"}
     c.has({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [OLD_PIPE, mine]}]}})
     was = c.settings()
@@ -189,6 +192,26 @@ def old_line_is_replaced(m):
     return (now[0] == {"matcher": "Bash", "hooks": [mine]} and len(now) == 2 and "прежняя строка пакета снята" in words
             and sorted(map(str, back)) == sorted(map(str, was["hooks"]["PreToolUse"][0]["hooks"])) and not c.record["put"]
             and not c.record["replaced"]), f"{words}\nпосле замены {now}\nпосле возврата версии {back}"
+
+
+def old_line_without_file(m):
+    c = Contour(m, pipe_output=BASH)
+    c.has({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [OLD_PIPE]}]}})
+    c.install()
+    c.release(c.root / "версия без hook")
+    words = c.install(c.root / "версия без hook")
+    return ("hook-pipe-tool-output.py" not in c.path.read_text(encoding="utf-8") and "НЕ возвращена" in words
+            and f"{c.root.name}/vnext-tools/hook-pipe-tool-output.py" in words and c.record["replaced"]), words
+
+
+def every_old_line_leaves(m):
+    c, old = Contour(m), ("hook-pipe-tool-output.py", "hook-shared-repo-guard.py", "hook-unread-digest.py")
+    shutil.copytree(SCRIPTS / "hooks", c.hooks, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))   # имя обработчика — имя его файла
+    c.has({"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": f'python "$CLAUDE_PROJECT_DIR/.mezosync/scripts/{name}"'}]}
+                                          for name in old]}})
+    words = c.install()
+    left = [name for name in old if name in c.path.read_text(encoding="utf-8")]
+    return not left and "UserPromptSubmit" in c.record["put"], f"остались {left}\n{words}"
 
 
 def old_line_without_successor(m):
@@ -350,6 +373,8 @@ CASES = {
     "⑮": ("disableAllHooks найден в каждом из трёх файлов, старшинство их соблюдено", all_hooks_switched_off),
     "⑯": ("выключенный в контуре: событие без строки, остальным он передан аргументом", switched_off_handler),
     "⑰": ("о настройках в git сказано; контур под другим именем каталога — отказ словами, но не находка", told_about_git_and_other_folder),
+    "⑲": ("прежняя строка, файла которой в контуре уже нет, не возвращается и названа", old_line_without_file),
+    "⑳": ("каждая из трёх прежних строк уходит, когда приехали обработчики пакета", every_old_line_leaves),
 }
 # имя → (что заменить в копии mezo_hooks.py, на что, случай, который обязан это заметить)
 BREAKS = {
@@ -362,8 +387,10 @@ BREAKS = {
     "правленое руками затирается": ("if event in put and not restore and mine != [put[event]]:", "if False:", "⑤"),
     "соседняя команда уходит с прежней": ('group["hooks"] = [hook for hook in group["hooks"] if not gone(hook)]',
                                           'group["hooks"] = []', "⑥"),
+    "прежняя строка возвращается без файла": (" and not lost(hook)", "", "⑲"),
     "прежняя строка не возвращается": ("lambda hook: successor(hook) not in new.handlers", "lambda hook: False", "⑥"),
     "прежняя строка снята без замены": ("lambda hook: successor(hook) in running", "lambda hook: successor(hook) is not None", "⑦"),
+    "обработчик назван не именем своего файла": ('"hook-unread-digest.py": "unread_digest"', '"hook-unread-digest.py": "unread-digest"', "⑳"),
     "негодные настройки — как пустые": ('        raise SettingsRefused(f"{path.as_posix()} не разбирается',
                                         '        return {}\n        raise SettingsRefused(f"{path.as_posix()} не разбирается', "⑧"),
     "строка зовёт файл напрямую": ('"args": ["-I", "-c", RUN, ', '"args": [', "⑨"),
@@ -372,7 +399,7 @@ BREAKS = {
     "строка ставится в конец": ("at = groups.index(mine[0]) if mine else len(groups)", "at = len(groups)", "⑫"),
     "не поставленная не находка": ("            missing.append(event)\n", "", "⑬"),
     "обработчики не загружаются на пробу": ("in probe(path, new).items():", "in ():", "⑭"),
-    "смотрится один файл настроек": ('(path.with_name("settings.local.json"), path, home / "settings.json")',
+    "смотрится один файл настроек": ('path.with_name("settings.local.json"), path, home / "settings.json"',
                                      "(path,)", "⑮"),
     "выключенные не передаются": ('*([",".join(silent)] if silent else [])', "", "⑯"),
     "имя каталога не сверяется": ("    if mezo.name != MEZO_NAME:\n", "    if False:\n", "⑰"),
