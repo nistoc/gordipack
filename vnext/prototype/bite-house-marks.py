@@ -672,6 +672,7 @@ BREAKS = (
     ("старая служба соседа не названа", "share-rules.py", "    if code == 64:", "    if code == 640:", "㉑"),
     ("потерянный ответ о правилах сошёл за успех", "share-rules.py", 'if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\\n":', "if code == 0:", "㉒"),
     ("старая служба, не знающая пометки, не названа", "check-errors.py", "        if code in (64, 70):", "        if code == 70:", "㉑"),
+    ("на экране «помечено», а вызов откачен", "check-errors.py", "        if code == 0:                 # у откаченного вызова строки «помечено» уже неправда", "        if True:", "⑰"),
     ("потерянный ответ о пометке сошёл за успех", "check-errors.py", "code == 0 and _answers_all(out, ids)", "code == 0", "㉒"),
     ("опора и отказы перепутаны", "rules-from-pack.py", '{"pack_rules_base": "pack-base", "pack_rules_skipped": "pack-skip"}', '{"pack_rules_base": "pack-skip", "pack_rules_skipped": "pack-base"}', "⑨"),
 )
@@ -688,7 +689,6 @@ SERVICE_BREAKS = (
     ("отметка ложится по частям: конец", "ReadSession.cs", 'total_changes()")[0][0]!;\n            db.Exec("COMMIT");', 'total_changes()")[0][0]!;', "⑪"),
     ("помечена и чужая записка", "FeedWriteBody.Resolve.cs", r"WHERE id = ? AND tags LIKE '%\"DWERR\"%'", "WHERE id = ?", "⑯"),
     ("пометки ложатся по одной", "FeedWriteBody.Resolve.cs", "            conn.Execute(MarkResolved, id);", "            conn.Commit(); conn.Execute(MarkResolved, id);", "⑰"),
-    ("на экране «помечено», а вызов откачен", "check-errors.py", "        if code == 0:                 # у откаченного вызова строки «помечено» уже неправда", "        if True:", "⑰"),
     ("правило соседу без строки журнала правок", "RulesTransferBody.cs", '                SetRuleBody.LogEdit(conn, $"контур {donor}", key, old);', "                _ = old;", "⑱"),
     ("правила соседу ложатся по одному", "RulesTransferBody.cs", "                var old = SetRuleBody.RuleRow(conn, key);", "                conn.Commit(); var old = SetRuleBody.RuleRow(conn, key);", "⑲"),
     ("запись правил соседу база не узнаёт как запись службы", "RulesTransferBody.cs", "dry: false, writes: true)", "dry: false, writes: false)", "⑳"),
