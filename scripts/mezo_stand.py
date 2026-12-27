@@ -1135,7 +1135,7 @@ def content_digest(db) -> str:
 
     Отказ записи сам строка журнала (audit_log, action 'write_refused') и шаг его счётчика номеров. «Отказано, база не
     изменилась» значит «ничего, кроме этой строки»; сам счёт судит bite-write-checks.py."""
-    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    con = _open_ro(db)
     try:
         kept = [line for line in con.iterdump()
                 if not (line.startswith('INSERT INTO "audit_log"') and ",'write_refused'," in line)
