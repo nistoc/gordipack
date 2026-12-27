@@ -57,6 +57,7 @@ sys.path.insert(0, str(HERE))
 import db_opens  # noqa: E402
 import mezo_paths  # noqa: E402
 
+SHARING_VIOLATION = 32      # ответ Windows «файл занят другой программой»
 REASON = "база_открывается_только_через_службу_mezo_read"      # имя несуществующей функции: его и видит чужая программа
 WAIT = 5.0                          # сколько секунд ждать занятую базу или другую такую же команду, как sqlite3.connect
 READ_ONLY = b"\x03"                 # байт 18 заголовка: «писать в этот файл SQLite не умеет» — новую таблицу внутри указателя не завести
@@ -258,7 +259,7 @@ def moving_trouble(db) -> str | None:
     except Busy:
         return None
     except (OSError, Refused) as e:
-        return f"система не отвечает, открыт ли файл базы у другой программы ({e}): запись, начатая в минуту переноса, потерялась бы"
+        return str(e)
 
 
 def install_folders(db) -> list[Path]:
@@ -325,7 +326,7 @@ def nobody_else(path):
         yield lambda: True
         return
     if not hasattr(fcntl, "F_SETLEASE"):
-        raise Refused("такого вопроса у неё нет")
+        raise _no_answer("такого вопроса у неё нет")
     signal.signal(signal.SIGIO, signal.SIG_IGN)        # им ядро сообщает о новом желающем; по умолчанию он завершает программу
     fd = os.open(path, os.O_RDWR)
     try:
@@ -333,9 +334,16 @@ def nobody_else(path):
             fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
         except BlockingIOError as e:
             raise Busy(f"{Path(path).as_posix()} открыт: {_who_holds(path)}") from e
+        except OSError as e:                           # диск другой системы, сетевой диск, файл другого пользователя
+            raise _no_answer(e.strerror) from e
         yield lambda: fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK
     finally:
         os.close(fd)
+
+
+def _no_answer(why) -> Refused:
+    return Refused(f"система не отвечает, открыт ли файл базы у другой программы ({why}): запись, начатая в минуту переноса, потерялась "
+                   f"бы. Включать и снимать отказ — там, где контур работает: на той же системе, на её диске, от имени того же пользователя")
 
 
 def _who_holds(path) -> str:
@@ -352,13 +360,19 @@ def _replace(source, target) -> None:
     try:
         os.replace(source, target)
     except PermissionError as e:
-        for path in (source, target) if os.name == "nt" else ():
-            try:
-                _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0))
-            except OSError as held:
-                if held.winerror == 32:                # ERROR_SHARING_VIOLATION
-                    raise Busy(f"{Path(path).as_posix()} открыт") from e
+        held = next((p for p in (source, target) if os.name == "nt" and _is_held(p)), None)
+        if held or getattr(e, "winerror", None) == SHARING_VIOLATION:      # второе — файл успел освободиться, пока спрашивали
+            raise Busy(f"{Path(held or source).as_posix()} открыт") from e
         raise
+
+
+def _is_held(path) -> bool:
+    """Windows: открыт ли файл у другой программы."""
+    try:
+        _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0))
+        return False
+    except OSError as e:
+        return e.winerror == SHARING_VIOLATION
 
 
 def _move(conn, source, target) -> int | None:

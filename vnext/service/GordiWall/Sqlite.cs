@@ -224,23 +224,27 @@ internal sealed class SqliteDb : IDisposable
     /// </summary>
     private static SqliteDb Open(string path, int flags, int busyMs = BusyTimeoutMs)
     {
-        var moved = path.Insert(path.LastIndexOfAny(['/', '\\']) + 1, MovedFolder);
+        var moved = Moved(path);
         for (var last = false; ; last = true)
         {
             SqliteDb? here = null, there = null, chosen = null;
-            bool pointer, nothing;
+            var pointer = false;
             try
             {
-                here = HasBytes(path) ? OpenFile(path, flags, 0) : null;
+                here = HasBytes(path) ? OpenFile(path, flags & ~OpenCreate, 0) : null;
                 pointer = here?.IsPointer() == true;
-                there = HasBytes(moved) ? OpenFile(moved, flags, 0) : null;
-                nothing = there?.IsPointer() != false;   // на новом месте базы нет: ничего или ещё один указатель
+                there = HasBytes(moved) ? OpenFile(moved, flags & ~OpenCreate, 0) : null;
+                var nothing = there?.IsPointer() != false;   // на новом месте базы нет: ничего или ещё один указатель
                 if (pointer != nothing)
                 {
                     chosen = (pointer ? there : here) ?? OpenFile(path, flags, 0);   // нет никакого файла — причину назовёт сама SQLite
                     SqliteNative.sqlite3_busy_timeout(chosen._handle, busyMs);
                     return chosen;
                 }
+            }
+            catch (SqliteException e) when (!last && e.Code == CannotOpen)
+            {
+                // файл был, а к открытию его уже перенесли: спросить ещё раз
             }
             finally
             {
@@ -263,6 +267,14 @@ internal sealed class SqliteDb : IDisposable
         return $"база цела и лежит в {now}, а на прежнем месте её нет: включение отказа чтения ещё идёт или оборвалось. " +
             $"Довести до конца: python \"{old[..old.LastIndexOf('/')]}/scripts/read-guard.py\" --db \"{old}\"";
     }
+
+    /// <summary>
+    /// База лежит только на новом месте или её переносят прямо сейчас. Тело, которое само отвечает «базы нет», спрашивает и об этом:
+    /// настоящую причину назовёт открытие.
+    /// </summary>
+    public static bool MovedAway(string path) => HasBytes(Moved(path));
+
+    private static string Moved(string path) => path.Insert(path.LastIndexOfAny(['/', '\\']) + 1, MovedFolder);
 
     private static bool HasBytes(string path) => File.Exists(path) && new FileInfo(path) is { Exists: true, Length: > 0 };
 

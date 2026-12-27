@@ -375,7 +375,7 @@ internal static class CardsCommon
     /// </summary>
     public static CardsConn Conn(BodyOutput io, string db, bool dry, bool writes)
     {
-        if (!File.Exists(db) && !Directory.Exists(db))
+        if (!File.Exists(db) && !Directory.Exists(db) && !SqliteDb.MovedAway(db))
         {
             io.PrintErr($"ERR: БД не найдена: {db}");
             throw new CardsExit(1);
@@ -404,7 +404,7 @@ internal static class CardsCommon
         var copy = SqliteDb.OpenMemory();
         try
         {
-            if (!File.Exists(db) && !Directory.Exists(db))
+            if (!File.Exists(db) && !Directory.Exists(db) && !SqliteDb.MovedAway(db))
             {
                 io.PrintErr($"⟨ХОЛОСТОЙ ПРОГОН⟩ файла базы нет ({db}) — работаю на ПУСТОЙ копии " + "в памяти, живой файл НЕ создаю.");
                 return copy;
