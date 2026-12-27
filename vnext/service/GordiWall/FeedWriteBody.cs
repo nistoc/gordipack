@@ -20,6 +20,8 @@ namespace GordiWall;
 /// и присылает готовыми.
 /// Список тегов в базу — как json.dumps(список, ensure_ascii=False), на экран — как print() списка у Python
 /// (PyText.JsonDumpsList и PyText.ReprList; признак «печатаемый знак» — таблицей, снятой с Python).
+/// Подкоманда refusal — счёт отказа, который программа записи дала сама, до вызова службы (WriteRefusals.cs).
+/// Записку и объявление до записи судят общие проверки (WriteChecks.cs).
 /// Там, где скрипт падал трассировкой Python (нет таблицы messages, файл не база, путь — каталог, база занята дольше
 /// пяти секунд), тело отвечает одной строкой причины в поток ошибок и кодом 70 (исключение уходит в Bodies.Run);
 /// незавершённая запись откатывается закрытием соединения.
@@ -27,7 +29,7 @@ namespace GordiWall;
 internal static partial class FeedWriteBody
 {
     private static readonly string[] Commands =
-        ["broadcast", "note", "broadcast-ack", "resolve", "read-ack", "read-feed", "read-to-me", "read-index"];
+        ["broadcast", "note", "broadcast-ack", "resolve", "read-ack", "read-feed", "read-to-me", "read-index", "refusal"];
 
     /// <summary>Запрос INSERT — как у скрипта.</summary>
     private const string InsertBroadcast = "INSERT INTO messages (writer_role, body_md, tags, priority) VALUES (?,?,?,?)";
@@ -74,15 +76,19 @@ internal static partial class FeedWriteBody
         if (IsReadAck(request)) return RunReadAck(request, io);
         // read-feed, read-to-me и read-index — свой запрос на троих (FeedWriteBody.ReadMode.cs)
         if (IsReadMode(request)) return RunReadMode(request, io);
+        // refusal — тоже свой запрос (WriteRefusals.cs)
+        if (WriteRefusals.IsCommand(request)) return WriteRefusals.RunCommand(request);
         var a = Parse(request);
+        var item = new WriteItem(a.Db, false, "feed:broadcast", a.Role, "--role ", WriteChecks.ChatIn(request),
+            WriteChecks.Texts(("текст", a.Body)));
         try
         {
             // остальные подкоманды ушли выше, а Parse отказал всему, что не из перечня Commands: здесь только broadcast
-            return Broadcast(io, a);
+            return Broadcast(io, a, item);
         }
         catch (CardsExit e)
         {
-            return e.Code;
+            return WriteRefusals.Count(item, e);
         }
     }
 
@@ -91,7 +97,7 @@ internal static partial class FeedWriteBody
     /// знаками (str.strip), пустые и повторы пропускаются. Строка ленты, фиксация, номер строки — и две строки печати.
     /// Базы нет — «ERR: БД не найдена: путь» в поток ошибок и код 1 (CardsCommon.Conn, текст как у скрипта).
     /// </summary>
-    private static int Broadcast(BodyOutput io, Args a)
+    private static int Broadcast(BodyOutput io, Args a, WriteItem item)
     {
         var tags = new List<string> { "ALL" };
         if (a.Cta) tags.Add("CTA");
@@ -106,6 +112,7 @@ internal static partial class FeedWriteBody
         // writes: соединение несёт функцию, по которой триггеры таблиц узнают запись службы (так у всех пишущих тел)
         using (var conn = CardsCommon.Conn(io, a.Db, dry: false, writes: true))
         {
+            WriteChecks.Before(io, conn, item, "⛔ объявление НЕ записано");
             conn.Execute(InsertBroadcast, a.Role, a.Body, PyText.JsonDumpsList(tags), priority);
             conn.Commit();
             id = conn.LastRowId;

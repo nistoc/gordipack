@@ -194,6 +194,7 @@ import atexit
 import contextlib
 import datetime as dt
 import gc
+import hashlib
 import io
 import json
 import math
@@ -726,15 +727,6 @@ def _refuse_source(func: str, src, dst, why: str) -> None:
     raise SystemExit(finish(2))
 
 
-def _real_db(src: Path) -> Path:
-    """Файл самой базы: при включённом отказе чтения мимо службы на прежнем месте лежит указатель, и копия вышла бы пустой."""
-    try:
-        import mezo_paths  # здесь, а не наверху: этот помощник кладут в стенд и без соседей
-        return mezo_paths.real_db(src)
-    except (ImportError, AttributeError):
-        return src
-
-
 def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     """Открыть источник копии СТРОГО НА ЧТЕНИЕ и убедиться, что он отвечает как база.
 
@@ -745,7 +737,7 @@ def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     """
     conn = None
     try:
-        conn = sqlite3.connect(f"file:{_real_db(src).as_posix()}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as e:
         if conn is not None:
@@ -1113,6 +1105,21 @@ def seed_roles(db, names) -> list[str]:
     if lost:
         raise SystemExit(f"ERR: seed_roles: роли не легли в базу {db}: {', '.join(lost)}")
     return names
+
+
+def content_digest(db) -> str:
+    """Отпечаток СОДЕРЖИМОГО базы — схема и строки всех таблиц, а не байты файла, — без счёта отказов записи.
+
+    Отказ записи сам строка журнала (audit_log, action 'write_refused') и шаг его счётчика номеров. «Отказано, база не
+    изменилась» значит «ничего, кроме этой строки»; сам счёт судит bite-write-checks.py."""
+    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    try:
+        kept = [line for line in con.iterdump()
+                if not (line.startswith('INSERT INTO "audit_log"') and ",'write_refused'," in line)
+                and not line.startswith("INSERT INTO \"sqlite_sequence\" VALUES('audit_log',")]
+    finally:
+        con.close()
+    return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
 
 
 def traces(db, marks) -> dict:

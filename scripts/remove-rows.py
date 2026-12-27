@@ -81,7 +81,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dryrun                         # noqa: E402
-from mezo_paths import real_db, resolve_db  # noqa: E402  R15a: путь к БД — от расположения скрипта
+from mezo_paths import resolve_db     # noqa: E402  R15a: путь к БД — от расположения скрипта
 try:
     import mezo_wall                  # noqa: E402  отказ записи мимо службы (шаг 8б)
 except ImportError:                   # прежний выпуск без mezo_wall.py: отказа записи там нет вовсе
@@ -235,7 +235,7 @@ def main():
     # должна остаться ЕДИНСТВЕННЫМ местом, где решается, писать ли в базу.
     write_mode = args.apply and not args.dry_run
 
-    args.db = str(real_db(resolve_db(args.db, __file__, readonly=False)))
+    args.db = str(resolve_db(args.db, __file__, readonly=False))
     if write_mode:
         conn = dryrun.connect(args.db, False, timeout=5)   # dry=False — банер холостого прогона не печатает
         # шаг 8б: писатель из перечня мимо службы — регистрирует функцию отказа записи в своём соединении; пути показа
