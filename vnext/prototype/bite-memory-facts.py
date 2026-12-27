@@ -22,6 +22,7 @@ import argparse
 import importlib
 import re
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -78,6 +79,7 @@ BREAKS = {
     "wake-silent": (READER, "        if count:\n            print(f\"   ⚠️ строк памяти", "        if False:\n            print(f\"   ⚠️ строк памяти", "⑧"),
     "wake-always-speaks": (READER, "        if count:\n            print(f\"   ⚠️ строк памяти", "        if True:\n            print(f\"   ⚠️ строк памяти", "⑧"),
     "wake-hides-failure": (READER, "        print(f\"   ⚠️ память с базой НЕ СВЕРЕНА", "        str(f\"   ⚠️ память с базой НЕ СВЕРЕНА", "⑧"),
+    "neighbours-only-here": (CHECK, "mezo_memory.tool_path(file)", "Path(__file__).with_name(file)", "⑨"),
 }
 
 CASE_NAMES = {
@@ -90,6 +92,7 @@ CASE_NAMES = {
     "⑥": "адрес в кавычках, дата «право 08.08», пункт списка задач чата — не адреса",
     "⑦": "коды: спор 1, нет спора 0, мягкий режим 0 с одной строкой «⚠️» и командой",
     "⑧": "пробуждение: число спорных строк и команда, споров нет — строки нет, сверка сломана — сказано",
+    "⑨": "контур со вторым каталогом: проверка среди скриптов, её соседи — в vnext-tools; ответ тот же",
 }
 
 
@@ -228,8 +231,23 @@ def case_wake(run) -> tuple:
                    ("сверка сломана — сказано", "НЕ СВЕРЕНА (ValueError: сломана)" in broken and "НЕ «споров нет»" in broken)])
 
 
+def case_two_folders(run) -> tuple:
+    where, db = seat(run, "folders", WAITS)
+    here = check(run, where, db)
+    apart = where / "contour" / ".mezosync" / "scripts"
+    shutil.copytree(run.scripts("real"), apart)
+    mezo_wall.write_origin(apart, run.exe)
+    second = where / "contour" / "vnext-tools"
+    second.mkdir()
+    for name in (REFS, "guard-memory-section-refs.py"):
+        shutil.move(apart / name, second / name)
+    r = kit.run_py(apart / CHECK, ["--db", db, "--role", OWNER], env=run.env(where), cwd=where)
+    return w.told([(f"коды {here.code} и {r.code}", (here.code, r.code) == (1, 1)),
+                   ("споры те же", len(disputes(here)) == 1 and disputes(r) == disputes(here))], r)
+
+
 CASES = dict(zip(CASE_NAMES, (case_kinds, case_whole_line, case_story, case_unknown, case_removed, case_not_addresses, case_codes,
-                              case_wake), strict=True))
+                              case_wake, case_two_folders), strict=True))
 
 
 # ═══ ПРОГОН И СУД ═══════════════════════════════════════════════════════════════════════════════════════════
