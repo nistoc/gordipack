@@ -354,7 +354,8 @@ class Run(kit.Run):
 
 
 def put_memory_tools(folder: Path) -> None:
-    for name in ("memory-archive.py", "memory-records.py", "guard-phoenix-volume.py"):
+    for name in ("memory-archive.py", "memory-records.py", "guard-phoenix-volume.py", "guard-memory-facts.py",
+                 "guard-memory-section-refs.py", "check-dangling-refs.py"):
         shutil.copyfile(HERE / name, folder / name)
 
 

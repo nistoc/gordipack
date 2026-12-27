@@ -62,7 +62,7 @@ NO_SERVICE = 69
 SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since": "2000", "until": "3000", "layer": "hot",
            "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
            "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
-           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "open": 1, "card": None, "tag": "заявка #1",
+           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "days": 7, "open": 1, "card": None, "tag": "заявка #1",
            "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
@@ -367,7 +367,8 @@ def seed_memory(con: sqlite3.Connection) -> None:
     """Память роли СТЕНД: раздел, его версии, архивы и записи — чтобы каждому именованному запросу было что отдать."""
     if "layer" not in {row[1] for row in con.execute("PRAGMA table_info(phoenix_records)")}:       # шаги схемы, которых в ней может не быть
         con.execute("ALTER TABLE phoenix_records ADD COLUMN layer TEXT NOT NULL DEFAULT 'hot'")
-    con.execute("CREATE TABLE IF NOT EXISTS phoenix_read_marks (id INTEGER PRIMARY KEY, role TEXT, at TEXT, read_mark INTEGER, how TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS phoenix_read_marks (id INTEGER PRIMARY KEY, role TEXT, at TEXT, read_mark INTEGER, how TEXT, "
+                "chat_id TEXT, actor TEXT)")
     place, hour, body = ("СТЕНД", "state"), "2026-12-01 10:00:00", "## Ёлка\nвешаю гирлянду на ёлку\n"
     con.execute("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, ?, ?, ?)", (*place, body, hour))
     for table, extra in (("phoenix_history", {}), ("phoenix_history_archive", {"moved_by": "СТЕНД", "rule": "проба"})):
@@ -382,6 +383,10 @@ def seed_memory(con: sqlite3.Connection) -> None:
                     [(*place, subject, text, len(text), i, len(body)) for i, (subject, text) in enumerate(
                         [("разное", "## Ёлка\n"), ("урок", "снимать гирлянду"), ("разное", "вешаю гирлянду на ёлку\n"), ("разное", "не про то")])])
     con.executemany("INSERT INTO phoenix_read_marks (role, at, read_mark, how) VALUES ('СТЕНД', ?, ?, 'save')", [(hour, 3), (hour, 5)])
+    # экзамену памяти: живое право роли и отметка о прошлом экзамене
+    con.execute("INSERT INTO role_rights (id, role, right_key, scope, note, kind, authorized_by, granted_at, source_ref) "
+                "VALUES (901, 'СТЕНД', 'tinsel', 'вешать мишуру', 'кроме верхней ветки', 'standing', 'владелец', ?, 'проба')", (hour,))
+    con.execute("INSERT INTO audit_log (id, actor_role, action, target, diff_md) VALUES (901, 'СТЕНД', 'memory_exam', 'phoenix.СТЕНД', '{}')")
 
 
 def seed_feed(con: sqlite3.Connection) -> None:
@@ -430,6 +435,8 @@ def seed_feed(con: sqlite3.Connection) -> None:
     con.execute("INSERT INTO tracks (track_id, title, status, updated_at) VALUES ('ПУЛ-0', 'второй идущий', 'active', '2026-01-01 10:00:00')")
     con.execute("INSERT INTO messages_archive (id, writer_role, timestamp, body_md, moved_by, rule) "
                 "VALUES (200, 'УНЕСЕНА', datetime('now'), 'унесена сегодня', ?, 'проба')", (me,))
+    # час — нынешний (умолчание столбца): запрос спрашивает отказы за последние сутки
+    con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?, 'write_refused', 'note:write-message.py', 'secret')", (me,))
 
 
 def seed_rules(con: sqlite3.Connection) -> None:
@@ -476,6 +483,9 @@ def named_queries() -> list[tuple[str, str, dict]]:
     for name, long, short in re.findall(r'\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', source, re.S):
         sql = re.sub(r"\{(?:RuleStatus\.)?(\w+)\}", lambda m: pieces[m[1]], long or short)
         queries.append((name, sql, {key: SAMPLES[key] for key in dict.fromkeys(re.findall(r":([a-z_]+)", sql))}))
+    unread = set(re.findall(r'^ +\["([^"]+)"\] = ', source, re.M)) - {name for name, _sql, _values in queries}
+    if unread:
+        raise SystemExit(f"🔴 текст запроса не стоит строкой у имени, сличить его не с чем: {', '.join(sorted(unread))}")
     return queries
 
 

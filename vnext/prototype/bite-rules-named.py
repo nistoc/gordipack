@@ -67,12 +67,12 @@ MODULE = "модуль"                                    # место вне �
 LEFT = (
     ("открывает базу сам, соединением sqlite3: пишет, переносит или копирует её", dict.fromkeys((
         "20260907-phoenix-records-fts.py", "backup-db.py", "clean-words.py", "fix-phoenix-slashes.py", "fix-relative-invocations.py",
-        "init-group-vnext.py", "memory-history-fold.py", "messages-fold.py", "remove-rows.py", "sandbox-bootstrap.py", "schema_journal.py",
-        "update-tools.py"))),
+        "init-group-vnext.py", "memory-history-fold.py", "messages-fold.py", "read-guard.py", "remove-rows.py", "sandbox-bootstrap.py",
+        "schema_journal.py", "update-tools.py"))),
     ("опытный образец: ходит в базу своим соединением sqlite3, из рабочих программ его не зовут", dict.fromkeys((
         "cursor-advance.py", "feed-index.py", "feed.py", "phoenix-machine-layer.py", "phoenix-vnext.py", "write-message-vnext.py"))),
     ("работает и на соединении sqlite3: его зовут пишущие программы, шаги схемы, выгрузки, проверки и приёмки", {
-        "mezo_paths.py": ("is_zero_day", MODULE), "mezo_refs.py": None, "mezo_wall.py": None, "plain_words.py": None,
+        "mezo_paths.py": ("is_pointer", "is_zero_day", MODULE), "mezo_refs.py": None, "mezo_wall.py": None, "plain_words.py": None,
         "read_mark.py": ("_cursor", "_seen", "_tables", "_window_lines", "first_touch", "latest_mark", "window"),
         "rule_status.py": ("has_status_field", "read_rules"), "urgency.py": ("urgency_state",)}),
     ("база в памяти: её строит и читает сама программа, службе её не видно", {"rules-from-pack.py": ("load_pack_expiry", MODULE)}),
@@ -87,7 +87,7 @@ LEFT = (
         "role-brief.py": ("released",), "signal-templates.py": ("current_lease",), "sync_backoff.py": ("_saved",)}),
     ("через службу, но таблица другого предмета: счёт по памяти среди прочего", {
         "phoenix_lag.py": ("_look", "_roles", "memory_lag", "seen_at"), "role-prompts.py": ("counts",), "sieve-role-memory.py": ("sieve",),
-        "stats.py": ("collect",), "write-message.py": ("_save_phoenix_alongside",)}),
+        "stats.py": ("collect",)}),
     ("спрашивает у базы час, а не данные", {
         "gordi-issue.py": ("cmd_poll",), "machine_layer.py": ("_collect",), "save-phoenix.py": ("file_time_question",),
         "share-rules.py": ("main",), "signal-templates.py": ("claim_info",), "write-message.py": ("main",)}),
