@@ -174,12 +174,12 @@ def edited_by_hand(m):
     words = c.install(c.root / "новая версия")
     left = c.settings() == settings
     lines, findings = c.judge()
-    off = {**c.record, "off": ["shell"]}        # других обработчиков у события нет: выключенный, он остался бы работать
-    held = [m.held_by_hand(m.plan(c.scripts, c.hooks, off, restore), c.hooks, ["shell"], []) for restore in (False, True)]
+    # Других обработчиков у события нет: выключенный, он с правленой строкой работал бы дальше — строка уходит вся
+    last_off = not m.plan(c.scripts, c.hooks, {**c.record, "off": ["shell"]}).settings["hooks"].get("PreToolUse")
     c.install(restore=True)
     return (left and "правлена руками — не трогаю" in words and "строка правлена руками" in lines and not findings
-            and held == [["PreToolUse"], []] and c.settings()["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] != 90
-            ), f"цела {left}\n{words}\n{lines}\n{findings}\nвыключить не вышло: {held}"
+            and last_off and c.settings()["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] != 90
+            ), f"цела {left}\n{words}\n{lines}\n{findings}\nвыключена вместе с единственным обработчиком: {last_off}"
 
 
 def old_line_is_replaced(m):
@@ -377,7 +377,7 @@ CASES = {
     "②": ("чужие строки, ключи, отступ и концы строк целы; прежний файл — копией; повтор ничего не меняет", foreign_is_untouched),
     "③": ("план ничего не пишет", plan_writes_nothing),
     "④": ("снятая руками строка названа и не возвращена; возвращает её --restore-hooks", removed_by_hand),
-    "⑤": ("правленая руками не тронута и новой версией; названа, но не находка; выключить её обработчик не вышло — сказано", edited_by_hand),
+    "⑤": ("правленая руками не тронута и новой версией; названа, но не находка; выключен её единственный обработчик — снята", edited_by_hand),
     "⑥": ("прежняя строка пакета заменена обработчиком, соседняя команда цела; к версии без hook — возвращена", old_line_is_replaced),
     "⑦": ("прежняя строка остаётся, если её обработчик не приехал или выключен; снятую раньше выключение не возвращает", old_line_without_successor),
     "⑳": ("все три прежние программы заменены; к версии без hook настройки возвращены целиком", every_old_line_is_replaced),
@@ -404,8 +404,8 @@ BREAKS = {
     "соседняя команда уходит с прежней": ('group["hooks"] = [hook for hook in group["hooks"] if not gone(hook)]',
                                           'group["hooks"] = []', "⑥"),
     "прежняя строка не возвращается": ("lambda hook: successor(hook) not in new.handlers", "lambda hook: False", "⑥"),
-    "о единственном обработчике правленой строки не сказано": ("if mine != want and (mine or name in on):",
-                                                               "if want and mine != want and (mine or name in on):", "⑤"),
+    "правленая строка переживает выключение": ("            if take_out(groups, is_ours):\n",
+                                               "            if (not mine or mine == [put.get(event)]) and take_out(groups, is_ours):\n", "⑤"),
     "выключение возвращает прежнюю строку": ("lambda hook: successor(hook) not in new.handlers",
                                              "lambda hook: successor(hook) not in running", "⑦"),
     "прежняя строка снята без замены": ("lambda hook: successor(hook) in running", "lambda hook: successor(hook) is not None", "⑦"),

@@ -188,8 +188,7 @@ def held_by_hand(planned: Plan, source_hooks: Path, off: list[str], on: list[str
     for name in (*off, *on):
         for event in new.handlers.get(name, ()):
             mine = [g for g in planned.settings.get("hooks", {}).get(event, []) if any(map(is_ours, g["hooks"]))]
-            want = [new.lines[event]] if event in new.lines else []
-            if mine != want and (mine or name in on):
+            if event in new.lines and mine != [new.lines[event]] and (mine or name in on):
                 held.add(event)
     return sorted(held)
 

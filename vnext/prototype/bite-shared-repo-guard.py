@@ -253,8 +253,9 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     contour4b, repo4b = new_contour(tmp / "d2")
     quiet = Chat(module, contour4b, "смена-4б", repo4b)
     quiet.before("ls > из-команды.md")
+    time.sleep(0.1)
     (repo4b / "из-команды.md").write_text("вывод команды", encoding="utf-8")
-    os.utime(repo4b / "из-команды.md", (time.time() + 1,) * 2)
+    time.sleep(0.1)                 # файл моложе первой команды и старше второй
     only_commands = quiet.before("git add -A")
     leave_foreign(repo4b, "чужое.md")
     case("⑥ ВСТРЕЧНЫЙ: записанные ЭТОЙ сменой и молодой незаписанный, в том числе у чата без записей, — проходит; старше чата — отказ",
