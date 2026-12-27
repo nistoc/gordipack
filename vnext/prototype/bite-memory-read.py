@@ -78,6 +78,7 @@ BY_TEXT = "читает через службу текстом SQL: память
 # Где текст SQL к таблицам памяти остался: (программа, функция) → почему
 LEFT = {
     ("read_mark.py", "latest_mark"): "зовёт её first_touch: он пишет и идёт своим соединением sqlite3",
+    ("write-message.py", "_save_phoenix_alongside"): BY_TEXT,
     ("dashboard.py", "collect"): BY_TEXT,
     ("stats.py", "collect"): BY_TEXT,
     ("role-prompts.py", "counts"): BY_TEXT,
@@ -188,8 +189,7 @@ def fill(con: sqlite3.Connection):
 
 def programs(edits: dict[str, str]) -> dict[str, str]:
     """Рабочие программы и модули: имя → исходник, с правками поломки."""
-    scripts = mezo_target.script("read-phoenix.py").parent
-    folders = (HERE, scripts, scripts / "hooks")
+    folders = (HERE, mezo_target.script("read-phoenix.py").parent)
     found = {path.name: path for folder in folders for path in folder.glob("*.py") if not path.name.startswith("bite-")}
     return {name: edits.get(name) or path.read_text(encoding="utf-8") for name, path in found.items()}
 

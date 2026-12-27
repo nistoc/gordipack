@@ -3,7 +3,7 @@
 """
 ПРИЁМКА СТРОКИ «ПАМЯТЬ ОТСТАЛА» (карточка #664, слово владельца 2026-09-26 10:45 UTC, чат PROTO).
 
-Что испытывается: общая функция .mezosync/scripts/phoenix_lag.py и scripts/hooks/unread_digest.py,
+Что испытывается: общая функция .mezosync/scripts/phoenix_lag.py и hook-unread-digest.py,
 который печатает её строку под сводкой непрочитанного при каждой реплике человека.
 
 ⚖️ Опаснее всего здесь два молчаливых исхода:
@@ -32,7 +32,6 @@
 
 ⛔ Живой базы не касается: свои стенды во временном каталоге.
 """
-import json
 import os
 import shutil
 import sqlite3
@@ -115,23 +114,23 @@ def stand_db(tmp, name, phoenix=True):
 
 def hook_stand(tmp, with_module=True):
     """Контур на стенде: <c>/.mezosync/mezosync.db · <c>/.mezosync/scripts/phoenix_lag.py ·
-    <c>/.mezosync/scripts/hooks/ — та же раскладка, что у живого контура."""
+    <c>/vnext-tools/hook-unread-digest.py — та же раскладка, что у живого контура."""
     c = tmp / "contour"
-    scripts = c / ".mezosync" / "scripts"
-    # клиент службы — с соседями и её адресом: базу hook читает через неё
-    mezo_stand.copy_tool(mezo_target.script("mezo_read.py"), scripts)
-    (scripts / "hooks").mkdir()
-    for name in ("hooks/entry.py", "hooks/unread_digest.py", *(("phoenix_lag.py",) if with_module else ())):
-        shutil.copy2(mezo_target.script(name), scripts / name)
+    (c / ".mezosync" / "scripts").mkdir(parents=True)
+    (c / "vnext-tools").mkdir(parents=True)
+    # с соседями и адресом службы: базу hook читает через неё. Модуль функции он берёт из scripts контура, а не рядом
+    mezo_stand.copy_tool(HERE / "hook-unread-digest.py", c / "vnext-tools")
+    (c / "vnext-tools" / "phoenix_lag.py").unlink(missing_ok=True)
+    if with_module:
+        shutil.copy2(mezo_target.script("phoenix_lag.py"), c / ".mezosync" / "scripts" / "phoenix_lag.py")
     return c, build(str(c / ".mezosync" / "mezosync.db"))
 
 
 def run_hook(c):
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    p = subprocess.run([sys.executable, str(c / ".mezosync" / "scripts" / "hooks" / "entry.py")],
-                       input='{"hook_event_name": "UserPromptSubmit", "session_id": "stand"}',
+    p = subprocess.run([sys.executable, str(c / "vnext-tools" / "hook-unread-digest.py")],
                        capture_output=True, text=True, encoding="utf-8", env=env, timeout=60)
-    return p.returncode, json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"] if p.stdout else ""
+    return p.returncode, p.stdout
 
 
 def main() -> int:
