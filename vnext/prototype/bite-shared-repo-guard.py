@@ -17,7 +17,7 @@ r"""ПРИЁМКА: команда, берущая предмет ПО ПОЛО�
   ② правка ПОСЛЕ чужого коммита — отказ, называющий ЧТО в нём               РАЗЛИЧАЮЩИЙ
   ③ отказ ② НЕ ссылается на автора (все роли под одним именем)              РАЗЛИЧАЮЩИЙ
   ④ смена ещё не коммитила или её журнал не прочитан — отказ «НЕ ЗНАЮ», отличный от «чужой»   РАЗЛИЧАЮЩИЙ
-  ⑤ «всё вокруг» при чужих незаписанных файлах — отказ, файлы ПОИМЁННО      РАЗЛИЧАЮЩИЙ
+  ⑤ «всё вокруг» при чужих файлах — новых, изменённых, в новой папке, удалённых — отказ, файлы ПОИМЁННО  РАЗЛИЧАЮЩИЙ
   ⑥ ВСТРЕЧНЫЙ: те же файлы, но записанные ЭТОЙ сменой, и молодой незаписанный — проходит; он же старше чата — отказ   РАЗЛИЧАЮЩИЙ
   ⑦ ВСТРЕЧНЫЙ: чистое дерево — «всё вокруг» проходит                        РАЗЛИЧАЮЩИЙ
   ⑧ поимённое добавление не трогается никогда                               РАЗЛИЧАЮЩИЙ
@@ -159,6 +159,7 @@ def commit(root: pathlib.Path, name: str, words: str, hour: str) -> None:
 def leave_foreign(root: pathlib.Path, *names) -> None:
     """Незаписанные файлы соседа: старше этого чата."""
     for name in names:
+        (root / name).parent.mkdir(exist_ok=True)
         (root / name).write_text("работа соседа", encoding="utf-8")
         os.utime(root / name, (time.time() - 7200, time.time() - 7200))
 
@@ -220,20 +221,26 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
 
     # ⑤ «ВСЁ ВОКРУГ» ПРИ ЧУЖИХ ФАЙЛАХ. Случай 29.07.
     contour3, repo3 = new_contour(tmp / "c")
-    leave_foreign(repo3, "чужое-1.md", "чужое-2.md")
+    (repo3 / "начало.md").unlink()
     third = Chat(module, contour3, "смена-3", repo3)
-    third.wrote(repo3 / "моё-новое.md")
+    gone = third.before("git add -A")
+    leave_foreign(repo3, "чужое-1.md", "чужое-2.md", "папка/чужое-3.md", "начало.md")
+    for name in ("моё-новое.md", "папка/моё.md"):       # папка от этой записи моложе чата, а чужой файл в ней — нет
+        third.wrote(repo3 / name)
     around = third.before("git add -A && git commit -m 'всё'")
-    case("⑤ «всё вокруг» при чужих файлах — отказ, файлы названы ПОИМЁННО",
-         "чужое-1.md" in around and "чужое-2.md" in around and "моё-новое.md" not in around,
+    case("⑤ «всё вокруг» при чужих файлах — новых, изменённых, в новой папке, удалённых — отказ, файлы названы ПОИМЁННО",
+         all(f"· {name}\n" in around for name in ("чужое-1.md", "чужое-2.md", "папка/чужое-3.md", "начало.md"))
+         and "моё" not in around and "· начало.md (удалён, кем — неизвестно)" in gone,
          "отказ без имён нельзя ни оспорить, ни исполнить: роль не узнает, "
          "что именно чужое", differ=True)
 
     # ⑥ ВСТРЕЧНЫЙ к ⑤: те же файлы, но записанные ЭТОЙ сменой.
     contour4, repo4 = new_contour(tmp / "d")
     fourth = Chat(module, contour4, "смена-4", repo4)
-    for name in ("а.md", "б.md"):
+    (repo4 / "новая").mkdir()
+    for name in ("а.md", "б.md", "новая/в.md"):
         fourth.wrote(repo4 / name)
+    os.utime(repo4 / "новая", (time.time() - 7200,) * 2)        # папка бывает старше чата, а файл в ней — его
     # Файл из команды Bash в журнал не попадает. Он моложе чата, значит мог быть и своим: такой не держит — и свежий файл соседа тоже.
     unwritten = repo4 / "из-команды.md"
     unwritten.write_text("вывод команды", encoding="utf-8")
@@ -242,8 +249,17 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     os.utime(unwritten, (time.time() - 7200,) * 2)
     aged = fourth.before("git add -A")
     unwritten.unlink()
-    case("⑥ ВСТРЕЧНЫЙ: записанные ЭТОЙ сменой и молодой незаписанный — проходит; он же старше чата — отказ",
-         not young and "из-команды.md" in aged and "а.md" not in aged,
+    # Чат без единой записи: его начало — первая команда, и созданный ею файл не старше его
+    contour4b, repo4b = new_contour(tmp / "d2")
+    quiet = Chat(module, contour4b, "смена-4б", repo4b)
+    quiet.before("ls > из-команды.md")
+    (repo4b / "из-команды.md").write_text("вывод команды", encoding="utf-8")
+    os.utime(repo4b / "из-команды.md", (time.time() + 1,) * 2)
+    only_commands = quiet.before("git add -A")
+    leave_foreign(repo4b, "чужое.md")
+    case("⑥ ВСТРЕЧНЫЙ: записанные ЭТОЙ сменой и молодой незаписанный, в том числе у чата без записей, — проходит; старше чата — отказ",
+         not young and "из-команды.md" in aged and "а.md" not in aged
+         and not only_commands and "чужое.md" in quiet.before("git add -A"),
          "без него ⑤ проходил бы у механизма, запрещающего «всё вокруг» ВСЕГДА — "
          "то есть не различающего вовсе", differ=True)
 
@@ -269,7 +285,7 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
 
     # ⑩ БЕЗВРЕДНЫЙ ОДНОКОРЕННОЙ. `stash list` только показывает.
     case("⑩ `git stash list` не путается со `stash` (забирает всё)",
-         not third.before("git stash list") and bool(third.before("git stash")),
+         not third.before("git stash list") and "начало.md" in third.before("git stash"),
          "третья команда того же рода — отложить незакоммиченное; ловится "
          "по способу брать, а не по имени", differ=True)
 
@@ -428,6 +444,8 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     commit(repo9, "чужое.md", "коммит другой роли", "11:00:26")
     ninth.before(line, call="t4")
     ninth.after(line, call="t4")
+    ninth.before(line, "PowerShell", call="t6")
+    ninth.after(line, "PowerShell", call="t6")
     foreign = ninth.before(amend)
     bare = contour9 / "пустое"
     bare.mkdir()
@@ -514,6 +532,13 @@ BREAKS = (
     ("путь тетради не читается", ' or given.get("notebook_path")', "", "㉔"),
     ("журнал пишется без блокировки", "for _ in range(100):", "for _ in ():", "㉕"),
     ("непрочитанный журнал правку отпускает", "    if journal is None:\n", '    if journal is None:\n        return ""\n', "④"),
+    ("новая папка судится целиком", ', "--untracked-files=all")', ")", "⑤"),
+    ("смотрят только новые файлы", "    for line in state.splitlines():\n",
+     '    for line in (s for s in state.splitlines() if s.startswith("??")):\n', "⑤"),
+    ("об удалённом сказано как об изменённом", ' if "D" in line[:2] else "")', ' if False else "")', "⑤"),
+    ("начало чата — его первая запись", "    if not journal_file(event, contour).exists():\n", "    if False:\n", "⑥"),
+    ("неудавшийся commit из PowerShell считается своим", "        if committed:\n",
+     '        if committed and event["tool_name"] == "Bash":\n', "㉒"),
     ("возраст файла не смотрят", "if full.exists() and full.stat().st_mtime >= began:", "if False:", "⑥"),
     ("команду в неизвестном каталоге не судят", "return there if there.is_dir() else folder",
      "return there if there.is_dir() else Path(there.anchor)", "㉑"),
