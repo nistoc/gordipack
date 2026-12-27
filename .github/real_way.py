@@ -147,7 +147,9 @@ run("обновление второй раз", 0, *UP, "--rev", NEW, "--apply",
 state("после второго раза")
 if not BACK:
     known = {p.stem for p in (src / "scripts/migrations").glob("2026*.py")}   # свежая база прежней версии их уже содержит
-    have = {r[0] for r in sqlite3.connect(f"file:{base().as_posix()}?mode=ro", uri=True).execute("SELECT version FROM schema_migrations")}
+    c = sqlite3.connect(f"file:{base().as_posix()}?mode=ro", uri=True)   # брошенное незакрытым держало бы базу до уборки памяти Python
+    have = {r[0] for r in c.execute("SELECT version FROM schema_migrations")}
+    c.close()
     for step in sorted((T / "migrations").glob("2026*.py")):
         if step.stem not in have | known and step.stem != "20261203-wall-write-guard":
             run(f"шаг схемы {step.stem}", 0, sys.executable, step, show=4)
@@ -174,7 +176,6 @@ def foreign(label, sql, write):
 
 
 foreign("запись мимо службы отказана", "UPDATE phoenix SET body='x'", True)
-exec(compile((Path(__file__).parent / "lock_loop.py").read_text(encoding="utf-8"), "lock_loop.py", "exec")); sys.exit(bool(failed))
 run("отказ чтения: условия", 0, sys.executable, read, "--dry-run", show=12)
 run("отказ чтения включён", 0, sys.executable, read, show=8)
 state("оба отказа")
