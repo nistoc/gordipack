@@ -28,6 +28,8 @@
     нет — провал со словами, чего нет; на месте — короткий хвост к строке итога; таблицы нет или база не читается — тоже
     провал (не измерено);
   · «не читается» — провал: состояние отказа не измерено, а «не смог посмотреть» не может называться «прошла».
+ТРЕТЬЯ ЧАСТЬ — отказ чтения мимо службы (read-guard.py), одной строкой: «ℹ️ … выключен» или «ℹ️ … включён, указатель знает все таблицы»;
+указатель отстал от схемы — «⚠️ …» с командой, проверка проходит; базы нет на прежнем месте или их две — код 1.
 Если часть о службе провалилась, а отказ при этом включён, к словам провала дописано: писать нечем, и точная
 команда снятия (шаг с --remove). Состояние читается из базы только на чтение. Исходы части о службе прежние.
 
@@ -51,13 +53,22 @@ REDO = "запусти update-tools.py --apply ещё раз"
 GUARD_STEP = "20261203-wall-write-guard.py"      # шаг схемы, который включает отказ записи мимо службы
 
 
-def _load_wall(scripts_dir: Path):
+def _load(path: Path):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("mezo_wall_judged", scripts_dir / "mezo_wall.py")
-    wall = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = wall
-    spec.loader.exec_module(wall)
-    return wall
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_") + "_judged", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_wall(scripts_dir: Path):
+    return _load(scripts_dir / "mezo_wall.py")
+
+
+def _open(db) -> sqlite3.Connection:
+    import mezo_paths
+    return sqlite3.connect(f"file:{mezo_paths.real_db(db)}?mode=ro", uri=True)
 
 
 def enable_command(scripts_dir, db) -> str:
@@ -81,7 +92,7 @@ def judge_guard(scripts_dir, db) -> tuple[str, str]:
     if not hasattr(wall, "guard_state"):
         return "absent", "в этом выпуске отказа записи мимо службы нет — проверять нечего"
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = _open(db)
         try:
             state, _found, words = wall.guard_state(con)
         finally:
@@ -95,6 +106,22 @@ def judge_guard(scripts_dir, db) -> tuple[str, str]:
     if state == "previous":
         return "previous", f"⚠️ {words}. Защитить все: {enable_command(scripts_dir, db)}"
     return "broken", f"{words}; чинить: {enable_command(scripts_dir, db)}"
+
+
+def judge_reading(scripts_dir, db) -> tuple[str, str]:
+    """(исход, слова) для отказа чтения мимо службы: «off» и «on» — всё на месте · «stale» — указатель отстал от схемы · «fail» — базы нет на
+    прежнем месте или их две · «absent» — в этом выпуске такого отказа нет."""
+    path = Path(scripts_dir) / "read-guard.py"
+    if not path.is_file():
+        return "absent", ""
+    guard = _load(path)
+    try:
+        state, words = guard.state_of(db)
+    except sqlite3.Error as e:
+        return "fail", f"отказ чтения мимо службы не проверен: база не читается ({e})"
+    if state == "stale":
+        words += f". Обновить: {guard.command(db)}"
+    return (state if state in ("off", "on", "stale") else "fail"), words
 
 
 def judge(scripts_dir, db, deep: bool = False) -> tuple[str, str]:
@@ -139,7 +166,7 @@ def judge_rules_status(scripts_dir, db) -> tuple[str, str]:
     if not hasattr(wall, "rules_status_check"):
         return "skip", ""
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = _open(db)
         try:
             out, words = wall.rules_status_check(con)
         finally:
@@ -176,7 +203,7 @@ def judge_service(scripts_dir, db, deep: bool = False) -> tuple[str, str]:
         except wall.WallError as e:
             return "fail", str(e)
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con = _open(db)
         try:
             row = con.execute("SELECT value FROM meta WHERE key='wall_digest'").fetchone()
         finally:
@@ -203,6 +230,10 @@ def main(argv=None) -> int:
     else:
         import mezo_paths
         db = Path(mezo_paths.default_db(__file__))
+    reading, reading_words = judge_reading(HERE, db)
+    if reading == "fail":
+        print(f"⛔ {reading_words}")
+        return 1
     outcome, words = judge(HERE, db, a.deep)
     mark = "⛔" if outcome == "fail" else "✅"
     # слова могут нести вторую строку («⚠️ …» — отказ записи не включён): итог — первая строка, предупреждение — между
@@ -211,6 +242,8 @@ def main(argv=None) -> int:
     print(line)                  # итог в первой строке
     if warn:
         print(warn)              # строка на ⚠️: общий прогон пробрасывает её в свой вывод
+    if reading_words:
+        print(f"{'⚠️' if reading == 'stale' else 'ℹ️'} {reading_words}")
     print(line)                  # и в последней: общий прогон берёт последнюю
     return 1 if outcome == "fail" else 0
 
