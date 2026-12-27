@@ -382,7 +382,7 @@ jobs:
 
       # Проверки контура и общий прогон читают базу через службу: каждая отвечает по данным стенда и файл его базы не
       # открывает; службы нет — «не проверено» и код 69, а не «всё в порядке», общий прогон называет причину один раз.
-      # Базу строит сама; с --break — тринадцать нарочных поломок в копиях проверок, службу не собирает.
+      # Базу строит сама; с --break — пятнадцать нарочных поломок в копиях проверок, службу не собирает.
       - name: Приёмка чтения базы проверками контура (bite-checks-read.py)
         if: matrix.part == 1
         run: python pack/vnext/prototype/bite-checks-read.py --break
@@ -454,46 +454,6 @@ jobs:
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-update-tools-back.py
-
-      # Строки hook при обновлении: ставятся и меняются вместе с версией, при возврате к версии без них — снимаются. Учебный
-      # пакет из трёх версий и служба — как у приёмки возврата: ни dotnet, ни контура не нужно.
-      - name: Приёмка строк hook при обновлении контура (bite-hooks-update.py)
-        if: matrix.part == 2
-        run: python pack/vnext/prototype/bite-hooks-update.py
-
-      # Входная программа hook: ответы нескольких обработчиков сводятся в один, упавший, зависший и печатающий лишнее чата не
-      # останавливает, код 2 наружу не выходит. Обработчики — учебные; ни службы, ни контура не нужно.
-      - name: Приёмка входной программы hook (bite-hooks-entry.py)
-        if: matrix.part == 3
-        run: python pack/vnext/prototype/bite-hooks-entry.py
-
-      # Строки hook в .claude/settings.json: чужое не тронуто, снятое руками названо и не возвращено. Последний случай собирает
-      # контур с нуля и судит его проверкой установки: ему нужна служба; остальным — нет.
-      - name: Приёмка строк hook в настройках контура (bite-hooks-install.py)
-        if: matrix.part == 3
-        run: python pack/vnext/prototype/bite-hooks-install.py
-
-      # Обязательные строки помощнику: весь текст на событии SubagentStart, вход помощника не меняется, текст в пакете один.
-      # Служба не нужна; с --break — нарочные поломки в копии обработчика.
-      - name: Приёмка обязательных строк помощнику (bite-helper-lines.py)
-        if: matrix.part == 1
-        run: python pack/vnext/prototype/bite-helper-lines.py --break
-
-      # Два отказывающих hook: обрезка вывода инструментов и команды git, забирающие чужое. Точная команда, напечатанная
-      # отказом, обязана пройти. Служба не нужна; с --break — нарочные поломки в копиях обработчиков.
-      - name: Приёмка запрета обрезки вывода (bite-pipe-hook.py)
-        if: matrix.part == 1
-        run: python pack/vnext/prototype/bite-pipe-hook.py --break
-
-      - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
-        if: matrix.part == 1
-        run: python pack/vnext/prototype/bite-shared-repo-guard.py --break
-
-      # Ответ владельца в окне вопроса: обработчик hook и команда window службы вместе, записи разговоров выдуманные. Базу
-      # строит сама; поломки службы вложены в одну её копию (одна сборка). Без службы — отказ, код 2.
-      - name: Приёмка записи ответа владельца из окна вопроса (bite-owner-answer.py)
-        if: matrix.part == 3
-        run: python pack/vnext/prototype/bite-owner-answer.py
 
       # Час слова владельца: check-owner-word-hour.py отличает час ответа от часа вопроса, write-message.py с часом
       # вопроса записку не пишет. Записи чатов — свои, в домашней папке случая; базу строит сама, программы зовёт из
@@ -801,15 +761,6 @@ jobs:
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-house-marks.py
-
-      # Та же приёмка, что в задании python: процессы, каналы вывода и потоки на Windows устроены иначе.
-      - name: Приёмка входной программы hook (bite-hooks-entry.py)
-        run: python vnext/prototype/bite-hooks-entry.py
-
-      # Та же приёмка, что в задании python: на Windows один каталог пишется по-разному (буква диска, короткое имя, /c/… из Git Bash),
-      # а журнал чата блокируется другим средством.
-      - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
-        run: python vnext/prototype/bite-shared-repo-guard.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

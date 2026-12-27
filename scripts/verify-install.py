@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""verify-install — сверка тел установленных файлов с записью установки (карточка #819) и проверка, что hook контура стоят.
+"""verify-install — сверка тел установленных файлов с записью установки (карточка #819).
 
     python <контур>/.mezosync/scripts/verify-install.py              # сверить, ничего не пишет
     python <контур>/.mezosync/scripts/verify-install.py --db <путь>  # сверить по другой базе
@@ -15,12 +15,6 @@
 СЛУЖБА НЕ ОТВЕЧАЕТ — ЭТО НАХОДКА, А НЕ ОТКАЗ. Служба — часть установки, поэтому исход «расходится»
 (код 1): команда судит её тем же разбором, что guard-wall.py, называет причину и говорит прямо, что
 тела файлов не сверены — запись установки прочитать нечем.
-
-HOOK КОНТУРА. Программы scripts/hooks/ Claude Code зовёт сам, но только по строкам в .claude/settings.json, а этот файл правят
-и люди. Команда печатает строку на каждый обработчик: событие, стоит ли его строка, когда он в последний раз запускался.
-Находка (код 1) — строку сняли руками, не ставили, она осталась от прежней версии; обработчик не загружается; все hook выключены
-ключом disableAllHooks. Строка, правленная руками, только называется: это выбор человека. Настройки берутся у контура, чьи
-программы проверяются, а не у базы из --db.
 
 ТОТ ЖЕ КОД, ЧТО У УСТАНОВЩИКА. Отпечаток (digest), ключ записи (fingerprint_key), признак второго
 каталога, сам второй каталог (second_install_dir), путь файла по ключу (install_path) и каталог
@@ -45,7 +39,7 @@ prototype_install_dir файла путей контура (просматрив
 
 ИСХОДЫ И КОДЫ (старшинство сверху вниз)
   расходится ...... 1  есть пара записи с изменённым телом или с телом, которого нет на диске · служба
-                       не цела или не отвечает · hook контура не работают
+                       не цела или не отвечает
   нечем сверять ... 3  записи нет · хранилище не читается · запись не разбирается · второй каталог
                        не объявлен или не найден (сказано, сколько пар не сверено)
   совпало ......... 0  все пары записи сверены и равны; названо число сверенных файлов
@@ -117,22 +111,19 @@ def judge_service(tools: pathlib.Path, db: pathlib.Path) -> tuple[bool, str]:
     return failed, words
 
 
-def read_record(mezo_read, mezo_hooks, tools: pathlib.Path, db: pathlib.Path) -> tuple[str | None, str | None, str | None]:
-    """(значение записи, причина-слова, запись о hook). Читает служба проверяемого контура; её отказ — исключение
-    mezo_read.NoService."""
+def read_record(mezo_read, tools: pathlib.Path, db: pathlib.Path) -> tuple[str | None, str | None]:
+    """(значение записи, причина-слова). Читает служба проверяемого контура; её отказ — исключение mezo_read.NoService."""
     try:
         con = mezo_read.connect(db, tools / "verify-install.py", quiet=True)
         try:
-            rows = {key: con.named("meta-value", key=key).fetchone() for key in (RECORD_KEY, mezo_hooks.RECORD_KEY)}
+            row = con.named("meta-value", key=RECORD_KEY).fetchone()
         finally:
             con.close()
     except sqlite3.Error as e:
-        return None, f"хранилище не читается ({db}): {e}", None
-    found = {key: row[0] for key, row in rows.items() if row}
-    value = found.get(RECORD_KEY)
-    if value is None or not str(value).strip():
-        return None, ("записи установки нет: в хранилище нет ключа meta." + RECORD_KEY + " или значение пусто"), None
-    return str(value), None, found.get(mezo_hooks.RECORD_KEY)
+        return None, f"хранилище не читается ({db}): {e}"
+    if row is None or row[0] is None or not str(row[0]).strip():
+        return None, ("записи установки нет: в хранилище нет ключа meta." + RECORD_KEY + " или значение пусто")
+    return str(row[0]), None
 
 
 def parse_record(raw: str) -> tuple[dict | None, str | None]:
@@ -148,16 +139,6 @@ def parse_record(raw: str) -> tuple[dict | None, str | None]:
     if not data:
         return None, "записи установки нет: запись пуста (пар 0)"
     return data, None
-
-
-def judge_hooks(mezo_hooks, tools: pathlib.Path, raw: str | None) -> list[str]:
-    """Напечатать строку на каждый обработчик и находки; отдать находки."""
-    lines, findings = mezo_hooks.judge(tools, json.loads(raw) if raw else None)
-    for line in lines:
-        print("hook контура: " + line)
-    for finding in findings:
-        print("⛔ hook контура: " + finding)
-    return findings
 
 
 def scan_files(upd, tools: pathlib.Path, second_dir: pathlib.Path | None) -> list[tuple[str, pathlib.Path]]:
@@ -215,8 +196,7 @@ def main(argv: list[str]) -> int:
     print(BOUNDARY)
     try:
         upd = load_installer()
-        import mezo_hooks           # здесь, а не в шапке: --help и отказ по аргументам обходятся без соседей
-        import mezo_read
+        import mezo_read            # здесь, а не в шапке: --help и отказ по аргументам обходятся без соседей
     except Exception as e:          # noqa: BLE001 — любая беда загрузки названа словами
         return nothing_to_check(f"установщик update-tools.py рядом с командой не загрузился ({type(e).__name__}: {e})")
 
@@ -240,7 +220,7 @@ def main(argv: list[str]) -> int:
     print(f"сверяется: база {db} · каталог скриптов {tools} · второй каталог — {second_text}")
 
     try:
-        raw, why, hooks_record = read_record(mezo_read, mezo_hooks, tools, db)
+        raw, why = read_record(mezo_read, tools, db)
     except mezo_read.NoService as refusal:
         failed, words = judge_service(tools, db)
         if not failed:
@@ -345,15 +325,12 @@ def main(argv: list[str]) -> int:
     print()
 
     wall_fail, wall_words = judge_service(tools, db)
-    hook_findings = judge_hooks(mezo_hooks, tools, hooks_record)
 
-    if changed or gone or wall_fail or hook_findings:
+    if changed or gone or wall_fail:
         parts = [f"тело изменено: {len(changed)}", f"тела нет на диске: {len(gone)}",
                  f"сверено и равно: {verified} из {len(pairs)} пар"]
         if wall_fail:
             parts.append("служба: " + wall_words)
-        if hook_findings:
-            parts.append("hook контура: " + "; ".join(hook_findings))
         if unverified:
             parts.append(f"не сверено пар: {len(unverified)}")
         print("ИТОГ: РАСХОДИТСЯ — " + " · ".join(parts))
