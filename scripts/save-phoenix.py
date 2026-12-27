@@ -23,6 +23,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import mezo_refusals   # счёт отказов, которые даёт сам скрипт
 import mezo_memory     # чтение и запись памяти — у службы контура; здесь вызов и разбор её ответа
 from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
@@ -1111,6 +1112,8 @@ def main():
     # tool_lease_waits живой базы осталась запись ожидания от холостого вызова.
     readonly = True if (args.dry_run or args.read) else None
     args.db = str(resolve_db(args.db, __file__, readonly=readonly))
+    # отказ самого скрипта, до службы: её отказы она считает сама
+    refused = functools.partial(mezo_refusals.count, __file__, args.db, actor, "memory:save", dry_run=args.dry_run)
 
     if args.confirm and (args.body or args.file):
         print("ERR: --confirm отмечает ВЗГЛЯД и потому НЕ принимает тело. Если правки есть — "
@@ -1266,6 +1269,7 @@ def main():
             conn.close()
             if not args.dry_run:
                 note_version_mismatch(args.db, mismatch)
+            refused("stale-version")
             sys.exit("\n".join(refusal))
 
     # 🎯 КАРТОЧКА #763: час файла — ДО любой записи, и в холостом прогоне тоже (критерий ③:
@@ -1284,6 +1288,7 @@ def main():
             elif not args.allow_older_file:
                 conn.close()
                 print("\n".join(lines), file=sys.stderr)
+                refused("older-file")
                 sys.exit(4)
 
     if args.confirm:
@@ -1318,6 +1323,7 @@ def main():
 
     if not body.strip():
         conn.close()
+        refused("empty-body")
         sys.exit(f"⛔ ОТКАЗ: тело секции ПУСТО (было {was} знаков).\n"
                  f"   Пустых секций не бывает: память учит преемника, а пустота учит ничему —\n"
                  f"   и при этом выглядит свежайшей, потому что проверка смотрит на ВРЕМЯ.\n"
@@ -1330,6 +1336,7 @@ def main():
     line_num, block_line = service_block(body)
     if line_num:
         conn.close()
+        refused("service-block")
         sys.exit(chr(10).join([
             "⛔ ОТКАЗ: в тексте СЛУЖЕБНЫЙ БЛОК ЧИТАЛКИ памяти — строка %d:" % line_num,
             "     %s" % block_line[:96],
@@ -1349,6 +1356,7 @@ def main():
                                        bool(args.restore), has_history)
     if old_version is not None:
         conn.close()
+        refused("old-version")
         print("\n".join(old_version_refusal(role, args.section, old_version)), file=sys.stderr)
         sys.exit(5)
 
@@ -1357,6 +1365,7 @@ def main():
 
     if was >= SHRINK_FLOOR and lost >= SHRINK_HARD and not args.allow_shrink:
         conn.close()
+        refused("shrink")
         sys.exit("\n".join(
             ["⛔ ОТКАЗ: секция теряет %d%% объёма (%d → %d знаков, минус %d)."
              % (round(lost * 100), was, now, was - now)]

@@ -10,7 +10,8 @@ internal sealed class BodyRequestException(string message) : Exception(message);
 /// <summary>
 /// Тело «owner-word»: перенос с Python (vnext/prototype/owner-word.py) команд show, list, find, add и source.
 /// Вывод совпадает с прежним скриптом знак в знак: поток вывода, поток ошибок, код выхода.
-/// Читающие команды — здесь, пишущие add и source — в OwnerWordWrite.cs.
+/// Читающие команды — здесь, пишущие add и source — в OwnerWordWrite.cs; window (ответ владельца в окне вопроса, у скрипта
+/// её не было) — в OwnerWordWindow.cs.
 /// </summary>
 internal static partial class OwnerWordBody
 {
@@ -37,6 +38,7 @@ internal static partial class OwnerWordBody
         BigInteger number = 0, limit = 10;
         AddArgs? add = null;
         SourceArgs? source = null;
+        WindowArgs? window = null;
         switch (cmd)
         {
             case "show": number = RequireInteger(request, "number"); break;
@@ -44,6 +46,7 @@ internal static partial class OwnerWordBody
             case "find": word = RequireString(request, "word"); break;
             case "add": add = ParseAdd(request); break;
             case "source": source = ParseSource(request); break;
+            case "window": window = ParseWindow(request); break;
             default:
                 throw new BodyRequestException($"команда «{cmd}» неизвестна");
         }
@@ -54,7 +57,7 @@ internal static partial class OwnerWordBody
 
         using var conn = SqliteDb.OpenExisting(db);
         // Во всех соединениях пишущих команд — функция, по которой позже триггеры узнают запись службы
-        if (add is not null || source is not null) conn.RegisterWritesOnlyFunction();
+        if (add is not null || source is not null || window is not null) conn.RegisterWritesOnlyFunction();
         var tables = conn.Query("SELECT name FROM sqlite_master WHERE type='table'").Select(r => r[0] as string).ToHashSet();
         if (!tables.Contains("owner_words"))
             return Exit(io, "⛔ таблицы owner_words нет — сначала шаг схемы "
@@ -68,6 +71,7 @@ internal static partial class OwnerWordBody
                 "list" => List(conn, io, limit),
                 "add" => Add(conn, io, add!),
                 "source" => Source(conn, io, source!),
+                "window" => Window(conn, io, window!),
                 _ => Find(conn, io, word!),
             };
         }
