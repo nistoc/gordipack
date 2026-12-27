@@ -95,7 +95,9 @@ OLD_SERVICE = {"feed|card": (
     (f"watch-feed.py --role {ME} --once", 0, ("опрос не удался, служба контура не ответила: ",)),
     (f"read-phoenix.py --role {ME}", 0, ("список открытых карточек НЕ ПОКАЗАН (служба контура не ответила: ",
                                          "машинный слой НЕ СОБРАН: служба контура не ответила (")),
-    (f"unread-notes.py --role {ME} --explain", 0, ("служба контура не ответила: ",)))}
+    (f"unread-notes.py --role {ME} --explain", 0, ("служба контура не ответила: ",))),
+    # прочие запросы ленты такая служба знает: подтверждение чтения обязано остановиться и на одном незнакомом
+    "feed-batch": ((f"read-messages.py --role {ME} --ack aaaa-bbbb", NO_SERVICE, ()),)}
 
 # Открыл базу сам — строка «файл программы: база»; запустил службу — строка «служба: команда»
 HOOK = '''import os
@@ -644,10 +646,11 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     if wanted("㉗"):
         for number in range(3, 28):
             stand.note(number, ME, timestamp=ago(minutes=20))
-        for number, minutes, text in ((28, 10, "дважды"), (29, 5, "дважды"), (30, 31, "давно")):
-            stand.note(number, ME, text, timestamp=ago(minutes=minutes))
-        sent = {text: stand.command("write-message.py", "--role", ME, "--to", OTHER, "--body", text)
-                for text in ("дважды", "записка 10", "записка 9", "давно")}
+        for number, writer, minutes, text in ((28, ME, 10, "дважды"), (29, ME, 5, "дважды"), (30, OTHER, 31, "давно")):
+            stand.note(number, writer, text, timestamp=ago(minutes=minutes))
+        # «давно» пишет другая роль: у неё записок меньше двадцати, и записку старше получаса отсекает только час
+        sent = {text: stand.command("write-message.py", "--role", writer, "--to", to, "--body", text) for text, writer, to in (
+            ("дважды", ME, OTHER), ("записка 10", ME, OTHER), ("записка 9", ME, OTHER), ("давно", OTHER, ME))}
         case("㉗", "повтор ищется среди двадцати последних своих записок за полчаса, новые первыми", {
             **answered(sent["давно"]), "из двух одинаковых названа новая": sent["дважды"].returncode == 3 and "ЧТО #29 " in sent["дважды"].stderr,
             "двадцатая с конца — повтор": sent["записка 10"].returncode == 3 and "ЧТО #10 " in sent["записка 10"].stderr,
@@ -673,7 +676,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             cards = stand.command("backlog.py", "list", "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
             checks["список карточек работает"] = cards.returncode == 0 and "карточка стенда" in cards.stdout
             runs += [] if checks["список карточек работает"] else [cards]
-            if stand.example:
+            if stand.example and any(call.startswith(EXAMPLE.name) for call, _code, _words in promised):
                 quiet = stand.run(stand.copy_of(EXAMPLE.name), "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
                 checks["пример без --explain молчит"] = (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
         stand.service(stand.exe)
