@@ -25,8 +25,10 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -172,9 +174,12 @@ def edited_by_hand(m):
     words = c.install(c.root / "новая версия")
     left = c.settings() == settings
     lines, findings = c.judge()
+    # Других обработчиков у события нет: выключенный, он с правленой строкой работал бы дальше — строка уходит вся
+    last_off = not m.plan(c.scripts, c.hooks, {**c.record, "off": ["shell"]}).settings["hooks"].get("PreToolUse")
     c.install(restore=True)
     return (left and "правлена руками — не трогаю" in words and "строка правлена руками" in lines and not findings
-            and c.settings()["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] != 90), f"цела {left}\n{words}\n{lines}\n{findings}"
+            and last_off and c.settings()["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] != 90
+            ), f"цела {left}\n{words}\n{lines}\n{findings}\nвыключена вместе с единственным обработчиком: {last_off}"
 
 
 def old_line_is_replaced(m):
@@ -202,7 +207,14 @@ def old_line_without_successor(m):
     c.record = {"off": ["pipe_output"]}
     c.install()
     switched_off = c.settings()["hooks"]["PreToolUse"][0] == {"hooks": [OLD_PIPE]}
-    return missing and switched_off, f"осталась: обработчик не приехал — {missing}, выключен — {switched_off}"
+    c = Contour(m, pipe_output=BASH, shell=BASH)
+    c.has({"hooks": {"PreToolUse": [{"hooks": [OLD_PIPE]}]}})
+    c.install()
+    c.record["off"] = ["pipe_output"]
+    c.install()                     # снятая раньше от выключения обработчика не возвращается: запрет заработал бы прежней программой
+    stays_away = "hook-pipe" not in c.path.read_text(encoding="utf-8")
+    return missing and switched_off and stays_away, (f"осталась: обработчик не приехал — {missing}, выключен — {switched_off}; "
+                                                     f"снятая не вернулась — {stays_away}")
 
 
 def unreadable_settings(m):
@@ -365,9 +377,9 @@ CASES = {
     "②": ("чужие строки, ключи, отступ и концы строк целы; прежний файл — копией; повтор ничего не меняет", foreign_is_untouched),
     "③": ("план ничего не пишет", plan_writes_nothing),
     "④": ("снятая руками строка названа и не возвращена; возвращает её --restore-hooks", removed_by_hand),
-    "⑤": ("правленая руками не тронута и новой версией; названа, но не находка", edited_by_hand),
+    "⑤": ("правленая руками не тронута и новой версией; названа, но не находка; выключен её единственный обработчик — снята", edited_by_hand),
     "⑥": ("прежняя строка пакета заменена обработчиком, соседняя команда цела; к версии без hook — возвращена", old_line_is_replaced),
-    "⑦": ("прежняя строка остаётся, если её обработчик не приехал или выключен", old_line_without_successor),
+    "⑦": ("прежняя строка остаётся, если её обработчик не приехал или выключен; снятую раньше выключение не возвращает", old_line_without_successor),
     "⑳": ("все три прежние программы заменены; к версии без hook настройки возвращены целиком", every_old_line_is_replaced),
     "⑧": ("негодный файл настроек — отказ, байты те же, проверка установки его называет", unreadable_settings),
     "⑨": ("команда из настроек работает и отмечает час; без входной программы — код 1, а не 2", the_line_works),
@@ -392,6 +404,10 @@ BREAKS = {
     "соседняя команда уходит с прежней": ('group["hooks"] = [hook for hook in group["hooks"] if not gone(hook)]',
                                           'group["hooks"] = []', "⑥"),
     "прежняя строка не возвращается": ("lambda hook: successor(hook) not in new.handlers", "lambda hook: False", "⑥"),
+    "правленая строка переживает выключение": ("            if take_out(groups, is_ours):\n",
+                                               "            if (not mine or mine == [put.get(event)]) and take_out(groups, is_ours):\n", "⑤"),
+    "выключение возвращает прежнюю строку": ("lambda hook: successor(hook) not in new.handlers",
+                                             "lambda hook: successor(hook) not in running", "⑦"),
     "прежняя строка снята без замены": ("lambda hook: successor(hook) in running", "lambda hook: successor(hook) is not None", "⑦"),
     "негодные настройки — как пустые": ('        raise SettingsRefused(f"{path.as_posix()} не разбирается',
                                         '        return {}\n        raise SettingsRefused(f"{path.as_posix()} не разбирается', "⑧"),
@@ -414,10 +430,12 @@ BREAKS = {
 }
 VERIFY_BREAKS = {
     "проверка установки не судит hook": (" or hook_findings:", ":", "⑱"),
+    "по обработчику одна строка, а не по событию": ("    for line in lines:\n",
+                                                    '    for line in {s.split(" — ")[0]: s for s in lines}.values():\n', "⑱"),
     "снятое не попадает в итог": ('            parts.append("hook контура: " + "; ".join(hook_findings))\n', "            pass\n", "⑱"),
 }
 WHOLE = "⑱"
-WHOLE_TITLE = "контур собран с нуля: hook стоят и названы, код 0; строку сняли — код 1, и она названа в итоге"
+WHOLE_TITLE = "контур собран с нуля в хранилище git: о git сказано, прежний файл — копией с часом UTC; hook стоят и названы, код 0; строку сняли — код 1, и она названа в итоге"
 
 
 def build() -> tuple[Path | None, str]:
@@ -425,10 +443,19 @@ def build() -> tuple[Path | None, str]:
     root = ROOT / "собранный"
     (root / ".claude").mkdir(parents=True)
     (root / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [FOREIGN]}}), encoding="utf-8")
+    for args in (["init", "-q"], ["add", ".claude"]):
+        subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=60)
+    began = time.gmtime()
     r = subprocess.run([sys.executable, str(BUILDER), "--name", "bite-hooks", "--path", str(root / ".mezosync"), "--roles", "coord"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900, cwd=root,
-                       env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8"))
-    return (root if r.returncode == 0 else None), r.stdout + r.stderr
+                       # местное время — на девять часов впереди: на машине с поясом UTC подмены часа не видно
+                       env=mezo_stand.stand_env(root, PYTHONIOENCODING="utf-8", TZ="XXX-9"))
+    told = r.stdout + r.stderr
+    kept = [p.parent.name for p in (root / ".mezosync" / "released").glob("*/settings.json")]
+    hours = [time.strftime("%Y%m%d-%H%M%SZ", moment) for moment in (began, time.gmtime())]
+    if r.returncode == 0 and not (len(kept) == 1 and hours[0] <= kept[0] <= hours[1] and "лежит в git" in told):
+        return None, f"сборка прошла, но прежний файл лежит в {kept}, ждали час UTC между {hours}; о git сказано: {'лежит в git' in told}"
+    return (root if r.returncode == 0 else None), told
 
 
 def whole_way(root: Path, tool: str = "verify-install.py") -> tuple[bool, str]:
@@ -445,7 +472,8 @@ def whole_way(root: Path, tool: str = "verify-install.py") -> tuple[bool, str]:
     lines = m.shipped(root / ".mezosync" / "scripts" / "hooks").lines
     placed = settings["hooks"]["PreToolUse"][0] == FOREIGN and all(line in settings["hooks"].get(e, []) for e, line in lines.items())
     code, out, _ = verify()
-    named = [n for n in m.shipped(root / ".mezosync" / "scripts" / "hooks").handlers if f"hook контура: {n} — " not in out]
+    named = [f"{n} — {event}" for n, events in m.shipped(root / ".mezosync" / "scripts" / "hooks").handlers.items()
+             for event in events if not re.search(rf"^hook контура: {n} — {event}\b", out, re.M)]
     event = next(iter(lines))
     settings["hooks"][event] = [g for g in settings["hooks"][event] if g != lines[event]]
     path.write_text(json.dumps(settings), encoding="utf-8")

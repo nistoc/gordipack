@@ -17,6 +17,8 @@ r"""КОМАНДА, БЕРУЩАЯ ПРЕДМЕТ ПО ПОЛОЖЕНИЮ, В О
 ⇒ Признаки взяты ДРУГИЕ, оба проверяемы замером:
     СОСТАВ ... что эта смена писала своей рукой (журнал ведётся тем же механизмом);
     ВОЗРАСТ .. файл, изменённый ДО начала смены, этой сменой не трогался по построению.
+               Начало — первая команда или первая запись чата. У удалённого файла часа нет:
+               кто его удалил, неизвестно, и отказ так и говорит.
 
 🪤 И ГЛАВНОЕ РАЗЛИЧЕНИЕ, БЕЗ КОТОРОГО МЕХАНИЗМ БЫЛ БЫ ВРЕДЕН: у него ТРИ исхода, а не два.
     свой ....... пропускаем молча;
@@ -302,7 +304,8 @@ def amend_refusal(root: Path, journal: dict | None) -> str:
 
 def everything_refusal(root: Path, journal: dict | None) -> str:
     """Что чужое захватит команда «всё вокруг»: берём незаписанное и вычитаем СВОЁ. Пустая строка — чужого нет."""
-    code, state = git(root, "status", "--porcelain")
+    # all: иначе новую папку git отдаёт одной строкой, и файл соседа в ней прячется за возрастом папки
+    code, state = git(root, "status", "--porcelain", "--untracked-files=all")
     if code != 0:
         return ""
     journal = journal or {}
@@ -322,13 +325,13 @@ def everything_refusal(root: Path, journal: dict | None) -> str:
                 continue
         except OSError:
             pass
-        foreign.append(name)
+        foreign.append(name + (" (удалён, кем — неизвестно)" if "D" in line[:2] else ""))
     if not foreign:
         return ""
     shown = "\n".join(f"   · {name}" for name in foreign[:8])
     more = f"\n   … и ещё {len(foreign) - 8}" if len(foreign) > 8 else ""
     return ("⛔ КОМАНДА БЕРЁТ «ВСЁ ВОКРУГ», А ВОКРУГ ЛЕЖИТ ЧУЖОЕ. В этом репозитории "
-            f"({root.name}) есть незаписанные изменения, которых этот чат НЕ ДЕЛАЛ:\n"
+            f"({root.name}) есть незаписанные изменения, которых за этим чатом НЕ ЗАМЕЧЕНО:\n"
             f"{shown}{more}\n"
             "   ⚖️ Отличили замером, а не по автору: этих файлов нет среди записанных "
             "этим чатом, и они изменены до его начала.\n"
@@ -337,6 +340,9 @@ def everything_refusal(root: Path, journal: dict | None) -> str:
 
 
 def judge(event: dict, contour: Path) -> dict | None:
+    if not journal_file(event, contour).exists():
+        with changing(journal_file(event, contour)):    # начало чата — до первой команды: файл, созданный ею, уже не старше чата
+            pass
     line = str((event.get("tool_input") or {}).get("command") or "")
     risky, commits = walk(line, Path(event.get("cwd") or "."))
     roots = {folder: repository(folder, contour) for folder in {*commits, *(folder for *_, folder in risky)}}
