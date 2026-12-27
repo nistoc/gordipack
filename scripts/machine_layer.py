@@ -104,7 +104,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # ── ЛЕНТА: где роль стоит и сколько должна ──────────────────────────────
     try:
         cur = conn.named("feed-marks", role=role).fetchone()
-        head = conn.named("feed-last", not_by=None).fetchone()[0]
+        head = conn.named("feed-last-live", not_by=None).fetchone()[0]
         if cur is None:
             out.append("⚠️ отметки прочитанного у роли НЕТ — она не заведена, сообщи координатору")
         else:
@@ -129,7 +129,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
     # потеряв «ОНА НОВЕЕ…», пока строкой ниже стоит правда. Положение в ленте (📬) выше остаётся
     # по messages: там предмет и есть лента.
     try:
-        last = conn.named("feed-last-own", role=role).fetchone()
+        last = conn.named("feed-last-own-all", role=role).fetchone()
         newest_sec = max((row[2] for row in conn.named("memory-sections", role=role, texts=False)), default=None)
         if last:
             line = f"📝 ПОСЛЕДНЯЯ СВОЯ ЗАПИСКА: #{last[0]} от {last[1][:16]} UTC"
@@ -156,12 +156,12 @@ def _collect(conn, db_path, role: str, out: list) -> None:
         if since is None:
             since = max(seen.values(), default=None)
             mark_name = "самый новый раздел — раздела state нет"
-        own = conn.named("feed-own", role=role, since=since).fetchall() if since else []
+        own = conn.named("feed-own-all", role=role, since=since).fetchall() if since else []
         if own:
             lead = "   " if last else "📝 "
             out.append(f"{lead}после записи памяти ({mark_name}, {since[:16]} UTC) твоих записок "
                        f"{len(own)} — читай их первыми:")
-            for note_id, stamp, body in own[-OWN_NOTES_SHOWN:]:
+            for note_id, stamp, body, _tags in own[-OWN_NOTES_SHOWN:]:
                 first = (body or "").strip().split("\n")[0].lstrip("# ").strip()
                 out.append(f"     #{note_id} {stamp[:16]}  {first[:90]}")
             if len(own) > OWN_NOTES_SHOWN:

@@ -7,23 +7,24 @@
 Имя — обещание: служба у контура обновляется раньше программ, и прежние программы зовут те же имена.
 
 ЧТО СУДИТСЯ — на стенде, живой базы приёмка не касается:
-  ① ни одна программа пакета не носит текста SQL к таблицам ленты и карточек, кроме названных в LEFT с причиной; место,
-    которого уже нет, — тоже провал. Проверки, замеры, выгрузки, приёмки и переносы не судятся: разовый вопрос к базе —
-    их работа (NOT_JUDGED)
+  ① ни одна программа пакета, в том числе примеры к plugins, не носит текста SQL к таблицам ленты и карточек, кроме
+    названных в LEFT с причиной; место, которого уже нет, — тоже провал. Проверки, замеры, выгрузки, приёмки и переносы не
+    судятся: разовый вопрос к базе — их работа (NOT_JUDGED)
   ② каждый запрос службы к ленте и карточкам отдаёт обещанное: столбцы, их порядок, строки и порядок строк записаны в
     ANSWERS; запрос без записанного ответа и ответ без запроса — провал
   ③ база, где поздние шаги схемы не сведены: столбца нет — вместо него 0 или пусто, таблицы нет — feed-parts её не называет
-  ④ «открытые карточки» у службы и у backlog.py — одни и те же состояния
+  ④ «открытые карточки» во всём пакете — одни и те же состояния: каждый перечень в исходниках службы и программ сличён с
+    ответом запроса card-list
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫.
 
 ЗОВУТ ТАК:
     python bite-feed-named.py             случаи
-    python bite-feed-named.py --break     и нарочные поломки: замены в текстах и в копиях службы (они собираются)
+    python bite-feed-named.py --break     и нарочные поломки: замены в текстах и в копиях службы (они собираются; нет .NET
+                                          SDK — эти поломки не проверены, код 2)
 """
 from __future__ import annotations
 
 import argparse
-import ast
 import importlib.util
 import json
 import re
@@ -44,19 +45,22 @@ import mezo_read     # noqa: E402 — клиент из испытуемого �
 TABLE = (r"(?:messages(?:_archive|_history|_all)?|message_(?:thread|task|addressee)|broadcast_acks|read_cursors|cursor_segments|"
          r"read_batch(?:es|_voids)|chat_seen|backlog(?:_events|_tests)?|tracks|track_verdicts|improve_(?:events|measures|classes))\b")
 FEED_SQL = re.compile(rf"\b(?:FROM|JOIN|INTO|UPDATE)\s+{TABLE}|\btable_info\({TABLE}|\bname\s*=\s*'{TABLE}")
-# Имя таблицы, подставленное в строку: у программ из LEFT — тоже место
+# Имя таблицы, подставленное в строку, — тоже место: какая это таблица, по тексту не видно
 GLUED_SQL = re.compile(FEED_SQL.pattern + r"|\b(?:FROM|JOIN|INTO|UPDATE)\s+\{\}")
 NOT_JUDGED = re.compile(r"(?:bite|guard|check|measure|export|migrate)-(?!errors\.py)|(?:dashboard|init-group|mezo_stand)\.py")
 
 OWN = "ходит в базу своим соединением sqlite3: опытный образец, из рабочих программ его не зовут"
 COMMAND = "не запрос, а команда для db-q.py, которую программа печатает человеку"
+ANY_TABLE = "правит тексты в разных таблицах своим пишущим соединением, имя таблицы приходит значением"
 # Где текст SQL к ленте и карточкам остался: программа → (функции; None — вся программа), почему
 LEFT = {
     "messages-fold.py": (None, "переносит записки в архив своим пишущим соединением"),
     "mezo_refs.py": (("existing_ids", "resolve"), "зовёт messages-fold.py на своём пишущем соединении"),
     "read_mark.py": (("_seen", "_cursor", "window", "first_touch", "_window_lines"),
                      "first_touch — образец для приёмок, пишет соединением sqlite3; _window_lines печатает команду для db-q.py"),
-    "phoenix_lag.py": (("notes_after",), "считает и для проверки guard-section-lag.py, а у баз её самопроверки нет столбца tags"),
+    "clean-words.py": (("planned_rows", "read_text", "what_returns", "write_text"), ANY_TABLE),
+    "plain_words.py": (("scan",), "обходит таблицы для clean-words.py на его соединении, имя таблицы приходит значением"),
+    "fix-relative-invocations.py": (("main",), "таблицы здесь — память и правила, не лента; имя подставлено в строку"),
     "mezo_paths.py": (("is_zero_day",), "принимает и соединение sqlite3: его зовут проверки и приёмки"),
     "urgency.py": (("urgency_state",), "рабочие программы не зовут: счёт ведёт служба, модуль держит приёмка показа срочности"),
     "scratch-folders.py": (("has_messages_table",), "спрашивает чужой файл, база это контура или нет"),
@@ -68,6 +72,7 @@ LEFT = {
 
 ME, OTHER, LATE = "СТЕНД", "ДРУГАЯ", "ТРЕТЬЯ"        # роли посева bite-read-session.py (seed_feed)
 D1, D2, D3 = "2026-01-01 10:00:00", "2026-01-02 10:00:00", "2026-01-03 10:00:00"
+READ_AT = "2026-01-02 12:00:00"
 AGO = ...                                            # час прогона или возраст: сверяется, что столбец на месте
 LONG = "объявление " + "ё" * 300
 
@@ -84,12 +89,12 @@ CLAIM_1 = (1, "карточка open", "open", "claim", ME, "до 2026-01-02 10:
 # Запрос, значения · столбцы · строки
 ANSWERS = (
     ("feed-parts", {}, "part", [("addressee",), ("batches",), ("shown_max",), ("acked_at",)]),
-    ("feed-marks", {"role": None}, "reader_role last_read_id", [(OTHER, 104), (ME, 101)]),
-    ("feed-marks", {"role": ME}, "reader_role last_read_id", [(ME, 101)]),
+    ("feed-marks", {"role": None}, "reader_role last_read_id updated_at", [(OTHER, 104, READ_AT), (ME, 101, READ_AT)]),
+    ("feed-marks", {"role": ME}, "reader_role last_read_id updated_at", [(ME, 101, READ_AT)]),
     ("feed-batch", {"token": "ключ", "role": ME}, "shown", [(103,)]),
     ("feed-batch", {"token": "старый", "role": ME}, "shown", [(102,)]),
     ("feed-batch", {"token": "ключ", "role": OTHER}, "shown", []),
-    ("feed-chat-seen", {"role": ME, "chat": "чат"}, "first_at", [("2026-01-02 12:00:00",)]),
+    ("feed-chat-seen", {"role": ME, "chat": "чат"}, "first_at", [(READ_AT,)]),
     ("feed-notes", {"after": 101, "upto": 104, "texts": 0}, NOTES, [
         (102, OTHER, D2, "high", "[]", 0, "@СТЕНД, посмотри", None),
         (103, OTHER, "2026-01-02 11:00:00", "critical", "[]", 0, "без имени в тексте", None),
@@ -98,11 +103,11 @@ ANSWERS = (
         (104, OTHER, D3, "normal", "[]", 1, LONG[:200], LONG), (105, LATE, AGO, "normal", "[]", 0, "написана сейчас", "написана сейчас")]),
     ("feed-addressees", {"first": 103, "last": 104}, "message_id role kind name",
      [(103, ME, "to", ME), (103, "third", "cc", "THIRD"), (104, ME, "cc", ME)]),
-    ("feed-own", {"role": ME, "since": "2025-11-01 00:00:00"}, "id timestamp body_md",
-     [(51, "2025-12-01 10:00:00", "унесена в архив"), (101, D1, "первая")]),
-    ("feed-last-own", {"role": ME}, "id timestamp", [(101, D1)]),
-    ("feed-last", {"not_by": None}, "id", [(105,)]),
-    ("feed-last", {"not_by": LATE}, "id", [(104,)]),
+    ("feed-own-all", {"role": ME, "since": "2025-11-01 00:00:00"}, "id timestamp body_md tags",
+     [(51, "2025-12-01 10:00:00", "унесена в архив", '["DWERR"]'), (101, D1, "первая", '["DWERR"]')]),
+    ("feed-last-own-all", {"role": ME}, "id timestamp", [(101, D1)]),
+    ("feed-last-live", {"not_by": None}, "id", [(105,)]),
+    ("feed-last-live", {"not_by": LATE}, "id", [(104,)]),
     ("feed-last-to", {"by": OTHER, "to": "THIRD"}, "addressed latest", [(103, 104)]),
     ("feed-last-to", {"by": "НИКТО", "to": ME}, "addressed latest", [(None, None)]),
     ("feed-write-errors", {}, "id writer_role timestamp priority tags resolved source body_md", [
@@ -110,12 +115,15 @@ ANSWERS = (
         (101, ME, D1, "normal", '["DWERR"]', 0, "live", "первая")]),
     ("feed-unread", {"role": ME, "after": 0}, UNREAD, [(4, 1, 1, 1)]),
     ("feed-unread", {"role": OTHER, "after": 101}, UNREAD, [(1, 0, 0, 0)]),
+    ("feed-unread", {"role": "", "after": 102}, UNREAD, [(3, 0, 0, 1)]),
+    ("feed-unread", {"role": ME, "after": 105}, UNREAD, [(0, 0, 0, 0)]),
     ("feed-unread-addressed", {"role": ME, "after": 0}, UNREAD, [(4, 2, 1, 1)]),
+    ("feed-unread-addressed", {"role": ME, "after": 105}, UNREAD, [(0, 0, 0, 0)]),
     ("feed-size", {"after": 0, "upto": None}, "source notes bytes", [("archive", 1, 28), ("history", 1, 12), ("live", 5, 724)]),
     ("feed-size", {"after": 101, "upto": 102}, "source notes bytes", [("live", 1, 29)]),
     ("feed-recent-count", {"minutes": 60}, "notes", [(1,)]),
-    ("feed-authors", {}, "writer_role notes last_at", [(OTHER, 3, D3), (ME, 3, D1), (LATE, 1, AGO)]),
-    ("feed-writers", {}, "writer_role", [(OTHER,), (ME,), (LATE,)]),
+    ("feed-authors-all", {}, "writer_role notes last_at", [(OTHER, 3, D3), (ME, 3, D1), (LATE, 1, AGO)]),
+    ("feed-authors-live", {}, "writer_role", [(OTHER,), (ME,), (LATE,)]),
     ("feed-silence", {"roles": json.dumps(["НИКТО", ME])}, "role hours", [("НИКТО", None), (ME, AGO)]),
     ("card-list", {"role": ME, "open": 1, "texts": 1}, CARDS, [
         card(4, "awaiting_word", body="текст"), card(2, "in_progress", pool="ПУЛ-Б", body="текст"),
@@ -136,9 +144,11 @@ ANSWERS = (
 # База без поздних шагов схемы: чего в ней нет · те же вопросы
 EARLIER = ("ALTER TABLE messages DROP COLUMN broadcast", "ALTER TABLE backlog DROP COLUMN reviewer", "ALTER TABLE tracks DROP COLUMN skills",
            "DROP TABLE message_addressee", "DROP TABLE read_batches",
-           "CREATE TABLE read_batches (token TEXT PRIMARY KEY, role TEXT NOT NULL, last_id INTEGER NOT NULL)")
+           "CREATE TABLE read_batches (token TEXT PRIMARY KEY, role TEXT NOT NULL, last_id INTEGER NOT NULL)",
+           f"INSERT INTO read_batches VALUES ('ключ', '{ME}', 104)")
 EARLIER_ANSWERS = (
     ("feed-parts", {}, "part", [("batches",)]),
+    ("feed-batch", {"token": "ключ", "role": ME}, "shown", [(104,)]),
     ("feed-notes", {"after": 103, "upto": 104, "texts": 0}, NOTES, [(104, OTHER, D3, "normal", "[]", 0, LONG[:200], None)]),
     ("feed-unread", {"role": ME, "after": 0}, UNREAD, [(4, 1, 1, 1)]),
     ("card-list", {"role": OTHER, "open": 1, "texts": 0}, CARDS, [card(3, "blocked", OTHER)]),
@@ -173,10 +183,11 @@ def seed(root: Path) -> tuple[Path, Path]:
 
 
 def sources(edits: dict[str, str]) -> dict[str, str]:
-    """Программы пакета и тексты запросов службы: имя файла → исходник, с правками поломки."""
+    """Программы пакета, примеры к plugins и исходники службы: имя файла → текст, с правками поломки."""
     service = mezo_wall.tree_service_dir(HERE)
     files = [path for folder in (HERE, mezo_target.scripts_root()) for path in sorted(folder.glob("*.py"))]
-    files += sorted((service / "GordiWall").glob("ReadQueries.*.cs")) if service else []
+    if service:
+        files += [*sorted((service.parents[1] / "plugins").rglob("*.py")), *sorted((service / "GordiWall").glob("*.cs"))]
     return {path.name: edits.get(path.name) or path.read_text(encoding="utf-8-sig") for path in files}
 
 
@@ -217,7 +228,7 @@ def judge(root: Path, bases: tuple[Path, Path], edits: dict[str, str] | None = N
         places = neighbour("bite-memory-read").sql_places
         bad, judged = [], [name for name in texts if name.endswith(".py") and not NOT_JUDGED.match(name)]
         for name in judged:
-            found = places(texts[name], GLUED_SQL if name in LEFT else FEED_SQL)
+            found = places(texts[name], GLUED_SQL)
             named = LEFT.get(name, ((), ""))[0]
             if named is None:                # названа вся программа: хоть одно место в ней обязано быть
                 named = found or {"вся программа"}
@@ -240,13 +251,15 @@ def judge(root: Path, bases: tuple[Path, Path], edits: dict[str, str] | None = N
     if wanted("③"):
         case("③", f"поздних шагов схемы нет — запросы отвечают: вопросов {len(EARLIER_ANSWERS)}", differences(tool, bases[1], EARLIER_ANSWERS))
     if wanted("④"):
-        own = next(ast.literal_eval(node.value) for node in ast.parse(texts["backlog.py"]).body
-                   if isinstance(node, ast.Assign) and node.targets[0].id == "OPEN_STATUSES")
+        listed = [(name, set(re.findall(r'"(\w+)"', states))) for name, text in texts.items()
+                  for states in re.findall(r"^ *(?:[\w\[\] ]+ OpenStatuses|OPEN_STATUSES) = [\[(]([^\])]+)", text, re.M)]
         connection = mezo_read.connect(bases[0], tool)
         told = {row[3] for row in connection.named("card-list", role=None, open=1, texts=0)}
         connection.close()
-        case("④", "открытые состояния у службы и у backlog.py одни и те же",
-             [] if told == set(own) else [f"служба: {sorted(told)} · backlog.py: {sorted(own)}"])
+        bad = [f"{name}: {sorted(own)} · запрос card-list: {sorted(told)}" for name, own in listed if own != told]
+        bad += [f"{name}: перечня открытых состояний не найдено" for name in ("backlog.py", *(("CardsCommon.cs",) if in_pack else ()))
+                if name not in dict(listed)]
+        case("④", f"открытые состояния везде одни и те же: перечней {len(listed)} — {', '.join(name for name, _own in listed)}", bad)
     return failed
 
 
@@ -256,9 +269,9 @@ BREAKS = (
      'conn.execute("SELECT reader_role, last_read_id FROM read_cursors WHERE reader_role = ?", (role,))', "①"),
     ("в LEFT названо место, которого уже нет", "mezo_paths.py", "FROM messages", "FROM записки", "①"),
     ("запрос службы остался без записанного ответа", "ReadQueries.Cards.cs", '["card-tagged"] = ', '["card-labelled"] = ', "②"),
-    ("backlog.py считает открытой и замороженную", "backlog.py", '"awaiting_word", "in_review"]\nPRIORITY', '"awaiting_word", "in_review", "frozen"]\nPRIORITY', "④"),
+    ("backlog.py list считает открытой и замороженную", "CardsCommon.cs", 'OpenStatuses = ["open", ', 'OpenStatuses = ["open", "frozen", ', "④"),
 )
-# То же в копиях исходников службы: каждая собирается, без .NET SDK поломка не поставлена
+# То же в копиях исходников службы: каждая собирается, без .NET SDK поломка не проверена
 SERVICE_BREAKS = (
     ("столбцы ответа поменялись местами", "ReadQueries.Cards.cs", '"SELECT id, status FROM backlog', '"SELECT status, id FROM backlog', "②"),
     ("порядок строк другой", "ReadQueries.Feed.cs", "ORDER BY message_id, kind DESC, role", "ORDER BY message_id, kind, role", "②"),
@@ -269,7 +282,14 @@ SERVICE_BREAKS = (
 
 
 def breaks(root: Path, bases: tuple[Path, Path]) -> int:
-    texts, survived = sources({}), []
+    texts, survived, unchecked = sources({}), [], []
+
+    def misplaced(name: str, file: str, old: str) -> bool:
+        found = texts[file].count(old)
+        if found != 1:
+            print(f"🔴 НЕ ПОСТАВЛЕНА: образец найден {found} раз")
+            survived.append(name)
+        return found != 1
 
     def caught(name: str, expected: str, failed: list[str]) -> None:
         if expected not in failed:
@@ -278,25 +298,28 @@ def breaks(root: Path, bases: tuple[Path, Path]) -> int:
 
     for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
         print(f"═══ {file}: {name} ═══")
-        if texts[file].count(old) != 1:
-            print(f"🔴 НЕ ПОСТАВЛЕНА: образец найден {texts[file].count(old)} раз")
-            survived.append(name)
+        if misplaced(name, file, old):
             continue
         caught(name, expected, judge(root / f"b{number}", bases, {file: texts[file].replace(old, new)}, only=expected, show=False))
     for number, (name, file, old, new, expected) in enumerate(SERVICE_BREAKS, 1):
         print(f"═══ в копии службы, {file}: {name} ═══")
+        if misplaced(name, file, old):
+            continue
         try:
             exe = mezo_stand.build_broken_service(HERE / "mezo_read.py", [(file, old, new)], root / f"s{number}")
         except mezo_stand.BrokenServiceRefused as e:
-            print(f"🔴 НЕ ПОСТАВЛЕНА: {e}")
-            survived.append(name)
+            print(f"⚪ НЕ ПРОВЕРЕНО: {e}")
+            unchecked.append(name)
             continue
         caught(name, expected, judge(root / f"s{number}" / "stand", bases, only=expected, show=False, exe=exe))
     total = len(BREAKS) + len(SERVICE_BREAKS)
     print("-" * 76)
-    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {total - len(survived)} из {total}"
-          + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
-    return 1 if survived else 0
+    print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
+          + (f"; не пойманы: {' · '.join(survived)}" if survived else "")
+          + (f"; не проверены: {' · '.join(unchecked)}" if unchecked else ""))
+    if unchecked and not survived:
+        mezo_stand.accepted_with_skips()
+    return 1 if survived else 2 if unchecked else 0
 
 
 def main() -> int:

@@ -255,15 +255,18 @@ def main() -> int:
                "без этого ⑦ проходил бы у писателя, который отвергает всех подряд")
 
     # ⑨⑩ ОБРАТНЫЙ ХОД — ослабляем ровно ту ветку, которую стережёт встречный
+    # Копия службы не собралась (нет .NET SDK) — случай не проверен: ни «поймано», ни провал, код 2.
     # `which` — ключ ослабляемой ветки (имя копии и словарь в weaken), человеку его не
     # показываем: в заголовке стоит обычное слово из второй позиции (`shown_name`).
+    unchecked = []
     for which, shown_name, case_label, role, output_prev in (
             ("note", "нота", "③", READS, output3),
             ("mark", "отметка прочитанного", "④", WRITES, output4)):
         try:
             weak_tool = weaken(root, which)
-        except mezo_stand.BrokenServiceRefused as e:      # нечем собрать или образец не найден: это не «поймана»
-            ok &= case(f"{'⑨' if which == 'note' else '⑩'} ОБРАТНЫЙ ХОД «только {shown_name}» НЕ ЗАПУСТИЛСЯ", False, str(e))
+        except mezo_stand.BrokenServiceRefused as e:
+            unchecked.append("⑨" if which == "note" else "⑩")
+            print(f"⚪ {unchecked[-1]} НЕ ПРОВЕРЕНО: ОБРАТНЫЙ ХОД «только {shown_name}» — {e}")
             continue
         code_x, output_x = run(weak_tool, "--role", "PROTO", "--db", str(db),
                               "--body", f"обратный ход {which}", "--to", role, stand=root)
@@ -275,8 +278,11 @@ def main() -> int:
                    f"случай {case_label} проходил не от признака, а сам по себе", differ=True)
 
     print()
-    print(f"{'✅ ПРИНЯТО' if ok else '🔴 НЕ ПРИНЯТО'} — случаев {CASES}, различающих {DIFFER}")
-    return 0 if ok else 1
+    if ok and unchecked:
+        mezo_stand.accepted_with_skips()
+    print(f"{'🔴 НЕ ПРИНЯТО' if not ok else '⚪ ПРИНЯТО НЕ ЦЕЛИКОМ' if unchecked else '✅ ПРИНЯТО'} — случаев {CASES}, "
+          f"различающих {DIFFER}" + (f"; не проверены {' '.join(unchecked)}" if unchecked else ""))
+    return 1 if not ok else 2 if unchecked else 0
 
 
 if __name__ == "__main__":

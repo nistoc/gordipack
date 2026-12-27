@@ -205,9 +205,8 @@ if __name__ == "__main__":
     if a.selftest:
         sys.exit(selftest())
     rs = run()
-    bad = 0
     for n, ok in rs:
         print(f"{'✅' if ok else '🔴'} {n}")
-        bad += 0 if ok else 1
-    print(f"\n{len(rs)-bad}/{len(rs)}, rc={0 if bad==0 else 1}")
-    sys.exit(0 if bad == 0 else 1)
+    bad = [n for n, ok in rs if not ok]
+    print(f"\n{len(rs)-len(bad)}/{len(rs)}, rc={1 if bad else 0}" + (f"; не прошли: {' · '.join(bad)}" if bad else ""))
+    sys.exit(1 if bad else 0)

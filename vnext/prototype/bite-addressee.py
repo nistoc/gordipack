@@ -259,12 +259,11 @@ def main():
     if args.selftest:
         sys.exit(run_selftest())
     results = run_properties()
-    red = 0
     for name, ok in results:
         print(f"{'✅' if ok else '🔴'} {name}")
-        red += 0 if ok else 1
-    print(f"\n{len(results) - red}/{len(results)}, rc={0 if red == 0 else 1}")
-    sys.exit(0 if red == 0 else 1)
+    red = [name for name, ok in results if not ok]
+    print(f"\n{len(results) - len(red)}/{len(results)}, rc={1 if red else 0}" + (f"; не прошли: {' · '.join(red)}" if red else ""))
+    sys.exit(1 if red else 0)
 
 
 if __name__ == "__main__":

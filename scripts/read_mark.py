@@ -245,7 +245,7 @@ def forecast(conn, role):
         return ([f"   ⚠️ возврат отметки прочитанного при новом чате НЕ работает: шаг схемы "
                  f"{STEP} не сведён"] if chat else [])
     mark = conn.named("memory-read-mark", role=role).fetchone()
-    cur = next((read for _role, read in conn.named("feed-marks", role=role)), None)
+    cur = next((read for _role, read, _at in conn.named("feed-marks", role=role)), None)
     if mark is None or cur is None or mark[1] >= cur:
         return []
     if chat is None:
