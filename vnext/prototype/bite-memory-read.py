@@ -179,11 +179,10 @@ def seed(root: Path) -> Path:
 
 
 def fill(con: sqlite3.Connection):
-    """Посев памяти, ленты, карточек, свода и ролей из bite-read-session.py; его модуль — в ответ."""
+    """Посев памяти, ленты и карточек из bite-read-session.py; его модуль — в ответ."""
     session = read_session_bite()
     session.seed_memory(con)
     session.seed_feed(con)
-    session.seed_rules(con)
     return session
 
 

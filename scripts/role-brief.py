@@ -120,25 +120,28 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     out = []
 
     def role_registry(out):
-        r = conn.named("role-list", role=role).fetchone()
+        r = conn.execute("SELECT lifecycle, zone FROM roles WHERE role=?", (role,)).fetchone()
         if not r:
             out.append(f"⚠️ роли {role} нет в реестре — зона неизвестна, спроси владельца")
             return
-        lc, zone = r[1], r[4]
+        lc, zone = r
         out.append(f"🧭 РОЛЬ {role} [{lc}] · зона: {zone or '— не названа'}")
         if lc != "alive":
             out.append(f"   ⚠️ жизненный цикл «{lc}» — работать без живого слова нельзя")
     section("реестр ролей", role_registry, out)
 
     def rights(out):
-        rows = sorted(conn.named("right-live", role=role), key=lambda r: r[0], reverse=True)       # общие права — последними
+        rows = conn.execute(
+            "SELECT role, right_key, scope, kind FROM role_rights "
+            "WHERE role IN (?, 'ALL') AND revoked_at IS NULL AND spent_at IS NULL "
+            "ORDER BY role DESC, id", (role,)).fetchall()
         if not rows:
             out.append("🔑 ПРАВ ИМЕННЫХ НЕТ — только общие правила свода")
             return
         out.append(f"🔑 ПРАВА (живые, {len(rows)}):")
         # Право — всегда целиком: границы и сроки обычно стоят в конце текста. Обрезка на 90 знаках молча
         # прятала их у трёх прав из четырёх, и роль считала право шире, чем его дали.
-        for r_, key, scope, kind, *_ in rows:
+        for r_, key, scope, kind in rows:
             out += whole(scope, f"   · {key} [{kind}{', общее' if r_ == 'ALL' else ''}]: ")
     section("права", rights, out)
 
@@ -186,16 +189,12 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         if not mine:
             out.append(f"🎯 в пуле ({', '.join(sorted(pools))}) твоих карточек нет")
             return
-        unnamed = "НЕ НАЗВАНЫ — спроси заводившего пул"
-        if ("skills",) not in conn.named("meta-columns", table="tracks").fetchall():
-            unnamed = (f"в базе нет столбца tracks.skills — шаг схемы не сведён: python {S}/migrations/"
-                       f"20260827-track-verdicts-and-skills.py")
         for tid, (title, skills) in pools.items():
             cards = [m for m in mine if m[3] == tid]
             if not cards:
                 continue
             out.append(f"🎯 ПУЛ {tid}: «{clip(title, 70)}»")
-            out += whole(skills or unnamed, "   🧰 скиллы под задачу: ")
+            out += whole(skills or "НЕ НАЗВАНЫ — спроси заводившего пул", "   🧰 скиллы под задачу: ")
             for bid, t, st, _tr in cards:
                 out.append(f"   #{bid} [{st}] {clip(t, 76)}")
         sys.path.insert(0, str(HERE))  # backlog.py — сосед наказа, а не файл контура вызывающего
@@ -284,6 +283,10 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         # @COORD теряла её же. ⇒ Отбираем ПОЛЯМИ карточки, а не словами в тексте:
         # состояние «на приёмке» — машинный признак ожидания чужой руки, возраст — мера боли.
         # Замер того же часа: пар «роль × чужая карточка» 275 · из них на приёмке 13.
+        roles = [r[0] for r in conn.execute(
+            "SELECT role FROM roles WHERE lifecycle='alive'")]
+        if role not in roles:
+            roles.append(role)
         card_rows = [(r[0], r[1], r[3], r[2], r[12] or "", r[5] or "", r[6])
                      for r in conn.named("card-list", role=None, open=1, texts=1) if r[1] != role]
         import re as _re
@@ -369,9 +372,12 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     section("улучшения", improvements, out)
 
     def role_skills(out):
-        every = conn.named("role-skills", role=role).fetchall()
-        rows = [(skill, measured, until) for skill, _why, measured, until, _by, expired_at in every if expired_at is None]
-        expired = len(every) - len(rows)
+        rows = conn.execute(
+            "SELECT skill, measured_at, until_cond FROM role_skill "
+            "WHERE role=? AND expired_at IS NULL ORDER BY measured_at DESC", (role,)).fetchall()
+        expired = conn.execute(
+            "SELECT COUNT(*) FROM role_skill WHERE role=? AND expired_at IS NOT NULL",
+            (role,)).fetchone()[0]
         if not rows:
             out.append("🧠 УМЕНИЙ В ТАБЛИЦЕ НЕТ — таблица роли пишется её же рукой "
                        + (f"(протухших скрыто: {expired})" if expired else ""))
@@ -387,7 +393,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     section("умения", role_skills, out)
 
     def rhythm(out):
-        st = conn.named("rule-status", key="sync-alarm-in-chat").fetchone()
+        st = conn.execute(
+            "SELECT status FROM rules WHERE rule_key='sync-alarm-in-chat'").fetchone()
         if st and st[0] != "active":
             # 24.09 (выбор владельца «Весь план», записка #5312): правило снято решением,
             # а не потеряно — «спроси владельца» здесь звало бы его заново решать решённое.
@@ -411,8 +418,7 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     section("ритм", rhythm, out)
 
     def rules(out):
-        import rule_status              # здесь, а не вверху, — по той же причине, что mezo_paths в find_coordinator()
-        n = sum(rule_status.in_force(body, live) for _key, body, _locked, live in conn.named("rule-list"))
+        n = conn.execute("SELECT COUNT(*) FROM rules WHERE status='active'").fetchone()[0]
         out.append(f"📜 СВОД: активных правил {n} —")
         out.append(("_HINT_", "role-brief-свод-целиком",
                     "   в стартовую сводку не режется (граница в шапке); оглавление: python {S}/set-rule.py --list, текст: --key <ключ> --show".format(S=S),
@@ -420,7 +426,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
     section("свод", rules, out)
 
     def answers(out):
-        st = conn.named("rule-status", key="owner-reply-format").fetchone()
+        st = conn.execute(
+            "SELECT status FROM rules WHERE rule_key='owner-reply-format'").fetchone()
         if not st or st[0] != "active":
             out.append("🗣 ОТВЕТЫ ВЛАДЕЛЬЦУ: правило owner-reply-format не активно — "
                        "форму спроси у владельца")
@@ -456,7 +463,8 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
         if coordinator is not None and coordinator != role.upper():
             return
         tail = f" {everyone_note}" if everyone_note else ""
-        st = conn.named("rule-status", key="periscope-viewer").fetchone()
+        st = conn.execute(
+            "SELECT status FROM rules WHERE rule_key='periscope-viewer'").fetchone()
         if not st:
             out.append("🔭 ПЕРИСКОП (просмотр базы координации глазами, только чтение): правила "
                        "periscope-viewer в своде нет — оно в пакете: "

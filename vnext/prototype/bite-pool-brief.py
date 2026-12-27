@@ -49,7 +49,7 @@ bite-pool-brief.py — приёмка захода 2.1 + П⑥: собираем
      одна и без пояснения «не назван»
   Р4 · Р5 · Р6 нарочные поломки ОБЩЕЙ функции (в стенде лежит копия role-brief.py ВМЕСТЕ с
      копией mezo_paths.py; живые файлы не трогаются):
-     Р4 поиск без свёртки регистра (слеп к заглавной кириллице) → ⑨-секст падает, а строчная пометка
+     Р4 поиск запросом LIKE (слеп к заглавной кириллице) → ⑨-секст падает, а строчная пометка
         на той же копии по-прежнему находится (поломка бьёт ровно по регистру)
      Р5 при двух пометках берётся первая → «две пометки» из ⑨-квинт падает (одна роль из двух
         получает строку без «не назван», другая — молчание)
@@ -495,7 +495,8 @@ case("⑨-секст РЕГИСТР КИРИЛЛИЦЫ: пометка «Коо�
 # не оттого, что раздел упал и строки нет вовсе (первая редакция поломки роняла раздел
 # ошибкой, и суд был зелёным не по своей причине).
 tool_r1 = broken_copy(stand, "r1",
-                      '        st = conn.named("rule-status", key="periscope-viewer").fetchone()\n',
+                      "        st = conn.execute(\n"
+                      "            \"SELECT status FROM rules WHERE rule_key='periscope-viewer'\").fetchone()\n",
                       "        st = (\"active\",)\n")
 set_coordinators(db9, "one")
 set_viewer_rule(db9, "absent")
@@ -547,8 +548,8 @@ case("Р3 поломка «проверка «это координатор?» �
 # остановит приёмку, а не даст поломке пройти мимо цели. Каждая поломка называет, КАКОЙ случай
 # обязана уронить, и держит КОНТРОЛЬ на той же копии: поломка бьёт ровно по своему предмету, а не
 # по функции целиком (иначе «упало» ничего не доказывало бы).
-CASE_ANCHOR = "if reason and COORDINATOR_WORD in reason.casefold())"
-CASE_BROKEN = "if reason and COORDINATOR_WORD in reason)"
+LIKE_ANCHOR = "\"WHERE lifecycle='alive' AND lifecycle_reason IS NOT NULL\")"
+LIKE_BROKEN = "\"WHERE lifecycle='alive' AND lifecycle_reason LIKE '%координатор%'\")"
 PICK_ANCHOR = "    name = found[0] if len(found) == 1 else None"
 FIRST_BROKEN = "    name = found[0] if found else None"
 LITERAL_BROKEN = '    name = "COORD" if found else None'
@@ -560,8 +561,8 @@ def sees_undefined_line(rc, out):
     return brief_assembled(rc, out) and len(lines) == 1 and "не назван" in lines[0]
 
 
-# Р4 — слово ищется без casefold: заглавная и прописные пометки не находятся.
-tool_r4 = broken_common_copy(stand, "case", CASE_ANCHOR, CASE_BROKEN)
+# Р4 — запрос LIKE вместо casefold: заглавная и прописные пометки не находятся.
+tool_r4 = broken_common_copy(stand, "like", LIKE_ANCHOR, LIKE_BROKEN)
 set_viewer_rule(db9, "active")
 res_r4 = capital_results(tool=tool_r4)
 set_coordinators(db9, "one")
@@ -572,7 +573,7 @@ r4_control = (silent_for_non_coordinator(rc_r4b, out_r4b) and rc_r4k == 0 and le
               and "не назван" not in l_r4k[0])
 r4_reason = all(sees_undefined_line(rc_b, out_b) and sees_undefined_line(rc_k, out_k)
                 for _label, (rc_b, out_b), (rc_k, out_k) in res_r4)
-case("Р4 поломка «общая функция ищет без свёртки регистра» поймана: ⑨-секст на копии пал ПО СВОЕЙ причине "
+case("Р4 поломка «общая функция ищет запросом LIKE» поймана: ⑨-секст на копии пал ПО СВОЕЙ причине "
      "(обе роли видят строку с «не назван» — пометка с заглавной не найдена), а строчная пометка "
      "на той же копии находится (бьёт ровно по регистру)",
      not capital_found(res_r4) and r4_reason and r4_control,

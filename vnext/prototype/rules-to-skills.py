@@ -286,7 +286,7 @@ def read_group_name(db: pathlib.Path) -> str | None:
     try:
         con = mezo_read.connect(db, __file__)
         try:
-            row = con.named("meta-value", key="group_name").fetchone()
+            row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
             con.close()
         return (row[0] if row else "") or None
@@ -376,7 +376,9 @@ def rules_from_db(db: pathlib.Path, keys: list[str], strict: bool) -> tuple[list
     con = mezo_read.connect(db, __file__)
     found, missing = [], []
     for key in keys:
-        row = con.named("rule-one", key=key).fetchone()
+        row = con.execute(
+            "SELECT rule_key, body, status, COALESCE(updated_at,''), COALESCE(locked_by,'') "
+            "FROM rules WHERE rule_key = ?", (key,)).fetchone()
         if row is None:
             if strict:
                 con.close()
@@ -384,12 +386,11 @@ def rules_from_db(db: pathlib.Path, keys: list[str], strict: bool) -> tuple[list
                          f"   а не навык без правила: пустое место читалось бы как «правила нет».")
             missing.append(key)
             continue
-        _key, body, locked, edited_at, status, live = row
-        if not live:
+        if row[2] != "active":
             con.close()
-            sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: правило «{key}» СНЯТО ({status}). Навык учил бы отменённому —\n"
+            sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: правило «{key}» СНЯТО ({row[2]}). Навык учил бы отменённому —\n"
                      f"   ровно тот класс, который контур уже оплачивал.")
-        found.append({"key": key, "body": body, "edited_at": (edited_at or "")[:16], "lock": locked or ""})
+        found.append({"key": row[0], "body": row[1], "edited_at": row[3][:16], "lock": row[4]})
     con.close()
     return found, missing
 

@@ -281,8 +281,7 @@ SERVICE_BREAKS = (
 )
 
 
-def breaks(root: Path, bases: tuple[Path, Path], judge=judge, edits: tuple = BREAKS, service_edits: tuple = SERVICE_BREAKS) -> int:
-    """Поставить каждую поломку и убедиться, что её случай не прошёл; таблицы и судья — свои или соседней приёмки."""
+def breaks(root: Path, bases: tuple[Path, Path]) -> int:
     texts, survived, unchecked = sources({}), [], []
 
     def misplaced(name: str, file: str, old: str) -> bool:
@@ -297,12 +296,12 @@ def breaks(root: Path, bases: tuple[Path, Path], judge=judge, edits: tuple = BRE
             survived.append(name)
         print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: ждали отказ случая {expected}")
 
-    for number, (name, file, old, new, expected) in enumerate(edits, 1):
+    for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
         print(f"═══ {file}: {name} ═══")
         if misplaced(name, file, old):
             continue
         caught(name, expected, judge(root / f"b{number}", bases, {file: texts[file].replace(old, new)}, only=expected, show=False))
-    for number, (name, file, old, new, expected) in enumerate(service_edits, 1):
+    for number, (name, file, old, new, expected) in enumerate(SERVICE_BREAKS, 1):
         print(f"═══ в копии службы, {file}: {name} ═══")
         if misplaced(name, file, old):
             continue
@@ -313,7 +312,7 @@ def breaks(root: Path, bases: tuple[Path, Path], judge=judge, edits: tuple = BRE
             unchecked.append(name)
             continue
         caught(name, expected, judge(root / f"s{number}" / "stand", bases, only=expected, show=False, exe=exe))
-    total = len(edits) + len(service_edits)
+    total = len(BREAKS) + len(SERVICE_BREAKS)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else "")

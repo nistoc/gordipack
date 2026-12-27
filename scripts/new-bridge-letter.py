@@ -51,7 +51,7 @@ def own_group(db: Path) -> str:
     try:
         con = mezo_read.connect(db, __file__)
         try:
-            row = con.named("meta-value", key="group_name").fetchone()
+            row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
             con.close()
     except sqlite3.Error:
@@ -64,7 +64,7 @@ def known_roles(db: Path):
     try:
         con = mezo_read.connect(db, __file__)
         try:
-            return {(r[0] or "").upper() for r in con.named("role-list", role=None)}
+            return {(r[0] or "").upper() for r in con.execute("SELECT role FROM roles")}
         finally:
             con.close()
     except sqlite3.Error:

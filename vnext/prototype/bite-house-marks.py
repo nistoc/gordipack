@@ -568,11 +568,6 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         done = stand.run("share-rules.py", *ask)
         case("⑭", "расхождение с соседом показано по данным его базы", done.returncode == 0 and "текст расходится: 1" in done.stdout
              and "stand-rule" in done.stdout, tail(done))
-        with swapped(stand.scripts / "share-rules.py", 'conn.named("rule-list")', 'conn.named("rule-list-of-tomorrow")'):
-            done = stand.run("share-rules.py", *ask)
-        case("⑭", "служба соседа запроса не знает: код 69, обновить сказано ЕГО контур, а не наш",
-             done.returncode == NO_SERVICE and "контур СОСЕДА" in done.stderr and "Обновите контур" not in done.stderr
-             and "Traceback" not in done.stderr and not done.stdout.strip(), tail(done))
         for path in stand.origins:
             if stand.neighbour in path.parents:
                 path.write_text(f"{(stand.root / 'нет' / 'gordi-wall').as_posix()}\n{path.parent.as_posix()}\n", encoding="utf-8", newline="\n")
@@ -673,7 +668,6 @@ BREAKS = (
     ("причина отказа у черновой папки — одно число", "scratch-folders.py", "said = e.text if isinstance(e, mezo_read.NoService) else e.code", "said = e.code", "⑬"),
     ("совет обновить контур потерян", "mezo_read.py", 'if any(words in error["internal"] for words in _UNKNOWN):', "if False:", "⑫"),
     ("базу соседа читает своя служба", "share-rules.py", "mezo_read.connect(their_db, their_client(their_db), quiet=True)", "mezo_read.connect(their_db, __file__, quiet=True)", "⑭"),
-    ("старой службе соседа советуют обновить наш контур", "share-rules.py", '.removesuffix(" Обновите контур: update-tools.py --apply")', "", "⑭"),
     ("правила соседу пишет своя служба", "share-rules.py", 'mezo_wall.call_body(their_client(their_db), "rules-transfer"', 'mezo_wall.call_body(__file__, "rules-transfer"', "⑱"),
     ("старая служба соседа не названа", "share-rules.py", "    if code == 64:", "    if code == 640:", "㉑"),
     ("потерянный ответ о правилах сошёл за успех", "share-rules.py", 'if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\\n":', "if code == 0:", "㉒"),

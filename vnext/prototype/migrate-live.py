@@ -65,13 +65,14 @@ def open_db(db_path: str, allow_live: bool) -> sqlite3.Connection:
         real = p.absolute()
 
     print(f"📂 БАЗА: {real}")
-    if not p.exists():
+    base = mezo_paths.real_db(real)
+    if not base.exists():
         sys.exit(f"⛔ ОТКАЗ: файла нет. Проверь путь — молчаливая опечатка увела бы прогон "
                  f"в другую базу или создала пустышку.")
 
     is_live = False
     try:
-        is_live = real == LIVE_DB.resolve()
+        is_live = base == mezo_paths.real_db(LIVE_DB).resolve()
     except OSError:
         is_live = str(real).lower() == str(LIVE_DB).lower()
 
@@ -82,7 +83,7 @@ def open_db(db_path: str, allow_live: bool) -> sqlite3.Connection:
                  f"   Если слово есть — повтори с {GUARD_FLAG}.")
     print("   ⚠️ ЭТО ЖИВАЯ БАЗА, флаг снят вручную." if is_live else "   ✅ не живая база — песочница/копия")
 
-    con = sqlite3.connect(str(p))
+    con = sqlite3.connect(str(base))
     con.execute("PRAGMA foreign_keys = ON")
     return con
 

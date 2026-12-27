@@ -70,6 +70,59 @@ def _connect_read(db, timeout: float = 5.0):
     return mezo_read.connect(db, __file__, timeout=timeout, quiet=True)
 
 
+# ═══ ГДЕ ЛЕЖИТ САМА БАЗА: ОТКАЗ ЧТЕНИЯ МИМО СЛУЖБЫ (scripts/read-guard.py, по умолчанию выключен) ═══
+# Когда он включён, база лежит в <каталог базы>/wall/base/, а на её прежнем месте — указатель: маленькая база, где вместо таблиц
+# представления, отвечающие отказом с причиной. Адрес базы для всех прежний: куда она переехала, знает служба. Программа, которая
+# открывает файл сама по праву (копия базы, установщик, шаг схемы), берёт путь у real_db.
+READ_GUARD_ID = 0x4D5A5244          # application_id указателя; то же число — PointerId в службе (vnext/service/GordiWall/Sqlite.cs)
+_POINTERS = {}                      # (путь, том, номер файла) → указатель ли это
+
+
+def moved_db(path) -> Path:
+    """Место базы при включённом отказе чтения. Имя файла прежнее: две базы одного каталога там не столкнутся."""
+    return Path(path).parent / "wall" / "base" / Path(path).name
+
+
+def is_pointer(path) -> bool:
+    """На этом месте указатель, а не сама база. Судит по заголовку, базу не открывает; нет файла — нет и указателя."""
+    try:
+        st = os.stat(path)
+        key = (str(path), st.st_dev, st.st_ino)
+        if key not in _POINTERS:    # один раз на файл: на Linux закрытие файла снимает все замки процесса на нём
+            with open(path, "rb") as f:
+                _POINTERS[key] = f.read(72)[68:] == READ_GUARD_ID.to_bytes(4, "big")
+        return _POINTERS[key]
+    except OSError:
+        return False
+
+
+def pointer_of(path):
+    """Прежнее место базы — если назван файл, который лежит за указателем; иначе None."""
+    path = Path(path)
+    was = path.parent.parent.parent / path.name
+    return was if moved_db(was) == path and is_pointer(was) else None
+
+
+def _refuse_half_moved(path) -> None:
+    """Базы на прежнем месте нет, а на новом она лежит: включение отказа чтения оборвалось между двумя переносами. Отказ с командой,
+    а не поиск дальше: выше по дереву может стоять база другого контура."""
+    if moved_db(path).is_file():
+        path = Path(path).resolve()
+        sys.exit(f"ERR: база контура цела и лежит в {moved_db(path).as_posix()}, а на прежнем месте её нет: включение отказа чтения "
+                 f"оборвалось.\n     Довести до конца: python \"{(path.parent / 'scripts' / 'read-guard.py').as_posix()}\" "
+                 f"--db \"{path.as_posix()}\"")
+
+
+def real_db(path) -> Path:
+    """Файл самой базы — для программы, которая открывает его сама: за указателем либо тот, что назван."""
+    if is_pointer(path):
+        if moved_db(path).is_file():
+            return moved_db(path)
+        sys.exit(f"ERR: база контура не на месте: в {path} только указатель, а самого файла {moved_db(path).as_posix()} нет.")
+    _is_db_file(path)               # база только на новом месте — отказ назовёт команду
+    return Path(path)
+
+
 # ═══ ПУСТОЙ ФАЙЛ БАЗЫ — НЕ БАЗА (починка (б), этап Э4 карточки #678, 2026-10-06) ═════════════════
 # Признак «файл mezosync.db есть» не отличал базу от пустышки нулевой длины. Пустышку оставляет
 # sqlite3.connect по несуществующему пути: так 20.08 в корне основного клона пакета появился
@@ -87,9 +140,12 @@ def _is_db_file(path) -> bool:
     """Файл базы, а не пустышка: существует, это файл, и он не пуст. Беда чтения — «не база»."""
     try:
         path = Path(path)
-        return path.is_file() and path.stat().st_size > 0
+        found = path.is_file() and path.stat().st_size > 0
     except OSError:
         return False
+    if not found:
+        _refuse_half_moved(path)
+    return found
 
 
 def _empty_db_note(walk_from, exact=()) -> str:
@@ -556,7 +612,7 @@ def _legacy_hint(key: str, candidates: list):
         if where is None and key in _LEGACY_META_KEYS and db is not None:
             con = _connect_read(db, timeout=2)
             try:
-                row = con.named("meta-value", key=key).fetchone()
+                row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
             finally:
                 con.close()
             if row and row[0]:
@@ -956,6 +1012,8 @@ def resolve_db(arg, script_file, must_exist: bool = True,
         raise                                   # отказ по аренде — намеренный выход, пропускаем
     except Exception:                           # noqa: BLE001
         pass                                    # модуля нет / база занята — работаем как прежде
+    if must_exist:
+        _is_db_file(db)                         # база только на новом месте — отказ назовёт команду
     if must_exist and not db.exists():
         # ⚠️ При АБСОЛЮТНОМ --db корень не вычислялся вовсе (и не нужен) — прежний текст
         # отказа ссылался на root и ПАДАЛ на собственном сообщении (UnboundLocalError
@@ -1044,9 +1102,6 @@ class CoordinatorLookup(NamedTuple):
 
 
 def _alive_roles(con):
-    """[(роль, причина)] живых ролей с непустой причиной. Своим соединением sqlite3 сюда приходят программы, которые пишут."""
-    if hasattr(con, "named"):
-        return [(r[0], r[3]) for r in con.named("role-list", role=None) if r[1] == "alive" and r[3] is not None]
     return con.execute(_ALIVE_ROLES_SQL).fetchall()
 
 

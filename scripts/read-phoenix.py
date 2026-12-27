@@ -199,13 +199,13 @@ def md_phase(conn):
     слова говорят, что именно. Наличие правила само по себе фазу НЕ определяет (issue #37).
     """
     try:
-        row = conn.named("rule-status", key=MD_RULE).fetchone()
+        row = conn.execute("SELECT status FROM rules WHERE rule_key = ?", (MD_RULE,)).fetchone()
     except sqlite3.OperationalError:
         return None, ""
     if not row or (row[0] or "active") != "active":
         return None, ""
     try:
-        got = next(conn.named("meta-value", key=MD_PHASE_KEY), None)
+        got = conn.execute("SELECT value FROM meta WHERE key = ?", (MD_PHASE_KEY,)).fetchone()
     except sqlite3.OperationalError:
         return "unknown", "таблицы meta в базе нет"
     value = (got[0] if got else "") or ""
