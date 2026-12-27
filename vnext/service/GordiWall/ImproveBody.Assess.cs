@@ -151,7 +151,7 @@ internal static partial class ImproveBody
         HasTable(conn, "improve_class_log")
         && conn.One("SELECT COUNT(*) FROM pragma_table_info('improve_class_log') WHERE name = 'cost_kind'")![0] is 1L;
 
-    private static int Assess(BodyOutput io, Args a, WriteItem? measure)
+    private static int Assess(BodyOutput io, Args a)
     {
         var m = a.Assess!;
         var what = m.Skip ? "оценка" : "мера";
@@ -189,9 +189,6 @@ internal static partial class ImproveBody
                         + "<КОНТУР>/.mezosync/scripts/migrations/<шаг>.py (порядок — документ выпуска); база не тронута");
             throw new CardsExit(1);
         }
-
-        // До замка: сбой проверки считается отдельным соединением
-        if (measure is not null && !WriteChecks.BiteBroken("no-call-measure")) WriteChecks.BeforeMeasure(io, conn, measure, "⛔ мера НЕ записана");
 
         // Проверки и запись — одной транзакцией под замком записи с самого начала: две одновременные оценки одного класса
         // иначе обе увидели бы его «новым». Отказ ниже — откат закрытием соединения
