@@ -30,7 +30,7 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
   ⑰–㉑ перенаправления с `&` и ключи интерпретатора — разбор у самих случаев
   ㉒ точная команда, напечатанная отказом, проходит
   ㉓ ВСТРЕЧНЫЙ к ㉒: слово обхода в кавычках, с другим значением, у другой команды или после → ОТКАЗ   РАЗЛИЧАЮЩИЙ
-  ㉔ через entry.py: отказ приходит ответом Claude Code, а команда без обрезки — без ответа             РАЗЛИЧАЮЩИЙ
+  ㉔ через entry.py: отказ приходит ответом Claude Code; команда без обрезки и та же обрезка в PowerShell — без ответа   РАЗЛИЧАЮЩИЙ
 
     python bite-pipe-hook.py [--break]       --break — после случаев нарочные поломки в копии обработчика
 
@@ -103,8 +103,8 @@ def retry_of(refusal: str) -> str:
     return refusal.partition(RETRY)[2]
 
 
-def through_entry(contour: pathlib.Path, cmd: str) -> dict:
-    event = {"hook_event_name": "PreToolUse", "session_id": "chat-1", "cwd": ".", "tool_name": "Bash", "tool_input": {"command": cmd}}
+def through_entry(contour: pathlib.Path, cmd: str, tool: str = "Bash") -> dict:
+    event = {"hook_event_name": "PreToolUse", "session_id": "chat-1", "cwd": ".", "tool_name": tool, "tool_input": {"command": cmd}}
     r = subprocess.run([*START, str(contour / ".mezosync" / "scripts" / "hooks" / "entry.py")],
                        input=json.dumps(event).encode(), capture_output=True, timeout=120, env=mezo_stand.stand_env(contour))
     return json.loads(r.stdout or b"{}").get("hookSpecificOutput", {}) if r.returncode == 0 else {"код": r.returncode}
@@ -302,10 +302,12 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
     shutil.copy2(HOOKS / "entry.py", hooks)
     shutil.copy2(handler, hooks / "pipe_output.py")
     refused, silent = through_entry(contour, f"{tool} | head -5"), through_entry(contour, tool)
-    case("㉔ через entry.py: отказ приходит ответом Claude Code, а команда без обрезки — без ответа",
-         refused.get("permissionDecision") == "deny" and silent == {}
+    other = through_entry(contour, f"{tool} | head -5", "PowerShell")       # совет из отказа там не подействовал бы
+    case("㉔ через entry.py: отказ приходит ответом Claude Code; без обрезки и в PowerShell — без ответа",
+         refused.get("permissionDecision") == "deny" and silent == {} and other == {}
          and retry_of(refused.get("permissionDecisionReason", "")) == f"{SWITCH}=off {tool} | head -5",
-         f"обрезанная — {refused.get('permissionDecision', 'пропущена')}, целая — {silent.get('permissionDecision', 'пропущена')}", differ=True)
+         f"обрезанная — {refused.get('permissionDecision', 'пропущена')}, целая — {silent.get('permissionDecision', 'пропущена')}, "
+         f"обрезанная в PowerShell — {other.get('permissionDecision', 'пропущена')}", differ=True)
     return list(dict.fromkeys(FAILED))
 
 
@@ -319,6 +321,7 @@ BREAKS = (
      "places.append(links[i][0] + LEAD.match(text).end())", "places.append(0)", "㉒"),
     ("слово обхода отпускает, где бы ни стояло", "    if not places:\n", '    if not places or f"{SWITCH}={OFF}" in cmd:\n', "㉓"),
     ("обработчик не объявляет событие", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PostToolUse": "Bash"}', "㉔"),
+    ("останавливают и в PowerShell", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PreToolUse": "Bash|PowerShell"}', "㉔"),
 )
 
 
