@@ -354,11 +354,31 @@ jobs:
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-memory-write.py
 
+      # Проверки записки, объявления, карточки и памяти роли до записи: пароль, чужая роль, просьба без карточки, готовый
+      # сигнал, счёт отказов; номер чата, который шлют программы, и счёт их собственных отказов. Базу строит сама; поломки
+      # службы вложены в одну её копию (одна сборка) и включаются переменной среды. Без службы — отказ, код 2.
+      - name: Приёмка проверок записи и счёта отказов (bite-write-checks.py)
+        if: matrix.part == 2
+        run: python pack/vnext/prototype/bite-write-checks.py
+
       # Строка, исчезнувшая из памяти роли при сохранении раздела, ложится в архив памяти, а пробуждение и поиск о ней говорят.
       # Базу строит сама; поломки службы вложены в одну её копию (одна сборка). Без службы — отказ, код 2.
       - name: Приёмка исчезнувшего из памяти (bite-memory-lost.py)
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-memory-lost.py
+
+      # Переписанный запрет роли показан при сохранении парой «было → стало», при переносе куска остаётся в разделе; второй
+      # чат той же роли не затирает первого; о сохранении напоминают backlog.py и write-message.py. Базу строит сама; поломки
+      # службы вложены в одну её копию (одна сборка). Без службы — отказ, код 2.
+      - name: Приёмка запретов, второго чата и напоминания (bite-memory-keep.py)
+        if: matrix.part == 2
+        run: python pack/vnext/prototype/bite-memory-keep.py
+
+      # Строки памяти сверяются с карточками, правами и правилами: спорное названо, а «не смогла проверить» не выдано за
+      # «такого нет». Базу строит сама, нарочные поломки — в копиях программ. Без службы — отказ, код 2.
+      - name: Приёмка сверки памяти с базой (bite-memory-facts.py)
+        if: matrix.part == 2
+        run: python pack/vnext/prototype/bite-memory-facts.py
 
       # Чтение базы через службу: на одной базе ответы и отказы mezo_read.py сличаются с sqlite3, запись не проходит, отказ
       # службы не похож на «строк нет». С --break — десять нарочных поломок: пять в копии клиента, пять в копии службы (сборки).
@@ -409,6 +429,13 @@ jobs:
         if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-named.py --break
 
+      # Запросы к правилам, правам и ролям лежат в службе; текст SQL к любой таблице в программах — только в местах из
+      # перечня с причинами, а действует ли правило, решает одно условие на всех. С --break — десять нарочных поломок, пять из
+      # них в копиях службы.
+      - name: Приёмка именованных запросов к правилам, правам и ролям (bite-rules-named.py)
+        if: matrix.part == 4
+        run: python pack/vnext/prototype/bite-rules-named.py --break
+
       # Большой раздел памяти разгружается строками, и кусок архива отдаётся дословно: блок в 190 000 знаков внутри одной пары
       # оград делится, непарная ограда и чужая версия — отказ. С --break — восемь нарочных поломок, заменами в копии программы.
       - name: Приёмка переноса памяти строками (bite-memory-archive-lines.py)
@@ -434,6 +461,46 @@ jobs:
       - name: Приёмка возврата к прежней версии (bite-update-tools-back.py)
         if: matrix.part == 2
         run: python pack/vnext/prototype/bite-update-tools-back.py
+
+      # Строки hook при обновлении: ставятся и меняются вместе с версией, при возврате к версии без них — снимаются. Учебный
+      # пакет из трёх версий и служба — как у приёмки возврата: ни dotnet, ни контура не нужно.
+      - name: Приёмка строк hook при обновлении контура (bite-hooks-update.py)
+        if: matrix.part == 2
+        run: python pack/vnext/prototype/bite-hooks-update.py
+
+      # Входная программа hook: ответы нескольких обработчиков сводятся в один, упавший, зависший и печатающий лишнее чата не
+      # останавливает, код 2 наружу не выходит. Обработчики — учебные; ни службы, ни контура не нужно.
+      - name: Приёмка входной программы hook (bite-hooks-entry.py)
+        if: matrix.part == 3
+        run: python pack/vnext/prototype/bite-hooks-entry.py
+
+      # Строки hook в .claude/settings.json: чужое не тронуто, снятое руками названо и не возвращено. Последний случай собирает
+      # контур с нуля и судит его проверкой установки: ему нужна служба; остальным — нет.
+      - name: Приёмка строк hook в настройках контура (bite-hooks-install.py)
+        if: matrix.part == 3
+        run: python pack/vnext/prototype/bite-hooks-install.py
+
+      # Обязательные строки помощнику: весь текст на событии SubagentStart, вход помощника не меняется, текст в пакете один.
+      # Служба не нужна; с --break — четыре нарочные поломки в копии обработчика.
+      - name: Приёмка обязательных строк помощнику (bite-helper-lines.py)
+        if: matrix.part == 1
+        run: python pack/vnext/prototype/bite-helper-lines.py --break
+
+      # Два отказывающих hook: обрезка вывода инструментов и команды git, забирающие чужое. Точная команда, напечатанная
+      # отказом, обязана пройти. Служба не нужна; с --break — нарочные поломки в копиях обработчиков.
+      - name: Приёмка запрета обрезки вывода (bite-pipe-hook.py)
+        if: matrix.part == 1
+        run: python pack/vnext/prototype/bite-pipe-hook.py --break
+
+      - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
+        if: matrix.part == 1
+        run: python pack/vnext/prototype/bite-shared-repo-guard.py --break
+
+      # Ответ владельца в окне вопроса: обработчик hook и команда window службы вместе, записи разговоров выдуманные. Базу
+      # строит сама; поломки службы вложены в одну её копию (одна сборка). Без службы — отказ, код 2.
+      - name: Приёмка записи ответа владельца из окна вопроса (bite-owner-answer.py)
+        if: matrix.part == 3
+        run: python pack/vnext/prototype/bite-owner-answer.py
 
       # Час слова владельца: check-owner-word-hour.py отличает час ответа от часа вопроса, write-message.py с часом
       # вопроса записку не пишет. Записи чатов — свои, в домашней папке случая; базу строит сама, программы зовёт из
@@ -710,6 +777,12 @@ jobs:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-feed-named.py
 
+      # Та же приёмка, что в задании python: ответы на те же вопросы даёт winsqlite3.
+      - name: Приёмка именованных запросов к правилам, правам и ролям (bite-rules-named.py)
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-rules-named.py
+
       # Та же приёмка, что в задании python: концы строк в файлах выгрузок и смерть процесса службы здесь — по-виндоусовски.
       - name: Приёмка чтения базы выгрузками и замерами через службу (bite-exports-read.py)
         env:
@@ -739,6 +812,15 @@ jobs:
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-house-marks.py
+
+      # Та же приёмка, что в задании python: процессы, каналы вывода и потоки на Windows устроены иначе.
+      - name: Приёмка входной программы hook (bite-hooks-entry.py)
+        run: python vnext/prototype/bite-hooks-entry.py
+
+      # Та же приёмка, что в задании python: на Windows один каталог пишется по-разному (буква диска, короткое имя, /c/… из Git Bash),
+      # а журнал чата блокируется другим средством.
+      - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
+        run: python vnext/prototype/bite-shared-repo-guard.py
 
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

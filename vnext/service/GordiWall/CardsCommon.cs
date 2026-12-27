@@ -8,9 +8,12 @@ namespace GordiWall;
 /// sys.exit(код) и sys.exit(текст) у инструментов карточек: прерывает команду, не трогая уже напечатанное.
 /// Бросают общие куски (CardsCommon, RefsCheck); тело ловит его в Run и возвращает <see cref="Code"/>.
 /// </summary>
-internal sealed class CardsExit(int code) : Exception
+internal sealed class CardsExit(int code, string? check = null) : Exception
 {
     public int Code { get; } = code;
+
+    /// <summary>Имена проверок записи, которые отказали (WriteChecks); null — отказало само тело.</summary>
+    public string? Check { get; } = check;
 }
 
 /// <summary>

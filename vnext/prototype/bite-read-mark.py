@@ -100,7 +100,7 @@ BREAKS = {
     "foreign-chat": ("касание не смотрит, за кем записан чат", [
         ("service:FeedWriteBody.ReadTouch.cs", "        if (foreign.Count > 0)\n",
          "        if (foreign.Count > 0 && role.Length == 0)\n"),
-    ], {"K6", "K9b", "D2b", "K6b"}),
+    ], {"K6", "D2b", "K6b"}),
     "save-no-touch": ("save-phoenix не зовёт проверку нового чата", [
         ("save-phoenix.py", "return read_mark_request(conn, touch=actor == role and not args.dry_run,",
          "return read_mark_request(conn, touch=False,"),
@@ -110,10 +110,12 @@ BREAKS = {
          "        if (hand != role || !TouchTables.All(TableNames(conn).Contains)) return [];\n",
          "        if (!TouchTables.All(TableNames(conn).Contains)) return [];\n"),
     ], {"K9a"}),
+    # K9b и K9c этих двух поломок больше не видят: запись из чата чужой роли отказана раньше касания и снимка
+    # (WriteCheck.ForeignChat.cs). Снимок из чата, записанного за двумя ролями, судит K9d
     "remember-owner": ("снимок не смотрит, за кем записан чат", [
         ("service:FeedWriteBody.ReadSnapshot.cs", "            if (foreign.Count > 0)\n                return !mineToo\n",
          "            if (foreign.Count > 0 && role.Length == 0)\n                return !mineToo\n"),
-    ], {"K9c", "K9d"}),
+    ], {"K9d"}),
     "restore-moves": ("--restore пишет снимок", [
         ("save-phoenix.py", '    reader["snapshot"] = None\n', "    pass  # ПОЛОМКА restore-moves\n"),
     ], {"K10", "K10b"}),
@@ -693,26 +695,38 @@ def k9a():
     return "снимок посева, окно пришло"
 
 
-@case("K9b", "чат COORD пишет тело PROTO без --actor: отметка и снимок не двигаются, окно цело")
+def refused(rc, out, s, before):
+    """Запись из чата чужой роли отказана, и память прежняя."""
+    need(rc == 1 and "записан за ролью COORD" in out and "--actor COORD" in out, f"код {rc}: {out[-400:]}")
+    need(body_of(s) == before, "текст раздела изменён")
+
+
+def body_of(s):
+    return s.q("SELECT body FROM phoenix WHERE role = ? AND section = 'state'", (ROLE,))
+
+
+@case("K9b", "чат COORD пишет тело PROTO без --actor: отказ с готовой командой; отметка и снимок прежние, окно цело")
 def k9b():
     s = build("k9b")
-    rc, out = s.sp(COORDCHAT, "--body", OWN_BODY + " · рука COORD")
-    need(rc == 0 and s.latest()[1] == "seed", f"снимок {s.latest()}")
+    before = body_of(s)
+    refused(*s.sp(COORDCHAT, "--body", OWN_BODY + " · рука COORD"), s, before)
+    need(s.latest()[1] == "seed", f"снимок {s.latest()}")
     need(s.mark() == 4422, f"чужой чат сдвинул отметку PROTO: #{s.mark()}")
     _, r = s.rm(NEW)
     need(shown(r) == WINDOW, f"показаны {shown(r)}")
-    return "отметка #4422, снимок посева, окно пришло"
+    return "отказ, отметка #4422, снимок посева, окно пришло"
 
 
-@case("K9c", "чат, бывший у PROTO (история), теперь записан за COORD: его запись тела снимок не двигает")
+@case("K9c", "чат, бывший у PROTO (история), теперь записан за COORD: его запись тела отказана, снимок прежний")
 def k9c():
     s = build("k9c", pre=[(HIST_ROW, ("PROTO", HIST))],
               post=[("UPDATE role_sessions SET transcript_id = ? WHERE role = 'COORD'", (HIST,))])
-    rc, out = s.sp(HIST, "--body", OWN_BODY + " · рука COORD через прежний чат PROTO")
-    need(rc == 0 and s.latest()[1] == "seed", f"снимок {s.latest()}")
+    before = body_of(s)
+    refused(*s.sp(HIST, "--body", OWN_BODY + " · рука COORD через прежний чат PROTO"), s, before)
+    need(s.latest()[1] == "seed", f"снимок {s.latest()}")
     _, r = s.rm(NEW)
     need(shown(r) == WINDOW, f"показаны {shown(r)}")
-    return "снимок посева, окно пришло"
+    return "отказ, снимок посева, окно пришло"
 
 
 @case("K9d", "сохранение state из чата, записанного за двумя ролями: снимок не пишется, строка об этом есть")
