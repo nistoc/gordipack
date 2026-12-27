@@ -383,10 +383,6 @@ def seed_memory(con: sqlite3.Connection) -> None:
                     [(*place, subject, text, len(text), i, len(body)) for i, (subject, text) in enumerate(
                         [("разное", "## Ёлка\n"), ("урок", "снимать гирлянду"), ("разное", "вешаю гирлянду на ёлку\n"), ("разное", "не про то")])])
     con.executemany("INSERT INTO phoenix_read_marks (role, at, read_mark, how) VALUES ('СТЕНД', ?, ?, 'save')", [(hour, 3), (hour, 5)])
-    # экзамену памяти: живое право роли и отметка о прошлом экзамене
-    con.execute("INSERT INTO role_rights (id, role, right_key, scope, note, kind, authorized_by, granted_at, source_ref) "
-                "VALUES (901, 'СТЕНД', 'tinsel', 'вешать мишуру', 'кроме верхней ветки', 'standing', 'владелец', ?, 'проба')", (hour,))
-    con.execute("INSERT INTO audit_log (id, actor_role, action, target, diff_md) VALUES (901, 'СТЕНД', 'memory_exam', 'phoenix.СТЕНД', '{}')")
 
 
 def seed_feed(con: sqlite3.Connection) -> None:
@@ -470,9 +466,6 @@ def named_queries() -> list[tuple[str, str, dict]]:
     for name, long, short in re.findall(r'\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', source, re.S):
         sql = re.sub(r"\{(?:RuleStatus\.)?(\w+)\}", lambda m: pieces[m[1]], long or short)
         queries.append((name, sql, {key: SAMPLES[key] for key in dict.fromkeys(re.findall(r":([a-z_]+)", sql))}))
-    unread = set(re.findall(r'^ +\["([^"]+)"\] = ', source, re.M)) - {name for name, _sql, _values in queries}
-    if unread:
-        raise SystemExit(f"🔴 текст запроса не стоит строкой у имени, сличить его не с чем: {', '.join(sorted(unread))}")
     return queries
 
 

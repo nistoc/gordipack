@@ -1302,10 +1302,10 @@ def main():
                 if p.stat().st_size == 0:
                     strays.append(p)
                     continue
-                c2 = sqlite3.connect(mezo_paths.file_uri(p), uri=True)
+                c2 = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
                 n = c2.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
                 c2.close()
-                if n == 0 and not mezo_paths.is_pointer(p):     # указатель соседнего контура: таблиц в нём и не должно быть
+                if n == 0:
                     strays.append(p)
             except sqlite3.Error:
                 pass                              # нечитаемое — не наш класс, молчим

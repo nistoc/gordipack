@@ -112,7 +112,7 @@ def main() -> int:
     ap.add_argument("--unfold", action="store_true", help="вернуть ВСЕ унесённые версии роли обратно")
     a = ap.parse_args()
     роль = a.role.strip().upper()
-    db = mezo_paths.real_db(a.db or mezo_paths.live_db())
+    db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
     if not db.exists():
         print(f"⛔ базы нет: {db}", file=sys.stderr); return 2
 

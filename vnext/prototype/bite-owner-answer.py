@@ -13,7 +13,9 @@
 контрольный (CONTROL): упади программа целиком — провалился бы и он.
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ: все вложены в одну копию исходников, каждую включает переменная среды (SWITCH_ENV), как у
-bite-card-close-answer.py. Копия не собралась (нет dotnet) — они не проверены, код 2; службы нет вовсе — отказ, код 2.
+bite-card-close-answer.py. На этой же копии идёт случай ON_COPY: срок на номер строки в жизни выходит на записи в гигабайты,
+а здесь часы службы переведены вперёд (LATE_CLOCK). Копия не собралась (нет dotnet) — случай и поломки службы не проверены,
+код 2; службы нет вовсе — отказ, код 2.
 
 ⚖️ ГРАНИЦЫ: входная программа hook (entry.py) и строки настроек — не здесь; когда Claude Code дописывает запись разговора,
 приёмка берёт из проб, а не проверяет.
@@ -24,8 +26,10 @@ import argparse
 import importlib
 import json
 import os
+import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -46,11 +50,12 @@ CHAT, NEIGHBOUR = "11111111-aaaa-4aaa-8aaa-111111111111", "22222222-bbbb-4bbb-8b
 HANDLER = "hooks/owner_answer.py"
 BODY = "OwnerWordWindow.cs"
 ENTRANCE = "OwnerWordBody.cs"
+RECORD = "OwnerWordWrite.cs"
 RECORDERS = ("owner-word.py", "find-owner-word.py")
 STAMP, HOUR = "2026-03-10T07:08:09.123Z", "2026-03-10 07:08:09 UTC"
 SWITCH_ENV = "BITE_OWNER_ANSWER_BREAK"
 
-# То, что делает entry.py: каталог scripts — первым в поиске модулей, событие — словарём, ответ — JSON
+# То, что делает entry.py: каталог scripts — первым в поиске модулей, зовётся только своё событие, оно — словарём, ответ — JSON
 RUNNER = '''import importlib.util, json, pathlib, sys
 scripts, contour, limit = sys.argv[1:]
 sys.path.insert(0, scripts)
@@ -59,19 +64,24 @@ spec = importlib.util.spec_from_file_location("handler", pathlib.Path(scripts) /
 handler = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(handler)
 handler.SERVICE_S = int(limit)
-reply = handler.handle(json.loads(sys.stdin.buffer.read().decode("utf-8")), pathlib.Path(contour))
-print(json.dumps(reply))
+event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+tools = handler.EVENTS.get(event["hook_event_name"])
+wanted = tools == "" or event.get("tool_name") in (tools or "").split("|")
+print(json.dumps(handler.handle(event, pathlib.Path(contour)) if wanted else None))
 '''
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ ══════════════════════════════════════════════════════════════════════════════════════
 # имя → (файл, образец, замена, случай, который она обязана провалить)
 SWITCH_HELPER = (
     BODY, "    private static WindowArgs ParseWindow(JsonElement request)\n",
-    "    /// <summary>Нарочная поломка приёмки bite-owner-answer.py: включена переменной среды.</summary>\n"
+    "    /// <summary>Нарочная поломка приёмки bite-owner-answer.py: включена переменной среды, имена — через запятую.</summary>\n"
     "    private static bool BiteBroken(string name) =>\n"
-    f"        Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") == name;\n"
+    f"        (Environment.GetEnvironmentVariable(\"{SWITCH_ENV}\") ?? \"\").Split(',').Contains(name);\n"
     "\n"
     "    private static WindowArgs ParseWindow(JsonElement request)\n")
+# Не поломка, а условие случая ON_COPY: для службы прошло на семь секунд больше, чем на деле
+LATE_CLOCK = (BODY, "clock.Elapsed > LineNumberLimit",
+              "clock.Elapsed + TimeSpan.FromSeconds(BiteBroken(\"late-clock\") ? 7 : 0) > LineNumberLimit")
 SERVICE_BREAKS = {
     "hour-is-now": (
         BODY, "        return new WindowRecord(at, stamp[..19].Replace('T', ' ') + \" UTC\",\n",
@@ -110,6 +120,25 @@ SERVICE_BREAKS = {
     "one-failure-stops-all": (
         BODY, "            catch (Exception e)     // беда одного ответа не держит остальные\n",
         "            catch (Exception e) when (!BiteBroken(\"one-failure-stops-all\"))\n", "⑭"),
+    "one-line-split": (
+        BODY, "                parts.Add(answer.Value.GetString());\n",
+        "                parts.AddRange(BiteBroken(\"one-line-split\") ? answer.Value.GetString()!.Split(\", \")"
+        " : [answer.Value.GetString()!]);\n", "②"),
+    "number-at-any-cost": (
+        BODY, "LineNumberLimit = TimeSpan.FromSeconds(6);",
+        "LineNumberLimit = TimeSpan.FromSeconds(BiteBroken(\"number-at-any-cost\") ? 600 : 6);", "⑮"),
+    "no-number-no-word": (
+        BODY, "LineNumberLimit) return null;",
+        "LineNumberLimit) return BiteBroken(\"no-number-no-word\") ? throw new TimeoutException(\"номер строки не найден\") : (long?)null;",
+        "⑮"),
+    "number-not-added-later": (
+        RECORD, "\"AND (coalesce(source_file,'')='' OR source_line IS NULL)\"",
+        "(BiteBroken(\"number-not-added-later\") ? \"AND coalesce(source_file,'')=''\""
+        " : \"AND (coalesce(source_file,'')='' OR source_line IS NULL)\")", "⑮"),
+    "same-file-not-recognized": (
+        RECORD, "!PyPath.Same(Stringify(row[\"source_file\"]), path))",
+        "(BiteBroken(\"same-file-not-recognized\") || !PyPath.Same(Stringify(row[\"source_file\"]), path)))", "⑮"),
+    "busy-as-lost": (BODY, "var passing = e is ", "var passing = !BiteBroken(\"busy-as-lost\") && e is ", "⑯"),
 }
 CLIENT_BREAKS = {
     "waiting-as-decided": (HANDLER, "        if reply[\"outcome\"] != \"waiting\":\n", "        if True:\n", "⑦"),
@@ -120,37 +149,48 @@ CLIENT_BREAKS = {
     "foreign-fresh-taken": (HANDLER, "        if last or answer[\"session\"] == session:\n", "        if True:\n", "⑬"),
     "closed-chat-ignored": (HANDLER, "        if last or answer[\"session\"] == session:\n",
                             "        if answer[\"session\"] == session:\n", "⑬"),
+    "next-message-not-heard": (HANDLER, "\"Stop\": \"\", \"UserPromptSubmit\": \"\"}", "\"Stop\": \"\"}", "⑤"),
+    "delay-not-told-at-all": (HANDLER, "\"Stop\": \"\", \"UserPromptSubmit\": \"\"}", "\"Stop\": \"\"}", "⑧"),
+    "service-asked-for-nothing": (HANDLER, "    if not answers:\n        return None\n", "", "⑧"),
+    "service-limit-over-entry": (HANDLER, "SERVICE_S = 12 ", "SERVICE_S = 120 ", "⑫"),
+    "foreign-taken-in-a-minute": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 60 ", "⑬"),
+    "foreign-waits-two-hours": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 7000 ", "⑬"),
 }
 BREAKS = {**SERVICE_BREAKS, **CLIENT_BREAKS}
 CONTROL = "⑨"                           # простой ответ до конца: жива ли программа под поломкой
+ON_COPY = "⑮"                           # идёт только на копии службы: условие LATE_CLOCK вложено в неё
 
 CASE_NAMES = {
     "①": "один ответ: к концу хода он в базе; текст, час, чат, файл, номер строки и вопрос равны записи разговора, "
          "хотя запись больше куска чтения, а база отказывает всем, кроме службы; роли в минуту ответа сказано, что записывать не надо",
-    "②": "несколько выборов и приписка владельца — одно слово, каждое на своей строке",
+    "②": "несколько выборов и приписка владельца — одно слово: списком — каждый выбор на своей строке, одной строкой — дословно, "
+         "как пришли",
     "③": "одинаковые ответы на два вопроса — одно слово с обоими вопросами, другой ответ — своим словом",
     "④": "«не ответил» и «без предпочтения» не слова; рядом с ними настоящий ответ записан один",
     "⑤": "ход прерван сразу после ответа: в базе ничего, роли названы ответ, час и готовая команда; команда записывает",
     "⑥": "сразу после ответа разговор сжат — ответ записан",
     "⑦": "за ответом только вложение, результат другого инструмента, работа помощника и повреждённая строка: молчание, "
          "файл ждёт; написала модель — записан",
-    "⑧": "службы нет: в конце хода молчание, со следующим сообщением причина, файл цел; служба вернулась — записан",
+    "⑧": "службы нет: пока ответов нет, её и не зовут; с ответом — в конце хода молчание, со следующим сообщением причина, файл "
+         "цел; служба вернулась — записан",
     "⑨": "чат без роли — в базе первые восемь знаков его номера",
     "⑩": "тот же ответ пришёл второй раз — в базе одна строка",
     "⑪": "ответила программа: в базе ничего, роли назван источник",
-    "⑫": "служба не ответила в срок: файл цел, причина названа",
-    "⑬": "чужой ответ: свежий не тронут; старше часа забран и записан ролью своего чата; разговор на нём оборвался или "
+    "⑫": "служба не ответила в срок: файл цел, причина названа; сроки вложены — поиск номера строки, ответ службы, обработчик",
+    "⑬": "чужой ответ: моложе часа не тронут; старше часа забран и записан ролью своего чата; разговор на нём оборвался или "
          "запись пропала — роли сказано спросить владельца, файл убран",
     "⑭": "негодная запись одного ответа не мешает записать другой, причина названа",
+    "⑮": "номер строки за шесть секунд не найден: слово записано без него; owner-word.py source дописывает номер, файл тот же",
+    "⑯": "база занята, а ответу больше часа: он не потерян — файл ждёт, причина названа; база освободилась — записан",
 }
 
 
 class Run(kit.Run):
     """Прогон общего набора; контур случая — каталог со своим .mezosync."""
 
-    def env(self, where: Path, **extra) -> dict:
-        switch = {SWITCH_ENV: self.switch} if self.switch else {}
-        return kit.case_env(where, container=where / CONTOUR, **switch, **extra)
+    def env(self, where: Path, *also: str, **extra) -> dict:
+        """also — что включить в копии службы сверх поломки этого прогона."""
+        return kit.case_env(where, container=where / CONTOUR, **{SWITCH_ENV: ",".join(filter(None, (self.switch, *also)))}, **extra)
 
     def scripts(self, kind: str) -> Path:
         if kind == "off" and kind not in self._dirs:        # копия без адреса службы
@@ -166,14 +206,14 @@ class Run(kit.Run):
 class Scene:
     """Один контур и один разговор: события hook и строки записи — в том порядке, в каком их даёт Claude Code."""
 
-    def __init__(self, run: Run, tag: str, role: str | None = OWNER):
+    def __init__(self, run: Run, tag: str, role: str | None = OWNER, also: str = ""):
         self.run = run
         self.where, db = run.base(tag)
         self.contour = self.where / CONTOUR
         self.db = self.contour / ".mezosync" / "mezosync.db"
         self.db.parent.mkdir(parents=True)
         shutil.move(db, self.db)
-        run.env(self.where)             # заводит домашнюю папку случая
+        self.env = run.env(self.where, also)        # заводит и домашнюю папку случая
         self.talk = self.where / "home" / ".claude" / "projects" / "proba" / f"{CHAT}.jsonl"
         self.talk.parent.mkdir(parents=True)
         self.lines = 0
@@ -215,7 +255,7 @@ class Scene:
         event = {"hook_event_name": name, "session_id": chat, "transcript_path": str(self.talk), **more}
         r = subprocess.run([sys.executable, "-I", "-c", RUNNER, str(self.run.scripts(kind)), str(self.contour), limit],
                            input=json.dumps(event).encode("ascii"), capture_output=True, cwd=str(self.where),
-                           env=self.run.env(self.where), timeout=120)  # env: caller — среда случая
+                           env=self.env, timeout=120)  # env: caller — среда случая
         if r.returncode:
             return f"ОБРАБОТЧИК УПАЛ: {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
         return (json.loads(r.stdout) or {}).get("context", "")
@@ -237,9 +277,9 @@ class Scene:
     def files(self) -> list:
         return sorted(p.name for p in (self.contour / ".mezosync" / ".hook-state" / "answers").iterdir())
 
-    def grow_old(self) -> None:
+    def grow_old(self, seconds: int = 7200) -> None:
         for path in (self.contour / ".mezosync" / ".hook-state" / "answers").iterdir():
-            os.utime(path, (time.time() - 7200,) * 2)
+            os.utime(path, (time.time() - seconds,) * 2)
 
 
 def told(*checks) -> tuple:
@@ -271,10 +311,11 @@ def case_one(run) -> tuple:
 
 def case_choices(run) -> tuple:
     s = Scene(run, "choices")
-    s.answer({"Что берём?": ["первое", "третье"]}, result={"annotations": {"Что берём?": {"preview": "вид", "notes": "но не сразу"}}})
+    s.answer({"Что берём?": ["первое", "третье"], "Что ещё?": "второе, четвёртое"},
+             result={"annotations": {"Что берём?": {"preview": "вид", "notes": "но не сразу"}}})
     s.model()
     s.turn_end()
-    return told((f"слово: {s.texts()}", s.texts() == ["первое\nтретье\nно не сразу"]))
+    return told((f"слова: {s.texts()}", s.texts() == ["первое\nтретье\nно не сразу", "второе, четвёртое"]))
 
 
 def case_same_answers(run) -> tuple:
@@ -344,13 +385,15 @@ def case_nothing_after(run) -> tuple:
 
 def case_service_off(run) -> tuple:
     s = Scene(run, "service-off")
+    idle = s.message(kind="off") + s.turn_end(kind="off")
     s.answer({"Берём?": "берём"})
     s.model()
     end = s.turn_end(kind="off")
     said = s.message(kind="off")
     files = s.files()
     s.turn_end()
-    return told((f"в конце хода молчание: {end[:80]}", not end), ("файл цел", len(files) == 1),
+    return told((f"до ответа молчание: {idle[:80]}", not idle), (f"в конце хода молчание: {end[:80]}", not end),
+                ("файл цел", len(files) == 1),
                 (f"со следующим сообщением причина: {said[:200]}", "пока не записаны" in said and "служб" in said),
                 (f"служба вернулась — записан: {s.texts()}", s.texts() == ["берём"]))
 
@@ -391,16 +434,22 @@ def case_late_service(run) -> tuple:
     s.model()
     (s.where / "body").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")       # подставная служба молчит
     said = s.message(kind="fake", limit="1")
-    return told((f"причина названа: {said[:200]}", "служба не ответила за 1 с" in said), ("файл цел", len(s.files()) == 1))
+    scripts = run.scripts("fake")
+    limits = [int(re.search(pattern, source_of(folder, file))[1]) for folder, file, pattern in (
+        (kit.SERVICE_DIR, BODY, r"LineNumberLimit = TimeSpan\.FromSeconds\((\d+)\)"),
+        (scripts, HANDLER, r"(?m)^SERVICE_S = (\d+)"), (scripts, "hooks/entry.py", r"(?m)^DEADLINE_S = (\d+)"))]
+    return told((f"причина названа: {said[:200]}", "служба не ответила за 1 с" in said), ("файл цел", len(s.files()) == 1),
+                (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2]))
 
 
 def case_foreign(run) -> tuple:
     s = Scene(run, "foreign")
     s.answer({"Берём?": "берём"})
     s.model()
+    s.grow_old(3000)
     s.message(chat=NEIGHBOUR)
     fresh = s.texts(), len(s.files())
-    s.grow_old()
+    s.grow_old(3700)
     s.turn_end(chat=NEIGHBOUR)
     taken = [(row[0], row[2]) for row in s.words()]
     s.answer({"Точно?": "точно"}, id="toolu_cut")
@@ -410,7 +459,8 @@ def case_foreign(run) -> tuple:
     s.grow_old()
     s.talk.rename(s.talk.with_suffix(".gone"))
     gone = s.message(chat=NEIGHBOUR)
-    return told((f"свежий не тронут: {fresh}", fresh == ([], 1)), (f"старый забран ролью своего чата: {taken}", taken == [("берём", OWNER)]),
+    return told((f"в пятьдесят минут не тронут: {fresh}", fresh == ([], 1)),
+                (f"старый забран ролью своего чата: {taken}", taken == [("берём", OWNER)]),
                 (f"разговор оборвался — спросить: {cut[:160]}", "«точно»" in cut and "спроси" in cut),
                 (f"запись пропала — спросить: {gone[:160]}", "НЕ записан" in gone and "Спроси" in gone),
                 (f"лишнего не записано: {s.texts()}", s.texts() == ["берём"]), (f"файлы убраны: {s.files()}", not s.files()))
@@ -426,9 +476,41 @@ def case_one_bad(run) -> tuple:
                 (f"негодный ждёт: {s.files()}", s.files() == ["toolu_1.json"]))
 
 
+def case_no_line_number(run) -> tuple:
+    s = Scene(run, "no-line-number", also="late-clock")
+    line = s.answer({"Что берём?": "берём оба"})
+    s.model()
+    s.turn_end()
+    before, files = [(row[0], *row[4:6]) for row in s.words()], s.files()
+    r = kit.run_py(run.scripts("real") / "owner-word.py", ["--db", s.db, "source", "--apply"], env=s.env, cwd=s.where)
+    after = [(row[0], *row[4:6]) for row in s.words()]
+    return told((f"слово записано без номера: {before}", before == [("берём оба", s.talk.as_posix(), None)]),
+                ("файл ответа убран", not files),
+                (f"source дописал номер {line} (код {r.code}{kit.tail(r)}): {after}",
+                 r.code == 0 and len(after) == 1 and Path(after[0][1]) == s.talk and after[0][2] == line))
+
+
+def case_base_is_busy(run) -> tuple:
+    s = Scene(run, "busy")
+    s.answer({"Берём?": "берём"})
+    s.model()
+    s.grow_old()
+    busy = sqlite3.connect(s.db, isolation_level=None)
+    try:
+        busy.execute("BEGIN IMMEDIATE")         # читать базу можно, писать нельзя
+        said = s.message()
+    finally:
+        busy.close()
+    waits = s.texts(), len(s.files())
+    s.turn_end()
+    return told((f"причина названа: {said[:200]}", "пока не записан" in said and "locked" in said),
+                (f"ответ ждёт: {waits}", waits == ([], 1)), (f"база освободилась — записан: {s.texts()}", s.texts() == ["берём"]),
+                ("файл убран", not s.files()))
+
+
 CASES = {"①": case_one, "②": case_choices, "③": case_same_answers, "④": case_no_answer, "⑤": case_interrupted, "⑥": case_compacted,
          "⑦": case_nothing_after, "⑧": case_service_off, "⑨": case_no_role, "⑩": case_twice, "⑪": case_program,
-         "⑫": case_late_service, "⑬": case_foreign, "⑭": case_one_bad}
+         "⑫": case_late_service, "⑬": case_foreign, "⑭": case_one_bad, "⑮": case_no_line_number, "⑯": case_base_is_busy}
 
 
 # ═══ ПРОГОН ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -445,7 +527,7 @@ def source_of(folder: Path, file: str) -> str:
 
 def anchored() -> None:
     """Образец каждой поломки обязан встретиться в своём файле ровно один раз — иначе ломать нечего."""
-    for name, (file, anchor, _new, _case) in {"вставка": (*SWITCH_HELPER, ""), **BREAKS}.items():
+    for name, (file, anchor, _new, _case) in {"вставка": (*SWITCH_HELPER, ""), "часы": (*LATE_CLOCK, ""), **BREAKS}.items():
         n = source_of(kit.SCRIPTS if file == HANDLER else kit.SERVICE_DIR, file).count(anchor)
         if n != 1:
             raise kit.Refused(f"поломку «{name}» вложить некуда: образец встретился в {file} {n} раз — {anchor.strip()[:90]!r}")
@@ -467,30 +549,36 @@ def main() -> int:
     try:
         real_exe = Path(mezo_wall.locate(kit.SCRIPTS / kit.CLIENT))
         anchored()
-        stand = kit.Stand(mezo_stand.new("bite-owner-answer-"), real_exe, "")
+        # Полным именем: TEMP бывает коротким (RUNNER~1), искатель слов называет файл полным, и source счёл бы их разными
+        stand = kit.Stand(mezo_stand.new("bite-owner-answer-").resolve(), real_exe, "")
         stand.build_bases()
         mezo_stand.seed_roles(stand.full_db, [OWNER, OTHER])
     except (kit.Refused, mezo_wall.WallError) as e:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {kit.plain(str(e))[:400]}. Это не «провал» и не «принята».")
 
     clean, failed = Run(stand, "clean", {}, real_exe), []
-    for case in CASES:
-        ok, detail = judge(clean, case)
+
+    def show(run: Run, case: str) -> None:
+        ok, detail = judge(run, case)
         print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {kit.plain(detail)}")
         if not ok:
             failed.append(case)
 
+    for case in CASES:
+        if case != ON_COPY:
+            show(clean, case)
+
     broken_exe, unbuilt = None, ""
-    service_names = [n for n in names if n in SERVICE_BREAKS]
-    if service_names:
-        try:
-            broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, [SWITCH_HELPER, *(b[:3] for b in SERVICE_BREAKS.values())],
-                                                         stand.root / "broken-service")
-        except mezo_stand.BrokenServiceRefused as e:
-            unbuilt = kit.plain(str(e))[:300]
+    try:
+        broken_exe = mezo_stand.build_broken_service(
+            kit.SCRIPTS / kit.CLIENT, [SWITCH_HELPER, LATE_CLOCK, *(b[:3] for b in SERVICE_BREAKS.values())], stand.root / "broken-service")
+    except mezo_stand.BrokenServiceRefused as e:
+        unbuilt = kit.plain(str(e))[:300]
     if broken_exe:
         control = Run(stand, "control", {}, broken_exe, exe_is_broken=True)
-        off = [c for c in sorted({SERVICE_BREAKS[n][3] for n in service_names}) if not judge(control, c)[0]]
+        show(control, ON_COPY)
+        judged = {SERVICE_BREAKS[n][3] for n in names if n in SERVICE_BREAKS} - {ON_COPY}
+        off = [c for c in sorted(judged) if not judge(control, c)[0]]
         print(f"\n   контроль: копия службы с поломками, ни одна не включена — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
         failed += [f"контроль-{c}" for c in off]
 
@@ -503,18 +591,22 @@ def main() -> int:
         run = broken_run(stand, name, real_exe, broken_exe)
         ok, detail = judge(run, case)
         alive, why = judge(run, CONTROL)
-        good = not ok and not detail.startswith("сбой случая") and alive
+        sound = not {case, f"контроль-{case}"} & set(failed)        # провал и без поломки о поломке ничего не говорит
+        good = not ok and not detail.startswith("сбой случая") and alive and sound
         caught += good
         print(f"{'✅' if good else '🔴'} нарочная поломка «{name}»: случай {case} {'прошёл — поломка НЕ ПОЙМАНА' if ok else 'провален'}"
+              f"{'' if sound else '; он не проходит и без неё'}"
               f"{'' if alive else f'; провален и контрольный {CONTROL}: {kit.plain(why)[:200]}'}\n   {kit.plain(detail)[:220]}")
-    if skipped:
+    if not broken_exe:
         mezo_stand.accepted_with_skips()
-        print(f"⚪ НЕ ПРОВЕРЕНО: копия службы с поломками не собралась — {unbuilt}\n   поломки: {', '.join(skipped)}")
+        print(f"⚪ НЕ ПРОВЕРЕНО: копия службы с поломками не собралась — {unbuilt}\n"
+              f"   случай {ON_COPY}; поломки: {', '.join(skipped) or 'нет'}")
     good = not failed and caught == len(names) - len(skipped)
-    print(f"\n{'🔴 НЕ ПРИНЯТА' if not good else '⚪ ПРИНЯТА НЕ ЦЕЛИКОМ' if skipped else '✅ ПРИНЯТА'} — ИТОГ: случаев пройдено "
-          f"{len(CASES) - len([c for c in failed if c in CASES])} из {len(CASES)}" + (f", провалено {' '.join(failed)}" if failed else "")
+    passed = len(CASES) - len([c for c in failed if c in CASES]) - (not broken_exe)
+    print(f"\n{'🔴 НЕ ПРИНЯТА' if not good else '⚪ ПРИНЯТА НЕ ЦЕЛИКОМ' if not broken_exe else '✅ ПРИНЯТА'} — ИТОГ: случаев пройдено "
+          f"{passed} из {len(CASES)}" + (f", провалено {' '.join(failed)}" if failed else "")
           + f" · нарочных поломок поймано {caught} из {len(names)}")
-    return mezo_stand.finish(1 if not good else 2 if skipped else 0)
+    return mezo_stand.finish(1 if not good else 0 if broken_exe else 2)
 
 
 if __name__ == "__main__":

@@ -104,8 +104,8 @@ internal static class BridgeGroupsBody
         return 0;
     }
 
-    /// <summary>Path.exists() у Python: есть файл или каталог с таким путём. База, уехавшая на новое место, тоже есть.</summary>
-    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path) || SqliteDb.MovedAway(path);
+    /// <summary>Path.exists() у Python: есть файл или каталог с таким путём.</summary>
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
 
     /// <summary>
     /// sqlite3.connect(путь) у Python: строка как есть, флаги чтения, записи и создания (создавать нечего — путь проверен),

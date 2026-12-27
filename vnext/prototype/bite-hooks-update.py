@@ -19,9 +19,13 @@ hook снимает, снятое руками не возвращается б�
 """
 from __future__ import annotations
 
+import calendar
 import importlib
 import json
+import os
+import re
 import sys
+import time
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -98,8 +102,6 @@ def build(home: Path, tool: str) -> tuple[Contour, list]:
         commits.append(back.git(pack, "rev-parse", "HEAD")[:12])
     c = Contour(home / "contour", commits)
     c.scripts.mkdir(parents=True)
-    (c.root / "vnext-tools").mkdir()
-    (c.root / "vnext-tools" / "hook-pipe-tool-output.py").write_text("print()\n", encoding="utf-8")     # его зовёт OLD_LINE
     c.path.parent.mkdir()
     c.write(START)
     c.sql("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -128,12 +130,20 @@ def after_the_old_installer(w: Contour, said: list, home: Path):
 
 def new_version_updates(w: Contour, said: list, home: Path):
     c = w.copy("new-version")
+    began, first = time.time(), c.path.read_bytes()
     c.run("--rev", c.commits[1], "--apply")
+    second = c.path.read_bytes()
+    time.sleep(1.1)                 # каталог копии зовётся часом до секунды
     code, out = c.run("--rev", c.commits[2], "--apply")
     updated, settled = c.ours("PreToolUse"), c.path.read_bytes()
     again, _ = c.run("--rev", c.commits[2], "--apply")
+    kept = sorted(c.mez.glob("released/*/settings.json"))
+    folders = [p.parent.name for p in kept]
+    hours = [calendar.timegm(time.strptime(name, "%Y%m%d-%H%M%SZ")) for name in folders if re.fullmatch(r"\d{8}-\d{6}Z", name)]
     return {"код": (code, again) == (0, 0), "строка новой версии за одно обновление": updated == ["Bash|PowerShell"],
-            "повтор файла не меняет": c.path.read_bytes() == settled}, out
+            "повтор файла не меняет": c.path.read_bytes() == settled,
+            "копия на каждое изменение": [p.read_bytes() for p in kept] == [first, second],
+            f"каталоги копий — час UTC: {folders}": len(hours) == 2 and all(began - 1 <= hour <= time.time() for hour in hours)}, out
 
 
 def removed_by_hand(w: Contour, said: list, home: Path):
@@ -143,7 +153,8 @@ def removed_by_hand(w: Contour, said: list, home: Path):
     del settings["hooks"]["Stop"]
     c.write(settings)
     code, out = c.run("--rev", c.commits[2], "--apply")
-    stays = c.ours("Stop") == [] and "Stop: строку пакета сняли руками" in out
+    stays = (c.ours("Stop") == []
+             and "Stop: строку пакета сняли руками — не возвращаю; вернуть: update-tools.py --restore-hooks --apply" in out)
     c.set_meta("template_source", str(home / "нет такого источника"))
     plan, plan_out = c.run("--restore-hooks")
     unwritten = c.ours("Stop") == [] and "[ПЛАН]" in plan_out
@@ -154,13 +165,19 @@ def removed_by_hand(w: Contour, said: list, home: Path):
 
 
 def version_without_hooks(w: Contour, said: list, home: Path):
-    c = w.copy("to-first")
-    c.run("--rev", c.commits[1], "--apply")
-    code, out = c.run("--rev", c.commits[0], "--apply")
-    now = c.settings()
-    left = now["hooks"].get("PreToolUse", [])
-    return {"код": code == 0, "строк пакета нет": "entry.py" not in json.dumps(now), "прежняя возвращена": OLD_LINE in left,
-            "чужая цела": FOREIGN in left and now["model"] == "opus", "запись пуста": not c.record().get("put")}, out
+    checks, told = {}, ""
+    for way in (["--rev", w.commits[0]], ["--back"]):       # версию называют или берут прежнюю из записи контура
+        c = w.copy(f"to-first{way[0]}")
+        c.run("--rev", c.commits[1], "--apply")
+        code, out = c.run(*way, "--apply")
+        now = c.settings()
+        left = now["hooks"].get("PreToolUse", [])
+        got = {"код": code == 0, "версия первая": c.meta("template_commit") == c.commits[0],
+               "строк пакета нет": "entry.py" not in json.dumps(now), "прежняя возвращена": OLD_LINE in left,
+               "чужая цела": FOREIGN in left and now["model"] == "opus", "запись пуста": not c.record().get("put")}
+        checks |= {f"{way[0]}: {what}": ok for what, ok in got.items()}
+        told += out if not all(got.values()) else ""
+    return checks, told
 
 
 def switched_off(w: Contour, said: list, home: Path):
@@ -171,9 +188,15 @@ def switched_off(w: Contour, said: list, home: Path):
     updated, _ = c.run("--rev", c.commits[2], "--apply")
     still = c.ours("Stop") == [] and c.ours("PreToolUse") == ["Bash|PowerShell"]
     on, _ = c.run("--hook-on", "ending", "--apply")
+    back_on = c.ours("Stop") == [None]
     stranger, words = c.run("--hook-off", "нет-такого", "--apply")
-    return {"коды": (code, updated, on) == (0, 0, 0), "выключен": gone, "обновление не включило": still, "включён": c.ours("Stop") == [None],
-            "незнакомое имя — отказ": stranger == 2 and "pipe_output" in words and c.record()["off"] == []}, out
+    refused = stranger == 2 and "pipe_output" in words and c.record()["off"] == []
+    both, _ = c.run("--hook-off", "ending", "--hook-off", "pipe_output", "--apply")
+    none_left = (c.ours("Stop"), c.ours("PreToolUse")) == ([], [])
+    one, _ = c.run("--hook-on", "ending", "--apply")
+    return {"коды": (code, updated, on, both, one) == (0, 0, 0, 0, 0), "выключен": gone, "обновление не включило": still,
+            "включён": back_on, "незнакомое имя — отказ": refused, "выключены оба": none_left,
+            "включён один из двух": (c.record()["off"], c.ours("Stop"), c.ours("PreToolUse")) == (["pipe_output"], [None], [])}, out
 
 
 def unreadable_settings(w: Contour, said: list, home: Path):
@@ -187,10 +210,11 @@ def unreadable_settings(w: Contour, said: list, home: Path):
 
 CASES = {
     "①": ("первое обновление прежним установщиком строк не ставит, повтор --apply — ставит; прежняя строка заменена", after_the_old_installer),
-    "②": ("новая версия меняет строку за одно обновление", new_version_updates),
+    "②": ("новая версия меняет строку за одно обновление; копия прежних настроек — на каждое изменение, в каталоге с часом UTC",
+          new_version_updates),
     "③": ("снятая руками названа и не возвращена; --restore-hooks возвращает её без источника", removed_by_hand),
-    "④": ("версия без hook: строки пакета сняты, прежняя возвращена, чужая цела", version_without_hooks),
-    "⑤": ("выключенный обработчик обновлением не включается", switched_off),
+    "④": ("версия без hook, названная или взятая --back: строки пакета сняты, прежняя возвращена, чужая цела", version_without_hooks),
+    "⑤": ("выключенный обработчик обновлением не включается; включают один — другой остаётся выключен", switched_off),
     "⑥": ("негодный файл настроек обновления не останавливает и остаётся как был", unreadable_settings),
 }
 # имя → (что заменить в установщике, на что, случай, который обязан это заметить)
@@ -203,6 +227,13 @@ BREAKS = {
     "версия без hook не принята": ("    if not path.is_file():\n        return mezo_hooks\n", "", "④"),
     "выключение не записано": ("| set(a.hook_off))", "| set())", "⑤"),
     "негодный файл роняет обновление": ("        except hooks.SettingsRefused as e:", "        except KeyError as e:", "⑥"),
+    "при --back строки не снимаются": ("if hooks_plan and write_hooks(hooks, hooks_plan, db):",
+                                       "if hooks_plan and not a.back and write_hooks(hooks, hooks_plan, db):", "④"),
+    "включение одного включает всех": ("- set(a.hook_on))", '- set(record.get("off", []) if a.hook_on else []))', "⑤"),
+    "копии ложатся в один каталог": ('RELEASED_DIR_NAME / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime())',
+                                     'RELEASED_DIR_NAME / "hooks"', "②"),
+    "час копии местный": ('RELEASED_DIR_NAME / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime())',
+                          'RELEASED_DIR_NAME / time.strftime("%Y%m%d-%H%M%SZ", time.localtime())', "②"),
 }
 
 
@@ -221,6 +252,7 @@ def judge(home: Path, tool: str, cases) -> dict[str, tuple[bool, str]]:
 
 
 def main() -> int:
+    os.environ["TZ"] = "XXX-9"      # местное время установщика — на девять часов впереди: на машине с поясом UTC подмены не видно
     text = back.TOOL.read_text(encoding="utf-8")
     print(f"⚖️ испытуется: {back.TOOL}")
     lost = [name for name, (old, *_rest) in BREAKS.items() if text.count(old) != 1]
