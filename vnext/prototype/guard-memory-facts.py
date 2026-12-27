@@ -35,12 +35,14 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mezo_memory  # noqa: E402
 import mezo_paths  # noqa: E402
 import mezo_read   # noqa: E402
 
 
 def _neighbour(file):
-    spec = importlib.util.spec_from_file_location(file[:-3].replace("-", "_"), Path(__file__).with_name(file))
+    """Соседняя проверка. У контура со вторым каталогом она лежит там, а эта — среди скриптов."""
+    spec = importlib.util.spec_from_file_location(file[:-3].replace("-", "_"), mezo_memory.tool_path(file))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

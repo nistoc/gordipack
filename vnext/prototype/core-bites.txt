@@ -294,11 +294,12 @@
 #                нарочных поломок — только с ключом --break, он стоит в шаге CI. bite-house-marks.py 0 81 0 → 0 82 0 —
 #                ⑭: служба соседа запроса не знает, обновить сказано его контур.
 #                выпуск 27.12, запись проверяет себя: добавлена bite-write-checks.py (своя: базу строит устройством
-#                bite-card-close-answer.py). «Было» 0 93 0 — 49 случаев, 43 нарочные поломки (35 службы, 8 программ) и
-#                строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
-#                выпуск 26.12, сверка памяти с базой: добавлены две свои — bite-memory-facts.py, «было» 0 27 0: 8 случаев,
-#                18 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 49 0: 12 случаев, 36 поломок (8 службы,
-#                28 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
+#                bite-card-close-answer.py). «Было» 0 137 0 — 51 случай, 85 нарочных поломок (64 службы, 21 программ) и
+#                строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2. bite-improve-guard.py 0 35 0 →
+#                0 36 0 — ⑦ судит и строки «отказы записи» общего прогона, поломка guard-all-no-refusals.
+#                выпуск 26.12, сверка памяти с базой: добавлены две свои — bite-memory-facts.py, «было» 0 35 0: 9 случаев,
+#                25 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 75 0: 12 случаев, 62 поломки (11 службы,
+#                51 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
 #                проверка guard-memory-facts.py в случаях ① и ②.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
@@ -353,7 +354,7 @@ bite-house-marks.py                      Г1     own  0 82 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0
-bite-improve-guard.py                    Г1     own  0 35 0
+bite-improve-guard.py                    Г1     own  0 36 0
 bite-improve-measure.py                  Г1     own  0 67 0
 bite-improve-pack.py                     Г1     own  0 29 0
 bite-improve-pilot.py                    Г1     own  0 86 0
@@ -367,8 +368,8 @@ bite-loud-cleanup.py                     Г1     own  0 19 0
 bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-archive-lines.py             Г1     own  0 14 0
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
-bite-memory-facts.py                     Г1     own  0 27 0
-bite-memory-keep.py                      Г1     own  0 49 0
+bite-memory-facts.py                     Г1     own  0 35 0
+bite-memory-keep.py                      Г1     own  0 75 0
 bite-memory-lost.py                      Г1     own  0 39 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
@@ -422,4 +423,4 @@ bite-update-tools-rev.py                 Г1     own  0 40 0
 bite-verify-install.py                   Г1     own  0 25 0
 bite-wake-brief.py                       Г3     done  0 7 0
 bite-wall-readers.py                     Г1     own  0 60 0
-bite-write-checks.py                     Г1     own  0 93 0
+bite-write-checks.py                     Г1     own  0 137 0
