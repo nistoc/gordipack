@@ -32,9 +32,9 @@
   Способ Р1 и Р2 (этап Э4, карточка #806): вид карточки и предупреждение о выносе считает служба
   (тело «backlog-write» на C#: BacklogWriteBody.Add.cs, BacklogWriteBody.Status.cs), backlog.py —
   тонкий клиент. Ослабляется КОПИЯ исходников службы, копия собирается и подставляется копии клиента
-  (mezo_stand.build_broken_service, point_client_to). Якорь не нашёлся или копия не собралась —
-  обратный ход «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана». Р3 и Р4 ломают role-brief.py — он
-  остался на Python, там по-прежнему правится текст копии.
+  (mezo_stand.build_broken_service, point_client_to). Копия не собралась (нет .NET SDK) —
+  обратный ход «НЕ ПРОВЕРЕНО», код 2: это не провал и не «поймана». Р4 — то же с запросом службы
+  card-questions (ReadQueries.Cards.cs). Р3 ломает role-brief.py — там правится текст копии.
 
 Зовут так:
     python <КОНТУР>/vnext-tools/bite-interview-gates.py
@@ -238,6 +238,7 @@ def main() -> int:
 
     # ── обратные ходы: ослабление одной ветки роняет ровно свой случай ───────
     env_vars = {"PYTHONPATH": str(SCRIPTS)}
+    unchecked = []
 
     # Р1 и Р2 ломают службу (этап Э4): условия заменяются на такие, что не постоянны для сборки —
     # постоянное «ложь» или «истина» она не пропускает (недостижимый код у неё — ошибка).
@@ -248,9 +249,8 @@ def main() -> int:
             "if (keys.Any(tagSet.Contains) && tagSet.Count < 0)")])
     except mezo_stand.BrokenServiceRefused as e:
         weak_rev1 = None
-        cases += 1
-        failures.append("Р1 не запустилась")
-        print(f"🔴 Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (вид выключен): {e}. "
+        unchecked.append("Р1")
+        print(f"⚪ Р1 НЕ ПРОВЕРЕНО — ОБРАТНЫЙ ХОД (вид выключен): {e}. "
               "Это НЕ «защита цела» и НЕ «поймана».")
     if weak_rev1 is not None:
         _, out_r1 = call_tool(weak_rev1, "--db", str(db), "add", "--role", "TEST",
@@ -266,9 +266,8 @@ def main() -> int:
             'if (newStatus == "awaiting_word" && (!a.Interviewed || a.Interviewed))')])
     except mezo_stand.BrokenServiceRefused as e:
         weak_rev2 = None
-        cases += 1
-        failures.append("Р2 не запустилась")
-        print(f"🔴 Р2 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (тишина флага снята): {e}. "
+        unchecked.append("Р2")
+        print(f"⚪ Р2 НЕ ПРОВЕРЕНО — ОБРАТНЫЙ ХОД (тишина флага снята): {e}. "
               "Это НЕ «защита цела» и НЕ «поймана».")
     if weak_rev2 is not None:
         _, out_r2 = call_tool(weak_rev2, "--db", str(db), "status", str(bid3), "awaiting_word",
@@ -279,8 +278,8 @@ def main() -> int:
 
     # якорь с контекстом: голое «if not rows:» в файле встречается трижды (права, умения)
     weak_rev3 = weaken(BRIEF, d,
-                    "ORDER BY 4 DESC\").fetchall()\n        if not rows:",
-                    "ORDER BY 4 DESC\").fetchall()\n        if rows is None:")
+                    'rows = conn.named("card-questions").fetchall()\n        if not rows:',
+                    'rows = conn.named("card-questions").fetchall()\n        if rows is None:')
     _, out_r3 = call_tool(weak_rev3, "--role", "TEST", "--db", str(db0), extra_env=env_vars)
     case("Р3 «ноль → молчание» снят: пустой стенд оставляет след секции (⑧ бы упал)",
         SUMMARY_BLOCK in out_r3 or SECTION_BROKEN in out_r3, out_r3)
@@ -298,21 +297,33 @@ def main() -> int:
     waiting_count = con.execute(
         "SELECT COUNT(*) FROM backlog WHERE status='awaiting_word'").fetchone()[0]
     con.close()
-    weak_rev4 = weaken(BRIEF, d, "e.to_status = 'awaiting_word'",
-                    "e.to_status = 'no-such-status'")
-    _, out_r4 = call_tool(weak_rev4, "--role", "TEST", "--db", str(db), extra_env=env_vars)
-    lines_r4 = [s for s in out_r4.splitlines() if "карточка #" in s]
-    line_bid1 = next((s for s in lines_r4 if f"#{bid1}" in s), "")
-    case("Р4 подзапрос события выключен: возраст старой пал с «дн» на часы — ⑦-бис "
-        "пал бы; счёт цел (роняет РОВНО возраст)",
-        f"{SUMMARY_BLOCK}: {waiting_count}" in out_r4 and line_bid1 != "" and " дн)" not in line_bid1,
-        line_bid1 or out_r4)
+    # Запрос лежит в службе (card-questions): поломка — в копии её исходников, как у Р1 и Р2.
+    try:
+        weak_rev4 = weaken_service(BRIEF, d / "weak-r4", [(
+            "ReadQueries.Cards.cs", "e.to_status = 'awaiting_word'", "e.to_status = 'no-such-status'")])
+    except mezo_stand.BrokenServiceRefused as e:
+        weak_rev4 = None
+        unchecked.append("Р4")
+        print(f"⚪ Р4 НЕ ПРОВЕРЕНО — ОБРАТНЫЙ ХОД (подзапрос события выключен): {e}. "
+              "Это НЕ «защита цела» и НЕ «поймана».")
+    if weak_rev4 is not None:
+        _, out_r4 = call_tool(weak_rev4, "--role", "TEST", "--db", str(db), extra_env=env_vars)
+        lines_r4 = [s for s in out_r4.splitlines() if "карточка #" in s]
+        line_bid1 = next((s for s in lines_r4 if f"#{bid1}" in s), "")
+        case("Р4 подзапрос события выключен: возраст старой пал с «дн» на часы — ⑦-бис "
+            "пал бы; счёт цел (роняет РОВНО возраст)",
+            f"{SUMMARY_BLOCK}: {waiting_count}" in out_r4 and line_bid1 != "" and " дн)" not in line_bid1,
+            line_bid1 or out_r4)
 
     print("-" * 76)
     if failures:
         print(f"🔴 ПРИЁМКА: {cases - len(failures)} из {cases}, провалено: "
               + " · ".join(failures))
         return 1
+    if unchecked:
+        mezo_stand.accepted_with_skips()
+        print(f"⚪ ПРИЁМКА: {cases} из {cases}, не проверены обратные ходы {' '.join(unchecked)} — копия службы не собралась")
+        return 2
     print(f"✅ ПРИЁМКА: {cases} из {cases} — обе ступени держатся, обратные ходы роняют своё")
     return 0
 

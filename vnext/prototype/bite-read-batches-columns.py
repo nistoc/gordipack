@@ -108,7 +108,7 @@ BREAKS = (
      [('    if missing:\n        return "в таблице read_batches нет колонок: "',
        '    if False:\n        return "в таблице read_batches нет колонок: "')], ("①", "①б")),
     ("П3 отсутствие таблицы названо не своими словами", READER_NAME,
-     [('    if not have:\n        return "таблицы read_batches нет"\n',
+     [('    if "batches" not in have:\n        return "таблицы read_batches нет"\n',
        '    if False:\n        return "таблицы read_batches нет"\n')], ("④в",)),
     ("П4 чтение ленты отказывает и на готовой базе", READER_NAME,
      [('+ ", ".join(missing)\n    return None\n', '+ ", ".join(missing)\n    return "нарочная поломка"\n')],

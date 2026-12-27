@@ -191,8 +191,10 @@ case("① карточка пула первой в list, хотя срочно�
 import importlib  # noqa: E402
 sys.path.insert(0, str(SCRIPTS))
 import backlog_view  # noqa: E402
+import mezo_read  # noqa: E402
 importlib.reload(backlog_view)
-conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+# обзор спрашивает службу по имени запроса, поэтому и база ему — через службу, а не напрямую
+conn = mezo_read.connect(db, SCRIPTS / "backlog_view.py")
 lines = backlog_view.reminder_lines(conn, "ZZR")
 card_lines = [l for l in lines if l.strip().startswith(("#", "🎯#"))]
 case("② карточка пула первой в обзоре пробуждения",

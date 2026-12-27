@@ -78,7 +78,7 @@ sys.exit(done.returncode)
 '''
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случай) ════════════════════════════════════════════════
-QUERIES = "ReadQueries.cs"
+QUERIES = "ReadQueries.Memory.cs"
 SERVICE_BREAKS = {
     "stranger-line-archived": (
         w.SAVE, "        if (gone is null) return;\n",

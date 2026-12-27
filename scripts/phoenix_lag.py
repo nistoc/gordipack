@@ -87,13 +87,8 @@ def seen_at(con, role: str, section: str):
 
 def notes_after(con, role: str, since) -> list:
     """→ записки роли позже since, по времени: список (час, признаки смены состояния)."""
-    feed = "messages_all" if _has(con, "messages_all") else "messages"
-    cols = {r[1] for r in con.execute(f"PRAGMA table_info({feed})")}
-    tags = "COALESCE(tags, '')" if "tags" in cols else "''"
-    rows = con.execute(f"SELECT timestamp, COALESCE(body_md, ''), {tags} FROM {feed} "
-                       f"WHERE UPPER(writer_role)=UPPER(?) AND timestamp > ? ORDER BY timestamp",
-                       (role, since)).fetchall()
-    return [(ts, state_change(f"{body}\n{tg}")) for ts, body, tg in rows]
+    return [(ts, state_change(f"{body or ''}\n{tags or ''}"))
+            for _id, ts, body, tags in con.named("feed-own-all", role=role, since=since)]
 
 
 def section_lag(con, role: str, section: str):
@@ -160,7 +155,8 @@ def lag_line(con):
     try:
         found = [x for x in (memory_lag(con, r) for r in _roles(con)) if x]
     except Exception as exc:                                        # noqa: BLE001
-        return (f"   💾 отставание памяти ролей НЕ посчитано ({exc.__class__.__name__}: {exc}) — "
+        advice = "; сперва сведите шаги схемы" if "no such table" in str(exc) else ""
+        return (f"   💾 отставание памяти ролей НЕ посчитано ({exc.__class__.__name__}: {exc}{advice}) — "
                 "это не «все сохранены»")
     if not found:
         return None
