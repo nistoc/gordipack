@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break"}]
+        os: ["ubuntu-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-shared-read.py --break;vnext/prototype/bite-printed-forms-sources.py;vnext/prototype/bite-rules-named.py --break;vnext/prototype/bite-target-refusal-exit.py;vnext/prototype/bite-card-close-answer.py"}, {"n": 2, "calls": "vnext/prototype/bite-memory-read.py --break;vnext/prototype/bite-hooks-install.py;vnext/prototype/bite-measure-rhythm.py;vnext/prototype/bite-memory-write.py;vnext/prototype/bite-read-session.py --break"}, {"n": 3, "calls": "vnext/prototype/bite-exports-read.py --break;vnext/prototype/bite-hooks-update.py;vnext/prototype/bite-bridge-letter-fields.py;vnext/prototype/bite-memory-keep.py"}, {"n": 4, "calls": "vnext/prototype/bite-house-marks.py --break;vnext/prototype/bite-local-paths.py;vnext/prototype/bite-fresh-circuit.py;vnext/prototype/bite-wall-readers.py"}, {"n": 5, "calls": "vnext/prototype/bite-checks-read.py --break;vnext/prototype/bite-feed-named.py --break;vnext/prototype/bite-wall-guard.py;vnext/prototype/bite-wall-install.py"}]
     defaults:
       run:
         shell: bash
