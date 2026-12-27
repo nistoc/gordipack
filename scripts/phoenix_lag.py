@@ -142,11 +142,7 @@ def memory_lag(con, role: str):
 def _roles(con) -> list:
     """Роли, о которых говорить: из реестра, кроме закрытых; реестра нет — все, у кого есть память."""
     if _has(con, "roles"):
-        cols = {r[1] for r in con.execute("PRAGMA table_info(roles)")}
-        if "lifecycle" in cols:
-            return [r[0] for r in con.execute(
-                "SELECT role FROM roles WHERE lifecycle <> 'closed' ORDER BY role")]
-        return [r[0] for r in con.execute("SELECT role FROM roles ORDER BY role")]
+        return [r[0] for r in con.named("role-list", role=None) if r[1] != "closed"]
     return [r[0] for r in con.execute("SELECT DISTINCT role FROM phoenix ORDER BY role")]
 
 

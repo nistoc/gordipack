@@ -123,11 +123,12 @@ def read_record(mezo_read, mezo_hooks, tools: pathlib.Path, db: pathlib.Path) ->
     try:
         con = mezo_read.connect(db, tools / "verify-install.py", quiet=True)
         try:
-            found = dict(con.execute("SELECT key, value FROM meta WHERE key IN (?, ?)", (RECORD_KEY, mezo_hooks.RECORD_KEY)))
+            rows = {key: con.named("meta-value", key=key).fetchone() for key in (RECORD_KEY, mezo_hooks.RECORD_KEY)}
         finally:
             con.close()
     except sqlite3.Error as e:
         return None, f"хранилище не читается ({db}): {e}", None
+    found = {key: row[0] for key, row in rows.items() if row}
     value = found.get(RECORD_KEY)
     if value is None or not str(value).strip():
         return None, ("записи установки нет: в хранилище нет ключа meta." + RECORD_KEY + " или значение пусто"), None

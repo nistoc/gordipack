@@ -239,7 +239,7 @@ def main() -> int:
     pack_dir2 = make_fixture_pack(fx_root, {key_yes: (body_yes, annex_yes)}, keys_without_annex=[key_no])
     circuit_db2 = fx_root / "circuit.db"
     make_circuit_db(circuit_db2, rules=[{"rule_key": key_yes, "body": body_yes}])
-    conn2 = sqlite3.connect(f"file:{circuit_db2.as_posix()}?mode=ro", uri=True)
+    conn2 = contour_conn(circuit_db2)
     pconn2 = rfp_mod.open_pack_db(pack_dir2)
     out2 = io_capture(lambda: rfp_mod.cmd_show(conn2, pconn2, key_yes,
                                                rfp_mod.load_meta_map(conn2, "pack_rules_base"),
@@ -249,7 +249,7 @@ def main() -> int:
               "приложение в пакете: есть" in out2, f"строка вывода: "
               f"{[l for l in out2.splitlines() if 'приложение в пакете' in l]}")
 
-    conn2n = sqlite3.connect(f"file:{circuit_db2.as_posix()}?mode=ro", uri=True)
+    conn2n = contour_conn(circuit_db2)
     pconn2n = rfp_mod.open_pack_db(pack_dir2)
     out2n = io_capture(lambda: rfp_mod.cmd_show(conn2n, pconn2n, key_no,
                                                 rfp_mod.load_meta_map(conn2n, "pack_rules_base"),

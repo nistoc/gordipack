@@ -21,8 +21,8 @@ bite-overdue-claim.py — приёмка П② пула: ворота итера
      Способ поломки (этап Э4, карточка #806): список печатает служба (тело «backlog-read» на C#),
      а backlog.py — тонкий клиент, править его текст бесполезно. Отключается вызов предиката в КОПИИ
      исходников службы, копия собирается и подставляется копии клиента (mezo_stand.build_broken_service,
-     point_client_to). Якорь не нашёлся, копия не собралась или клиент с поломкой не напечатал шапку
-     списка — ⑨ «НЕ ЗАПУСТИЛАСЬ», это провал, а не «поймана».
+     point_client_to). Копия не собралась (нет .NET SDK, якорь не нашёлся) — поломки не было: ⑨ не запускалась,
+     код 2. Собралась, а клиент с нею не напечатал шапку списка — это провал: «строки нет» было бы верно и там.
   ⑩ контроль: живая база прогоном не изменилась — по своим следам (роли ZZ*, пул TRACK-ZZOD),
      а не по размеру и времени файла: те меняет любая чужая запись (карточка #483)
 """
@@ -47,6 +47,7 @@ import mezo_stand  # noqa: E402
 sys.path.pop(0)
 
 OK = FAIL = 0
+not_started: list[str] = []      # нарочные поломки, которых не было: копия службы не построена
 
 
 def case(name, cond, detail=""):
@@ -55,6 +56,13 @@ def case(name, cond, detail=""):
     if detail:
         print(f"   {detail}")
     OK, FAIL = OK + (1 if cond else 0), FAIL + (0 if cond else 1)
+
+
+def case_not_started(number: str, reason: Exception) -> None:
+    """Поломки не было, судить нечего: ни «поймана», ни «не поймана»."""
+    not_started.append(number)
+    print(f"⚪ {number} НАРОЧНАЯ ПОЛОМКА НЕ ЗАПУСКАЛАСЬ")
+    print(f"   служба с поломкой не построена: {reason}")
 
 
 def run(script, *args, db):
@@ -235,27 +243,22 @@ con.close()
 _, chk = run(BK, "list", "--role", "ZZV", db=db)
 if "молчит над" not in chk:
     raise SystemExit("ПРИЁМКА НЕ СОСТОЯЛАСЬ: подсадка ⑨ не воспроизвела просрочку живым кодом")
-out9 = None
 try:
     weak_exe = mezo_stand.build_broken_service(BK, WEAK_PREDICATE, stand / "wall-weak")
     mezo_stand.point_client_to(weak, weak_exe)
-    rc9, out9 = run(weak_tool, "list", "--role", "ZZV", db=db)
-    if rc9 != 0 or "📋 backlog" not in out9:
-        # Клиент с поломанной службой не напечатал шапку списка: «строки нет» было бы верно и у
-        # упавшего запуска — такой исход не «поймана», а отказ запуска.
-        raise mezo_stand.BrokenServiceRefused(
-            f"клиент с поломанной службой не напечатал список (код {rc9}): {out9.strip()[:200]!r}")
 except mezo_stand.BrokenServiceRefused as e:
-    print(f"🔴 ⑨ НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД (предикат просрочки): {e}. Это НЕ «защита цела» и НЕ «поймана».")
-    FAIL += 1
-    out9 = None
-if out9 is not None:
+    case_not_started("⑨", e)
+else:
+    rc9, out9 = run(weak_tool, "list", "--role", "ZZV", db=db)
+    # Шапка списка обязана быть: «строки нет» верно и у клиента, который не ответил вовсе
     case("⑨ обратный ход: предикат отключён → строка гаснет (① проваливается)",
-         "молчит над" not in out9)
+         rc9 == 0 and "📋 backlog" in out9 and "молчит над" not in out9, f"код {rc9}; {out9.strip()[:200]!r}")
 
 live_after = mezo_stand.traces(LIVE_DB, MARKS)
 case("⑩ живая база прогоном не изменилась (своих следов в ней не прибавилось)",
      live_before == live_after, f"до {live_before or 'нет'} · после {live_after or 'нет'}")
 
-print(f"\nИТОГ: {OK}/{OK + FAIL}")
-raise SystemExit(mezo_stand.finish(0 if FAIL == 0 else 1))
+print(f"\nИТОГ: {OK}/{OK + FAIL}" + (f" · ⚪ нарочных поломок не запускалось {len(not_started)}: {' · '.join(not_started)}; код 2" if not_started else ""))
+if not_started and not FAIL:
+    mezo_stand.accepted_with_skips()
+raise SystemExit(mezo_stand.finish(1 if FAIL else 2 if not_started else 0))

@@ -63,7 +63,7 @@ def refuse(text: str):
 def rule_state(conn) -> str:
     """'active' · 'нет' · иное значение status (снято) — у ЭТОЙ базы, не из памяти."""
     try:
-        row = conn.execute("SELECT status FROM rules WHERE rule_key = ?", (MD_RULE,)).fetchone()
+        row = conn.named("rule-status", key=MD_RULE).fetchone()
     except sqlite3.OperationalError:
         return "нет"
     if not row:
@@ -74,7 +74,7 @@ def rule_state(conn) -> str:
 def stored_value(conn):
     """Значение meta.md_phase как оно лежит в базе; None — строки нет; False — таблицы meta нет."""
     try:
-        got = conn.execute("SELECT value FROM meta WHERE key = ?", (MD_PHASE_KEY,)).fetchone()
+        got = next(conn.named("meta-value", key=MD_PHASE_KEY), None)
     except sqlite3.OperationalError:
         return False
     return got[0] if got else None
@@ -142,16 +142,17 @@ class AsWritten:
     def __init__(self, conn, value):
         self.conn, self.value = conn, value
 
-    def execute(self, sql, params=()):
-        if params == (MD_PHASE_KEY,):
-            return self.conn.execute("SELECT :value WHERE :value IS NOT NULL", {"value": self.value})
-        return self.conn.execute(sql, params)
+    def named(self, name, key):
+        """Шапка спрашивает две вещи: признак фазы — он уже новый — и состояние правила перехода."""
+        if name == "meta-value":
+            return iter([] if self.value is None else [(self.value,)])
+        return self.conn.named("rule-status", key=key)
 
 
 def write(conn, dry, value, actor):
     """Записать фазу (None — убрать признак). Возврат: (номер строки журнала правок, база для показа шапки)."""
     if dry:
-        row = conn.execute("SELECT coalesce(max(id), 0) + 1 FROM audit_log").fetchone()[0]
+        row = conn.named("meta-audit-next").fetchone()[0]
         return row, AsWritten(conn, value)
     done = conn.mark("md-phase-clear", actor=actor) if value is None else conn.mark("md-phase", actor=actor, value=value)
     return done["results"][0][0][0], conn
