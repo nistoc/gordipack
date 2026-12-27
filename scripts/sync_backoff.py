@@ -155,7 +155,7 @@ def _foreign_bridge_places(conn, db_path, with_owner: bool = False) -> tuple:
     places, failures, owners = [], 0, {}
     our_group = ""
     try:
-        _r = conn.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
+        _r = conn.named("meta-value", key="group_name").fetchone()
         our_group = (_r[0] if _r else "") or ""
     except sqlite3.OperationalError:
         our_group = ""
@@ -209,7 +209,7 @@ def _known_roles(conn) -> set:
     """Имена ролей контура: реестр ролей и авторы ленты. Без этого «UTC» и «AIA»
     из шапки письма читались бы как адресаты."""
     names = set()
-    for read in (lambda: conn.execute("SELECT role FROM roles"), lambda: conn.named("feed-authors-live")):
+    for read in (lambda: conn.named("role-list", role=None), lambda: conn.named("feed-authors-live")):
         try:
             names.update((r[0] or "").upper() for r in read())
         except sqlite3.OperationalError:
@@ -247,7 +247,7 @@ def _bridge_letters(conn, db_path, role: str, since: float) -> list:
     places, _, owners = _foreign_bridge_places(conn, db_path, with_owner=True)
     roles = _known_roles(conn)
     try:
-        _r = conn.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
+        _r = conn.named("meta-value", key="group_name").fetchone()
         our_group = (_r[0] if _r else "") or ""
     except sqlite3.OperationalError:
         our_group = ""
@@ -414,8 +414,7 @@ def rhythm_rule_active(db_path) -> bool:
     try:
         conn = mezo_read.connect(db_path, __file__, timeout=10, quiet=True)
         try:
-            row = conn.execute("SELECT status FROM rules WHERE rule_key=?",
-                               (RHYTHM_RULE,)).fetchone()
+            row = conn.named("rule-status", key=RHYTHM_RULE).fetchone()
         finally:
             conn.close()
     except (sqlite3.Error, mezo_read.NoService):

@@ -951,6 +951,9 @@ def main():
     #    сверх неё — записки роли после блока, кроме самой «смена закрыта».
     sub_guard("блок конца смены в памяти роли", None, skip,
               "--db", str(DB), "--soft", script_path=tool("guard-shift-end.py"))
+    # ⑨-ж ОТКАЗЫ ЗАПИСИ ЗА НЕДЕЛЮ — одна строка с числом, прогон не роняет никогда: отказ — работа проверки. Строка
+    #    «⚠️» значит другое: проверка записи не выполнялась, и записи прошли без неё.
+    sub_guard("отказы записи", "write-refusals.py", skip, "--db", str(DB), "--line")
     # ⑭ УЧЁТ ОТРЕЗКОВ ПИТАЕТСЯ — включён 2026-08-12 11:36 UTC (карточка #193).
     # 🎯 ЗАЧЕМ В ОБЩЕМ ПРОГОНЕ, А НЕ «когда вспомнят»: ловится класс «сосуд заведён,
     #    засеян и не питается». Таблица отрезков простояла мёртвой ПЯТЬ СУТОК при живом
@@ -1292,10 +1295,10 @@ def main():
                 if p.stat().st_size == 0:
                     strays.append(p)
                     continue
-                c2 = sqlite3.connect(mezo_paths.file_uri(p), uri=True)
+                c2 = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
                 n = c2.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
                 c2.close()
-                if n == 0 and not mezo_paths.is_pointer(p):     # указатель соседнего контура: таблиц в нём и не должно быть
+                if n == 0:
                     strays.append(p)
             except sqlite3.Error:
                 pass                              # нечитаемое — не наш класс, молчим

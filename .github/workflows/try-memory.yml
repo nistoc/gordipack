@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break;vnext/prototype/bite-loud-cleanup.py;vnext/prototype/bite-schema-step-wal-tail.py;vnext/prototype/bite-clean-words.py;vnext/prototype/bite-schema-journal.py;vnext/prototype/bite-stand-cleanup.py"}, {"n": 2, "calls": "vnext/prototype/bite-checks-read.py;scripts/bite-root-advice.py;vnext/prototype/bite-feed-commands-read.py --break;vnext/prototype/bite-wall-readers.py;vnext/prototype/bite-periscope-read.py;vnext/prototype/bite-two-locks.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
     defaults:
       run:
         shell: bash
