@@ -86,17 +86,6 @@ public static class ReadOnlyDb
     }
 
     /// <summary>
-    /// Где лежит сам файл базы. Контур включил отказ чтения мимо службы — по адресу базы стоит указатель, а база в wall/base
-    /// рядом: размер и время правки берутся у неё, иначе Перископ не заметил бы ни одной записи. Открывает базу служба, ей
-    /// называют прежний адрес.
-    /// </summary>
-    public static string RealFile(string path)
-    {
-        var moved = Path.Combine(Path.GetDirectoryName(path) ?? "", "wall", "base", Path.GetFileName(path));
-        return File.Exists(moved) ? moved : path;
-    }
-
-    /// <summary>
     /// Отпечаток файла базы: длина и время правки самого файла И его журнала WAL.
     /// Нужен, чтобы (а) не перечитывать неизменившуюся базу, (б) честно показывать
     /// в интерфейсе «источник менялся в такое-то время».
@@ -110,7 +99,6 @@ public static class ReadOnlyDb
     /// </summary>
     public static string Fingerprint(string path)
     {
-        path = RealFile(path);
         static string Part(string p)
         {
             var fi = new FileInfo(p);

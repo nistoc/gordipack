@@ -43,10 +43,12 @@ gordi-wall help [<вызов>]                   # справка: общая и
 служба тоже не снимает: отказ тот же, что на запись. Судят режим `vnext/prototype/bite-read-session.py` и
 `vnext/prototype/bite-house-marks.py`.
 
-Рабочие программы памяти ролей, ленты и карточек зовут запросы по именам: вопрос `named` передаёт имя и значения, а тексты лежат в
-службе по предметам — `GordiWall/ReadQueries.Memory.cs`, `ReadQueries.Feed.cs`, `ReadQueries.Cards.cs`. Имя — договор: столбцы,
-порядок строк и значения под ним не меняются, другому ответу дают новое имя (`ReadQueries.cs`). Где текст SQL ещё остался и почему,
-перечисляют `LEFT` в `vnext/prototype/bite-memory-read.py` и `vnext/prototype/bite-feed-named.py` — эти же приёмки судят запросы.
+Рабочие программы памяти ролей, ленты, карточек, правил, прав и ролей зовут запросы по именам: вопрос `named` передаёт имя и
+значения, а тексты лежат в службе по предметам — `GordiWall/ReadQueries.Memory.cs`, `ReadQueries.Feed.cs`, `ReadQueries.Cards.cs`,
+`ReadQueries.Rules.cs`, `ReadQueries.Roles.cs`. Имя — договор: столбцы, порядок строк и значения под ним не меняются, другому ответу
+дают новое имя (`ReadQueries.cs`). Действует ли правило, отвечает столбец `in_force`: условие на все запросы одно, `RuleStatus.cs`.
+Судят запросы `vnext/prototype/bite-memory-read.py`, `bite-feed-named.py` и `bite-rules-named.py`. Где текст SQL в программах ещё
+остался и почему, печатает `python vnext/prototype/bite-rules-named.py --left`.
 
 ## Справка
 
@@ -264,7 +266,6 @@ dotnet build vnext/service/GordiWall
 ```
 <контур>/wall/<отпечаток>/     файлы сборки и wall-build.json (отпечаток — первые 16 знаков sha256 исходников GordiWall/*.cs, *.csproj и *.manifest)
 <контур>/wall/current.txt      имя действующего каталога; пишется временным файлом и os.replace
-<контур>/wall/base/mezosync.db   сама база, когда включён отказ чтения мимо службы; на её прежнем месте — указатель
 <каталог скриптов>/wall-origin.txt   у копии инструмента на стенде и в контуре: две строки — полный путь к исполняемому файлу и каталог скрипта
 ```
 
@@ -289,10 +290,6 @@ python scripts/mezo_wall.py check  [--wall-dir <каталог сборок>]   
 
 Отказ записи мимо службы включает отдельный шаг `scripts/migrations/20261203-wall-write-guard.py`; состояние судит `scripts/guard-wall.py`
 (подробнее — `UPGRADE-2026-12-04-e4-part1-service-bodies.md`).
-
-Отказ чтения мимо службы включает и снимает `scripts/read-guard.py`, по умолчанию он выключен. База переезжает в `wall/base/`, а по прежнему
-адресу стоит указатель — база из представлений, которые отвечают отказом с причиной. Адрес в вызовах прежний: указатель узнаёт
-`Sqlite.Open` по `application_id` (`PointerId`; то же число — `READ_GUARD_ID` в `scripts/mezo_paths.py`) и открывает саму базу.
 
 ## Договор
 

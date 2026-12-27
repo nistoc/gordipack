@@ -125,7 +125,6 @@ def about(n) -> str:
 
 
 def open_db(path, write=False) -> sqlite3.Connection:
-    path = mezo_paths.real_db(path)
     # «#» и «%» в пути без кодирования читались бы как части адреса, и открылась бы другая, пустая база
     target = str(path) if write else "file:" + quote(Path(path).as_posix(), safe="/:") + "?mode=ro"
     conn = sqlite3.connect(target, uri=not write, timeout=20)

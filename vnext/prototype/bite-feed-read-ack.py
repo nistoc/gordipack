@@ -507,7 +507,8 @@ def said(flag: bool) -> str:
     return "да" if flag else "НЕТ"
 
 
-# Чтение базы у подставной службы: вопросы и ответы идут настоящей службе и обратно без изменений
+# Чтение базы у подставной службы: вопросы и ответы идут службе прогона и обратно без изменений. У прогона с поломкой службы это
+# копия с поломкой: иначе поломка именованного запроса не дошла бы до случаев с подставной службой и осталась бы непойманной
 FAKE_READ = "import subprocess, sys\nsys.exit(subprocess.run([{exe!r}, 'read']).returncode)\n"
 
 
@@ -520,8 +521,6 @@ class Stand:
         self.real_exe = real_exe
         self.body = root / "body"
         self.body.write_text(FAKE_BODY, encoding="utf-8")
-        self.read = root / "read"
-        self.read.write_text(FAKE_READ.format(exe=str(real_exe)), encoding="utf-8")
         self.db = root / "base" / "full.db"
 
     def build_base(self) -> None:
@@ -638,7 +637,7 @@ class Run:
         where = self.root / f"{self._n:02d}-{tag}"
         (where / "copy").mkdir(parents=True)
         shutil.copyfile(self.stand.body, where / "body")
-        shutil.copyfile(self.stand.read, where / "read")
+        (where / "read").write_text(FAKE_READ.format(exe=str(self.exe or self.stand.real_exe)), encoding="utf-8")
         return where
 
     def base(self, tag: str) -> tuple[Path, Path]:
