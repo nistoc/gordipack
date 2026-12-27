@@ -300,6 +300,10 @@
 #                18 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 49 0: 12 случаев, 36 поломок (8 службы,
 #                28 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
 #                проверка guard-memory-facts.py в случаях ① и ②.
+#                выпуск 27.12, отказ чтения мимо службы: добавлена bite-read-guard.py (своя: контур собирает из учебного
+#                пакета, живой базы не касается). «Было» 0 51 0 — по строке на случай; 40 нарочных поломок — только с ключом
+#                --break, он стоит в шаге CI. Службы нет — код 2. bite-periscope-read.py 0 7 0 → 0 8 0 — случай ⑦, база за
+#                указателем (посчитано по устройству приёмки: ей нужна сборка Перископа).
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -382,7 +386,7 @@ bite-overdue-claim.py                    Г1     done  0 15 0
 bite-owner-answer.py                     Г1     own  0 33 0
 bite-owner-word-hour.py                  Г1     own  0 104 0
 bite-pass-by-index.py                    Г1     done  0 8 0
-bite-periscope-read.py                   Г1     own  0 7 0
+bite-periscope-read.py                   Г1     own  0 8 0
 bite-phoenix-block-metric.py             Г1     own  0 12 0
 bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
@@ -392,6 +396,7 @@ bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
+bite-read-guard.py                       Г1     own  0 51 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
 bite-read-session.py                     Г1     own  0 22 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
