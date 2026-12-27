@@ -7,7 +7,7 @@ namespace GordiWall;
 /// <summary>
 /// Подкоманды save и look тела «memory-write» — перенос записи из scripts/save-phoenix.py.
 ///
-/// save — одна транзакция: сверка прочитанного под замком → касание нового чата (возврат отметки прочитанного) → текст
+/// save — одна транзакция: сверка прочитанного под замком (и чей чат писал последним) → касание нового чата (возврат отметки прочитанного) → текст
 /// раздела и час (saved_at и, где колонка есть, confirmed_at) → версия в phoenix_history и вынос лишних версий в
 /// phoenix_history_archive → журнал → исчезнувшие строки в phoenix_archive → снимок отметки прочитанного → записи раздела →
 /// фиксация. Касание, исчезнувшие строки, снимок и записи — в своих точках возврата: их сбой назван в ответе и сохранения
@@ -42,7 +42,7 @@ internal static partial class MemoryWriteBody
 
     private sealed record SaveArgs(
         string Section, Seen Seen, bool Touch, TouchArgs Chat, string Body, string Reason, long KeepVersions,
-        string ArchiveRule, string AuditDiff, string? Snapshot, RecordsPart? Records, Chunk? Gone);
+        string ArchiveRule, string AuditDiff, string? Snapshot, RecordsPart? Records, Chunk? Gone, string? OtherChat);
 
     private sealed record LookArgs(
         string Section, Seen Seen, bool Touch, TouchArgs Chat, string How, string? AuditDiff, string? Snapshot,
@@ -51,14 +51,15 @@ internal static partial class MemoryWriteBody
     /// <summary>
     /// Ответ save: saved_at · version (номер новой версии или null — истории нет) · archived (сколько версий унесено или
     /// null — нет архивной таблицы) · looked (есть ли колонка взгляда) · touch и mark (строки для печати) · records
-    /// (см. SyncRecords) · lost (см. ArchiveGone; null — исчезнувших строк клиент не называл) · stored (что лежит в базе
-    /// после записи).
+    /// (см. SyncRecords) · lost (см. ArchiveGone; null — исчезнувших строк клиент не называл) · last_chat (какой чат записал
+    /// прежнюю версию, см. LastChat) · stored (что лежит в базе после записи).
     /// </summary>
     private static int RunSave(BodyOutput io, Caller who, JsonElement r)
     {
         var a = new SaveArgs(Req(r, "section"), ParseSeen(r), Flag(r, "touch"), ParseTouch(r, who.Role), Req(r, "body"),
                              Req(r, "reason"), OptLong(r, "keep_versions") ?? 0, Req(r, "archive_rule"),
-                             Req(r, "audit_diff"), OneOf(r, "snapshot", "save"), ParseRecords(r), ParseGone(r));
+                             Req(r, "audit_diff"), OneOf(r, "snapshot", "save"), ParseRecords(r), ParseGone(r),
+                             Later(r, "other_chat"));
         if (a.KeepVersions < 1) throw new BodyRequestException("ключ «keep_versions»: нужно целое не меньше 1");
         if (PyText.Strip(a.Body).Length == 0) throw new BodyRequestException("ключ «body»: текст раздела пуст");
         const string lost = "память роли НЕ записана";
@@ -67,6 +68,8 @@ internal static partial class MemoryWriteBody
             Begin(conn, p);
             p.Step = "сверка прочитанного под замком";
             var (before, savedAt) = CheckSeen(io, conn, who, a.Section, a.Seen, lost);
+            var last = ChatOfLast(conn, who, a.Section, a.Chat.Chat);
+            OnlySeenChat(io, who, a.Section, last, a.OtherChat, lost);
             CheckGone(io, before, a.Gone, lost);
             var touched = Touch(conn, p, who, a.Touch, a.Chat);
             var at = Now(conn);
@@ -96,6 +99,7 @@ internal static partial class MemoryWriteBody
 
             p.Step = "журнал";
             conn.Execute(InsertAudit, who.Actor, "save_phoenix", $"phoenix.{who.Role}.{a.Section}", a.AuditDiff);
+            RememberChat(conn, p, who, version, a.Chat.Chat);
             var gone = ArchiveGone(conn, p, who, a.Section, a.Gone, savedAt, at);
             var mark = Snapshot(conn, p, a.Chat, who.Actor, a.Snapshot, at);
             var records = SyncRecords(conn, p, who, a.Section, a.Body, a.Records);
@@ -111,6 +115,7 @@ internal static partial class MemoryWriteBody
                 ["mark"] = Lines(mark),
                 ["records"] = records,
                 ["lost"] = gone,
+                ["last_chat"] = last.Json(),
                 ["stored"] = Stored(conn, who.Role, a.Section),
             };
         });

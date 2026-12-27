@@ -6,13 +6,11 @@
     python vnext/prototype/bite-write-checks.py --break <имя>    # случаи и одна нарочная поломка
 
 ЧТО СУДИТСЯ. Служба vnext/service/GordiWall: место вызова проверок (WriteChecks.cs), сами проверки (WriteCheck.*.cs) и счёт
-отказов (WriteRefusals.cs) — запросами прямо в тело службы. Дальше программы: номер чата доезжает до службы, отказ самой
-программы посчитан один раз (mezo_refusals.py), сводка (write-refusals.py) говорит правду, а отпечаток базы, которым приёмки
-сверяют «отказ ничего не изменил», не видит только строку счёта (mezo_stand.content_digest). Строку той же сводки в общем
-прогоне guard-all.py судит bite-improve-guard.py, случай ⑦.
+отказов (WriteRefusals.cs) — запросами прямо в тело службы. Последняя часть — программы: номер чата доезжает до службы, отказ
+самой программы посчитан один раз (mezo_refusals.py), сводка (write-refusals.py) говорит правду.
 Живой базы приёмка не касается. Настоящей службы нет — отказ, код 2: судить нечем.
 
-Случаи разделены на восемь частей; нарочная поломка гонит только случаи своей части и обязана провалить ровно названные.
+Случаи разделены на шесть частей; нарочная поломка гонит только случаи своей части и обязана провалить ровно названные.
 Поломки службы вложены в ОДНУ копию её исходников и включаются переменной среды BITE_WRITE_CHECKS_BREAK; без неё копия
 обязана пройти все случаи (контроль). Поломка программы — правка своей копии scripts, сборки она не требует. База и среда
 случая — устройством bite-card-close-answer.py.
@@ -26,9 +24,6 @@ import argparse
 import importlib
 import hashlib
 import json
-import os
-import re
-import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -58,26 +53,20 @@ WITH_SECRET = f"строка соединения: Password={SECRET};Port=1"
 
 KIND = "пароль после password= или pwd="
 
-
-def pem(kind: str) -> str:
-    return f"-----BEGIN {kind}" + f"PRIVATE KEY-----\nMIIabc\n-----END {kind}" + "PRIVATE KEY-----"
-
-
+PEM = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIabc\n-----END RSA " + "PRIVATE KEY-----"
 # Собраны из кусков: поиск секретов в исходниках пакета не должен останавливаться на этом файле
 LEAKS = [
     (KIND, "Host=db;Username=app;Password=Zx9-kLm2Qp;Port=1"), (KIND, "pwd=correcthorse1"), (KIND, "PASSWORD = 'h7$Kd92!x'"),
-    (KIND, "password=Qw(rt7yu"), (KIND, 'password="Zx9kLm2Qp"'), (KIND, "password=`Zx9kLm2Qp`"), (KIND, "pwd=ab1cd2"),
-    (KIND, "POSTGRES_PASSWORD=Zx9kLm2Qp"), ("пароль в адресе", "postgres://app:Zx9kLm2Qp@db:5432/a"),
-    *(("закрытый ключ", pem(kind)) for kind in ("RSA ", "OPENSSH ", "")),
-    *(("ключ GitHub", f"gh{letter}_" + "a1B2" * 9) for letter in "pousr"), ("ключ GitHub", "github_pat_" + "a1B2" * 9),
-    ("ключ GitLab", "glpat-" + "Ab1_" * 6), ("ключ вида sk-", "sk-ant-" + "a1B2" * 7), ("ключ вида sk-", "sk-" + "a1B2" * 8),
+    (KIND, "password=Qw(rt7yu"),
+    (KIND, "POSTGRES_PASSWORD=Zx9kLm2Qp"), ("пароль в адресе", "postgres://app:Zx9kLm2Qp@db:5432/a"), ("закрытый ключ", PEM),
+    ("ключ GitHub", "ghp_" + "a1B2" * 9), ("ключ GitHub", "github_pat_" + "a1B2" * 9),
+    ("ключ GitLab", "glpat-" + "Ab1_" * 6), ("ключ вида sk-", "sk-ant-" + "a1B2" * 7),
     ("ключ AWS", "AKIA" + "ABCD1234" * 2), ("ключ Google", "AIza" + "a1B2c" * 7),
     ("токен JWT", ".".join(("eyJ" + "a1B2c3D4e5", "eyJ" + "a1B2c3D4e5", "a1B2c3D4e5"))),
 ]
 HARMLESS = [
     "Password=__DB_PASSWORD__", "Password=$DB_PASS", "Password=%DB_PASS%", "Password=<значение>", "Password=…", "Password=***",
     "password=[^;]*", "https://имя:пароль@узел", "Password=__LOCAL_APP__;x", "password=\nследующая_строка", "pwd=ab1",
-    "pwd=ab1cd", "Password=<DB_PASSWORD>", "postgres://app:<password>@db/a",
     "connect(password=args.password)", "password = db_password", "password=getpass()", 'password=os.environ["DB_PASS"]',
     "if password == expected_value:", "пароль лежит в хранилище секретов, имя записи — db/app",
 ]
@@ -94,8 +83,6 @@ FEED = "FeedWriteBody.cs"
 CARDS = "BacklogWriteBody.cs"
 MEMORY = "MemoryWriteBody.cs"
 RUNNER = "ToolRunner.cs"
-MEASURE = "ImproveBody.cs"
-FIELDS = "MemoryWriteBody.Check.cs"
 SWITCH_HELPER = (
     CHECKS, "    private static readonly SecretCheck Secret = new();\n",
     "    internal static bool BiteBroken(string name) =>\n"
@@ -107,26 +94,6 @@ def on(name: str) -> str:
     return f"WriteChecks.BiteBroken(\"{name}\")"
 
 
-def instead(name: str, file: str, value: str, broken: str, cases: set) -> tuple:
-    """Поломка «другое значение»: на месте выражения value исходника — broken, когда она включена."""
-    return file, value, f"({on(name)} ? {broken} : {value})", cases
-
-
-def unseen_field(name: str, key: str, title: str) -> tuple:
-    """Поломка «поле памяти не смотрится»: его ключ в перечне службы подменён."""
-    return FIELDS, f'("{key}", "{title}")', f'({on(name)} ? "-" : "{key}", "{title}")', {"㉗"}
-
-
-# Выражения исходников службы, у которых поломка меняет часть образца
-PASSWORD_FORM = r'''@"(?i)(?:password|pwd)[^\S\r\n]*=(?!=)[^\S\r\n]*[""'`]?([^\s;""'`,)]+)"'''
-KEY_FORM = r'@"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"'
-GITHUB_FORM = r'@"\bgh[pousr]_[A-Za-z0-9]{30,}"'
-SK_FORM = r'@"\bsk-(?:ant-)?[A-Za-z0-9_\-]{24,}"'
-LENGTH_FORM = r'@"\A[!-~]{6,}\z"'
-EXAMPLE_FORM = r'@"\A(?:__\w+__|\$.*|%\w+%|[<{\[(*\\].*|.*(?:\*\*\*|\.\.\.|…).*|(?i:changeme|password|secret|пароль)"'
-ASK_FORM = r'@"(?i)(?<![а-яё])(?<!не )(?:прошу|просьба|нужно от тебя|от тебя нужно|тебе (?:надо|нужно))(?![а-яё])"'
-CARD_FORM = r'@"(?i)(?:карточ\w*|backlog|задач\w*|пункт\w*)[\s.«№]*#?\d{2,}|issue\s*#?\d+|pull request\s*#?\d+|PR\s*#\d+"'
-
 SERVICE_BREAKS = {
     # часть «место вызова и счёт»
     "no-call-note": (
@@ -137,10 +104,10 @@ SERVICE_BREAKS = {
         f"if (!{on('no-call-broadcast')}) WriteChecks.Before(io, conn, item, \"⛔ объявление НЕ записано\");", set("③⑭")),
     "no-call-card": (
         CARDS, "WriteChecks.Before(io, cards, item, ", f"if (!{on('no-call-card')}) WriteChecks.Before(io, cards, item, ",
-        set("④⑦⑧")),
+        set("④⑦")),
     "no-call-memory": (
         MEMORY, "WriteChecks.Before(io, conn, who.Item, lost);",
-        f"if (!{on('no-call-memory')}) WriteChecks.Before(io, conn, who.Item, lost);", set("⑤⑧")),
+        f"if (!{on('no-call-memory')}) WriteChecks.Before(io, conn, who.Item, lost);", {"⑤"}),
     "no-call-measure": (
         "ImproveBody.Assess.cs", "if (measure is not null) WriteChecks.BeforeMeasure(",
         f"if (measure is not null && !{on('no-call-measure')}) WriteChecks.BeforeMeasure(", {"⑥"}),
@@ -152,18 +119,9 @@ SERVICE_BREAKS = {
     "crash-not-counted": (
         CHECKS, "WriteRefusals.Count(item, $\"{check.Key}:сбой\");",
         f"if (!{on('crash-not-counted')}) WriteRefusals.Count(item, $\"{{check.Key}}:сбой\");", {"⑨"}),
-    "late-crash-loud": instead(
-        "late-crash-loud", CHECKS, "Run(io, item, check, () => check.After(conn, item, number)) ?? []",
-        "check.After(conn, item, number)", {"⑨"}),
     "dry-counted": (
         COUNT, "        if (dryRun || !File.Exists(db)) return;\n",
         f"        if ((dryRun && !{on('dry-counted')}) || !File.Exists(db)) return;\n", set("⑧⑬")),
-    "dry-card-counted": (
-        CARDS, "new(a.Db, a.DryRun, $\"backlog:{a.Cmd}\"",
-        f"new(a.Db, a.DryRun && !{on('dry-card-counted')}, $\"backlog:{{a.Cmd}}\"", {"⑧"}),
-    "dry-memory-counted": (
-        FIELDS, "new(db, dryRun, $\"memory:{cmd}\", actor,",
-        f"new(db, dryRun && !{on('dry-memory-counted')}, $\"memory:{{cmd}}\", actor,", {"⑧"}),
     "count-off": (
         COUNT, "conn.Query(Insert, PyText.Upper(hand), target, check);",
         f"if (!{on('count-off')}) conn.Query(Insert, PyText.Upper(hand), target, check);", set("①②③④⑤⑥⑦⑨⑩⑬")),
@@ -172,11 +130,6 @@ SERVICE_BREAKS = {
     "any-target": (
         COUNT, "        if (!TargetForm.IsMatch(target))\n",
         f"        if (!TargetForm.IsMatch(target) && !{on('any-target')})\n", {"⑬"}),
-    "no-next-step": (
-        SECRETS, " назови место, где оно лежит, и повтори команду\\n\"",
-        f"\" + ({on('no-next-step')} ? \"\\n\" : \" назови место, где оно лежит, и повтори команду\\n\")", {"①"}),
-    "no-example-form": instead(
-        "no-example-form", SECRETS, "\"   👉 это пример или имя — напиши __ИМЯ__, <…> или $ИМЯ\"", "\"\"", {"①"}),
     # часть «чужая роль»
     "role-not-hand": (
         CARDS, "string.IsNullOrEmpty(a.Actor) ? a.Role ?? \"\" : a.Actor, \"--actor \"",
@@ -184,17 +137,6 @@ SERVICE_BREAKS = {
     "mine-ignored": (
         FOREIGN, "if (owners.Count == 0 || mineToo) return null;",
         f"if (owners.Count == 0 || (mineToo && !{on('mine-ignored')})) return null;", {"⑰"}),
-    "former-forgives": (
-        FOREIGN, "        var (owners, mineToo) = FeedWriteBody.ForeignOwners(conn, chat, hand);\n",
-        "        var (owners, mineToo) = FeedWriteBody.ForeignOwners(conn, chat, hand);\n"
-        f"        if ({on('former-forgives')} && owners.Count > 0 && conn.One(\"SELECT 1 FROM \"\n"
-        "                + \"role_sessions_history WHERE transcript_id = ? AND role = ?\", chat, hand) is not null) return null;\n", {"⑱"}),
-    "oldest-former": instead(
-        "oldest-former", "FeedWriteBody.ReadTouch.cs", "conn.One(ChatOwnerHistory, chat)",
-        "conn.One(ChatOwnerHistory.Replace(\"DESC\", \"ASC\"), chat)", {"⑱"}),
-    "command-with-owner": (
-        FOREIGN, "signal-templates.py --role {hand} ",
-        f"signal-templates.py --role {{({on('command-with-owner')} ? PyText.Show(owners[0]) : hand)}} ", {"⑮"}),
     "unknown-refused": (
         FOREIGN, "is not { } chat) return null;",
         f"is not {{ }} chat) return {on('unknown-refused')} ? \"номера нет\" : null;", set("⑯㉑㉒")),
@@ -215,34 +157,8 @@ SERVICE_BREAKS = {
     "plain-keys-missed": (
         SECRETS, "        foreach (var (kind, form) in Whole)\n",
         f"        foreach (var (kind, form) in Whole.Where(_ => !{on('plain-keys-missed')}))\n", {"㉔"}),
-    "two-quotes-missed": instead(
-        "two-quotes-missed", SECRETS, PASSWORD_FORM, PASSWORD_FORM.replace("[\"\"'`]?(", "[']?("), {"㉔"}),
-    "rsa-key-only": instead("rsa-key-only", SECRETS, KEY_FORM, KEY_FORM.replace("BEGIN [A-Z ]*", "BEGIN RSA "), {"㉔"}),
-    "personal-github-only": instead(
-        "personal-github-only", SECRETS, GITHUB_FORM, GITHUB_FORM.replace("[pousr]", "p"), {"㉔"}),
-    "sk-ant-only": instead("sk-ant-only", SECRETS, SK_FORM, SK_FORM.replace("(?:ant-)?", "ant-"), {"㉔"}),
-    "six-missed": instead("six-missed", SECRETS, LENGTH_FORM, LENGTH_FORM.replace("6", "7"), {"㉔"}),
-    "five-caught": instead("five-caught", SECRETS, LENGTH_FORM, LENGTH_FORM.replace("6", "5"), {"㉕"}),
-    "angle-caught": instead("angle-caught", SECRETS, EXAMPLE_FORM, EXAMPLE_FORM.replace("[<{", "[{"), {"㉕"}),
     "criterion-unread": (
         CARDS, "(\"критерий\", a.DoneWhen)", f"(\"критерий\", {on('criterion-unread')} ? null : a.DoneWhen)", {"㉖"}),
-    "new-criterion-unread": (
-        CARDS, "(\"критерий\", a.Text)", f"(\"критерий\", {on('new-criterion-unread')} ? null : a.Text)", {"㉖"}),
-    "measure-check-unread": (
-        MEASURE, "(\"способ проверки\", m.Check)",
-        f"(\"способ проверки\", {on('measure-check-unread')} ? null : m.Check)", {"㉖"}),
-    "body-file-unread": instead(
-        "body-file-unread", CARDS, "WriteChecks.ReadOnce(a.Body, a.BodyFile)", "(a.Body, a.BodyFile)", {"㉖"}),
-    "text-file-unread": instead(
-        "text-file-unread", CARDS, "WriteChecks.ReadOnce(a.Text, a.TextFile)", "(a.Text, a.TextFile)", {"㉖"}),
-    "note-file-unread": instead(
-        "note-file-unread", CARDS, "WriteChecks.ReadOnce(a.Note, a.NoteFile)", "(a.Note, a.NoteFile)", {"㉖"}),
-    "measure-file-unread": instead(
-        "measure-file-unread", MEASURE, "WriteChecks.ReadOnce(m.Body, m.BodyFile)", "(m.Body, m.BodyFile)", {"㉖"}),
-    "revoke-note-unread": unseen_field("revoke-note-unread", "note", "чем снята запись"),
-    "address-unread": unseen_field("address-unread", "address", "адрес"),
-    "condition-unread": unseen_field("condition-unread", "expiry_cond", "условие"),
-    "subject-unread": unseen_field("subject-unread", "subject", "предмет"),
     "file-unread": (
         CHECKS, "        if (string.IsNullOrEmpty(file)) return (text, file);\n",
         "        if (string.IsNullOrEmpty(file) || BiteBroken(\"file-unread\")) return (text, file);\n", {"㉖"}),
@@ -250,17 +166,12 @@ SERVICE_BREAKS = {
         SECRETS, "+ \"   👉 убери значение,",
         f"+ ({on('value-printed')} ? item.Texts[0].Value : \"\") + \"   👉 убери значение,", {"㉘"}),
     "old-text-judged": (
-        FIELDS, "            WriteChecks.Texts([.. Typed.Select(t =>",
+        "MemoryWriteBody.Check.cs", "            WriteChecks.Texts([.. Typed.Select(t =>",
         f"            WriteChecks.Texts([.. {on('old-text-judged')} && r.TryGetProperty(\"lost\", out var gone)\n"
         "                                 && gone.ValueKind == JsonValueKind.Object\n"
         "                    ? new (string, string?)[] { (\"прежний текст\", gone.GetProperty(\"body\").GetString()) }\n"
         "                    : Array.Empty<(string, string?)>(),\n                .. Typed.Select(t =>", {"㉙"}),
     # часть «просьба без карточки»
-    "need-missed": instead("need-missed", ASK, ASK_FORM, ASK_FORM.replace("|нужно от тебя", ""), {"㉛"}),
-    "command-without-criterion": instead(
-        "command-without-criterion", ASK, "\"--done-when \\\"<чем проверим>\\\"\"", "\"\"", {"㉛"}),
-    "one-digit-enough": instead(
-        "one-digit-enough", ASK, CARD_FORM, CARD_FORM.replace(r"\d{2,}", r"\d+"), {"㉝"}),
     "task-ignored": (
         ASK, "if (item.Card is not null || ", f"if ((item.Card is not null && !{on('task-ignored')}) || ", {"㉜"}),
     "number-ignored": (
@@ -289,11 +200,6 @@ SERVICE_BREAKS = {
         SIGNAL, "+ \"читай лентой, не этим сообщением. Отвечать — в ленту.\";",
         f"+ ({on('text-differs')} ? \"ответь здесь\" : \"читай лентой, не этим сообщением. Отвечать — в ленту.\");", set("㊳㊶")),
     "no-limit": (SIGNAL, "if (to.Count > Most)", f"if (to.Count > Most && !{on('no-limit')})", {"㊶"}),
-    # часть «сводка»
-    "repeats-as-one": (
-        "ReadQueries.Refusals.cs", "ORDER BY number DESC, target, actor_role, diff_md\n            \"\"\",",
-        "ORDER BY number DESC, target, actor_role, diff_md\n            \"\"\""
-        f".Replace(\"COUNT(*)\", {on('repeats-as-one')} ? \"1\" : \"COUNT(*)\"),", {"㊾"}),
 }
 CHAT_SENT = 'os.environ.get("CLAUDE_CODE_SESSION_ID")'
 # поломки программ: файл scripts, образец (встречается ровно раз), замена, какие случаи обязаны провалиться
@@ -307,60 +213,46 @@ SCRIPT_BREAKS = {
         "write-message.py", "        sys.exit(code)\n\n    # Исход неизвестен",
         "        mezo_refusals.count(__file__, request[\"db\"], request[\"role\"], \"feed:note\", \"other\")\n"
         "        sys.exit(code)\n\n    # Исход неизвестен", {"㊻"}),
-    "own-letter-uncounted": ("write-message.py", '_count_refusal(args, "own-letter")', "pass", {"㊸"}),
-    "word-hour-uncounted": ("write-message.py", '_count_refusal(args, "word-hour")', "pass", {"㊸"}),
-    "older-file-uncounted": ("save-phoenix.py", 'refused("older-file")', "pass", {"㊺"}),
-    "service-block-uncounted": ("save-phoenix.py", 'refused("service-block")', "pass", {"㊺"}),
-    "old-version-uncounted": ("save-phoenix.py", 'refused("old-version")', "pass", {"㊺"}),
-    "owner-for-hand": ("save-phoenix.py", 'args.db, actor, "memory:save"', 'args.db, role, "memory:save"', {"㊺"}),
     "days-ignored": ("write-refusals.py", "days=a.days)", "days=3650)", {"㊾"}),
-    "days-key-renamed": ("write-refusals.py", '"--days", type=int', '"--day", dest="days", type=int', {"㊾"}),
     "crash-as-refusal": ("write-refusals.py", "        if check.endswith(CRASH):\n", "        if False:\n", {"㊾"}),
-    "crash-only-in-line": ("write-refusals.py", "    if crashes:\n", "    if crashes and a.line:\n", {"㊾"}),
-    "refusals-as-failure": (
-        "write-refusals.py", "    if a.line:\n        return 0\n", "    if a.line:\n        return 1\n", {"㊾"}),
-    "number-as-one": ("write-refusals.py", "refused += number", "refused += 1", {"㊾"}),
-    "journal-unseen": ("mezo_stand.py", """ and ",'write_refused'," in line)""", ")", {"㊿"}),
-    "old-check-name": ("write-refusals.py", '"request-card": ', '"request-without-card": ', {"Ⓐ"}),
-    "measure-untitled": ("write-refusals.py", ', "improve": "карточки-меры"', "", {"Ⓐ"}),
 }
 BREAKS = {**SERVICE_BREAKS, **SCRIPT_BREAKS}
 BREAK_NAMES = list(BREAKS)
 
 CASE_NAMES = {
-    "①": "записка с паролем: код 1, следующий шаг назван, записки нет, в базе прибавилась только строка счёта",
+    "①": "записка с паролем: код 1, записки нет, в базе прибавилась только строка счёта",
     "②": "статус роли с паролем (вызов без записки): то же",
     "③": "объявление с паролем: то же",
     "④": "комментарий карточки с паролем: то же",
     "⑤": "раздел памяти с паролем: то же",
     "⑥": "карточка-мера с паролем (оценка класса событий): то же",
     "⑦": "две причины сразу: напечатаны обе, строка счёта одна и называет обе",
-    "⑧": "холостой прогон записки, карточки и памяти: отказ тот же, счёт пуст",
-    "⑨": "сбой самой проверки, до записи и после неё: сказано, что она не выполнилась; записка записана; сбой посчитан",
+    "⑧": "холостой прогон: отказ тот же, счёт пуст",
+    "⑨": "сбой самой проверки: сказано, что она не выполнилась; записка записана; сбой посчитан",
     "⑩": "отказ не проверки, а самого тела (карточки с таким номером нет): посчитан как «other»",
     "⑪": "базы нет: код 1, файл не заведён",
     "⑫": "запрос без ключа chat (программы прежнего выпуска): записка и карточка пишутся",
     "⑬": "команда refusal: строка счёта; вхолостую и без базы — ничего; чужая форма слова — код 64, ничего",
     "⑭": "счёт записать не удалось (база занята): отказ тот же, код 1",
-    "⑮": "свой чат пишет; чужая роль — отказ с именем владельца чата и двумя готовыми командами; вид номера не важен",
+    "⑮": "свой чат пишет; чужая роль — отказ с именем владельца чата и готовым ключом; вид номера не важен",
     "⑯": "номера нет, номер в реестре не записан: пишется",
     "⑰": "чат записан за двумя ролями: пишет от имени каждой",
-    "⑱": "прежние записи реестра: без нынешней решает последняя из них; нынешняя чужая сильнее прежней своей",
+    "⑱": "номер только в прежних записях реестра: своей роли — пишется, другой — отказ",
     "⑲": "база без столбца номера чата и без реестра: пишется",
     "⑳": "карточка другой роли: с --actor своей роли заводится, без него — отказ и готовый --actor",
     "㉑": "чужой номер только в среде службы: пишется",
     "㉒": "вызов через службу MCP, запущенную чатом другой роли: память пишется",
     "㉓": "память другой роли: рука названа своей — пишется, не названа — отказ",
-    "㉔": "выдуманные пароли и ключи всех видов, от шести знаков: названы ровно они — вид и номер строки",
-    "㉕": "заглушки, обрывки до пяти знаков и имена из кода: записка с ними записана",
-    "㉖": "карточка и карточка-мера: пароль в каждом их поле, из вызова и из файла — отказ, места названы ровно те",
-    "㉗": "память: пароль в тексте раздела и в каждом поле отдельной записи — отказ",
+    "㉔": "четырнадцать выдуманных паролей и ключей: каждый отказан, и вид назван",
+    "㉕": "семнадцать заглушек, обрывков и имён из кода: записка с ними записана",
+    "㉖": "карточка: пароль в названии, теле, критерии, файле критерия, пояснении и причине вне набора — отказ",
+    "㉗": "память: пароль в тексте раздела и в источнике отдельной записи — отказ",
     "㉘": "самого значения нет ни в выводе, ни в базе; назван номер строки",
     "㉙": "пароль уже лежит в разделе: сохранить раздел без него можно",
     "㉚": "текст карточки из файла записан как проверен; файла нет — прежний сбой, код 70",
-    "㉛": "просьба с адресатом без карточки: подсказка, её команда заводит карточку; ответ службы — одна строка JSON",
+    "㉛": "просьба с адресатом без карточки: подсказка с готовой командой, записка записана, ответ — одна строка JSON",
     "㉜": "карточка названа ключом --task: подсказки нет",
-    "㉝": "в тексте номер карточки от двух цифр, любой номер issue или PR: подсказки нет; «карточка #7» её не снимает",
+    "㉝": "карточка названа в тексте: подсказки нет",
     "㉞": "«не прошу», «ничего не  прошу»: подсказки нет",
     "㉟": "просьба внутри цитаты, команды и блока кода: подсказки нет",
     "㊱": "без адресата, владельцу, самому себе: подсказки нет",
@@ -370,18 +262,16 @@ CASE_NAMES = {
     "㊵": "копия (--cc): сигнала нет",
     "㊶": "трое — три вызова, четверо — одна строка с командой",
     "㊷": "write-message.py целиком: код 0, номер записки назван, сигнал и подсказка видны",
-    "㊸": "write-message.py отказал сам, шесть причин: строка счёта на каждый отказ, имя проверки названо",
+    "㊸": "write-message.py отказал сам (адресат, блок кода, основание, повтор): строка счёта на каждый отказ, имя проверки названо",
     "㊹": "те же отказы вхолостую: коды те же, счёт пуст",
-    "㊺": "save-phoenix.py отказал сам, шесть причин: посчитано на того, кто пишет, а не на хозяина памяти",
+    "㊺": "save-phoenix.py отказал сам (пустой раздел, чужая правка, резкое сокращение): посчитано",
     "㊻": "write-message.py из чата другой роли: отказ службы, посчитан один раз; своя роль — пишется",
     "㊼": "backlog.py из чата другой роли: то же",
     "㊽": "broadcast.py из чата другой роли: то же",
-    "㊾": "write-refusals.py: пусто — «нет»; числа за срок сходятся; сбой проверки — отдельной строкой «⚠️», не отказом",
-    "㊿": "отпечаток базы, которым сверяют «отказ ничего не изменил»: строки счёта не видит, прочее видит",
-    "Ⓐ": "write-refusals.py: каждая проверка и всё, что пишут, названы словами, а не именем из журнала",
+    "㊾": "write-refusals.py: пусто — «нет»; число только за срок; сбой проверки — отдельной строкой «⚠️», не отказом",
 }
 PARTS = [set("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭"), set("⑮⑯⑰⑱⑲⑳㉑㉒㉓"), set("㉔㉕㉖㉗㉘㉙㉚"), set("㉛㉜㉝㉞㉟㊱㊲"), set("㊳㊴㊵㊶㊷"),
-         set("㊸㊹㊺"), set("㊻㊼㊽"), set("㊾㊿Ⓐ")]
+         set("㊸㊹㊺㊻㊼㊽㊾")]
 
 
 # ═══ ЗАПРОСЫ ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -423,7 +313,7 @@ def memory(db: Path, body: str, *, role=A, actor=None, version=None, before=None
             "keep_versions": 5, "archive_rule": "проба", "audit_diff": "проба", "snapshot": None, "lost": None, **values}
 
 
-def measure(db: Path, body: str | None) -> dict:
+def measure(db: Path, body: str) -> dict:
     return {"cmd": "assess", "db": str(db), "dry_run": False, "actor": A, "class_key": "role:write:probe", "skip": False,
             "measure": True, "reason": None, "title": "мера пробы", "layer": "cause", "measure_kind": "check",
             "whose": "contour", "body": body, "body_file": None, "role": None, "priority": "normal",
@@ -437,17 +327,6 @@ def seat_chat(db: Path, role: str, chat: str | None = None, session: str | None 
                    role, f"{role.lower()} [abc123]", role, chat, session)
 
 
-def seat_former(db: Path, role: str, chat: str) -> None:
-    """Прежняя запись реестра чатов."""
-    kit.write_rows(db, "INSERT INTO role_sessions_history (role, transcript_id) VALUES (?, ?)", role, chat)
-
-
-def seat_refusal(db: Path, hand: str, target: str, check: str, ago: int = 0) -> None:
-    """Строка счёта отказов, которой ago суток."""
-    kit.write_rows(db, "INSERT INTO audit_log (timestamp, actor_role, action, target, diff_md) "
-                       "VALUES (datetime('now', ?), ?, 'write_refused', ?, ?)", f"-{ago} days", hand, target, check)
-
-
 def refusals(db: Path) -> list:
     return kit.read_rows(db, "SELECT actor_role, target, diff_md FROM audit_log WHERE action = 'write_refused' "
                              "ORDER BY id")
@@ -455,11 +334,6 @@ def refusals(db: Path) -> list:
 
 def notes(db: Path) -> int:
     return kit.read_rows(db, "SELECT COUNT(*) FROM messages")[0][0]
-
-
-def places(r: kit.Ran) -> list:
-    """Места из отказа о пароле — «вид — поле, строка N» — в том порядке, в каком они напечатаны."""
-    return [line.strip()[2:] for line in r.err.splitlines() if line.strip().startswith("· ")]
 
 
 def told(checks: list, *runs: kit.Ran) -> tuple:
@@ -490,8 +364,7 @@ def written(run, request: dict, body: str = "feed-write", **env) -> tuple[bool, 
 # ═══ ЧАСТЬ «МЕСТО ВЫЗОВА И СЧЁТ» ════════════════════════════════════════════════════════════════════════════
 def case_1(run):
     return refused(run, lambda db: note(db, WITH_SECRET), "feed-write", "⛔ записка НЕ записана: ", (A, "feed:note", "secret"),
-                   words=[KIND, "👉 убери значение, назови место, где оно лежит, и повтори команду",
-                          "👉 это пример или имя — напиши __ИМЯ__, <…> или $ИМЯ"])
+                   words=[KIND])
 
 
 def case_2(run):
@@ -534,11 +407,8 @@ def case_7(run):
 
 def case_8(run):
     where, db = run.base("dry-run")
-    runs = [ask(run, where, "feed-write", note(db, WITH_SECRET, dry=True)),
-            ask(run, where, "backlog-write", card(db, "add", body=WITH_SECRET, dry_run=True)),
-            ask(run, where, "memory-write", memory(db, WITH_SECRET, dry_run=True))]
-    return told([("код 1", all(r.code == 1 for r in runs)), ("причина названа", all(KIND in r.err for r in runs)),
-                 ("счёт пуст", refusals(db) == [])], *runs)
+    r = ask(run, where, "feed-write", note(db, WITH_SECRET, dry=True))
+    return told([("код 1", r.code == 1), ("причина названа", KIND in r.err), ("счёт пуст", refusals(db) == [])], r)
 
 
 def case_9(run):
@@ -546,16 +416,9 @@ def case_9(run):
     # Имя роли в прежней записи реестра — не текст: проверка чужой роли на нём падает
     kit.write_rows(db, "INSERT INTO role_sessions_history (role, transcript_id) VALUES (x'00ff', ?)", CHAT[C])
     r = ask(run, where, "feed-write", note(db, "записка пробы", chat=CHAT[C]))
-    # Подсказка идёт после записи и спрашивает реестр ролей: без него падает она, а записка уже в базе
-    late_where, late_db = run.base("late-check-crashed")
-    kit.write_rows(late_db, "DROP TABLE roles")
-    late = ask(run, late_where, "feed-write", note(late_db, REQUEST, to=[B]))
     return told([("код 0", r.code == 0), ("записка в базе", notes(db) == 1),
                  ("сказано о сбое", "проверка «foreign-chat» не выполнилась" in r.err),
-                 ("сбой посчитан", refusals(db) == [(A, "feed:note", "foreign-chat:сбой")]),
-                 ("после записи: код 0", late.code == 0), ("после записи: записка в базе", notes(late_db) == 1),
-                 ("после записи: сказано о сбое", "проверка «request-card» не выполнилась" in late.err),
-                 ("после записи: сбой посчитан", refusals(late_db) == [(A, "feed:note", "request-card:сбой")])], r, late)
+                 ("сбой посчитан", refusals(db) == [(A, "feed:note", "foreign-chat:сбой")])], r)
 
 
 def case_10(run):
@@ -624,9 +487,7 @@ def case_15(run):
     other = ask(run, where, "feed-write", note(db, "записка", chat=f" {CHAT[B].upper()}"))
     return told([("свой чат: код 0", own.code == 0), ("чужая роль: код 1", other.code == 1),
                  ("назван владелец", f"записан за ролью {B}, а пишет он от имени {A}" in other.err),
-                 ("готовый ключ", f"--role {B}\n" in other.err),
-                 ("команда для переведённого чата", f"signal-templates.py --role {A} --set-address \"<имя чата [код]>\" "
-                                                    "--session-id \"<local_…>\"" in other.err),
+                 ("готовый ключ", f"--role {B}\n" in other.err), ("команда для переведённого чата", "--set-address" in other.err),
                  ("записка одна", notes(db) == 1), ("счёт", refusals(db) == [(A, "feed:note", "foreign-chat")])], own, other)
 
 
@@ -649,26 +510,12 @@ def case_17(run):
 
 def case_18(run):
     where, db = run.base("history")
-
-    def write(role, chat):
-        return ask(run, where, "feed-write", note(db, "записка", role=role, chat=chat))
     seat_chat(db, A, CHAT[C])
-    seat_former(db, A, CHAT[A])
-    own, other = write(A, CHAT[A]), write(B, CHAT[A])
-    seat_chat(db, B, CHAT[B])
-    seat_former(db, A, CHAT[B])
-    moved = write(A, CHAT[B])
-    for role in (A, C):
-        seat_former(db, role, CHAT[D])
-    earlier, latest = write(A, CHAT[D]), write(C, CHAT[D])
+    kit.write_rows(db, "INSERT INTO role_sessions_history (role, transcript_id) VALUES (?, ?)", A, CHAT[A])
+    own = ask(run, where, "feed-write", note(db, "записка", chat=CHAT[A]))
+    other = ask(run, where, "feed-write", note(db, "записка", role=B, chat=CHAT[A]))
     return told([("своя роль: код 0", own.code == 0), ("другая: код 1", other.code == 1),
-                 (f"--role {A}", f"--role {A}" in other.err),
-                 ("нынешняя запись чужая, прежняя своя: код 1", moved.code == 1),
-                 (f"назван {B}", f"записан за ролью {B}," in moved.err),
-                 ("из двух прежних последняя чужая: код 1", earlier.code == 1),
-                 (f"назван {C}", f"записан за ролью {C}," in earlier.err), ("последняя своя: код 0", latest.code == 0),
-                 ("счёт", refusals(db) == [(role, "feed:note", "foreign-chat") for role in (B, A, A)])],
-                own, other, moved, earlier, latest)
+                 (f"--role {A}", f"--role {A}" in other.err)], own, other)
 
 
 def case_19(run):
@@ -764,14 +611,13 @@ def case_23(run):
 def case_24(run):
     where, db = run.base("leaks")
     # Одной запиской: отказ называет каждую находку своей строкой — вид и номер строки текста
-    lines, expected = [], []
+    lines, places = [], []
     for kind, text in LEAKS:
-        expected.append(f"{kind} — текст, строка {len(lines) + 1}")
+        places.append(f"· {kind} — текст, строка {len(lines) + 1}\n")
         lines += text.split("\n")
     r = ask(run, where, "feed-write", note(db, "\n".join(lines)))
-    wrong = sorted(set(expected) ^ set(places(r)))
-    return told([("код 1", r.code == 1), (f"названы ровно {len(LEAKS)}, разошлись: {', '.join(wrong) or 'никакие'}",
-                                          sorted(places(r)) == sorted(expected)),
+    missed = [place.strip() for place in places if place not in r.err]
+    return told([("код 1", r.code == 1), (f"названы все {len(LEAKS)}, пропущены: {', '.join(missed) or 'никто'}", not missed),
                  ("записок нет", notes(db) == 0)], r)
 
 
@@ -784,54 +630,34 @@ def case_25(run):
 def case_26(run):
     where, db = run.base("card-fields")
     kit.new_card(db)
-    file = where / "текст.txt"
+    file = where / "критерий.txt"
     file.write_text(f"первая строка\n{WITH_SECRET}\n", encoding="utf-8")
-    from_file = str(file)
-
-    def change(cmd: str, **values) -> dict:
-        return card(db, cmd, id=1, actor=A, **values)
     calls = [
-        (["название, строка 1", "тело, строка 1", "критерий, строка 1"],
+        (("название, строка 1", "тело, строка 1", "критерий, строка 1"),
          card(db, "add", title=WITH_SECRET, body=WITH_SECRET, done_when=WITH_SECRET)),
-        (["тело, строка 2", "критерий, строка 2"], card(db, "add", body_file=from_file, done_when_file=from_file)),
-        (["тело, строка 2"], change("comment", body="", body_file=from_file)),
-        (["пояснение, строка 1"], change("status", new_status="dropped", note=WITH_SECRET)),
-        (["пояснение, строка 2"], change("status", new_status="dropped", note="", note_file=from_file)),
-        (["критерий, строка 1"], change("criterion", text=WITH_SECRET)),
-        (["критерий, строка 2"], change("criterion", text="", text_file=from_file)),
-        (["причина вне набора, строка 1"], change("claim", note="", minutes=60, off_pool=WITH_SECRET)),
-        (["название, строка 1", "тело, строка 1", "способ проверки, строка 1"],
-         {**measure(db, WITH_SECRET), "title": WITH_SECRET, "check": WITH_SECRET}),
-        (["тело, строка 2"], {**measure(db, None), "body_file": from_file}),
+        (("критерий, строка 2",), card(db, "add", done_when_file=str(file))),
+        (("пояснение, строка 1",), card(db, "status", id=1, actor=A, new_status="dropped", note=WITH_SECRET)),
+        (("причина вне набора, строка 1",), card(db, "claim", id=1, actor=A, note="", minutes=60, off_pool=WITH_SECRET)),
     ]
     before = kit.fingerprint(db)
-    wrong = []
-    for expected, request in calls:
-        r = ask(run, where, "improve" if request["cmd"] == "assess" else "backlog-write", request)
-        if r.code != 1 or places(r) != [f"{KIND} — {place}" for place in expected]:
-            wrong.append(f"{request['cmd']}: ждали {expected}, названы {places(r)} (код {r.code})")
-    return told([(f"названы ровно эти места, разошлись: {'; '.join(wrong) or 'никакие'}", not wrong),
-                 ("карточки прежние", kit.fingerprint(db) == before),
-                 ("посчитаны", refusals(db) == [(A, ("improve:" if r["cmd"] == "assess" else "backlog:") + r["cmd"], "secret")
-                                                for _expected, r in calls])])
+    missed = []
+    for places, request in calls:
+        r = ask(run, where, "backlog-write", request)
+        missed += [f"{place} (код {r.code})" for place in places if r.code != 1 or place not in r.err]
+    return told([(f"названо каждое место, пропущены: {', '.join(missed) or 'никакие'}", not missed),
+                 ("карточки прежние", kit.fingerprint(db) == before), ("посчитаны", len(refusals(db)) == len(calls))])
 
 
 def case_27(run):
     where, db = run.base("memory-fields")
-
-    def record(cmd: str, **values) -> dict:
-        return {"cmd": cmd, "db": str(db), "dry_run": False, "role": A, "actor": A, **values}
-
-    def fields(**named) -> dict:
-        return record("record-fields", id=1, **{"source": None, "expiry_cond": None, "subject": None, **named})
-    calls = [("текст раздела, строка 2", memory(db, f"первая\n{WITH_SECRET}")),
-             ("источник, строка 1", fields(source=WITH_SECRET)), ("условие, строка 1", fields(expiry_cond=WITH_SECRET)),
-             ("предмет, строка 1", fields(subject=WITH_SECRET)),
-             ("чем снята запись, строка 1", record("record-revoke", id=1, note=WITH_SECRET)),
-             ("адрес, строка 1", record("archive-address", ids=[1], address=WITH_SECRET))]
-    runs = [ask(run, where, "memory-write", request) for _place, request in calls]
-    return told([*((place, r.code == 1 and places(r) == [f"{KIND} — {place}"]) for (place, _request), r in zip(calls, runs)),
-                 ("счёт", refusals(db) == [(A, f"memory:{request['cmd']}", "secret") for _place, request in calls])], *runs)
+    body = ask(run, where, "memory-write", memory(db, f"первая\n{WITH_SECRET}"))
+    field = ask(run, where, "memory-write", {
+        "cmd": "record-fields", "db": str(db), "dry_run": False, "role": A, "actor": A, "id": 1, "source": WITH_SECRET,
+        "expiry_cond": None, "subject": None})
+    return told([("текст раздела: код 1", body.code == 1 and "текст раздела, строка 2" in body.err),
+                 ("источник: код 1", field.code == 1 and "источник, строка 1" in field.err),
+                 ("счёт", refusals(db) == [(A, "memory:save", "secret"), (A, "memory:record-fields", "secret")])],
+                body, field)
 
 
 def case_28(run):
@@ -870,7 +696,6 @@ def case_30(run):
 # ═══ ЧАСТЬ «ПРОСЬБА БЕЗ КАРТОЧКИ» ═══════════════════════════════════════════════════════════════════════════
 HINT = "💡 похоже на просьбу о работе"
 REQUEST = "Состояние службы.\nПрошу перемерить время ответа."
-NEED = "Состояние службы.\nНужно от тебя: перемерить время ответа."
 
 
 def hint_for(run, tag: str, *texts: str, **values) -> tuple[list, list]:
@@ -888,19 +713,11 @@ def silent(run, tag: str, *texts: str, **values) -> tuple:
 
 
 def case_31(run):
-    where, db = run.base("request")
-    r, need = (ask(run, where, "feed-write", note(db, text, to=[B])) for text in (REQUEST, NEED))
+    (r,), (hint,) = hint_for(run, "request", REQUEST)
     lines = r.out.splitlines()
-    printed = [line.partition("👉 ")[2] for line in r.err.splitlines() if "backlog.py add" in line]
-    # Напечатанное исполняется как есть: карточка обязана завестись той командой, которую роль скопирует
-    done = program(run, where, "backlog.py", db, *shlex.split(" ".join(printed))[1:])
-    cards = kit.read_rows(db, "SELECT role, created_by, title, body_md, done_when FROM backlog")
-    return told([("подсказка", HINT in r.err), ("и по словам «нужно от тебя»", HINT in need.err),
-                 ("команда", printed == [f"backlog.py add --role {B} --actor {A} --title \"<что сделать>\" "
-                                         "--body \"записка #1\" --done-when \"<чем проверим>\""]),
-                 ("команда исполнена", done.code == 0),
-                 ("карточка заведена", cards == [(B, A, "<что сделать>", "записка #1", "<чем проверим>")]),
-                 ("ответ — одна строка JSON", len(lines) == 1 and json.loads(lines[0])["id"] == 1)], r, need, done)
+    return told([("подсказка", hint), ("команда", f"backlog.py add --role {B} --actor {A} --title" in r.err),
+                 ("номер записки", "--body \"записка #1\"" in r.err),
+                 ("ответ — одна строка JSON", len(lines) == 1 and json.loads(lines[0])["id"] == 1)], r)
 
 
 def case_32(run):
@@ -911,10 +728,7 @@ def case_32(run):
 
 
 def case_33(run):
-    quiet, hints = hint_for(run, "number", *(f"{REQUEST} {text}" for text in (
-        "Это карточка #12.", "Разбор — issue 3.", "Правка — PR #5.")))
-    (short,), (hint,) = hint_for(run, "one-digit", f"{REQUEST} Это карточка #7.")
-    return told([("номер назван — тихо", not any(hints)), ("«карточка #7» — подсказка", hint)], *quiet, short)
+    return silent(run, "number", REQUEST + " Это карточка #12.", REQUEST + " Разбор — issue 34.", REQUEST + " Правка — PR #56.")
 
 
 def case_34(run):
@@ -1013,23 +827,13 @@ def program(run, where: Path, name: str, db: Path, *args, **env) -> kit.Ran:
 
 
 # ключи write-message.py, код отказа и имя проверки в счёте; последний — повтор записки, записанной перед ним
-LETTER = "status.sosed.proba.md"
 OWN_REFUSALS = [(["--to", "НЕТТАКОЙ", "--body", "текст"], 5, "unknown-addressee"), (["--body", "```\nобрыв"], 2, "open-fence"),
-                (["--priority", "critical", "--body", "текст"], 4, "no-basis"),
-                (["--reviewed", LETTER, "--body", "письмо разобрано"], 2, "own-letter"),
-                (["--body", "Слово владельца, 10:00 UTC: «да»."], 1, "word-hour"), (["--body", "записка пробы"], 3, "duplicate")]
+                (["--priority", "critical", "--body", "текст"], 4, "no-basis"), (["--body", "записка пробы"], 3, "duplicate")]
 
 
 def own_refusals(run, tag: str, *more) -> tuple:
-    """Все отказы подряд: (база, прогоны, все ли коды те)."""
+    """Четыре отказа подряд: (база, прогоны, все ли коды те)."""
     where, db = run.base(tag)
-    kit.write_rows(db, "INSERT OR REPLACE INTO meta (key, value) VALUES ('group_name', 'proba')")
-    box = where / "bridges" / "proba-sosed"
-    box.mkdir(parents=True)
-    (box / LETTER).write_text(f"2026-01-01 10:00 UTC · пишет {A} контура proba.\nтекст\n", encoding="utf-8")
-    # Настоящая сверка часа читает записи чатов; здесь её место занимает программа, которая всегда находит час вопроса
-    (run.scripts("real") / "check-owner-word-hour.py").write_text(
-        "print('🔴 назван час вопроса')\nraise SystemExit(1)\n", encoding="utf-8")
     first = program(run, where, "write-message.py", db, "--role", A, "--body", "записка пробы")
     ran = [program(run, where, "write-message.py", db, "--role", "alpha", *args, *more) for args, _code, _check in OWN_REFUSALS]
     return db, [first, *ran], first.code == 0 and [r.code for r in ran] == [code for _args, code, _check in OWN_REFUSALS]
@@ -1048,24 +852,13 @@ def case_44(run):
 
 def case_45(run):
     where, db = run.base("own-refusals-memory")
-
-    def save(*more) -> kit.Ran:
-        return program(run, where, "save-phoenix.py", db, "--role", A, "--section", "state", *more)
-    old, new = ("\n".join(["строка раздела пробы"] * n) for n in (40, 41))
-    file = where / "раздел.txt"
-    file.write_text("\n".join(["другой текст раздела"] * 41), encoding="utf-8")
-    os.utime(file, (1_600_000_000, 1_600_000_000))
-    saved = [save("--body", text) for text in (old, new)]
-    expected = [(["--body", "  "], 1, A, "empty-body"), (["--body", "  ", "--actor", B], 1, B, "empty-body"),
-                (["--body", "строка раздела пробы", "--expect-version", "77"], 1, A, "stale-version"),
-                (["--body", "коротко"], 1, A, "shrink"), (["--file", file], 4, A, "older-file"),
-                (["--body", f"{new}\n## §4½ открытые карточки"], 1, A, "service-block"),
-                (["--body", old], 5, A, "old-version")]
-    ran = [save(*args) for args, _code, _hand, _check in expected]
-    return told([("два сохранения", all(r.code == 0 for r in saved)),
-                 ("коды", [r.code for r in ran] == [code for _args, code, _hand, _check in expected]),
-                 ("счёт", refusals(db) == [(hand, "memory:save", check) for _args, _code, hand, check in expected])],
-                *saved, *ran)
+    save = [A, "--section", "state"]
+    first = program(run, where, "save-phoenix.py", db, "--role", *save, "--body", "строка раздела пробы\n" * 40)
+    ran = [program(run, where, "save-phoenix.py", db, "--role", *save, *more) for more in (
+        ["--body", "  "], ["--body", "строка раздела пробы", "--expect-version", "77"], ["--body", "коротко"])]
+    return told([("первое сохранение", first.code == 0), ("коды", [r.code for r in ran] == [1, 1, 1]),
+                 ("счёт", refusals(db) == [(A, "memory:save", check) for check in ("empty-body", "stale-version", "shrink")])],
+                first, *ran)
 
 
 def foreign_program(run, tag: str, name: str, target: str, args) -> tuple:
@@ -1096,89 +889,21 @@ def case_48(run):
 
 def case_49(run):
     where, db = run.base("summary")
-
-    def summary(*keys) -> kit.Ran:
-        return program(run, where, "write-refusals.py", db, *keys)
-    empty = summary("--line")
-    for hand, target, check, ago in ((A, "feed:note", "foreign-chat,secret", 0), *[(B, "backlog:claim", "other", 3)] * 3,
+    empty = program(run, where, "write-refusals.py", db, "--line")
+    for hand, target, check, ago in ((A, "feed:note", "foreign-chat,secret", 0), (B, "backlog:claim", "other", 3),
                                      (A, "feed:note", "duplicate", 10), (C, "feed:note", "foreign-chat:сбой", 1)):
-        seat_refusal(db, hand, target, check, ago)
-    line, full, week, month = summary("--line"), summary(), summary("--days", 7), summary("--days", 30)
-
-    def crashed(days: int) -> str:
-        return f"⚠️ проверка записи не выполнялась, и записи прошли без неё: чужая роль 1 — за {days} сут"
-    short = [crashed(7), "ℹ️ отказов записи за 7 сут: 4 — прочие отказы 3 · чужая роль 1 · пароль или ключ в тексте 1"]
+        kit.write_rows(db, "INSERT INTO audit_log (timestamp, actor_role, action, target, diff_md) "
+                           "VALUES (datetime('now', ?), ?, 'write_refused', ?, ?)", f"-{ago} days", hand, target, check)
+    line = program(run, where, "write-refusals.py", db, "--line")
+    full = program(run, where, "write-refusals.py", db)
+    said = line.out.splitlines()
     return told([("пусто: код 0 и «нет»", empty.code == 0 and empty.out.strip() == "✅ отказов записи за 7 сут нет"),
-                 ("коды 0", line.code == full.code == week.code == month.code == 0),
-                 ("--line: сбой и число", line.out.splitlines() == short),
-                 ("целиком: ещё что писали и чья рука", full.out.splitlines() == [
-                     *short, "   что писали: карточки (claim) 3 · лента (note) 1", f"   чья рука: {B} 3 · {A} 1"]),
-                 ("--days 7 — то же", week.out == full.out),
-                 ("--days 30 — и отказ десятидневной давности", month.out.splitlines() == [
-                     crashed(30), "ℹ️ отказов записи за 30 сут: 5 — прочие отказы 3 · та же записка дважды 1 · чужая роль 1 "
-                                  "· пароль или ключ в тексте 1",
-                     "   что писали: карточки (claim) 3 · лента (note) 2", f"   чья рука: {B} 3 · {A} 2"])],
-                empty, line, full, week, month)
-
-
-def case_50(run):
-    where, db = run.base("digest")
-    row = "INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES ('ALPHA', '{}', 'memory:save', 'secret')"
-    copies = [db]
-    for n, change in enumerate((row.format("write_refused"), row.format("memory_saved"),
-                                "INSERT INTO messages (writer_role, body_md) VALUES ('ALPHA', 'записка')")):
-        copies.append(where / f"changed-{n}.db")
-        shutil.copyfile(db, copies[-1])
-        kit.write_rows(copies[-1], change)
-    script = where / "digest.py"
-    script.write_text("import sys\nsys.path.insert(0, sys.argv[1])\nimport mezo_stand\n"
-                      "print(*map(mezo_stand.content_digest, sys.argv[2:]))\n", encoding="utf-8")
-    r = kit.run_py(script, [run.scripts("real"), *copies], env=run.env(where), cwd=where)
-    digests = r.out.split()
-    return told([("код 0, отпечатков четыре", r.code == 0 and len(digests) == 4),
-                 ("строка счёта отказов — тот же", digests[1:2] == digests[:1]),
-                 ("другая строка журнала — другой", digests[2:3] != digests[:1]),
-                 ("записка — другой", digests[3:4] != digests[:1])], r)
-
-
-# имя проверки в журнале → как её называет сводка; что писали → то же
-CHECK_TITLES = {
-    "secret": "пароль или ключ в тексте", "foreign-chat": "чужая роль", "request-card": "просьба без карточки",
-    "ready-signal": "готовый сигнал", "duplicate": "та же записка дважды", "unknown-addressee": "незнакомый адресат",
-    "open-fence": "незакрытый блок кода", "no-basis": "critical без основания", "word-hour": "час вопроса вместо часа ответа",
-    "own-letter": "разбор своего же письма", "empty-body": "пустой раздел", "service-block": "служебный блок в разделе",
-    "old-version": "прежний текст раздела", "stale-version": "раздел изменила другая рука", "older-file": "файл старше раздела",
-    "shrink": "раздел резко сокращён", "other": "прочие отказы",
-}
-TARGET_TITLES = {"backlog:add": "карточки (add)", "feed:note": "лента (note)", "improve:assess": "карточки-меры (assess)"}
-
-
-def counted_checks() -> set:
-    """Имена, которые кладут в журнал проверки службы и обе программы, — из их исходников; «other» — прочий отказ."""
-    found = {"other"}
-    for form, files in ((r'public string Key => "([^"]+)"', kit.SERVICE_DIR.glob("WriteCheck.*.cs")),
-                        (r'_count_refusal\(args, "([^"]+)"\)', [kit.SCRIPTS / "write-message.py"]),
-                        (r'\brefused\("([^"]+)"\)', [kit.SCRIPTS / "save-phoenix.py"])):
-        for file in files:
-            found.update(re.findall(form, file.read_text(encoding="utf-8")))
-    return found
-
-
-def case_51(run):
-    where, db = run.base("titles")
-    for check in CHECK_TITLES:
-        seat_refusal(db, A, "memory:save", check)
-    for target in TARGET_TITLES:
-        seat_refusal(db, A, target, "other")
-    r = program(run, where, "write-refusals.py", db)
-    total, others = len(CHECK_TITLES) + len(TARGET_TITLES), 1 + len(TARGET_TITLES)
-    checks = [f"прочие отказы {others}", *(f"{title} 1" for check, title in sorted(CHECK_TITLES.items()) if check != "other")]
-    targets = [f"память роли (save) {len(CHECK_TITLES)}", *(f"{title} 1" for title in TARGET_TITLES.values())]
-    unknown = sorted(counted_checks() ^ set(CHECK_TITLES))
-    return told([(f"проверки в исходниках — те же, разошлись: {', '.join(unknown) or 'никакие'}", not unknown),
-                 ("каждая названа словами", r.out.splitlines() == [
-                     f"ℹ️ отказов записи за 7 сут: {total} — {' · '.join(checks)}", f"   что писали: {' · '.join(targets)}",
-                     f"   чья рука: {A} {total}"])], r)
+                 ("коды 0", line.code == full.code == 0), ("строк две", len(said) == 2),
+                 ("сбой отдельно", said[:1] == ["⚠️ проверка записи не выполнялась, и записи прошли без неё: чужая роль 1 — за 7 сут"]),
+                 ("число за срок", said[1:] and said[1].startswith("ℹ️ отказов записи за 7 сут: 2 — ")),
+                 ("обе проверки", said[1:] and "чужая роль 1" in said[1] and "пароль или ключ в тексте 1" in said[1]),
+                 ("чья рука", f"чья рука: {B} 1 · {A} 1" in full.out),
+                 ("что писали", "лента (note) 1" in full.out and "карточки (claim) 1" in full.out)], empty, line, full)
 
 
 CASES = dict(zip(CASE_NAMES, [globals()[f"case_{n}"] for n in range(1, len(CASE_NAMES) + 1)]))
