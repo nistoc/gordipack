@@ -25,13 +25,13 @@ internal static partial class ReadQueries
         // карточки, в метках которых есть этот кусок
         ["card-tagged"] = "SELECT id, status FROM backlog WHERE tags LIKE '%' || :tag || '%' ORDER BY id",
 
-        // карточки, ждущие слова владельца, долгие сверху; часы — с перевода в это состояние
+        // карточки, ждущие слова владельца, долгие сверху, при равных часах — по номеру; часы — с перевода в это состояние
         ["card-questions"] = """
             SELECT b.id, b.role, b.blocked_reason,
                    CAST((julianday('now') - julianday(COALESCE(
                        (SELECT max(e.at) FROM backlog_events e WHERE e.backlog_id = b.id AND e.to_status = 'awaiting_word'),
                        b.updated_at))) * 24 AS INTEGER) AS hours
-              FROM backlog b WHERE b.status = 'awaiting_word' ORDER BY hours DESC
+              FROM backlog b WHERE b.status = 'awaiting_word' ORDER BY hours DESC, b.id
             """,
 
         // последнее объявление о взятии или его снятие у карточки (card = NULL — у каждой) и час последнего события того же
@@ -49,7 +49,7 @@ internal static partial class ReadQueries
             SELECT e.backlog_id, b.title, e.actor_role, e.body_md, e.at,
                    (SELECT event_type FROM backlog_events WHERE backlog_id = e.backlog_id AND {Claims} ORDER BY id DESC LIMIT 1) AS last_event
               FROM backlog_events e JOIN backlog b ON b.id = e.backlog_id
-             WHERE e.event_type = 'claim' AND e.at > datetime('now', '-24 hours') ORDER BY e.at DESC
+             WHERE e.event_type = 'claim' AND e.at > datetime('now', '-24 hours') ORDER BY e.at DESC, e.id DESC
             """,
 
         // идущие пулы связанных задач и умения, которые под них названы

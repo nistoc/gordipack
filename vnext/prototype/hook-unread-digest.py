@@ -94,7 +94,7 @@ def digest(mezo_read) -> int:
         # сверкой строки своим замером В ПЕРВЫЙ ЖЕ ЧАС работы строки.
         # ⚖️ critical НЕ влит в ⚠ молча — его же предостережение: «число сменит смысл,
         # не сменив вида». Отдельный значок 🔴 — самое срочное видно отдельно и громче.
-        for role, cursor in con.named("feed-marks", role=None):
+        for role, cursor, _at in con.named("feed-marks", role=None):
             # «адресовано» = поле (kind='to') ИЛИ @РОЛЬ в шапке — объединение, см. шапку.
             counted = (con.named("feed-unread-addressed", role=role, after=cursor or 0) if has_field
                        else con.named("feed-unread", role=role, after=cursor or 0))

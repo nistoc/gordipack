@@ -86,9 +86,9 @@ def collect(conn, since_min):
     group = _q1(conn, "SELECT value FROM meta WHERE key='group_name'") or "?"
     # ⚡ Вся лента, с архивом: статистика меряет контур ЗА ВСЁ ВРЕМЯ, и перенос старых записок в архив
     # не должен показывать «лента усохла» (карточка #538 шаг ③).
-    authors = _rows(lambda: conn.named("feed-authors"))
+    authors = _rows(lambda: conn.named("feed-authors-all"))
     total_msg = sum(notes for _role, notes, *_ in authors)
-    roles = len(_rows(lambda: conn.named("feed-writers")))
+    roles = len(_rows(lambda: conn.named("feed-authors-live")))
     rules = _q1(conn, "SELECT COUNT(*) FROM rules") or 0
 
     recent = sum(n for (n,) in _rows(lambda: conn.named("feed-recent-count", minutes=int(since_min))))
@@ -105,9 +105,9 @@ def collect(conn, since_min):
     phoenix_cnt = _q1(conn, "SELECT COUNT(*) FROM phoenix") or 0
 
     # отметки прочитанного — отставание ролей
-    max_id = next((last or 0 for (last,) in _rows(lambda: conn.named("feed-last", not_by=None))), 0)
+    max_id = next((last or 0 for (last,) in _rows(lambda: conn.named("feed-last-live", not_by=None))), 0)
     cursors = {}
-    for name, last in _rows(lambda: conn.named("feed-marks", role=None)):
+    for name, last, _at in _rows(lambda: conn.named("feed-marks", role=None)):
         # В read_cursors живут ДУБЛИ ПО РЕГИСТРУ: живые 'COORD'/'ING'… и мёртвые
         # 'coord'/'ing'… (last_read_id=0, реликт инициализации 2026-07-11 20:59).
         # SQLite сортирует BINARY ⇒ uppercase раньше lowercase ('C'=67 < 'c'=99), и при

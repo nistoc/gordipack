@@ -168,8 +168,22 @@ def seed(root: Path) -> Path:
     con.execute("INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) "
                 "VALUES (?, ?, 'Прошлое', 'снята мишура', 12, '2026-01-01T00:00:00', ?)", (ROLE, SECTION, ROLE))
     con.commit()
+    try:                                                   # проба посева случая ⑫: схема — базы контура, шаги в ней сведены не все
+        fill(con)
+    except sqlite3.OperationalError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: в схеме базы контура нет того, что сеет случай ⑫, — {e}\n"
+                          "   👉 сведи шаги схемы этого контура или позови приёмку на другом (MEZO_CONTAINER)")
+    con.rollback()
     con.close()
     return db
+
+
+def fill(con: sqlite3.Connection):
+    """Посев памяти, ленты и карточек из bite-read-session.py; его модуль — в ответ."""
+    session = read_session_bite()
+    session.seed_memory(con)
+    session.seed_feed(con)
+    return session
 
 
 def programs(edits: dict[str, str]) -> dict[str, str]:
@@ -361,11 +375,9 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: s
              not (missing or extra or found - LEFT.keys()),
              f"текст SQL не в службе: {sorted(found - LEFT.keys())} · в LEFT названо лишнее: {extra} · программы нет: {missing}")
     if wanted("⑫"):
-        session = read_session_bite()
         calls, unread = named_calls(programs(edits or {}))
         con = sqlite3.connect(bench.db)
-        session.seed_memory(con)
-        session.seed_feed(con)
+        session = fill(con)
         con.commit()
         con.close()
         listed = root / "calls.json"
@@ -412,7 +424,7 @@ BREAKS = (
     ("значение запросу не передано", "mezo_memory.py", '"memory-last-version", role=role, section=section)', '"memory-last-version", role=role)', "⑫"),
     ("именованный запрос никто не зовёт", "read_mark.py", 'conn.named("memory-read-mark", role=role).fetchone()', "latest_mark(conn, role)", "⑫"),
 )
-# То же в копии исходников службы: она собирается, без .NET SDK поломка не поставлена
+# То же в копии исходников службы: она собирается, без .NET SDK поломка не проверена
 SERVICE_BREAKS = (
     ("регистр сворачивает lower() базы", "ReadQueries.Memory.cs", "fold(subject) LIKE fold(:word) OR fold(body) LIKE fold(:word)",
      "lower(subject) LIKE lower(:word) OR lower(body) LIKE lower(:word)", "⑩"),
@@ -425,7 +437,7 @@ def source_text(name: str) -> str:
 
 
 def breaks(root: Path, seeded: Path) -> int:
-    survived = []
+    survived, unchecked = [], []
     for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
         print(f"═══ {file}: {name} ═══")
         text = source_text(file)
@@ -442,8 +454,8 @@ def breaks(root: Path, seeded: Path) -> int:
         try:
             exe = mezo_stand.build_broken_service(HERE / "mezo_memory.py", [(file, old, new)], root / f"s{number}")
         except mezo_stand.BrokenServiceRefused as e:
-            print(f"🔴 НЕ ПОСТАВЛЕНА: {e}")
-            survived.append(name)
+            print(f"⚪ НЕ ПРОВЕРЕНО: {e}")
+            unchecked.append(name)
             continue
         failed = judge(root / f"s{number}" / "stand", seeded, only=expected, show=False, exe=exe)
         if expected not in failed:
@@ -451,9 +463,12 @@ def breaks(root: Path, seeded: Path) -> int:
         print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: ждали отказ случая {expected}")
     total = len(BREAKS) + len(SERVICE_BREAKS)
     print("-" * 76)
-    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {total - len(survived)} из {total}"
-          + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
-    return 1 if survived else 0
+    print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
+          + (f"; не пойманы: {' · '.join(survived)}" if survived else "")
+          + (f"; не проверены: {' · '.join(unchecked)}" if unchecked else ""))
+    if unchecked and not survived:
+        mezo_stand.accepted_with_skips()
+    return 1 if survived else 2 if unchecked else 0
 
 
 def main() -> int:

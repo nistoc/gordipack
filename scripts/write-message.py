@@ -1395,9 +1395,9 @@ def main():
     # Осознанный повтор возможен: --again с причиной, она уходит в ленту как часть записки.
     if has_note:
         _since = datetime.fromisoformat(_now_utc) - timedelta(minutes=30)
-        _fresh = conn.named("feed-own", role=args.role, since=f"{_since:%Y-%m-%d %H:%M:%S}").fetchall()
+        _fresh = conn.named("feed-own-all", role=args.role, since=f"{_since:%Y-%m-%d %H:%M:%S}").fetchall()
         _mine = _strip_signature(args.body)
-        for _id, _ts, _old in reversed(_fresh[-20:]):      # новые сначала
+        for _id, _ts, _old, _tags in reversed(_fresh[-20:]):      # новые сначала
             if _strip_signature(_old) != _mine:
                 continue
             if args.again:
