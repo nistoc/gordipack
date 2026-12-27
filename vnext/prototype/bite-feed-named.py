@@ -265,7 +265,7 @@ def differences(tool: Path, db: Path, answers: tuple, unordered: tuple = UNORDER
 
 def judge(root: Path, bases: tuple[Path, Path, Path], edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
           exe: Path | None = None, unordered: tuple = UNORDERED) -> list[str]:
-    """Прогнать случаи; вернуть номера не прошедших, а у ② — и имена запросов: «② card-list»."""
+    """Прогнать случаи (only — знаки нужных); вернуть номера не прошедших, а у ② и ⑥ — и имена запросов: «② card-list»."""
     failed: list[str] = []
     texts = sources(edits or {})
     in_pack = any(name.startswith("ReadQueries.") for name in texts)
@@ -277,7 +277,7 @@ def judge(root: Path, bases: tuple[Path, Path, Path], edits: dict[str, str] | No
             print(f"{'🔴' if bad else '✅'} {number} {name}" + "".join(f"\n     {line}" for line in bad))
 
     def wanted(number: str) -> bool:
-        return only is None or only == number
+        return only is None or number in only
 
     if wanted("①") and in_pack:
         places = neighbour("bite-memory-read").sql_places
@@ -326,7 +326,9 @@ def judge(root: Path, bases: tuple[Path, Path, Path], edits: dict[str, str] | No
         print("⚪ ⑤ НЕ ПРОВЕРЕНО: исходников службы рядом нет — порядок строк виден только в них")
     if wanted("⑥"):
         every = (*ANSWERS, *MEMORY_ANSWERS)
-        case("⑥", f"таблицы заведены в обратном порядке — ответы те же: вопросов {len(every)}", differences(tool, bases[2], every, unordered))
+        bad = differences(tool, bases[2], every, unordered)
+        failed += [f"⑥ {line.split()[0]}" for line in bad]
+        case("⑥", f"таблицы заведены в обратном порядке — ответы те же: вопросов {len(every)}", bad)
     return failed
 
 
@@ -376,9 +378,10 @@ def breaks(root: Path, bases: tuple[Path, Path, Path]) -> int:
         return found != 1
 
     def caught(name: str, expected: str, failed: list[str]) -> None:
-        if expected not in failed:
+        found = any(one in failed for one in expected.split(" или "))
+        if not found:
             survived.append(name)
-        print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
+        print(f"{'✅ поймана' if found else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
 
     for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
         print(f"═══ {file}: {name} ═══")
@@ -386,7 +389,12 @@ def breaks(root: Path, bases: tuple[Path, Path, Path]) -> int:
             continue
         caught(name, expected, judge(root / f"b{number}", bases, {file: texts[file].replace(old, new)}, only=expected, show=False))
     print("═══ приёмка ждёт от feed-parts порядка строк, которого он не обещает ═══")
-    caught("порядок строк feed-parts", "⑥", judge(root / "order", bases, only="⑥", show=False, unordered=tuple(n for n in UNORDERED if n != "feed-parts")))
+    # Строки feed-parts идут в том порядке, в каком заведены таблицы, и от записанного он отличается ровно на одной из двух баз.
+    # На какой — решает схема, а она у пакета и у контура разная: судят обе, и ещё раз — поменяв их местами
+    loose = tuple(name for name in UNORDERED if name != "feed-parts")
+    for place, (made, order) in {"order": ("как в схеме", bases), "turned": ("наоборот", bases[::-1])}.items():
+        caught(f"порядок строк feed-parts, таблицы заведены {made}", "② feed-parts или ⑥ feed-parts",
+               judge(root / place, order, only="②⑥", show=False, unordered=loose))
     copies: list[list[tuple]] = []
     for edit in SERVICE_BREAKS:
         copy = next((c for c in copies if " " in edit[4] and all(" " in other[4] and other[4] != edit[4] for other in c)), None)
@@ -405,7 +413,7 @@ def breaks(root: Path, bases: tuple[Path, Path, Path]) -> int:
         failed = judge(root / f"s{number}" / "stand", bases, only=edits[0][4][0], show=False, exe=exe) if edits else []
         for name, _file, _old, _new, expected in edits:
             caught(name, expected, failed)
-    total = len(BREAKS) + 1 + len(SERVICE_BREAKS)
+    total = len(BREAKS) + 2 + len(SERVICE_BREAKS)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else "")
