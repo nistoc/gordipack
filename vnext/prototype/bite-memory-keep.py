@@ -67,7 +67,8 @@ WORDS = (("нельзя курить у бочек с краской", "крас
 ALLOWED = "ходить по двору не запрещено никому, и сторожу тоже"
 NOT_SOUGHT = "— похожую строку не искали, правок слишком много: посмотри, что с ней стало"
 
-# Прежняя служба: ключей kept, chat и other_chat не знает, о чате прошлой версии не отвечает
+# Прежняя служба: ключей kept, chat и other_chat не знает, о чате прошлой версии не отвечает; запроса memory-work-since-save
+# не знает тоже — вопрос о нём уходит настоящей под именем, которого нет
 OLD_BODY = '''# -*- coding: utf-8 -*-
 import json, os, subprocess, sys
 real = json.loads(os.environ["MEMORY_REAL_SERVICE"])
@@ -80,11 +81,23 @@ with open(path, "w", encoding="utf-8") as f:
     json.dump(request, f, ensure_ascii=False)
 done = subprocess.run([*real, *sys.argv[1:]], capture_output=True)
 sys.stderr.buffer.write(done.stderr)
-if done.returncode == 0:
+if done.returncode == 0 and sys.argv[1] == "memory-write":
     answer = json.loads(done.stdout)
     answer.pop("last_chat", None)
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8"))
+else:
+    sys.stdout.buffer.write(done.stdout)
 sys.exit(done.returncode)
+'''
+OLD_READ = '''import json, os, subprocess, sys
+real = subprocess.Popen([json.loads(os.environ["MEMORY_REAL_SERVICE"])[0], "read"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+for line in sys.stdin.buffer:
+    real.stdin.write(line.replace(b'"memory-work-since-save"', b'"memory-work-of-tomorrow"'))
+    real.stdin.flush()
+    sys.stdout.buffer.write(real.stdout.readline())
+    sys.stdout.buffer.flush()
+real.stdin.close()
+real.wait()
 '''
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случай) ════════════════════════════════════════════════
@@ -181,6 +194,8 @@ CLIENT_BREAKS = {
     "card-does-not-remind": (CARDS, "    if code == 0 and hand and", "    if False and hand and", "⑫"),
     "missing-module-breaks-card": (CARDS, "        except ImportError as e:\n            print(f\"  (давно ли",
                                    "        except ZeroDivisionError as e:\n            print(f\"  (давно ли", "⑫"),
+    "old-service-breaks-card": (SHARED, "    except (sqlite3.Error, mezo_read.NoService) as e:\n        print(f\"  (давно ли",
+                                "    except sqlite3.Error as e:\n        print(f\"  (давно ли", "⑫"),
     "reminder-breaks-card": (SHARED, "    except (sqlite3.Error, mezo_read.NoService) as e:\n        print(f\"  (давно ли",
                              "    except ZeroDivisionError as e:\n        print(f\"  (давно ли", "⑫"),
 }
@@ -211,7 +226,7 @@ CASE_NAMES = {
          "службы — чат и номер прошлой версии",
     "⑫": "напоминание: больше часа и пятая, десятая, пятнадцатая запись — одна строка с числами и командой, команда работает; звучит "
          "после любой записи карточки, у add без --actor — роли из --role; чужие записи не в счёт; одного условия мало, шестая запись "
-         "молчит, холостой прогон молчит; сбой напоминания записи не отменяет",
+         "молчит, холостой прогон молчит; сбой напоминания записи не отменяет, прежняя служба — тоже",
 }
 
 
@@ -253,6 +268,7 @@ def pair(old: str, new: str = "— такой строки в новом тек�
 
 def old_service(run, where: Path) -> dict:
     (where / "body").write_text(OLD_BODY, encoding="utf-8")
+    (where / "read").write_text(OLD_READ, encoding="utf-8")
     return {"kind": "fake", "MEMORY_REAL_SERVICE": json.dumps(w.service_command(run))}
 
 
@@ -514,9 +530,9 @@ def case_passes(run) -> tuple:
 def case_reminder(run) -> tuple:
     said = f"⏳ память роли {OWNER} (раздел state) сохранена "
 
-    def work(where: Path, db: Path, n: int, *extra, tool: str = CARDS, kind: str = "real"):
+    def work(where: Path, db: Path, n: int, *extra, tool: str = CARDS, kind: str = "real", **env):
         args = ("comment", card, "--actor", OWNER, "--body", f"шаг {n}") if tool == CARDS else ("--role", OWNER, "--body", f"записка {n}")
-        return kit.run_py(run.scripts(kind) / tool, ["--db", db, *args, *extra], env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
+        return kit.run_py(run.scripts(kind) / tool, ["--db", db, *args, *extra], env=run.env(where, MEZO_ROLE=OWNER, **env), cwd=where)
 
     def cards(where: Path, db: Path, *args):
         return kit.run_py(run.scripts("real") / CARDS, ["--db", db, *args], env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
@@ -567,6 +583,8 @@ def case_reminder(run) -> tuple:
     _where, broken = stand("broken", "-3 hours", 4)
     w.write_all(broken, [["ALTER TABLE phoenix RENAME TO phoenix_away", []]])
     trouble = work(_where, broken, 5)
+    _where, behind = stand("old-service", "-3 hours", 4)
+    old_card, old_note = (work(_where, behind, 5, tool=tool, **old_service(run, _where)) for tool in (CARDS, NOTES))
     module = run.scripts("real") / SHARED
     module.rename(module.with_suffix(".away"))
     alone = work(_where, fresh, 6)
@@ -585,9 +603,14 @@ def case_reminder(run) -> tuple:
         ("меньше часа — молчит", said not in young.out), ("четвёртая запись — молчит", said not in fourth.out),
         ("записка напоминает той же строкой, одной", reminded(note, 3, 5)),
         (f"модуля рядом нет: код {alone.code}, сказано", alone.code == 0 and "узнать не удалось: No module" in alone.out),
+        (f"прежняя служба: коды {old_card.code} и {old_note.code}, у карточки и у записки строка с командой, обе записи целы", all(
+            r.code == 0 and "⏳" not in r.out and re.search(r"узнать не удалось: .*служба не знает.*update-tools\.py --apply", r.out)
+            for r in (old_card, old_note)) and kit.read_rows(
+                behind, "SELECT (SELECT count(*) FROM backlog_events WHERE actor_role = ?1), (SELECT count(*) FROM messages WHERE "
+                        "writer_role = ?1)", OWNER) == [(5, 1)]),
         ("сбой назван, запись цела", "узнать не удалось" in trouble.out
          and kit.read_rows(broken, "SELECT count(*) FROM backlog_events WHERE actor_role=?", OWNER)[0][0] == 5),
-    ], fifth, sixth, done, young, fourth, tenth, fifteenth, over_hour, added, by_other, moved, note, alone, trouble)
+    ], fifth, sixth, done, young, fourth, tenth, fifteenth, over_hour, added, by_other, moved, note, alone, trouble, old_card, old_note)
 
 
 CASES = dict(zip(CASE_NAMES, (
