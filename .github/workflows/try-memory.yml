@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-owner-answer.py;vnext/prototype/bite-core-fixture.py;vnext/prototype/bite-plain-words.py;vnext/tools/guard-refusal-exit.py;vnext/tools/guard-wall-writers.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-exam.py"}]
     defaults:
       run:
         shell: bash

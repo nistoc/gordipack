@@ -180,19 +180,6 @@ def merge(settings: dict, new: Shipped, record: dict | None, restore: bool = Fal
     return settings, {"put": put, "replaced": replaced, "off": sorted(off)}, words
 
 
-def held_by_hand(planned: Plan, source_hooks: Path, off: list[str], on: list[str]) -> list[str]:
-    """События, где выключить или включить обработчик не вышло: строку правили или, для включения, сняли руками, и она
-    осталась как есть."""
-    new = shipped(source_hooks, planned.record["off"])
-    held = set()
-    for name in (*off, *on):
-        for event in new.handlers.get(name, ()):
-            mine = [g for g in planned.settings.get("hooks", {}).get(event, []) if any(map(is_ours, g["hooks"]))]
-            if event in new.lines and mine != [new.lines[event]] and (mine or name in on):
-                held.add(event)
-    return sorted(held)
-
-
 def plan(scripts: Path, source_hooks: Path, record: dict | None, restore: bool = False) -> Plan:
     """Что изменится в настройках контура. scripts — программы контура; source_hooks — каталог hooks той версии, которую
     ставят: возврат на прежнюю версию считается так же, и строки, которых в ней нет, уходят."""
