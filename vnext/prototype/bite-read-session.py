@@ -62,7 +62,7 @@ NO_SERVICE = 69
 SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since": "2000", "until": "3000", "layer": "hot",
            "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
            "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
-           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "days": 7, "open": 1, "card": None, "tag": "заявка #1"}
+           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "open": 1, "card": None, "tag": "заявка #1"}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-
@@ -416,8 +416,6 @@ def seed_feed(con: sqlite3.Connection) -> None:
         (2, "2026-01-02 09:00:00", other, "claim", None, "до 2026-01-02 10:00:00 UTC · смотрю"),
         (2, "2026-01-02 09:30:00", other, "claim_release", None, "")])
     con.execute("INSERT INTO backlog_events (backlog_id, actor_role, event_type, body_md) VALUES (3, ?, 'claim', 'до вечера')", (other,))
-    # час — нынешний (умолчание столбца): запрос спрашивает отказы за последние сутки
-    con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?, 'write_refused', 'note:write-message.py', 'secret')", (me,))
 
 
 def named_queries() -> list[tuple[str, str, dict]]:

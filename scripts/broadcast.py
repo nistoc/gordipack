@@ -24,7 +24,6 @@ Broadcast — это обычное сообщение в общей ленте 
 """
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -52,8 +51,7 @@ def main():
     # аргументов, имя роли и путь базы — они зависят от этого процесса. Путь — тем же видом, каким прежний скрипт
     # печатал отказ «БД не найдена» и открывал базу: str(Path(args.db)).
     request = {"cmd": "broadcast", "db": str(Path(args.db)), "role": args.role, "body": args.body,
-               "tags": args.tags, "cta": args.cta,
-               "chat": os.environ.get("CLAUDE_CODE_SESSION_ID")}   # чей это чат — служба сверит с ролью
+               "tags": args.tags, "cta": args.cta}
     try:
         import mezo_wall
     except ImportError as e:
