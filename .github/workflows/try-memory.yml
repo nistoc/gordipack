@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-feed-commands-read.py --break;vnext/prototype/bite-rules-from-pack.py"}, {"n": 2, "calls": "vnext/prototype/bite-md-phase.py;vnext/prototype/bite-pack-rule-expiry.py"}]
     defaults:
       run:
         shell: bash
