@@ -430,9 +430,9 @@ def refusals(w: World) -> None:
         f.write("\r\n\r\ndef straight(path):\r\n    import sqlite3\r\n    return sqlite3.connect(path)\r\n")
     w.case("включение отказано: рабочая программа открывает базу сама", **refused(c, unmet, "/set-rule.py (строки "))
     c = w.copy()
+    before = sha(c.db)                  # до соседа: на Linux прочесть файл в этом же процессе — снять с него и замок соседа
     neighbour = sqlite3.connect(c.db)   # прочёл и простаивает: переезд прошёл бы у него из-под рук
     neighbour.execute("SELECT count(*) FROM rules").fetchall()
-    before = sha(c.db)
     code, out = c.guard()
     neighbour.close()
     w.case("включение отказано: базу держит другая программа", код=(code == 1, out), слова="держит другая программа" in out,

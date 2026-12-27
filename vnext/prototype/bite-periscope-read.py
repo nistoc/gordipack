@@ -451,7 +451,7 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
         case("⑥", "после обхода и оборванного запроса процессов службы нет, файлы базы те же", bad)
 
     if wanted("⑦"):
-        db = stand.contour.parent / "guarded" / ".mezosync" / "mezosync.db"
+        db = stand.contour.parent.resolve() / "guarded" / ".mezosync" / "mezosync.db"   # полный путь: указатель называет его, а не короткое имя Windows
         moved = seed_guarded(db)
         with run(db, "--dir", db.parent, "--wall", stand.exe) as periscope:
             bad = mismatches(periscope, "/sources", {"#": 1, "0.path": str(db), "0.isActive": True, "0.sizeBytes": moved.stat().st_size})
