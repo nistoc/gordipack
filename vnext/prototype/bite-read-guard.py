@@ -757,6 +757,7 @@ def two_commands(w: World) -> None:
 
 
 FOREIGN_BASE = "import shutil, sys; shutil.copyfile(sys.argv[2], sys.argv[1])"
+NO_POINTER = "import pathlib, sys; pathlib.Path(sys.argv[1]).parent.joinpath('wall', 'mezosync.db.pointer').unlink()"
 FOREIGN_TABLE = "import sqlite3, sys; c = sqlite3.connect(sys.argv[2]); c.execute('{}'); c.commit(); c.close()"
 # вид: (отказ включён, где стоит первая, её ключи, вторая, что лежит после, слова первой)
 MEANWHILE = {
@@ -771,6 +772,7 @@ MEANWHILE = {
         False, "после переноса", [], FOREIGN_BASE, ON, "Сейчас: баз две"),
     "таблиц после переноса меньше, чем до него: база возвращена": (
         False, "после переноса", [], FOREIGN_TABLE.format("DROP TABLE by_hand"), OFF, "таблиц до переноса было"),
+    "указатель не встал на прежнее место: база возвращена": (False, "после переноса", [], NO_POINTER, OFF, "Ничего не изменено"),
     "служба прочла за указателем не всё: база возвращена": (
         False, "после move_in", [], FOREIGN_TABLE.format("CREATE TABLE newcomer (x)"), OFF, "база возвращена на прежнее место"),
 }
@@ -992,6 +994,8 @@ for _broken, _was, _now, _held in (
          "чужая программа завела базу посреди включения: сказано, что баз две"),
         ("таблицы после переноса не сосчитаны", "        if got != count:\n", "        if False:\n",
          "таблиц после переноса меньше, чем до него: база возвращена"),
+        ("указатель не встал, а база не возвращена", "        except (OSError, Refused):                     # указатель не встал\n            _take_back(moved, db)\n",
+         "        except (OSError, Refused):\n", "указатель не встал на прежнее место: база возвращена"),
         ("служба после переноса не спрошена", "    trouble = reads_through_service(db, move_in(db))\n", "    trouble = move_in(db) and None\n",
          "служба прочла за указателем не всё: база возвращена")):
     BREAKS[_broken] = ([("read-guard.py", _was, _now)], functools.partial(meanwhile, name=_held), {_held})

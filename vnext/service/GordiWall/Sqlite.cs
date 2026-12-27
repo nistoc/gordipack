@@ -190,8 +190,8 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>Открыть СУЩЕСТВУЮЩИЙ файл только на чтение, со своим сроком ожидания занятой базы: чтение для программ (ReadSession).</summary>
     public static SqliteDb OpenReadOnly(string path, int busyMs) => Open(path, OpenReadOnlyFlag, busyMs);
 
-    /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
-    public static SqliteDb CreateNew(string path) => OpenFile(path, OpenReadWrite | OpenCreate, BusyTimeoutMs);
+    /// <summary>Открыть базу, а нет её — создать новый файл: sqlite3.connect(путь) у прежних скриптов.</summary>
+    public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);
 
     /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: всегда 1, для любой таблицы. Два вида вызова: с именем
     /// таблицы — нынешние триггеры, без аргумента — триггеры прежнего набора (rules и owner_words). Помечена SQLITE_INNOCUOUS —

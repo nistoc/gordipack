@@ -280,6 +280,7 @@ internal static class Bodies
                     return db.Query("SELECT v FROM t")[0][0] as string;
                 }
                 if (Read(() => SqliteDb.OpenExisting(file)) is var got && got != "из базы") return $"открыто на запись: прочитано «{got}»";
+                if (Read(() => SqliteDb.CreateNew(file)) is var made && made != "из базы") return $"открыто с созданием: прочитано «{made}»";
                 if (Read(() => SqliteDb.OpenReadOnly(file, 1000)) is var seen && seen != "из базы") return $"открыто на чтение: прочитано «{seen}»";
                 // отказ сняли, а процесс тот же: на прежнем месте снова база, и помнить об указателе нельзя
                 File.Move(moved, file, overwrite: true);
