@@ -49,14 +49,14 @@ BLOCK_CHARS = 190_000
 BREAKS = [
     ("номера строк — счётом splitlines", "①", 'spans.append((body.count("\\n", 0, start) + 1,',
      "spans.append((len(body[:start].splitlines()) + 1,"),
-    ("в кусок не попадает его первая строка", "②", '"".join(lines[first - 1:last])))', '"".join(lines[first:last])))'),
+    ("в кусок не попадает его первая строка", "②", '"".join(lines[first - 1:last]))]', '"".join(lines[first:last]))]'),
     ("ограда без пары не проверяется", "③", "    if len(inside) % 2 == 0:\n", "    if True:\n"),
     ("версия раздела не сверяется", "④", "    if version != expected:\n", "    if False:\n"),
     ("кусок отдаётся без последнего перевода строки", "⑤", "    _, section, topic, chars, when, body = row\n",
      '    _, section, topic, chars, when, body = row\n    body = body.rstrip("\\n")\n'),
     ("нет куска — а код как у успеха", "⑥", '        sys.exit(f"⛔ В архиве роли {role} куска',
      '        return print(f"⛔ В архиве роли {role} куска'),
-    ("раздел можно унести весь", "⑦", "    if not new_body.strip():\n", "    if False:\n"),
+    ("раздел можно унести весь", "⑦", "    if not any(text.strip() for topic, text in layout if topic is None):\n", "    if False:\n"),
     ("строки уносит чужая рука", "⑧", "        if actor != role:\n", "        if a.move and actor != role:\n"),
 ]
 

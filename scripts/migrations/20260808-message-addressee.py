@@ -33,6 +33,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import mezo_paths  # noqa: E402
+
 DDL = """
 CREATE TABLE IF NOT EXISTS message_addressee (
     message_id INTEGER NOT NULL REFERENCES messages(id),
@@ -51,11 +54,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="адресат записки — полем (только добавляет)")
     ap.add_argument("--db", required=True, help="путь к базе; на живой — только после копии")
     args = ap.parse_args()
-    db = Path(args.db)
+    db = mezo_paths.real_db(args.db)
     if not db.exists():
         sys.exit(f"⛔ базы нет: {db}")
 
-    conn = sqlite3.connect(f"file:{str(db).replace(chr(92), '/')}?mode=rw", uri=True, timeout=10)
+    conn = sqlite3.connect(mezo_paths.file_uri(db, "rw"), uri=True, timeout=10)
 
     before = {t for t, in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")}

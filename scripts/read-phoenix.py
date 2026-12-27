@@ -24,6 +24,8 @@ read-phoenix.py — предъявить роли её память ИЗ БД. �
 """
 
 import argparse
+import contextlib
+import importlib.util
 import re
 import sqlite3
 import sys
@@ -199,13 +201,13 @@ def md_phase(conn):
     слова говорят, что именно. Наличие правила само по себе фазу НЕ определяет (issue #37).
     """
     try:
-        row = conn.execute("SELECT status FROM rules WHERE rule_key = ?", (MD_RULE,)).fetchone()
+        row = conn.named("rule-status", key=MD_RULE).fetchone()
     except sqlite3.OperationalError:
         return None, ""
     if not row or (row[0] or "active") != "active":
         return None, ""
     try:
-        got = conn.execute("SELECT value FROM meta WHERE key = ?", (MD_PHASE_KEY,)).fetchone()
+        got = next(conn.named("meta-value", key=MD_PHASE_KEY), None)
     except sqlite3.OperationalError:
         return "unknown", "таблицы meta в базе нет"
     value = (got[0] if got else "") or ""
@@ -442,10 +444,27 @@ def archive_move_look(conn, role, section, body, saved, confirmed):
     return None                             # confirmed < S_real — прежнее 🔴 дословно
 
 
+def print_disputes(db, role):
+    """Строка о том, что память роли спорит с базой: карточку закрыли, право отозвали, а текст ждёт и разрешает. Споров нет —
+    строки нет. Правила сверки — в guard-memory-facts.py."""
+    tool = mezo_memory.tool_path("guard-memory-facts.py")
+    try:
+        spec = importlib.util.spec_from_file_location("guard_memory_facts", tool)
+        facts = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(facts)
+        with contextlib.closing(mezo_read.connect(db, __file__, quiet=True, check=True)) as conn:
+            count = len(facts.Look(conn, role).disputes)
+        if count:
+            print(f"   ⚠️ строк памяти, с которыми спорит база: {count} — прочитай до работы: {facts.command(role, db)}")
+    except (Exception, SystemExit) as e:                              # noqa: BLE001 — сверка не вправе оборвать пробуждение
+        print(f"   ⚠️ память с базой НЕ СВЕРЕНА ({type(e).__name__}: {mezo_memory.one_line(e)}). Это НЕ «споров нет».")
+
+
 def print_archive(db, role):
     """Блок об архиве памяти: роль при пробуждении читает только разделы, и без этих строк не знает, что часть её знания
     лежит в архиве, а дела, выпавшие при переписывании, ждут адреса. Собирается при каждом чтении, нигде не хранится."""
     print(f"\n{'─' * 79}\n## §4⅝ АРХИВ ПАМЯТИ   [собран этим вызовом, нигде не хранится]\n")
+    print_disputes(db, role)
     try:
         conn = mezo_read.connect(db, __file__, quiet=True)
         if ("archive",) not in conn.named("memory-parts").fetchall():
@@ -484,8 +503,8 @@ def main():
 
     try:  # опечатка пути — отказ, а не пустая новая база (П1 16.07)
         conn = mezo_read.connect(args.db, __file__)
-    except sqlite3.OperationalError:
-        sys.exit(f"ERR: БД не найдена: {args.db}")
+    except sqlite3.OperationalError as e:
+        sys.exit(f"ERR: {e}" if Path(args.db).exists() else f"ERR: БД не найдена: {args.db}")
 
     if args.list:
         print("Сохранённые памяти ролей в базе:")

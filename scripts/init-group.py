@@ -50,7 +50,7 @@ DOMAIN_RULES_DIR = REPO_ROOT / "rules" / "domain-specific"
 # Ключи meta, которые пишет эта программа: сведения о версиях пишет она, а не служба, — установка работает и тогда, когда службы
 # ещё нет или она сломана. Тот же список — в vnext/tools/guard-wall-writers.py, расхождение — находка
 MANIFEST_KEYS = ("group_name", "template_source", "template_commit", "template_copied_at", "template_files_sha", "pack_rule_sets",
-                 "wall_digest")
+                 "wall_digest", "template_hooks")
 
 
 def put_manifest(conn, pairs) -> None:
@@ -139,6 +139,14 @@ def main():
     # с отказами», а не «🎉». Код выхода это НЕ меняет: вызывающие могут опираться на
     # него, а список — для человека, читающего вывод.
     soft_failures: list[str] = []
+
+    # Отказ чтения мимо службы (read-guard.py): сама база тогда лежит не здесь, и новая рядом с ней стала бы второй
+    import mezo_paths
+    astray = mezo_paths.astray(db_path)
+    if astray or mezo_paths.is_pointer(db_path):
+        print("⛔ НЕ ЗАВЕДЁН: здесь уже живёт контур, " + (astray[1] if astray else f"и отказ чтения мимо службы в нём включён. Сначала "
+              f"снять его: python \"{(mezosync_dir / 'scripts' / 'read-guard.py').as_posix()}\" --remove"))
+        sys.exit(2)
 
     if db_path.exists():
         print(f"⚠️  БД уже существует: {db_path}")
@@ -364,6 +372,10 @@ def main():
         (tools_dir / "migrations").mkdir(exist_ok=True)
         for m in sorted(migr_src.glob("*.py")):
             (tools_dir / "migrations" / m.name).write_bytes(m.read_bytes())
+    # Обработчики событий Claude Code: строки настроек, которые ведут сюда, ставит шаг 7з
+    (tools_dir / "hooks").mkdir(exist_ok=True)
+    for h in sorted((SCRIPT_DIR / "hooks").glob("*.py")):
+        (tools_dir / "hooks" / h.name).write_bytes(h.read_bytes())
 
     # 7б. ЗВЕНЬЯ ИЗ vnext/prototype, КОТОРЫЕ СКРИПТЫ ЗОВУТ ПО ИМЕНИ — СПИСОК БЕРЁТСЯ
     # ЗАМЕРОМ ПО КОДУ, А НЕ ПИШЕТСЯ РУКОЙ. Рукописный список устаревает молча: механизм
@@ -600,6 +612,8 @@ def main():
     # отпечатка, и любое их изменение в пакете обновление читало как «❓ различить нечем».
     for f in sorted(migr_dir.glob("*.py")):
         fingerprints[f"migrations/{f.name}"] = _fingerprint(f.read_bytes())
+    for f in sorted((tools_dir / "hooks").glob("*.py")):
+        fingerprints[f"hooks/{f.name}"] = _fingerprint(f.read_bytes())
     # ⚠️ СВОЁ СОЕДИНЕНИЕ, А НЕ `conn`: к этому шагу прежнее соединение уже закрыто выше по
     # ходу сборки. Первая редакция звала закрытое и роняла сборку ЦЕЛИКОМ — а приёмка
     # объявляла контур собранным, потому что смотрела на существование файла базы, а не
@@ -806,6 +820,30 @@ def main():
         print("  ⚠️ службы в контуре нет — отказ записи мимо службы НЕ включён (отказывать записи, когда единственный "
               "законный путь недоступен, нельзя)")
         soft_failures.append("отказ записи мимо службы не включён: служба не поставлена")
+
+    # 7з. HOOK КОНТУРА: строки в <контур>/.claude/settings.json. До этого шага их вписывали руками по образцу, и контур, где
+    # об этом забыли, выглядел собранным. Файл может быть уже занят: чужие строки остаются, прежний файл сохраняется копией.
+    # Беда с настройками сборку не роняет — контур без hook работает, но говорит об этом итогом.
+    import mezo_hooks
+    if mezosync_dir.name != mezo_hooks.MEZO_NAME:
+        print(f"  ℹ️ hook контура не поставлены: каталог зовётся «{mezosync_dir.name}», а строки hook ведут в {mezo_hooks.MEZO_NAME}")
+    else:
+        try:
+            hooks_plan = mezo_hooks.plan(tools_dir, tools_dir / "hooks", None)
+            if hooks_plan.changed:
+                keep = mezosync_dir / "released" / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ") / "settings.json"
+                if mezo_hooks.write(hooks_plan, keep):
+                    hooks_plan.words.append(f"прежний файл настроек сохранён: {keep}")
+            _hc = sqlite3.connect(str(db_path))
+            put_manifest(_hc, [(mezo_hooks.RECORD_KEY, json.dumps(hooks_plan.record, ensure_ascii=False))])
+            _hc.commit()
+            _hc.close()
+            print(f"  ✅ Hook контура: событий {len(hooks_plan.record['put'])} → {hooks_plan.path}")
+            for line in hooks_plan.words:
+                print(f"     {line}")
+        except (mezo_hooks.SettingsRefused, OSError) as e:
+            print(f"  ⚠️ hook контура НЕ поставлены: {e}")
+            soft_failures.append(f"hook контура не поставлены: {e}")
 
     # 8. ПРОБА СОБРАННОГО — «ГОТОВА» ГОВОРИТ ЗАПУСК, А НЕ СБОРЩИК (#145).
     # 🪤 Три дефекта подряд нашлись ТОЛЬКО потому, что я вызвал инструменты свежего

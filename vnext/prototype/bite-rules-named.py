@@ -1,0 +1,288 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""ПРИЁМКА: запросы к своду правил, ролям, их правам и записям контура о себе лежат в службе, программы зовут их по именам.
+
+ПОВОД (карточка 806, пункт ①). Третья часть переноса после памяти, ленты и карточек: таблицы знает служба (ReadQueries.Rules.cs,
+ReadQueries.Roles.cs), а программа — имя запроса, его значения и столбцы. Действует ли правило, отвечает столбец in_force: условие
+на все запросы одно, оно лежит в RuleStatus.cs.
+
+ЧТО СУДИТСЯ — на стенде, живой базы приёмка не касается:
+  ① текст SQL к ЛЮБОЙ таблице в программах пакета, в том числе в примерах к plugins, — только в местах из перечня LEFT, у каждого
+    названа причина; место, которого уже нет, — тоже провал. Проверки, замеры, выгрузки, приёмки и переносы не судятся
+  ② каждый запрос службы к правилам и ролям отдаёт обещанное: столбцы, их порядок, строки и порядок строк записаны в ANSWERS;
+    запрос без записанного ответа и ответ без запроса — провал
+  ③ база, где поздние шаги схемы не сведены: столбца нет — вместо него пусто, таблицы нет — meta-columns её не показывает
+  ④ «правило действует» решает одно место: rule_status.py и служба отвечают одинаково о каждом правиле посева, в том числе без
+    поля состояния, и второго условия на состояние в запросах к правилам нет
+Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
+запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
+
+ЗОВУТ ТАК:
+    python bite-rules-named.py             случаи
+    python bite-rules-named.py --left      перечень мест, где текст SQL в программах ещё остался, по причинам
+    python bite-rules-named.py --break     и нарочные поломки: замены в текстах и в копиях службы (они собираются; нет .NET
+                                           SDK — эти поломки не проверены, код 2)
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import re
+import shutil
+import sqlite3
+import sys
+import types
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_stand    # noqa: E402
+import mezo_target   # noqa: E402
+
+sys.path.insert(0, str(mezo_target.scripts_root()))
+import mezo_read     # noqa: E402 — клиент из испытуемого каталога
+
+
+def neighbour(name: str):
+    """Соседняя приёмка модулем: посев, разбор исходников и сличение ответов живут там."""
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+FEED = neighbour("bite-feed-named")
+# Текст SQL — строка, которая начинается глаголом запроса, или обращение к таблице внутри строки («{}» — имя подставлено)
+SQL = re.compile(r"\A\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH|PRAGMA|CREATE|DROP|ALTER|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|VACUUM|ATTACH|DETACH)\b"
+                 r"|\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+(?:[a-z_]+|\{\})")
+# То же к таблицам этого переноса: место, оставленное из-за чужой таблицы, часа или устройства базы, их текста не оправдывает
+MOVED_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:pack_rules\w*|rules(?:_history)?|role_rights|roles|role_status|role_skill|owner_words|audit_log|meta)\b")
+OTHER_SUBJECT = ("через службу", "спрашивает")
+MODULE = "модуль"                                    # место вне функций
+
+# Где текст SQL в программах пакета остался: почему → программа → функции (None — вся программа)
+LEFT = (
+    ("открывает базу сам, соединением sqlite3: пишет, переносит или копирует её", dict.fromkeys((
+        "20260907-phoenix-records-fts.py", "backup-db.py", "clean-words.py", "fix-phoenix-slashes.py", "fix-relative-invocations.py",
+        "init-group-vnext.py", "memory-history-fold.py", "messages-fold.py", "read-guard.py", "remove-rows.py", "sandbox-bootstrap.py",
+        "schema_journal.py", "update-tools.py"))),
+    ("опытный образец: ходит в базу своим соединением sqlite3, из рабочих программ его не зовут", dict.fromkeys((
+        "cursor-advance.py", "feed-index.py", "feed.py", "phoenix-machine-layer.py", "phoenix-vnext.py", "write-message-vnext.py"))),
+    ("работает и на соединении sqlite3: его зовут пишущие программы, шаги схемы, выгрузки, проверки и приёмки", {
+        "mezo_paths.py": ("is_pointer", "is_zero_day", MODULE), "mezo_refs.py": None, "mezo_wall.py": None, "plain_words.py": None,
+        "read_mark.py": ("_cursor", "_seen", "_tables", "_window_lines", "first_touch", "latest_mark", "window"),
+        "rule_status.py": ("has_status_field", "read_rules"), "urgency.py": ("urgency_state",)}),
+    ("база в памяти: её строит и читает сама программа, службе её не видно", {"rules-from-pack.py": ("load_pack_expiry", MODULE)}),
+    ("через службу, но таблица другого предмета: адреса и чаты ролей", {
+        "read_mark.py": ("owners_of_chat",), "scratch-folders.py": ("history_by_transcript", "roles_by_transcript", "transcript_of"),
+        "signal-templates.py": ("get_address", "main"), "unread-notes.py": ("role_by_session",), "write-message.py": ("unreachable_addressees",)}),
+    ("через службу, но таблица другого предмета: соседние контуры", {
+        "new-bridge-letter.py": ("neighbour_containers",), "share-rules.py": ("neighbour",), "signal-templates.py": ("neighbor_groups", "our_group"),
+        "sync_backoff.py": ("_neighbour_rows",)}),
+    ("через службу, но таблица другого предмета: объявления о правке, показанные подсказки, пересоздания, счёт тишины", {
+        "lease.py": ("_cli", "_live", "_waiters"), "mezo_hints.py": ("подсказка", "забыть"), "rebirth-mark.py": ("main", "recent"),
+        "role-brief.py": ("released",), "signal-templates.py": ("current_lease",), "sync_backoff.py": ("_saved",)}),
+    ("через службу, но таблица другого предмета: счёт по памяти среди прочего", {
+        "phoenix_lag.py": ("_look", "_roles", "memory_lag", "seen_at"), "role-prompts.py": ("counts",), "sieve-role-memory.py": ("sieve",),
+        "stats.py": ("collect",)}),
+    ("спрашивает у базы час, а не данные", {
+        "gordi-issue.py": ("cmd_poll",), "machine_layer.py": ("_collect",), "save-phoenix.py": ("file_time_question",),
+        "share-rules.py": ("main",), "signal-templates.py": ("claim_info",), "write-message.py": ("main",)}),
+    ("спрашивает об устройстве базы, а не данные", {
+        "mezo_hints.py": ("_mark_shown",), "phoenix_lag.py": ("_has",), "read_mark.py": ("_db_option",), "rules-from-pack.py": ("_conn_mezo_dir",),
+        "scratch-folders.py": ("has_messages_table",)}),
+    ("разовый вопрос человека к базе — в этом работа программы", {"db-q.py": None}),
+    ("не запрос: команда или слова, которые программа печатает человеку, и слова самого клиента службы", {
+        "backlog.py": ("live_and_overdue",), "machine_layer.py": ("_own_notes_command",), "mezo_read.py": ("commit", "rollback"),
+        "read-messages.py": ("_touch_check_cmd", "main"), "read-phoenix.py": (MODULE,)}),
+)
+
+ME, OTHER = "СТЕНД", "ДРУГАЯ"                         # роли посева bite-read-session.py (seed_rules)
+D1, D2, D3 = "2026-01-01 10:00:00", "2026-01-02 10:00:00", "2026-01-03 10:00:00"
+CANCELLED = "⛔ ОТОЗВАНО: прежний порядок"
+ONE = "rule_key body locked_by updated_at status in_force"
+TERMS = "basis expiry_kind expiry_cond status revoked_at revoked_by revoked_reason superseded_by updated_at in_force"
+LISTED = "rule_key body locked_by in_force"
+PACK = "rule_set rule_key body locked_by text_sha pack_updated_at pack_commit removed_at"
+ROLES = "role lifecycle lifecycle_at lifecycle_reason zone"
+SKILLS = "skill evidence measured_at until_cond written_by expired_at"
+RIGHTS = "role right_key scope kind authorized_by granted_at source_ref note"
+MINE = (ME, "alive", D1, "Координатор стенда", "проверки")
+SHARED = ("ALL", "общее", "всем", "standing", "owner", D1, "чат", None)
+# Запрос, значения · столбцы · строки
+ANSWERS = (
+    ("rule-status", {"key": "проба"}, "status", [("active",)]),
+    ("rule-status", {"key": "снятое"}, "status", [("revoked",)]),
+    ("rule-status", {"key": "такого нет"}, "status", []),
+    ("rule-one", {"key": "проба"}, ONE, [("проба", "действующее", "owner", D2, "active", 1)]),
+    ("rule-one", {"key": "снятое"}, ONE, [("снятое", CANCELLED, "coord", D3, "revoked", 0)]),
+    ("rule-one", {"key": "такого нет"}, ONE, []),
+    ("rule-terms", {"key": "проба"}, TERMS, [("слово владельца", "until", "до переезда", "active", None, None, None, None, D2, 1)]),
+    ("rule-terms", {"key": "снятое"}, TERMS, [(None, None, None, "revoked", D3, ME, "порядок сменился", None, D3, 0)]),
+    ("rule-terms", {"key": "заменённое"}, TERMS, [(None, None, None, "superseded", None, None, None, 1, D1, 0)]),
+    ("rule-list", {}, LISTED, [("проба", "действующее", "owner", 1), ("снятое", CANCELLED, "coord", 0), ("заменённое", "прежняя редакция", "coord", 0)]),
+    ("rule-changed", {"after": D1}, "rule_key version status", [("снятое", 2, "revoked"), ("проба", 3, "active")]),
+    ("rule-changed", {"after": D3}, "rule_key version status", []),
+    ("rule-pack", {}, PACK, [("universal", "проба", "текст пакета", "coord", "отпечаток", D2, "abc1234", None),
+                             ("universal", "прежнее", "убрано", "coord", "иной", D1, "abc1234", D3)]),
+    ("rule-pack-text", {"set": "universal", "key": "проба", "sha": "отпечаток"}, "body first_seen_at", [("текст пакета", D2)]),
+    ("rule-pack-text", {"set": "universal", "key": "проба", "sha": "иной"}, "body first_seen_at", []),
+    ("role-list", {"role": None}, ROLES, [(OTHER, "closed", D2, None, None), MINE]),
+    ("role-list", {"role": ME}, ROLES, [MINE]),
+    ("role-list", {"role": "НИКТО"}, ROLES, []),
+    ("role-skills", {"role": ME}, SKILLS, [("строить стенд", "карточка", D2, None, OTHER, None), ("мерить время", "замер", D2, None, ME, D3),
+                                           ("читать базу", "записка", D1, "до смены службы", ME, None)]),
+    ("right-live", {"role": ME}, RIGHTS, [SHARED, (ME, "своё", "стенд", "once", "owner", D2, "чат", "до вечера")]),
+    ("right-live", {"role": OTHER}, RIGHTS, [SHARED, (OTHER, "чужое", None, "standing", "owner", D1, "чат", None)]),
+    ("meta-value", {"key": "проба"}, "value", [("значение",)]),
+    ("meta-value", {"key": "такого нет"}, "value", []),
+    ("meta-audit-next", {}, "id", [(42,)]),
+    ("meta-columns", {"table": "meta"}, "name", [("key",), ("value",)]),
+    ("meta-columns", {"table": "такой нет"}, "name", []),
+)
+# База без поздних шагов схемы: чего в ней нет · те же вопросы
+EARLIER = ("CREATE TABLE kept AS SELECT rule_key, body, locked_by, version, updated_at FROM rules ORDER BY id", "DROP TABLE rules",
+           "CREATE TABLE rules AS SELECT * FROM kept",
+           *(f"ALTER TABLE roles DROP COLUMN {column}" for column in ("lifecycle", "lifecycle_at", "lifecycle_reason", "zone")),
+           "ALTER TABLE role_skill DROP COLUMN expired_at", "DROP TABLE role_rights")
+EARLIER_ANSWERS = (
+    ("rule-one", {"key": "снятое"}, ONE, [("снятое", CANCELLED, "coord", D3, None, None)]),
+    ("rule-list", {}, LISTED, [("проба", "действующее", "owner", None), ("снятое", CANCELLED, "coord", None), ("заменённое", "прежняя редакция", "coord", None)]),
+    ("role-list", {"role": None}, ROLES, [(OTHER, None, None, None, None), (ME, None, None, None, None)]),
+    ("role-skills", {"role": OTHER}, SKILLS, [("молчать", "замер", D3, None, OTHER, None)]),
+    ("meta-columns", {"table": "role_rights"}, "name", []),
+)
+# Действует ли правило: с полем состояния · без него, по тексту (замену одного правила другим текст не называет)
+IN_FORCE = ({"проба": True, "снятое": False, "заменённое": False, "такого нет": False},
+            {"проба": True, "снятое": False, "заменённое": True, "такого нет": False})
+OWN_CONDITION = re.compile(r"\bstatus\s*(?:=|<>|!=|IS\b|IN\b|LIKE\b)")
+
+
+def seed(root: Path) -> tuple[Path, Path]:
+    """База по последней схеме с посевом и она же без поздних шагов схемы."""
+    session = neighbour("bite-read-session")
+    now, earlier = root / "now.db", root / "earlier.db"
+    session.new_base(now)
+    con = sqlite3.connect(now)
+    session.seed_rules(con)
+    con.commit()
+    con.close()
+    shutil.copyfile(now, earlier)
+    con = sqlite3.connect(earlier)
+    for sql in EARLIER:
+        con.execute(sql)
+    con.commit()
+    con.close()
+    return now, earlier
+
+
+def left_places(texts: dict[str, str]) -> dict[tuple[str, str], str]:
+    """Все места с текстом SQL в программах пакета: (программа, функция) → почему остался; пусто — причины нет, None — нет места."""
+    places = neighbour("bite-memory-read").sql_places
+    found = {(name, function or MODULE): "" for name, text in texts.items() if name.endswith(".py") and not FEED.NOT_JUDGED.match(name)
+             for function in places(text, SQL)}
+    for why, programs in LEFT:
+        for program, functions in programs.items():
+            for place in [(program, f) for f in functions] if functions else [p for p in found if p[0] == program] or [(program, "вся программа")]:
+                found[place] = why if place in found else None
+                if found[place] and why.startswith(OTHER_SUBJECT) and place[1] in {f or MODULE for f in places(texts[program], MOVED_SQL)}:
+                    found[place] = ""
+    return found
+
+
+def judge(root: Path, bases: tuple[Path, Path], edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
+          exe: Path | None = None) -> list[str]:
+    """Прогнать случаи; вернуть номера не прошедших."""
+    failed: list[str] = []
+    texts = FEED.sources(edits or {})
+    in_pack = any(name.startswith("ReadQueries.") for name in texts)
+
+    def case(number: str, name: str, bad: list[str]) -> None:
+        if bad:
+            failed.append(number)
+        if show or bad:
+            print(f"{'🔴' if bad else '✅'} {number} {name}" + "".join(f"\n     {line}" for line in bad))
+
+    def wanted(number: str) -> bool:
+        return only is None or only == number
+
+    if wanted("①") and in_pack:
+        found = left_places(texts)
+        bad = [f"{name}, {function}: " + ("в LEFT названо, а текста SQL там нет" if why is None else "текст SQL не в службе, и LEFT его не оправдывает")
+               for (name, function), why in sorted(found.items()) if not why]
+        case("①", f"текст SQL в программах — только в названных местах: мест {len(found)}, программ {len({name for name, _ in found})} (перечень — --left)", bad)
+    elif wanted("①"):
+        print("⚪ ① НЕ ПРОВЕРЕНО: судится дерево пакета, а в каталоге контура лежат и его собственные программы")
+    tool = mezo_stand.copy_tool(mezo_target.script("mezo_read.py"), root / "tools")
+    if exe is not None:
+        mezo_stand.point_client_to(root / "tools", exe)
+    if wanted("②"):
+        bad = FEED.differences(tool, bases[0], ANSWERS)
+        if in_pack:
+            known = {name for file in ("ReadQueries.Rules.cs", "ReadQueries.Roles.cs")
+                     for name in re.findall(r'^ +\["([^"]+)"\] = ', texts[file], re.M)}
+            bad += [f"{name}: ответ записан, а запроса в службе нет, или наоборот" for name in sorted(known ^ {a[0] for a in ANSWERS})]
+        case("②", f"запросы правил и ролей отдают обещанное: вопросов {len(ANSWERS)}", bad)
+    if wanted("③"):
+        case("③", f"поздних шагов схемы нет — запросы отвечают: вопросов {len(EARLIER_ANSWERS)}", FEED.differences(tool, bases[1], EARLIER_ANSWERS))
+    if wanted("④"):
+        judged = types.ModuleType("rule_status_judged")
+        exec(compile(texts["rule_status.py"], "rule_status.py", "exec"), judged.__dict__)      # noqa: S102 — с правкой поломки
+        bad = []
+        for name, base, expected in zip(("поле состояния есть", "поля состояния нет"), bases, IN_FORCE):
+            connection = mezo_read.connect(base, tool)
+            told = {key: judged.rule_in_force(connection, key) for key in expected}
+            connection.close()
+            bad += [f"{name}, правило «{key}»: ответ {told[key]}, ждали {expected[key]}" for key in expected if told[key] is not expected[key]]
+        own = OWN_CONDITION.findall(texts["ReadQueries.Rules.cs"]) if in_pack else []
+        bad += [f"ReadQueries.Rules.cs: своё условие на состояние правила, мимо RuleStatus.cs: мест {len(own)}"] if own else []
+        case("④", "действует ли правило — решает одно место, с полем состояния и без него", bad)
+    return failed
+
+
+# ══ НАРОЧНЫЕ ПОЛОМКИ: имя · файл · образец · замена · какой случай обязан не пройти ══
+BREAKS = (
+    ("программа носит свой текст SQL", "rebirth-mark.py", 'conn.named("role-list", role=role)', 'conn.execute("SELECT 1 FROM roles WHERE role=?", (role,))', "①"),
+    ("в LEFT названо место, которого уже нет", "new-bridge-letter.py", '"SELECT target_group, target_db_path FROM cross_links ORDER BY rowid"', '"соседи"', "①"),
+    ("запрос службы остался без записанного ответа", "ReadQueries.Rules.cs", '["rule-changed"] = ', '["rule-edited"] = ', "②"),
+    ("состояние правила судит сам текст", "rule_status.py", "return bool(answer) if answer is not None else not is_revoked_body(body)", "return not is_revoked_body(body)", "④"),
+    ("у запроса своё условие на состояние", "ReadQueries.Rules.cs", "WHERE updated_at > :after ORDER BY", "WHERE updated_at > :after AND status = 'active' ORDER BY", "④"),
+)
+# То же в копиях исходников службы: каждая собирается, без .NET SDK поломка не проверена
+SERVICE_BREAKS = (
+    ("заменённое правило названо действующим", "RuleStatus.cs", "SELECT status = 'active' FROM rules", "SELECT status <> 'revoked' FROM rules", "②"),
+    ("состояния нет, а запрос этого не заменяет", "ReadQueries.Rules.cs", "SELECT rule_key, body, locked_by, updated_at, {Status} AS status", "SELECT rule_key, body, locked_by, updated_at, status", "③"),
+    ("потраченное право названо живым", "ReadQueries.Roles.cs", "coalesce(spent_at, '') = ''", "1", "②"),
+    ("права, общие всем, роли не названы", "ReadQueries.Roles.cs", "role IN (:role, 'ALL')", "role = :role", "②"),
+    ("умения не по часу замера", "ReadQueries.Roles.cs", "ORDER BY measured_at DESC, id", "ORDER BY id", "②"),
+)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="приёмка именованных запросов к правилам, правам и ролям")
+    parser.add_argument("--break", dest="broken", action="store_true", help="после случаев — нарочные поломки")
+    parser.add_argument("--left", action="store_true", help="только перечень мест, где текст SQL в программах остался")
+    args = parser.parse_args()
+    if args.left:
+        found = left_places(FEED.sources({}))
+        for why in dict.fromkeys(why for _place, why in sorted(found.items(), key=lambda p: [w for w, _ in LEFT].index(p[1]) if p[1] else -1)):
+            places = sorted(place for place, reason in found.items() if reason == why)
+            print(f"\n{why or 'БЕЗ ПРИЧИНЫ'} — мест {len(places)}")
+            for program in dict.fromkeys(name for name, _function in places):
+                print(f"   {program}: {', '.join(function for name, function in places if name == program)}")
+        print(f"\nВСЕГО мест {len(found)}, программ {len({name for name, _ in found})}")
+        return 0
+    print(f"⚖️ испытуется: {mezo_target.label()}")
+    root = mezo_stand.new("rules-named-")
+    bases = seed(root)
+    failed = judge(root / "main", bases)
+    print("-" * 76)
+    if failed:
+        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(dict.fromkeys(failed))}")
+        return 1
+    print("✅ ПРИНЯТО: таблицы правил, прав и ролей знает служба, программы зовут её запросы по именам")
+    return FEED.breaks(root / "breaks", bases, judge, BREAKS, SERVICE_BREAKS) if args.broken else 0
+
+
+if __name__ == "__main__":
+    sys.exit(mezo_stand.finish(main()))

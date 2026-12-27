@@ -72,20 +72,19 @@ def revoked_of(body, status=None, has_field=False):
     return False, None
 
 
+def in_force(body, answer):
+    """Действует ли правило. answer — столбец in_force запросов службы rule-one и rule-list; NULL там значит «поля
+    статуса в базе нет», и тогда судит текст."""
+    return bool(answer) if answer is not None else not is_revoked_body(body)
+
+
 def rule_in_force(conn, key):
-    """Действует ли правило `key` в своде ЭТОЙ базы: строка есть и не отозвана (поле
-    статуса, а без поля — шапка надгробия, тем же revoked_of). Нет строки или таблицы —
-    не действует."""
+    """Действует ли правило `key` в своде ЭТОЙ базы; conn — чтение через службу. Нет правила или таблицы — не действует."""
     try:
-        has_field = has_status_field(conn)
-        row = conn.execute(
-            f"SELECT body{', status' if has_field else ''} FROM rules WHERE rule_key=?",
-            (key,)).fetchone()
+        row = conn.named("rule-one", key=key).fetchone()
     except sqlite3.Error:
         return False
-    if row is None:
-        return False
-    return not revoked_of(row[0], row[1] if has_field else None, has_field)[0]
+    return row is not None and in_force(row[1], row[5])
 
 
 # ── СОВЕТ ОБ ОТПРАВКЕ КОДА — ПО СВОДУ ЭТОГО КОНТУРА, А НЕ ВПЕЧАТАННЫМ СЛОВОМ ──────────────

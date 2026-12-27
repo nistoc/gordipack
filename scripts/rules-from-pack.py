@@ -144,7 +144,7 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
 
 БАЗА КОНТУРА — ТОЛЬКО ЧЕРЕЗ СЛУЖБУ (mezo_read.py): чтение, а память сверки в таблице meta — отметками pack-base (с каким текстом
 пакета ключ сверен) и pack-skip (от чего контур отказался). Правила пишет set-rule.py. Службы нет — код 69 и причина; у
---summary, как при всяком отказе, код 2. Базу правил пакета программа открывает сама: это файл пакета, а не контура.
+--summary, как при всяком отказе, код 2. Базу правил пакета (rules/pack-rules.db) читает та же служба контура.
 """
 from __future__ import annotations
 
@@ -162,7 +162,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
-import mezo_read  # noqa: E402 — база контура через службу
+import mezo_read  # noqa: E402 — базы контура и пакета через службу
+import rule_status  # noqa: E402 — действует ли правило
 import mezo_stand  # noqa: E402 — временный клон источника (карточка #614) убирается штатно:
                     # решает finish() внизу файла, как у update-tools.py
 
@@ -245,7 +246,8 @@ def _conn_mezo_dir(conn):
     try:
         for _seq, name, file in conn.execute("PRAGMA database_list").fetchall():
             if name == "main" and file:
-                return Path(file).resolve().parent
+                path = Path(file).resolve()
+                return (mezo_paths.pointer_of(path) or path).parent
     except sqlite3.Error:
         pass
     return None
@@ -306,7 +308,7 @@ def require_installed_version(folder: Path, conn) -> None:
     (meta.template_source) тоже: это свежая голова пакета, а не давняя рабочая копия.
     ⚖️ ГРАНИЦА: сверяется commit, на котором стоит клон; незаписанные правки его рабочей копии
     не видны."""
-    row = conn.execute("SELECT value FROM meta WHERE key=?", (INSTALLED_COMMIT_KEY,)).fetchone()
+    row = conn.named("meta-value", key=INSTALLED_COMMIT_KEY).fetchone()
     installed = ((row[0] if row else "") or "").strip().lower()
     if not COMMIT_RE.fullmatch(installed):
         return
@@ -371,7 +373,7 @@ def find_pack_source(arg_source, conn) -> Path:
         require_installed_version(checkout.path, conn)
     if checkout.outcome == mezo_paths.LOCAL_DECLARED and checkout.exists:
         return checkout.path
-    src_row = conn.execute("SELECT value FROM meta WHERE key='template_source'").fetchone()
+    src_row = conn.named("meta-value", key="template_source").fetchone()
     source = ((src_row[0] if src_row else "") or "").strip()
     if source:
         # meta.template_source ЕСТЬ — берём тем же ходом, что update-tools.py (fetch()
@@ -406,14 +408,14 @@ def find_pack_source(arg_source, conn) -> Path:
     )
 
 
-def open_pack_db(source: Path) -> sqlite3.Connection:
+def open_pack_db(source: Path) -> mezo_read.Connection:
     db_path = source / "rules" / "pack-rules.db"
     if not db_path.exists():
         sys.exit(
             f"⛔ в пакете нет базы правил: пакет старее этой возможности или собран без "
             f"неё (ждал {db_path})."
         )
-    return sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    return mezo_read.connect(db_path, __file__)
 
 
 def subprocess_env() -> dict:
@@ -428,38 +430,34 @@ def subprocess_env() -> dict:
 # ── ЧТЕНИЕ ДАННЫХ ────────────────────────────────────────────────────────────────────
 
 def load_circuit_rules(conn) -> dict:
-    """rule_key -> тело, ТОЛЬКО действующие правила контура (status='active')."""
-    return {k: b for k, b in conn.execute(
-        "SELECT rule_key, body FROM rules WHERE status='active'")}
+    """rule_key -> тело, ТОЛЬКО действующие правила контура."""
+    return {k: b for k, b, _locked, live in conn.named("rule-list") if rule_status.in_force(b, live)}
 
 
 def load_circuit_retired_keys(conn) -> set:
-    """Ключи, у которых в контуре ЕСТЬ строка, но НИ ОДНОЙ действующей (status≠'active') —
-    контур сам снял правило. Отдельно от load_circuit_rules(): нужно различить «ключа
+    """Ключи, чья строка в контуре ЕСТЬ, но не действует, — контур сам снял правило.
+    Отдельно от load_circuit_rules(): нужно различить «ключа
     у контура нет вовсе» (состояние «new») от «есть, контур сам его отключил» (состояние
-    «retired-here», карточка #608, возврат PROTO). Если у ключа ОДНОВРЕМЕННО есть
-    действующая строка — сюда он не попадает: правило сейчас действует, независимо от
-    того, снималось ли когда-то раньше."""
-    active = {k for (k,) in conn.execute("SELECT rule_key FROM rules WHERE status='active'")}
-    any_row = {k for (k,) in conn.execute("SELECT DISTINCT rule_key FROM rules")}
-    return any_row - active
+    «retired-here», карточка #608, возврат PROTO)."""
+    return {k for k, b, _locked, live in conn.named("rule-list") if not rule_status.in_force(b, live)}
 
 
 def circuit_is_retired(conn, key) -> bool:
     """То же самое, что load_circuit_retired_keys(), но для ОДНОГО ключа (используется там,
     где загружать весь набор ключей контура не нужно — например, у --adopt)."""
-    active = conn.execute(
-        "SELECT 1 FROM rules WHERE rule_key=? AND status='active' LIMIT 1", (key,)).fetchone()
-    if active:
-        return False
-    any_row = conn.execute("SELECT 1 FROM rules WHERE rule_key=? LIMIT 1", (key,)).fetchone()
-    return any_row is not None
+    row = conn.named("rule-one", key=key).fetchone()
+    return row is not None and not rule_status.in_force(row[1], row[5])
 
 
 def circuit_locked_by(conn, key):
-    row = conn.execute(
-        "SELECT locked_by FROM rules WHERE rule_key=? AND status='active'", (key,)).fetchone()
-    return row[0] if row else None
+    row = conn.named("rule-one", key=key).fetchone()
+    return row[2] if row and rule_status.in_force(row[1], row[5]) else None
+
+
+def live_terms(conn, key):
+    """Строка запроса rule-terms (основание, срок, …) у действующего правила; None — правила нет или оно снято."""
+    row = conn.named("rule-terms", key=key).fetchone()
+    return row if row and row[9] else None
 
 
 def needs_expiry_kind(conn, key) -> bool:
@@ -468,9 +466,8 @@ def needs_expiry_kind(conn, key) -> bool:
     самого правила — так уже бывает у живых правил, см. --list в set-rule.py, «основание
     не заполнено»). Если поле УЖЕ стоит — не трогаем его: --adopt/--merge меняют ТЕКСТ,
     а не молча стирают чей-то заранее выставленный срок годности."""
-    row = conn.execute(
-        "SELECT expiry_kind FROM rules WHERE rule_key=? AND status='active'", (key,)).fetchone()
-    return row is None or not (row[0] or "").strip()
+    row = live_terms(conn, key)
+    return row is None or not (row[1] or "").strip()
 
 
 # ── СРОК ПРАВИЛА ИЗ ПОСЕВА ПАКЕТА (карточка #650) ──────────────────────────────────
@@ -595,9 +592,8 @@ def pack_expiry_for(source, row):
 
 def contour_expiry(conn, key):
     """(вид, условие) действующего правила контура; None — действующего правила нет."""
-    row = conn.execute("SELECT expiry_kind, expiry_cond FROM rules "
-                       "WHERE rule_key=? AND status='active'", (key,)).fetchone()
-    return None if row is None else (_field(row[0]), _field(row[1]))
+    row = live_terms(conn, key)
+    return None if row is None else (_field(row[1]), _field(row[2]))
 
 
 def expiry_is_seed(expiry, seed) -> bool:
@@ -683,8 +679,7 @@ def pack_seed_basis(source, rule_set: str):
 
 def contour_basis(conn, key):
     """Основание действующего правила контура; None — правила нет или поле пусто."""
-    row = conn.execute("SELECT basis FROM rules WHERE rule_key=? AND status='active'",
-                       (key,)).fetchone()
+    row = live_terms(conn, key)
     return None if row is None else _field(row[0])
 
 
@@ -753,25 +748,23 @@ def print_expiry_differences(take: list, own: list, db_path) -> None:
         _adopt_commands(own, db_path, " --expiry-from-pack")
 
 
+# столбцы запроса rule-pack
 PACK_COLS = ("rule_set", "rule_key", "body", "locked_by", "text_sha",
              "pack_updated_at", "pack_commit", "removed_at")
 
 
 def load_pack_rows(pack_conn) -> list:
-    rows = pack_conn.execute(f"SELECT {', '.join(PACK_COLS)} FROM pack_rules").fetchall()
-    return [dict(zip(PACK_COLS, r)) for r in rows]
+    return [dict(zip(PACK_COLS, r)) for r in pack_conn.named("rule-pack")]
 
 
 def make_history_has(pack_conn):
     def history_has(rule_set, rule_key, sha) -> bool:
-        return pack_conn.execute(
-            "SELECT 1 FROM pack_rules_history WHERE rule_set=? AND rule_key=? AND text_sha=? "
-            "LIMIT 1", (rule_set, rule_key, sha)).fetchone() is not None
+        return pack_conn.named("rule-pack-text", set=rule_set, key=rule_key, sha=sha).fetchone() is not None
     return history_has
 
 
 def load_meta_map(conn, key: str) -> dict:
-    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    row = conn.named("meta-value", key=key).fetchone()
     if not row or not (row[0] or "").strip():
         return {}
     try:
@@ -819,7 +812,7 @@ def resolve_base(rule_set, rule_key, v_sha, base_map, history_has):
 def load_meta_list(conn, key: str):
     """JSON-список из meta.<key>. None — ключа НЕТ ВООБЩЕ (не путать с пустым списком:
     пустой список — это записанное решение «наборов нет», а None — «не записано никогда»)."""
-    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    row = conn.named("meta-value", key=key).fetchone()
     if row is None or row[0] is None:
         return None
     try:
@@ -1207,9 +1200,7 @@ def show_one(pack_conn, row, key, v_body, base_map, history_has) -> None:
     # текстом напрямую. У остальных состояний, где опора найдена (pack-changed/
     # local-changed), одна сторона и так совпадает с опорой — двух diff'ов хватает.
     state = classify_diff(v_sha, p_sha, base_sha)
-    hist = pack_conn.execute(
-        "SELECT body, first_seen_at FROM pack_rules_history "
-        "WHERE rule_set=? AND rule_key=? AND text_sha=?", (rule_set, key, base_sha)).fetchone()
+    hist = pack_conn.named("rule-pack-text", set=rule_set, key=key, sha=base_sha).fetchone()
     if base_src == "history":
         print(f"\nопора найдена по истории пакета, версия от "
               f"{hist[1] if hist else '(дата неизвестна)'}")
@@ -1622,11 +1613,8 @@ def propose_retire(conn, pack_conn, source: Path, key, why, out_path, rule_set_h
     row = pick_rule_set(rows, key, rule_set_hint)
     p_body = row["body"]
 
-    circuit_row = conn.execute(
-        "SELECT status, basis, revoked_at, revoked_by, revoked_reason, superseded_by, "
-        "updated_at FROM rules WHERE rule_key=?", (key,)).fetchone()
-    (status, basis, revoked_at, revoked_by, revoked_reason, superseded_by, updated_at) = (
-        circuit_row if circuit_row else (None, None, None, None, None, None, None))
+    circuit_row = conn.named("rule-terms", key=key).fetchone() or (None,) * 10
+    basis, _kind, _cond, status, revoked_at, revoked_by, revoked_reason, superseded_by, updated_at, _live = circuit_row
 
     def show_field(label, value):
         if value is None or (isinstance(value, str) and not value.strip()):
@@ -1845,4 +1833,7 @@ if __name__ == "__main__":
     # КАРТОЧКА #614 ①: find_pack_source() может завести временный клон через
     # update-tools.fetch() (mezo_stand.new() внутри неё уже поставил его на учёт) —
     # finish() решает, убрать его или сохранить, ТЕМ ЖЕ способом, что и update-tools.py.
-    sys.exit(mezo_stand.finish(main()))
+    # Служба держит базу пакета открытой — останавливаем её до уборки: иначе Windows не даст убрать клон.
+    code = main()
+    mezo_read.shutdown()
+    sys.exit(mezo_stand.finish(code))

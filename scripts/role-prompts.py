@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mezo_paths import resolve_db, live_scripts, container_root  # noqa: E402
+import mezo_memory  # noqa: E402 — не пора ли проверить память экзаменом
 import mezo_read  # noqa: E402 — чтение базы через службу
 from mezo_hints import clip  # noqa: E402 — обрыв текста, который виден
 
@@ -37,7 +38,7 @@ def group_label(conn) -> str:
     вариант — имя каталога контейнера без ведущей точки. Раньше здесь стояло впечатанное
     «Atlas» — верно для этого контура, но переносить его как есть в другой контур значило бы
     называть роли чужим именем."""
-    row = conn.execute("SELECT value FROM meta WHERE key='group_name'").fetchone()
+    row = conn.named("meta-value", key="group_name").fetchone()
     name = (row[0] or "").strip() if row else ""
     return name or container_root().name.lstrip(".")
 
@@ -81,8 +82,7 @@ def counts(conn, role):
     if pools:
         cards = sorted((r[0], r[2]) for r in conn.named("card-list", role=role, open=1, texts=0) if r[7] in pools)
     # Три исхода, а не два: «снято» и «в своде нет» — разные ответы роли (см. rhythm_block).
-    rule_row = conn.execute(
-        "SELECT status FROM rules WHERE rule_key='sync-alarm-in-chat'").fetchone()
+    rule_row = conn.named("rule-status", key="sync-alarm-in-chat").fetchone()
     return backlog_debt, bloated, cards, (rule_row[0] if rule_row else None)
 
 
@@ -220,6 +220,7 @@ def main():
     backlog_debt, bloated, cards, rhythm_status = counts(conn, role)
     rhythm_active = rhythm_status == "active"
     group_name = group_label(conn)
+    exam = mezo_memory.exam_lines(conn, role, db)
     conn.close()
     if not rhythm_active:
         # Будильника не будет — и файл-поручение ему не нужен. Отказ «файла нет» здесь
@@ -268,6 +269,9 @@ def main():
                              "(vnext/prototype) либо сохраняй как есть.\n")
     else:
         volume_block = "   (больших разделов нет — сохраняй как есть)\n"
+    # Чат, который закрывается, — последний, кто помнит сверх памяти: чего в ней не хватает, дописать может только он
+    exam_block = "".join(f"   {line}\n" for line in (
+        "Сохранив память, проверь её: после закрытия чата дописать недостающее будет некому.", *exam)) if exam else ""
     tasks_block = "".join(f"   карточка #{i} — {clip(t, 70)}\n" for i, t in cards) \
         or "   (карточек пула на роли нет — первое дело возьми из ленты и стартовой сводки)\n"
 
@@ -310,7 +314,7 @@ def main():
 1. Сохрани память — все разделы свежими. Сначала перечитай СВОЮ последнюю записку
    в ленте (память отстаёт от неё), затем обнови отставшие разделы:
    python {S}/save-phoenix.py --role {role} --section <раздел> --file <файл>
-{volume_block}2. Прощальная записка в ленту: что сделано, что открыто, где след:
+{volume_block}{exam_block}2. Прощальная записка в ленту: что сделано, что открыто, где след:
    python {S}/write-message.py --role {role} --file <нота.md>
 3. Долг ленты (~{backlog_debt} записок) НЕ разбирай — его примет новый чат.
 После записки — стоп: не бери карточки, не правь файлы.
