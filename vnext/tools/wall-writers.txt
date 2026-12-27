@@ -83,7 +83,6 @@ vnext/prototype/bite-phoenix-volume.py · стенд
 vnext/prototype/bite-pool-brief.py · стенд
 vnext/prototype/bite-printed-forms-sources.py · стенд
 vnext/prototype/bite-prompt-file-choice.py · стенд
-vnext/prototype/bite-read-session.py · стенд
 vnext/prototype/bite-remove-rows-shrink.py · стенд
 vnext/prototype/bite-retired-mechanism.py · стенд
 vnext/prototype/bite-retired-prescription.py · стенд

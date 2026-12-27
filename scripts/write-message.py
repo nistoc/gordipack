@@ -48,6 +48,7 @@ write-message.py — записать сообщение в общую лент�
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -60,6 +61,7 @@ from mezo_paths import resolve_db
 import mezo_paths      # файл путей контура: каталог каналов (карточка #677, Э3-Р4)
 import mezo_read       # чтение базы — через службу
 import mezo_wall
+import mezo_refusals   # счёт отказов, которые даёт сам скрипт
 import dryrun          # холостой прогон: посмотреть, не сделав (13.08)
 import bridge_letter   # признак «письмо написали мы» — общее место с guard-all.py (карточка #590)
 import mezo_refs       # ОДНО место разрешения номера «#N»: живая лента · архив по возрасту · ретро-импорт (карточка #538 шаг ③)
@@ -663,9 +665,13 @@ def check_addressees(conn, to, cc):
     # адресатами: записка им ложилась молча и выглядела в ленте адресованной. Это ровно
     # тот случай-призрак, ради которого словарь и заводился, только спрятанный на этаж ниже.
     try:
-        role_registry = {r[0]: (r[1] or "alive") for r in conn.named("role-list", role=None)}
+        role_registry = {r: (l or "alive") for r, l in
+                  conn.execute("SELECT role, lifecycle FROM roles")}
     except sqlite3.OperationalError:
-        return to, cc, to_all, None      # старая база без реестра — сверять нечем
+        try:
+            role_registry = {r: "alive" for (r,) in conn.execute("SELECT role FROM roles")}
+        except sqlite3.OperationalError:
+            return to, cc, to_all, None      # старая база без реестра — сверять нечем
     alive_roles = {r for r, l in role_registry.items() if l != "closed"} | SPECIAL_ADDRESSEES
     closed_set = {r for r, l in role_registry.items() if l == "closed"}
     for r in to + cc:
@@ -829,7 +835,7 @@ def reviewed_authorship(names, db_path):
     try:
         con = _open_before_write(db_path, "записка НЕ записана")
         try:
-            row = con.named("meta-value", key="group_name").fetchone()
+            row = con.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         finally:
             con.close()
         own_name = (row[0] if row else "") or None
@@ -1040,6 +1046,11 @@ def _look_at_addressees(db_path, named, everyone, writer_role):
     except mezo_read.NoService as e:
         print("⚠️ давно ли молчат адресаты, не проверено: служба не ответила", file=sys.stderr)
         return [], None, f"служба не ответила — {e}"
+
+
+def _count_refusal(args, check):
+    """Отказ самого скрипта, до службы: её отказы она считает сама."""
+    mezo_refusals.count(__file__, args.db, args.role, "feed:note", check, dry_run=args.dry_run)
 
 
 def main():
@@ -1255,6 +1266,7 @@ def main():
                       f"«{_fence_text}», а закрывающего ограничителя в тексте нет. Записка НЕ "
                       f"записана. Если обрыв намеренный — повтори с флагом --allow-open-fence.",
                       file=sys.stderr)
+                _count_refusal(args, "open-fence")
                 sys.exit(2)
             print(f"⚠️ незакрытый блок кода пропущен по --allow-open-fence: строка {_fence_line} "
                   f"открывает блок «{_fence_text}», закрывающего ограничителя нет")
@@ -1270,6 +1282,7 @@ def main():
             print("   спрашивает «почему это срочно», и ответ обязан быть до текста.")
             print("   Если основания нет — это high, и high не требует ничего.")
             print("   Правило: set-rule.py --key critical-needs-basis --show")
+            _count_refusal(args, "no-basis")
             sys.exit(4)
         args.body = f"[основание critical: {args.basis.strip()}]{NEWLINE}{args.body}"
 
@@ -1305,6 +1318,7 @@ def main():
         print("     Своё письмо разбирать незачем: проверка моста с наших писем разбора не "
               "спрашивает. Записка НЕ записана — убери названное из --reviewed и повтори.",
               file=sys.stderr)
+        _count_refusal(args, "own-letter")
         sys.exit(2)
 
     # ── ЧАС СЛОВА ВЛАДЕЛЬЦА — отказ ДО любой записи, поэтому раньше предупреждения о ссылках: оно
@@ -1315,6 +1329,7 @@ def main():
                 print("ERR: записка НЕ записана: часом слова владельца назван час вопроса. Поставь час из строки «Замена» и "
                       "повтори.\n     Час вопроса назван нарочно — добавь --word-hour-reason \"ПРИЧИНА\": она ляжет строкой "
                       "в саму записку.", file=sys.stderr)
+                _count_refusal(args, "word-hour")
                 sys.exit(1)
         elif _hour_reason:
             print("ℹ️ ключ --word-hour-reason не понадобился: часа вопроса сверка не нашла, причина в записку не вписана",
@@ -1378,6 +1393,7 @@ def main():
     _to_names, _cc_names, _to_all, _refused = check_addressees(conn, _to_names, _cc_names)
     if has_note and _refused:
         print(_refused)
+        _count_refusal(args, "unknown-addressee")
         sys.exit(5)
 
     # ── ⛔ ОДНА И ТА ЖЕ ЗАПИСКА ДВАЖДЫ. Замер @COORD 18.08 (записка #3635 ②): за один день
@@ -1409,6 +1425,7 @@ def main():
                   file=sys.stderr)
             print("     уйдёт в ленту первой строкой, и читающий поймёт, зачем читать дважды.",
                   file=sys.stderr)
+            _count_refusal(args, "duplicate")
             sys.exit(3)
 
     msg_id = None
@@ -1510,7 +1527,8 @@ def main():
     # --ack: подтверждение объявления; номер служба ищет и в архиве по возрасту, как mezo_refs.
     # Таблицу role_status служба на ходу не заводит: её нет — сбой записи, а не повод создать.
     _request = {"cmd": "note", "db": str(db_path), "dry_run": bool(args.dry_run), "role": args.role,
-                "note": _note, "poll": args.poll or None}
+                "note": _note, "poll": args.poll or None,
+                "chat": os.environ.get("CLAUDE_CODE_SESSION_ID")}   # чей это чат — служба сверит с ролью
     # 🔒 Соединение чтения закрывается ДО вызова записи, проверки адресатов после неё открывают своё: незаконченное
     #    чтение держало бы базу, и запись ждала бы его; новое соединение видит то, что записано.
     conn.close()

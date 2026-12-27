@@ -58,7 +58,7 @@ def main() -> int:
     if "role_rebirths" not in tables:
         print("⛔ шаг схемы не сведён: таблицы role_rebirths нет — прогони "
               "scripts/migrations/20260905-phoenix-history-archive.py", file=sys.stderr); return 2
-    if not conn.named("role-list", role=role).fetchone():
+    if not conn.execute("SELECT 1 FROM roles WHERE role=?", (role,)).fetchone():
         print(f"⛔ роли {role} нет в реестре — отметку ставить некому (регистр ВЕРХНИЙ)", file=sys.stderr); return 2
 
     marks = conn.execute("SELECT at, source, noted_by FROM role_rebirths WHERE role=? ORDER BY at", (role,)).fetchall()

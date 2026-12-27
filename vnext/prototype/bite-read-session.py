@@ -62,8 +62,7 @@ NO_SERVICE = 69
 SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since": "2000", "until": "3000", "layer": "hot",
            "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
            "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
-           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "open": 1, "card": None, "tag": "заявка #1",
-           "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
+           "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "days": 7, "open": 1, "card": None, "tag": "заявка #1"}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-
@@ -358,7 +357,6 @@ def seed(db: Path) -> None:
                     [("Карточка о чтении базы",), ("записка без нужного слова",), ("ещё одна КАРТОЧКА, она длиннее прочих",)])
     seed_memory(con)
     seed_feed(con)
-    seed_rules(con)
     con.commit()
     con.close()
 
@@ -418,37 +416,8 @@ def seed_feed(con: sqlite3.Connection) -> None:
         (2, "2026-01-02 09:00:00", other, "claim", None, "до 2026-01-02 10:00:00 UTC · смотрю"),
         (2, "2026-01-02 09:30:00", other, "claim_release", None, "")])
     con.execute("INSERT INTO backlog_events (backlog_id, actor_role, event_type, body_md) VALUES (3, ?, 'claim', 'до вечера')", (other,))
-
-
-def seed_rules(con: sqlite3.Connection) -> None:
-    """Свод с правилом в каждом состоянии, роли, их права и умения, запись о себе, журнал правок и таблицы базы правил пакета.
-    Ответы на этих строках записаны поимённо в bite-rules-named.py."""
-    me, other = "СТЕНД", "ДРУГАЯ"
-    d1, d2, d3 = "2026-01-01 10:00:00", "2026-01-02 10:00:00", "2026-01-03 10:00:00"
-    con.executemany("INSERT INTO rules (id, rule_key, body, locked_by, version, updated_at, basis, expiry_kind, expiry_cond, status, revoked_at, "
-                    "revoked_by, revoked_reason, superseded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
-        (1, "проба", "действующее", "owner", 3, d2, "слово владельца", "until", "до переезда", "active", None, None, None, None),
-        (2, "снятое", "⛔ ОТОЗВАНО: прежний порядок", "coord", 2, d3, None, None, None, "revoked", d3, me, "порядок сменился", None),
-        (3, "заменённое", "прежняя редакция", "coord", 1, d1, None, None, None, "superseded", None, None, None, 1)])
-    con.executemany("INSERT INTO roles (role, lifecycle, lifecycle_at, lifecycle_reason, zone) VALUES (?, ?, ?, ?, ?)",
-                    [(me, "alive", d1, "Координатор стенда", "проверки"), (other, "closed", d2, None, None)])
-    con.executemany("INSERT INTO role_skill (id, role, skill, evidence, measured_at, until_cond, written_by, expired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-        (1, me, "читать базу", "записка", d1, "до смены службы", me, None), (2, me, "строить стенд", "карточка", d2, None, other, None),
-        (3, me, "мерить время", "замер", d2, None, me, d3), (4, other, "молчать", "замер", d3, None, other, None)])
-    con.executemany("INSERT INTO role_rights (id, role, right_key, scope, kind, authorized_by, granted_at, source_ref, note, spent_at, revoked_at) "
-                    "VALUES (?, ?, ?, ?, ?, 'owner', ?, 'чат', ?, ?, ?)", [
-        (1, "ALL", "общее", "всем", "standing", d1, None, None, None), (2, me, "своё", "стенд", "once", d2, "до вечера", None, None),
-        (3, me, "отозванное", None, "standing", d1, None, None, d3), (4, me, "потраченное", None, "once", d1, None, d3, None),
-        (5, other, "чужое", None, "standing", d1, None, None, None)])
-    con.execute("INSERT INTO meta (key, value) VALUES ('проба', 'значение')")
-    con.execute("INSERT INTO audit_log (id, actor_role, action, target) VALUES (41, ?, 'проба', 'посев')", (me,))
-    con.execute("CREATE TABLE pack_rules (rule_set TEXT, rule_key TEXT, body TEXT, locked_by TEXT, text_sha TEXT, pack_updated_at TEXT, "
-                "pack_commit TEXT, removed_at TEXT)")
-    con.execute("CREATE TABLE pack_rules_history (rule_set TEXT, rule_key TEXT, text_sha TEXT, body TEXT, locked_by TEXT, first_commit TEXT, "
-                "first_seen_at TEXT, replaced_at TEXT)")
-    con.executemany("INSERT INTO pack_rules VALUES ('universal', ?, ?, 'coord', ?, ?, 'abc1234', ?)",
-                    [("проба", "текст пакета", "отпечаток", d2, None), ("прежнее", "убрано", "иной", d1, d3)])
-    con.execute("INSERT INTO pack_rules_history VALUES ('universal', 'проба', 'отпечаток', 'текст пакета', 'coord', 'abc1234', ?, NULL)", (d2,))
+    # час — нынешний (умолчание столбца): запрос спрашивает отказы за последние сутки
+    con.execute("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES (?, 'write_refused', 'note:write-message.py', 'secret')", (me,))
 
 
 def named_queries() -> list[tuple[str, str, dict]]:
@@ -456,12 +425,11 @@ def named_queries() -> list[tuple[str, str, dict]]:
     service = mezo_wall.tree_service_dir(Path(__file__).resolve().parent)
     if service is None:
         return []
-    parts = [*sorted((service / "GordiWall").glob("ReadQueries*.cs")), service / "GordiWall/RuleStatus.cs"]      # там условие «правило действует»
-    source = "\n".join(part.read_text(encoding="utf-8") for part in parts)
+    source = "\n".join(part.read_text(encoding="utf-8") for part in sorted((service / "GordiWall").glob("ReadQueries*.cs")))
     pieces = dict(re.findall(r'const string (\w+) =\s*"(.*)";', source))
     queries = []
     for name, long, short in re.findall(r'\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', source, re.S):
-        sql = re.sub(r"\{(?:RuleStatus\.)?(\w+)\}", lambda m: pieces[m[1]], long or short)
+        sql = re.sub(r"\{(\w+)\}", lambda m: pieces[m[1]], long or short)
         queries.append((name, sql, {key: SAMPLES[key] for key in dict.fromkeys(re.findall(r":([a-z_]+)", sql))}))
     return queries
 

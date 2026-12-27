@@ -424,7 +424,7 @@ def our_group(conn):
     """Имя СВОЕГО контура — из базы, а не впечатанное: этот же код живёт у соседей,
     и впечатанное «atlas» назвало бы там своих чужими."""
     try:
-        r = conn.named("meta-value", key="group_name").fetchone()
+        r = conn.execute("SELECT value FROM meta WHERE key = 'group_name'").fetchone()
         if r and (r[0] or "").strip():
             return r[0].strip().lower()
         # запасной путь: имя, ОТ которого заведены связи с соседями
@@ -439,7 +439,7 @@ def group_roles(conn):
     """Перечень ролей своего контура. Таблицы нет — ПУСТОЙ ответ, а не догадка: тогда
     печатник ведёт себя как прежде и никого не объявляет чужим по умолчанию."""
     try:
-        return {(r[0] or "").upper() for r in conn.named("role-list", role=None)}
+        return {(r[0] or "").upper() for r in conn.execute("SELECT role FROM roles")}
     except sqlite3.Error:
         return set()
 
