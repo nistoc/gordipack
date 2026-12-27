@@ -24,7 +24,8 @@
   ⑱ наблюдение: два опроса — одна служба; служба умерла между опросами — следующий заводит новую и говорит об этом
   ⑲ служба зависла: напоминание отпускает ход человека в срок и говорит об этом
   ⑳ шаг, включающий отказ записи мимо службы, признаёт write-message.py клиентом службы: иначе новый контур не собрать
-  ㉑ сводка печатает право целиком; у длинного вопроса владельцу названы число оставшихся знаков и команда, у заголовка — «…»
+  ㉑ сводка печатает целиком право, навыки под задачу, умение и срок его годности, приёмщика и что изменилось в освободившемся
+     инструменте; у длинного вопроса владельцу названы число оставшихся знаков и команда, у заголовка — «…»
   ㉒ при пробуждении названы все открытые карточки роли, при чтении ленты — пять и число остальных
   ㉓ большой раздел памяти: текст для закрытия чата и отказ при потере раздела ведут в архив, а не к вырезанию
   ㉔ строка об отставании памяти: отставшая роль названа; нет представления messages_all — «НЕ посчитано», имя и «сперва сведите
@@ -94,7 +95,9 @@ OLD_SERVICE = {"feed|card": (
     (f"watch-feed.py --role {ME} --once", 0, ("опрос не удался, служба контура не ответила: ",)),
     (f"read-phoenix.py --role {ME}", 0, ("список открытых карточек НЕ ПОКАЗАН (служба контура не ответила: ",
                                          "машинный слой НЕ СОБРАН: служба контура не ответила (")),
-    (f"unread-notes.py --role {ME} --explain", 0, ("служба контура не ответила: ",)))}
+    (f"unread-notes.py --role {ME} --explain", 0, ("служба контура не ответила: ",))),
+    # прочие запросы ленты такая служба знает: подтверждение чтения обязано остановиться и на одном незнакомом
+    "feed-batch": ((f"read-messages.py --role {ME} --ack aaaa-bbbb", NO_SERVICE, ()),)}
 
 # Открыл базу сам — строка «файл программы: база»; запустил службу — строка «служба: команда»
 HOOK = '''import os
@@ -243,7 +246,7 @@ class Stand:
             ("INSERT INTO messages (id, writer_role, body_md, timestamp) "
              "VALUES (2, ?, 'вторая записка стенда', '2026-01-01 00:00:00')", OTHER),
             ("INSERT INTO message_addressee (message_id, role, kind) VALUES (2, ?, 'to')", ME),
-            ("INSERT INTO backlog (id, role, title, status, tags) VALUES (1, ?, 'карточка стенда', 'open', 'gordi-issue #1')", ME),
+            ("INSERT INTO backlog (id, role, title, status, tags) VALUES (1, ?, 'карточка стенда', 'open', '[\"gordi-issue #1\"]')", ME),
             ("INSERT INTO backlog (id, role, title, body_md) VALUES (2, ?, 'чужая карточка', 'ждёт ALPHA')", OTHER),
             ("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, 'state', 'память стенда', '2026-01-01 00:00:00')", ME),
             ("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by) "
@@ -545,12 +548,23 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         stand.add("INSERT INTO backlog (id, role, title, status, blocked_reason) VALUES (3, ?, ?, 'awaiting_word', ?)",
                   (ME, "Вопрос стенда", "Первая строка вопроса.\n" + "Довод стенда. " * 20))
         stand.add("INSERT INTO backlog (id, role, title, body_md) VALUES (4, ?, ?, 'ждёт ALPHA')", (OTHER, "Длинный заголовок " * 10))
+        long = {name: f"{name}: " + "слова стенда " * 12 + f"конец — {name}." for name in
+                ("навыки", "умение", "срок умения", "приёмщик", "перемена")}          # длиннее прежней обрезки, короче 200
+        stand.add("INSERT INTO tracks (track_id, title, status, skills) VALUES ('TRACK-STAND', 'набор стенда', 'active', ?)", (long["навыки"],))
+        stand.add("UPDATE backlog SET parent_track = 'TRACK-STAND' WHERE id = ?", (1,))
+        stand.add("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by, until_cond) "
+                  "VALUES (?, ?, 'проверено на стенде', '2026-01-02 00:00:00 UTC', ?, ?)", (ME, long["умение"], ME, long["срок умения"]))
+        stand.add("INSERT INTO backlog (id, role, title, status, reviewer) VALUES (5, ?, 'сдано на стенде', 'in_review', ?)", (ME, long["приёмщик"]))
+        stand.add("INSERT INTO tool_leases (id, role, tools, reason, until_utc, released_at, note) "
+                  "VALUES (1, ?, 'stand.py', 'правка стенда', '2026-01-01 00:00:00', datetime('now'), ?)", (OTHER, long["перемена"]))
+        stand.add("INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (1, ?, 'stand.py')", (ME,))
         r = stand.command(*commands["①"])
         text = " ".join(r.stdout.split())
         asked = next((line for line in r.stdout.splitlines() if "Первая строка вопроса." in line), "")
         named = next((line for line in r.stdout.splitlines() if "карточка #4 " in line), "")
-        case("㉑", "сводка: право целиком, обрыв остального виден", {
+        case("㉑", "сводка: содержательное целиком, обрыв остального виден", {
             **answered(r), "право до последних слов": "Слова права. " * 30 + "Кроме отправки за пределы стенда." in text,
+            **{f"{name} до последних слов": said in text for name, said in long.items()},
             "у вопроса — сколько осталось и команда": " знаков: python " in asked and asked.endswith("backlog.py show 3"),
             "у заголовка — «…»": named.endswith("…")}, r)
     if wanted("㉒"):
@@ -632,10 +646,11 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     if wanted("㉗"):
         for number in range(3, 28):
             stand.note(number, ME, timestamp=ago(minutes=20))
-        for number, minutes, text in ((28, 10, "дважды"), (29, 5, "дважды"), (30, 31, "давно")):
-            stand.note(number, ME, text, timestamp=ago(minutes=minutes))
-        sent = {text: stand.command("write-message.py", "--role", ME, "--to", OTHER, "--body", text)
-                for text in ("дважды", "записка 10", "записка 9", "давно")}
+        for number, writer, minutes, text in ((28, ME, 10, "дважды"), (29, ME, 5, "дважды"), (30, OTHER, 31, "давно")):
+            stand.note(number, writer, text, timestamp=ago(minutes=minutes))
+        # «давно» пишет другая роль: у неё записок меньше двадцати, и записку старше получаса отсекает только час
+        sent = {text: stand.command("write-message.py", "--role", writer, "--to", to, "--body", text) for text, writer, to in (
+            ("дважды", ME, OTHER), ("записка 10", ME, OTHER), ("записка 9", ME, OTHER), ("давно", OTHER, ME))}
         case("㉗", "повтор ищется среди двадцати последних своих записок за полчаса, новые первыми", {
             **answered(sent["давно"]), "из двух одинаковых названа новая": sent["дважды"].returncode == 3 and "ЧТО #29 " in sent["дважды"].stderr,
             "двадцатая с конца — повтор": sent["записка 10"].returncode == 3 and "ЧТО #10 " in sent["записка 10"].stderr,
@@ -653,14 +668,15 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
                     continue
                 r = stand.run(stand.copy_of(name), *args, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
                 said = r.stderr if code else r.stdout + r.stderr
-                bad = [word for word in words or ("",) if f"{word}служба не ответила на запрос: запроса «" not in said]
+                bad = [word for word in words or ("",) if not re.search(re.escape(word) + r"служба не ответила на запрос: (\w+: )?запроса «", said)]
                 checks[f"{call}: код {code}, причина и команда обновления"] = (
                     r.returncode == code and not bad and "-of-tomorrow» служба не знает" in said and "Traceback" not in said
                     and "Обновите контур: update-tools.py --apply" in said and not (code and r.stdout))
                 runs += [] if checks[f"{call}: код {code}, причина и команда обновления"] else [r]
             cards = stand.command("backlog.py", "list", "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
             checks["список карточек работает"] = cards.returncode == 0 and "карточка стенда" in cards.stdout
-            if stand.example:
+            runs += [] if checks["список карточек работает"] else [cards]
+            if stand.example and any(call.startswith(EXAMPLE.name) for call, _code, _words in promised):
                 quiet = stand.run(stand.copy_of(EXAMPLE.name), "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
                 checks["пример без --explain молчит"] = (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
         stand.service(stand.exe)
@@ -715,6 +731,11 @@ BREAKS = (
     ("писатель ленты открывает базу сам", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
      "con = sqlite3.connect(db_path)", "⑳"),
     ("право печатается началом", "role-brief.py", "out += whole(scope, ", "out += whole((scope or '')[:90], ", "㉑"),
+    ("навыки под задачу печатаются началом", "role-brief.py", "out += whole(skills or ", "out += whole((skills or '')[:150] or ", "㉑"),
+    ("умение печатается началом", "role-brief.py", 'out += whole(f"{skill} (замер {mat[:10]}"', 'out += whole(f"{skill[:80]} (замер {mat[:10]}"', "㉑"),
+    ("срок умения печатается началом", "role-brief.py", "протухнет: {cond}", "протухнет: {cond[:50]}", "㉑"),
+    ("приёмщик печатается началом", "role-brief.py", 'f"приёмщик: {who}"', 'f"приёмщик: {who[:28]}"', "㉑"),
+    ("перемена в инструменте печатается началом", "role-brief.py", "out += whole(change_note, ", "out += whole(change_note[:90], ", "㉑"),
     ("вопрос владельцу обрывается молча", "role-brief.py", "{clip(question, 84, f'python {S}/backlog.py show {bid}')}", "{question[:84]}", "㉑"),
     ("заголовок обрывается молча", "role-brief.py", "{age_text(age)}] {clip(t, 70)}", "{age_text(age)}] {t[:70]}", "㉑"),
     ("при пробуждении карточек пять", "read-phoenix.py", "            lines = reminder_block(args.db, role, top=None)\n"
