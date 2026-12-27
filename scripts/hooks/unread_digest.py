@@ -51,10 +51,11 @@ def digest(db: pathlib.Path) -> str:
 
 def unread(con) -> str:
     # таблицы адресатов нет в базах, собранных до неё: тогда адресата узнают по одной шапке
-    query = "feed-unread-addressed" if ("addressee",) in con.named("feed-parts").fetchall() else "feed-unread"
+    has_field = ("addressee",) in con.named("feed-parts").fetchall()
     parts = []
     for role, mark, _at in con.named("feed-marks", role=None).fetchall():
-        total, addressed, high, critical = con.named(query, role=role, after=mark or 0).fetchone()
+        total, addressed, high, critical = (con.named("feed-unread-addressed", role=role, after=mark or 0) if has_field
+                                            else con.named("feed-unread", role=role, after=mark or 0)).fetchone()
         if total:
             parts.append(f"{role} {total}" + "".join(f" {sign}{n}" for sign, n in (("🔴", critical), ("✉", addressed), ("⚠", high)) if n))
     # что сосчитано и когда — в самой строке: без этого её сверяли своим запросом минутой позже и получали другое число
