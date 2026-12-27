@@ -406,9 +406,7 @@ internal static class CardsCommon
                 io.PrintErr($"⟨ХОЛОСТОЙ ПРОГОН⟩ файла базы нет ({db}) — работаю на ПУСТОЙ копии " + "в памяти, живой файл НЕ создаю.");
                 return copy;
             }
-            // path.as_posix(): на Windows обратные косые становятся прямыми
-            var posix = OperatingSystem.IsWindows() ? db.Replace('\\', '/') : db;
-            using var source = SqliteDb.OpenUri($"file:{posix}?mode=ro");
+            using var source = SqliteDb.OpenReadOnly(db, SqliteDb.BusyTimeoutMs);
             var main = SqliteNative.ZeroTerminated("main");
             var backup = CardsNative.sqlite3_backup_init(copy.Handle, main, source.Handle, main);
             if (backup == IntPtr.Zero)

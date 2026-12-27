@@ -112,7 +112,7 @@ def main() -> int:
     # ── Собираем из прежних источников ────────────────────────────────────────────────────
     entries = {}
     where = {}
-    con = sqlite3.connect(f"file:{mezo_paths.real_db(db).as_posix()}?mode=ro", uri=True, timeout=10)
+    con = sqlite3.connect(mezo_paths.file_uri(mezo_paths.real_db(db)), uri=True, timeout=10)
     try:
         for key in META_KEYS:
             try:
@@ -181,7 +181,7 @@ def _report_missing_old_keys(db, mezo_dir, container, have_keys):
     """Файл уже есть: назвать ключи, которые прежние источники ещё несут, а в файле их нет."""
     missing = []
     try:
-        con = sqlite3.connect(f"file:{mezo_paths.real_db(db).as_posix()}?mode=ro", uri=True, timeout=10)
+        con = sqlite3.connect(mezo_paths.file_uri(mezo_paths.real_db(db)), uri=True, timeout=10)
         try:
             for key in META_KEYS:
                 row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()

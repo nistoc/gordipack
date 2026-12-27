@@ -274,14 +274,21 @@ internal static class Bodies
                 try { using var _ = SqliteDb.OpenExisting(file); } catch (SqliteException e) { early = e.Message; }
                 if (early?.Contains("read-guard.py", StringComparison.Ordinal) != true) return $"база только на новом месте, а отказ не назвал команду: {early}";
                 File.Move(file + ".new", file);
-                var uri = $"file:{file.Replace('\\', '/')}?mode=ro";
-                foreach (var (how, open) in new (string, Func<SqliteDb>)[] {
-                    ("путём", () => SqliteDb.OpenExisting(file)), ("только на чтение", () => SqliteDb.OpenReadOnly(file, 1000)), ("строкой file:", () => SqliteDb.OpenUri(uri)) })
+                string? Read(Func<SqliteDb> open)
                 {
                     using var db = open();
-                    if (db.Query("SELECT v FROM t")[0][0] as string is var got && got != "из базы") return $"открыто {how}: прочитано «{got}»";
+                    return db.Query("SELECT v FROM t")[0][0] as string;
                 }
-                return null;
+                if (Read(() => SqliteDb.OpenExisting(file)) is var got && got != "из базы") return $"открыто на запись: прочитано «{got}»";
+                if (Read(() => SqliteDb.CreateNew(file)) is var made && made != "из базы") return $"открыто с созданием: прочитано «{made}»";
+                if (Read(() => SqliteDb.OpenReadOnly(file, 1000)) is var seen && seen != "из базы") return $"открыто на чтение: прочитано «{seen}»";
+                // отказ сняли, а процесс тот же: на прежнем месте снова база, и помнить об указателе нельзя
+                File.Move(moved, file, overwrite: true);
+                if (Read(() => SqliteDb.OpenExisting(file)) is var back && back != "из базы") return $"после снятия прочитано «{back}»";
+                File.Copy(file, moved);
+                string? two = null;
+                try { using var _ = SqliteDb.OpenExisting(file); } catch (SqliteException e) { two = e.Message; }
+                return two?.Contains("баз две", StringComparison.Ordinal) == true ? null : $"баз две, а открытие не отказало: {two}";
             }
             finally
             {

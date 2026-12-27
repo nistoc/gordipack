@@ -37,7 +37,6 @@ import atexit
 import hashlib
 import os
 import re
-import shlex
 import sqlite3
 import sys
 
@@ -80,25 +79,33 @@ def split_statements(sql):
 
 
 # ОТКАЗ ЧТЕНИЯ МИМО СЛУЖБЫ (read-guard.py). Когда он включён, по прежнему адресу базы стоит указатель: шаг схемы увидел бы базу без
-# единой таблицы и назвал бы неверную причину. Поэтому шаг, запущенный по прежнему адресу, останавливается здесь — до первого
-# запроса — и называет готовую команду; прошедший шаг обновляет указатель сам, чтобы тот знал новую таблицу.
+# единой таблицы и назвал бы неверную причину. Включение оборвалось — там нет ничего, и шаг завёл бы пустой файл. Поэтому шаг,
+# запущенный по прежнему адресу, останавливается здесь — до первого запроса — и называет готовую команду; прошедший шаг обновляет
+# указатель сам, чтобы тот знал новую таблицу.
 
 def pointer_refusal(db_path) -> str | None:
-    """Слова отказа, если по этому адресу указатель, а не база; None — база на месте. mezo_paths рядом нет или он прежний — None."""
+    """Слова отказа, если по этому адресу не сама база: указатель, а то и ничего — включение отказа чтения оборвалось; None — база на
+    месте. mezo_paths рядом нет или он прежний — None."""
     try:
         import mezo_paths
+        trouble = mezo_paths.astray(db_path)
+        if trouble:
+            return f"⛔ НЕ ЗАПУСТИЛСЯ: {trouble[1]}\n   Шаг ничего не менял."
         if not mezo_paths.is_pointer(db_path):
             return None
     except (ImportError, AttributeError):
         return None
     real = mezo_paths.real_db(db_path).as_posix()
-    keys, args = [], iter(sys.argv[1:])
-    for key in args:
-        if key == "--db":
-            next(args, None)
-        elif not key.startswith("--db="):
-            keys.append(key)
-    again = " ".join(["python", *(shlex.quote(x) for x in (sys.argv[0].replace("\\", "/"), *keys, "--db", real))])
+    keys = sys.argv[1:]
+    if keys and not keys[0].startswith("-"):           # самый старый шаг берёт путь первым аргументом
+        keys[0] = real
+    else:
+        for i in range(len(keys) - 1, -1, -1):
+            if keys[i] == "--db" or keys[i].startswith("--db="):
+                del keys[i:i + 2 if keys[i] == "--db" else i + 1]
+        keys += ["--db", real]
+    # двойные кавычки понимают и cmd.exe, и PowerShell, и bash; одинарные cmd.exe — нет
+    again = " ".join(["python", *(x if re.fullmatch(r"[\w./:=-]+", x) else f'"{x}"' for x in (sys.argv[0].replace("\\", "/"), *keys))])
     return (f"⛔ НЕ ЗАПУСТИЛСЯ: по адресу {db_path} стоит указатель — отказ чтения мимо службы включён, сама база лежит в {real}.\n"
             f"   Та же команда по адресу самой базы: {again}\n"
             f"   Шаг ничего не менял.")
@@ -115,6 +122,8 @@ def _refuse_step_at_pointer() -> None:
     named = next((a[len("--db="):] for a in args if a.startswith("--db=")), None)
     if named is None and "--db" in args[:-1]:
         named = args[args.index("--db") + 1]
+    if named is None and args and not args[0].startswith("-"):
+        named = args[0]
     scripts = os.path.dirname(os.path.dirname(os.path.abspath(main)))
     refusal = pointer_refusal(named or os.path.join(os.path.dirname(scripts), "mezosync.db"))
     if refusal:
@@ -143,7 +152,7 @@ def _keep_pointer(conn) -> None:
         spec.loader.exec_module(guard)
         try:
             words = guard.refresh(db)
-        except (OSError, sqlite3.Error) as e:
+        except (OSError, sqlite3.Error, guard.Refused) as e:
             words = f"⚠️ указатель на прежнем месте базы не обновлён ({e}): повторить — {guard.command(db)}"
         if words:
             print(words)
@@ -169,6 +178,9 @@ def precheck(db_path) -> str | None:
     """
     import os
     file_path = os.path.abspath(str(db_path))
+    at_pointer = pointer_refusal(file_path)
+    if at_pointer:
+        return at_pointer
     if not os.path.isfile(file_path):
         return (f"⛔ НЕ ЗАПУСТИЛСЯ: файла базы нет — {file_path}\n"
                 f"   Проверь --db. Шаг ничего не менял.")
@@ -177,9 +189,6 @@ def precheck(db_path) -> str | None:
             head = fh.read(16)
     except OSError as e:
         return f"⛔ НЕ ЗАПУСТИЛСЯ: файл базы не читается — {file_path} ({e}). Шаг ничего не менял."
-    at_pointer = pointer_refusal(file_path)
-    if at_pointer:
-        return at_pointer
     if head != b"SQLite format 3\x00":
         return (f"⛔ НЕ ЗАПУСТИЛСЯ: это не база SQLite — {file_path}\n"
                 f"   (заголовок файла не «SQLite format 3»). Проверь --db. Шаг ничего не менял.")

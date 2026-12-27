@@ -57,7 +57,6 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -127,7 +126,7 @@ def about(n) -> str:
 def open_db(path, write=False) -> sqlite3.Connection:
     path = mezo_paths.real_db(path)
     # «#» и «%» в пути без кодирования читались бы как части адреса, и открылась бы другая, пустая база
-    target = str(path) if write else "file:" + quote(Path(path).as_posix(), safe="/:") + "?mode=ro"
+    target = str(path) if write else mezo_paths.file_uri(path)
     conn = sqlite3.connect(target, uri=not write, timeout=20)
     conn.isolation_level = None
     if write and mezo_wall is not None:
@@ -1190,7 +1189,7 @@ def ready_to_write(conn) -> None:
 
 
 def make_backup(conn, db, plan_file: Path) -> Path:
-    """Копия базы файлом: положить её на место базы — и всё как до записи. Не backup-db.py: та держит выгрузку в памяти,
+    """Копия базы файлом: положить её туда, где лежит сама база (mezo_paths.real_db), — и всё как до записи. Не backup-db.py: та держит выгрузку в памяти,
     и на базе в 360 МБ свободная память кончалась. Рядом — план и обе программы: по ним видно, чем писали."""
     out = Path(db).parent / "backups" / f"words-clean-{stamp()}" / "mezosync.db"
     out.parent.mkdir(parents=True)
@@ -1245,7 +1244,7 @@ def cmd_apply(a) -> int:
     ready_to_write(conn)
     said, raw = permission(a, conn, state), read_plan(a, state)
     copy = make_backup(conn, a.base, folder / "plan.json")
-    print(f"копия базы: {copy.as_posix()}", flush=True)
+    print(f"копия базы: {copy.as_posix()}; понадобится вернуть — положить её вместо {mezo_paths.real_db(a.base).as_posix()}", flush=True)
     count = Count(conn, a.base, words, a.source)
     rows, missed, before, shut, here = planned_rows(conn, words, raw["edits"])
     # повтор той же записи после срыва помнит первую копию: вторая снята уже с частью замен. Возврат запись забывает.

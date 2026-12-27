@@ -62,7 +62,7 @@ def snapshot(live: Path, dest: Path) -> None:
     if not live.exists():
         sys.exit(f"ERR: живая БД не найдена: {live}")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    src = sqlite3.connect(f"file:{live}?mode=ro", uri=True, timeout=10)   # источник неизменяем
+    src = sqlite3.connect(mezo_paths.file_uri(live), uri=True, timeout=10)   # источник неизменяем
     if dest.exists():
         dest.unlink()
     dst = sqlite3.connect(str(dest))
@@ -142,8 +142,8 @@ def apply_migrations(root: Path, dest: Path) -> int:
 def verify(live: Path, dest: Path, root: Path) -> int:
     """Песочница обязана быть ПОЛНОЙ копией: сверяем состав объектов и счётчики строк.
     Инвариант TEST-MUST-BE-ABLE-TO-FAIL: расхождение печатаем явно и возвращаем 1."""
-    src = sqlite3.connect(f"file:{live}?mode=ro", uri=True)
-    dst = sqlite3.connect(f"file:{dest}?mode=ro", uri=True)
+    src = sqlite3.connect(mezo_paths.file_uri(live), uri=True)
+    dst = sqlite3.connect(mezo_paths.file_uri(dest), uri=True)
 
     def objects(c):
         return {(n, t) for n, t in c.execute(

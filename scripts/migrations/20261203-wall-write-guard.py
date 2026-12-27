@@ -238,7 +238,7 @@ def check_conditions(db):
                 problems.append(f"{p.replace(os.sep, '/')} — не клиент службы: {why}")
     if absent:
         notes.append(f"в контуре не найдены {', '.join(absent)}: их запись пойдёт, когда они будут поставлены")
-    conn = sqlite3.connect(f"file:{mezo_paths.real_db(db)}?mode=ro", uri=True)
+    conn = sqlite3.connect(mezo_paths.file_uri(mezo_paths.real_db(db)), uri=True)
     try:
         # (в) шаги схемы
         steps = missing_schema_steps(conn)
@@ -260,6 +260,10 @@ def main(argv=None) -> int:
     ap.add_argument("--remove", action="store_true", help="снять отказ (условий не требует)")
     a = ap.parse_args(argv)
 
+    trouble = mezo_paths.astray(a.db)                  # раньше вопроса о файле: при обрыве включения отказа чтения его на прежнем месте нет
+    if trouble:
+        print(f"⛔ не запустился: {trouble[1]}")
+        return 2
     if not os.path.isfile(a.db) or os.path.getsize(a.db) == 0:
         print(f"⛔ не запустился: нет файла базы {a.db}")
         return 2

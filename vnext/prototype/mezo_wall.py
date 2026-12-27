@@ -680,8 +680,14 @@ def _read_origin(origin: Path, script_dir: Path) -> Path:
 def _is_db_file(path: Path) -> bool:
     """Файл базы, а не пустышка: существует, это файл, и он не пуст (как в mezo_paths). Базу, которая лежит только на новом месте
     (включение отказа чтения оборвалось, scripts/read-guard.py), узнаёт по прежнему адресу: причину скажет служба."""
+    places = [path]
     try:
-        return any(p.is_file() and p.stat().st_size > 0 for p in (path, path.parent / "wall" / "base" / path.name))
+        import mezo_paths
+        places.append(mezo_paths.moved_db(path))
+    except (ImportError, AttributeError):        # рядом его нет или он прежний: нового места у базы тогда тоже нет
+        pass
+    try:
+        return any(p.is_file() and p.stat().st_size > 0 for p in places)
     except OSError:
         return False
 

@@ -47,10 +47,12 @@ migrations/20261005-local-paths-file.py.
 """
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import quote
 import json
 import os
 import sqlite3
 import sys
+import time
 
 DB_NAME = "mezosync.db"
 
@@ -75,7 +77,12 @@ def _connect_read(db, timeout: float = 5.0):
 # представления, отвечающие отказом с причиной. Адрес базы для всех прежний: куда она переехала, знает служба. Программа, которая
 # открывает файл сама по праву (копия базы, установщик, шаг схемы), берёт путь у real_db.
 READ_GUARD_ID = 0x4D5A5244          # application_id указателя; то же число — PointerId в службе (vnext/service/GordiWall/Sqlite.cs)
-_POINTERS = {}                      # (путь, том, номер файла) → указатель ли это
+
+
+def file_uri(path, mode: str = "ro") -> str:
+    """Адрес «file:…» для sqlite3.connect(…, uri=True). Знаки «#», «?» и «%» в пути SQLite приняла бы за свои, а сетевой путь — за узел."""
+    path = Path(path).as_posix()
+    return f"file:{'//' if path.startswith('//') else ''}{quote(path, safe='/:')}?mode={mode}"
 
 
 def moved_db(path) -> Path:
@@ -84,43 +91,71 @@ def moved_db(path) -> Path:
 
 
 def is_pointer(path) -> bool:
-    """На этом месте указатель, а не сама база. Судит по заголовку, базу не открывает; нет файла — нет и указателя."""
+    """На этом месте указатель, а не сама база. Ответ не запоминается: отказ чтения включают и снимают при работающих программах.
+    Спрашивает SQLite, а не читает заголовок: на Linux закрытие файла, открытого помимо неё, снимает все замки процесса на нём.
+    immutable — без ожидания занятой базы и без файлов рядом с ней."""
     try:
-        st = os.stat(path)
-        key = (str(path), st.st_dev, st.st_ino)
-        if key not in _POINTERS:    # один раз на файл: на Linux закрытие файла снимает все замки процесса на нём
-            with open(path, "rb") as f:
-                _POINTERS[key] = f.read(72)[68:] == READ_GUARD_ID.to_bytes(4, "big")
-        return _POINTERS[key]
-    except OSError:
+        conn = sqlite3.connect(file_uri(path) + "&immutable=1", uri=True)
+        try:
+            return conn.execute("PRAGMA application_id").fetchone()[0] == READ_GUARD_ID
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
         return False
 
 
 def pointer_of(path):
-    """Прежнее место базы — если назван файл, который лежит за указателем; иначе None."""
+    """Прежнее место базы — если назван файл, который лежит на её новом месте; иначе None."""
     path = Path(path)
     was = path.parent.parent.parent / path.name
-    return was if moved_db(was) == path and is_pointer(was) else None
+    return was if moved_db(was) == path else None
 
 
-def _refuse_half_moved(path) -> None:
-    """Базы на прежнем месте нет, а на новом она лежит: включение отказа чтения оборвалось между двумя переносами. Отказ с командой,
-    а не поиск дальше: выше по дереву может стоять база другого контура."""
-    if moved_db(path).is_file():
-        path = Path(path).resolve()
-        sys.exit(f"ERR: база контура цела и лежит в {moved_db(path).as_posix()}, а на прежнем месте её нет: включение отказа чтения "
-                 f"оборвалось.\n     Довести до конца: python \"{(path.parent / 'scripts' / 'read-guard.py').as_posix()}\" "
-                 f"--db \"{path.as_posix()}\"")
+def has_bytes(path) -> bool:
+    """Файл есть, и он не пуст."""
+    try:
+        return Path(path).is_file() and Path(path).stat().st_size > 0
+    except OSError:
+        return False
+
+
+def astray(path):
+    """Почему базу по этому адресу брать нельзя: (вид, слова); None — база на своём месте, включён отказ чтения или нет. Виды:
+    half — она только на новом месте: включение идёт или оборвалось · both — баз две · lost — есть указатель, а базы нет.
+    Слова те же, что в службе (SqliteDb.Astray в Sqlite.cs): сличает их приёмка bite-read-guard.py."""
+    if not _astray(path):
+        return None
+    time.sleep(0.2)                     # между двумя переносами включения проходят миллисекунды: беда — то, что осталось и после
+    return _astray(path)
+
+
+def _astray(path):
+    path = Path(os.path.abspath(path))
+    here, there = path.as_posix(), moved_db(path).as_posix()
+    behind = has_bytes(there) and not is_pointer(there)
+    if has_bytes(here) and is_pointer(here):
+        return None if behind else ("lost", f"в {here} только указатель, а самой базы {there} нет. Вернуть её из копии: положить копию "
+                                            f"в {there}")
+    if not behind:
+        return None
+    if has_bytes(here):
+        return "both", (f"баз две: на прежнем месте {here} и в {there}. Какая из них нужна, решает человек — другую убрать самому; "
+                        f"до этого ни одна не открывается")
+    return "half", (f"база цела и лежит в {there}, а на прежнем месте её нет: включение отказа чтения ещё идёт или оборвалось. "
+                    f"Довести до конца: python \"{(path.parent / 'scripts' / 'read-guard.py').as_posix()}\" --db \"{here}\"")
+
+
+def _refuse_astray(path) -> None:
+    """Отказ словами, а не поиск дальше: выше по дереву может стоять база другого контура."""
+    trouble = astray(path)
+    if trouble:
+        sys.exit(f"ERR: {trouble[1]}")
 
 
 def real_db(path) -> Path:
     """Файл самой базы — для программы, которая открывает его сама: за указателем либо тот, что назван."""
-    if is_pointer(path):
-        if moved_db(path).is_file():
-            return moved_db(path)
-        sys.exit(f"ERR: база контура не на месте: в {path} только указатель, а самого файла {moved_db(path).as_posix()} нет.")
-    _is_db_file(path)               # база только на новом месте — отказ назовёт команду
-    return Path(path)
+    _refuse_astray(path)
+    return moved_db(path) if is_pointer(path) else Path(path)
 
 
 # ═══ ПУСТОЙ ФАЙЛ БАЗЫ — НЕ БАЗА (починка (б), этап Э4 карточки #678, 2026-10-06) ═════════════════
@@ -138,14 +173,9 @@ def real_db(path) -> Path:
 # вызывающим явно, это не поиск. Других читателей признака вне этого файла починка не трогает.
 def _is_db_file(path) -> bool:
     """Файл базы, а не пустышка: существует, это файл, и он не пуст. Беда чтения — «не база»."""
-    try:
-        path = Path(path)
-        found = path.is_file() and path.stat().st_size > 0
-    except OSError:
-        return False
-    if not found:
-        _refuse_half_moved(path)
-    return found
+    if has_bytes(moved_db(path)):      # отказ чтения включён, включение оборвалось или баз две — последние два случая не для поиска
+        _refuse_astray(path)
+    return has_bytes(path)
 
 
 def _empty_db_note(walk_from, exact=()) -> str:

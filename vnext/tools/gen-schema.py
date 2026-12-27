@@ -51,7 +51,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     live = str(mezo_paths.real_db(a.db or mezo_paths.live_db()))
     out_dir = _P(a.out_dir) if a.out_dir else SCHEMA_DIR
-    src = sqlite3.connect(f"file:{live.replace(chr(92), '/')}?mode=ro", uri=True)
+    src = sqlite3.connect(mezo_paths.file_uri(live), uri=True)
     src.execute("PRAGMA query_only=ON")
     # версия — у БАЗЫ, не у автора. Витрины может не быть (старый контур) — тогда
     # честное 'v0-unversioned', а не выдуманный номер.

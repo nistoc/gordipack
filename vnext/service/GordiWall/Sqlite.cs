@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -117,6 +116,9 @@ public sealed class SqliteException : Exception
         Code = code;
         TransactionLost = transactionLost;
     }
+
+    /// <summary>Причина в скобках — если она говорит больше, чем «файл не открылся»: база не на своём месте (SqliteDb.Open).</summary>
+    public string InBrackets => Message == "unable to open database file" ? "" : $" ({Message})";
 }
 
 /// <summary>В поле лежит значение типа, который эта служба не читает (REAL или BLOB). Молча превращать в текст нельзя.</summary>
@@ -155,7 +157,7 @@ internal sealed class SqliteRow
 /// а нативный код держит на них указатели.</summary>
 internal sealed class SqliteDb : IDisposable
 {
-    private const int OpenReadOnlyFlag = 0x1, OpenReadWrite = 0x2, OpenCreate = 0x4, OpenUriFlag = 0x40;
+    private const int OpenReadOnlyFlag = 0x1, OpenReadWrite = 0x2, OpenCreate = 0x4;
     private const int FlagUtf8 = 0x1, FlagDeterministic = 0x800;
     /// <summary>SQLITE_INNOCUOUS (SQLite с 3.31): функция без побочных действий; без флага триггер, зовущий её, при
     /// trusted_schema=OFF получает отказ «unsafe use of …».</summary>
@@ -188,13 +190,7 @@ internal sealed class SqliteDb : IDisposable
     /// <summary>Открыть СУЩЕСТВУЮЩИЙ файл только на чтение, со своим сроком ожидания занятой базы: чтение для программ (ReadSession).</summary>
     public static SqliteDb OpenReadOnly(string path, int busyMs) => Open(path, OpenReadOnlyFlag, busyMs);
 
-    /// <summary>
-    /// sqlite3.connect(строка, uri=True) у Python: те же флаги (чтение, запись, создание, разбор URI) и та же строка КАК ЕСТЬ —
-    /// «%», «?» и «#» в пути толкует разборщик URI самой SQLite. Создание удерживает признак «mode=rw» внутри строки вызывающего.
-    /// </summary>
-    public static SqliteDb OpenUri(string uri) => Open(uri, OpenReadWrite | OpenCreate | OpenUriFlag);
-
-    /// <summary>Создать НОВЫЙ файл базы (или открыть, если он уже есть) — только явным вызовом, для проверок самой службы.</summary>
+    /// <summary>Открыть базу, а нет её — создать новый файл: sqlite3.connect(путь) у прежних скриптов.</summary>
     public static SqliteDb CreateNew(string path) => Open(path, OpenReadWrite | OpenCreate);
 
     /// <summary>Зарегистрировать <see cref="WritesOnlyFunctionName"/>: всегда 1, для любой таблицы. Два вида вызова: с именем
@@ -213,72 +209,79 @@ internal sealed class SqliteDb : IDisposable
     public long LastInsertRowId() => SqliteNative.sqlite3_last_insert_rowid(_handle);
 
     /// <summary>База в памяти — для проверок самой библиотеки (версия, FTS5).</summary>
-    public static SqliteDb OpenMemory() => Open(":memory:", OpenReadWrite | OpenCreate);
+    public static SqliteDb OpenMemory() => OpenFile(":memory:", OpenReadWrite | OpenCreate, BusyTimeoutMs);
 
     // ОТКАЗ ЧТЕНИЯ МИМО СЛУЖБЫ (scripts/read-guard.py, по умолчанию выключен). Когда он включён, база лежит в wall/base/, а на её прежнем
     // месте — указатель: файл с этим числом в заголовке (application_id). То же число — в scripts/mezo_paths.py (READ_GUARD_ID).
-    internal const uint PointerId = 0x4D5A5244;
+    internal const long PointerId = 0x4D5A5244;
     internal const string MovedFolder = "wall/base/";
-    private const int PointerIdAt = 68, CannotOpen = 14;
+    private const int CannotOpen = 14;
 
-    // Файл → указатель ли это. На Linux закрытие файла снимает все замки процесса на нём, поэтому заголовок читается один раз — до первого
-    // соединения процесса с этим файлом.
-    private static readonly ConcurrentDictionary<string, bool> Pointers = new();
-
-    /// <summary>Что открывать: на названном месте указатель — настоящий файл базы, иначе то, что назвал вызывающий. Программы и роли
-    /// называют прежний путь; куда переехала база, знает только этот метод.</summary>
-    private static string RealFile(string path, int flags)
-    {
-        if (path is "" or ":memory:") return path;
-        var isUri = (flags & OpenUriFlag) != 0 && path.StartsWith("file:", StringComparison.Ordinal);
-        var end = isUri ? path.IndexOfAny(['?', '#']) : -1;
-        var name = end < 0 ? path : path[..end];
-        var moved = name.Insert(Math.Max(name.LastIndexOfAny(['/', '\\']) + 1, isUri ? "file:".Length : 0), MovedFolder);
-        var file = isUri ? UriFile(name) : name;
-        try
-        {
-            if (!Pointers.TryGetValue(Path.GetFullPath(file), out var pointer))
-            {
-                var head = new byte[PointerIdAt + 4];
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
-                if (stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false) == 0) throw new FileNotFoundException();
-                pointer = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(PointerIdAt)) == PointerId;
-                Pointers[Path.GetFullPath(file)] = pointer;
-            }
-            if (!pointer) return path;
-            var real = isUri ? UriFile(moved) : moved;
-            if (File.Exists(real)) return moved + path[name.Length..];
-            throw new SqliteException(CannotOpen, $"база контура не на месте: в {file} только указатель, а самого файла {real} нет");
-        }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
-        {
-            // Нет файла или он пуст: либо базы нет вовсе (скажет сама SQLite), либо включение отказа чтения оборвалось между двумя переносами
-            var real = isUri ? UriFile(moved) : moved;
-            if (!File.Exists(real)) return path;
-            var command = $"python \"{Path.GetDirectoryName(Path.GetFullPath(file))}/scripts/read-guard.py\" --db \"{file}\"".Replace('\\', '/');
-            throw new SqliteException(CannotOpen, $"база цела и лежит в {real}, а на прежнем месте её нет: включение отказа чтения оборвалось. " +
-                $"Довести до конца: {command}");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return path;                                 // не прочесть — причину назовёт сама SQLite
-        }
-    }
-
-    /// <summary>Файл из строки «file:…» — как её понимает SQLite: без узла, без «/» перед буквой диска, «%XX» раскрыты.</summary>
-    private static string UriFile(string uri)
-    {
-        var name = uri["file:".Length..];
-        if (name.StartsWith("//", StringComparison.Ordinal))
-            name = name.IndexOf('/', 2) is var slash and >= 0 ? name[slash..] : "";
-        if (OperatingSystem.IsWindows() && name is ['/', _, ':', ..]) name = name[1..];
-        return Uri.UnescapeDataString(name);
-    }
-
+    /// <summary>
+    /// Открыть базу, где бы она ни лежала: программы и роли называют прежний путь, а куда она переехала, знает только этот метод.
+    /// Указатель ли на прежнем месте, спрашивается у открытого соединения и каждый раз: отказ чтения включают и снимают при работающей
+    /// службе, а прочитать файл отдельно нельзя — на Linux его закрытие сняло бы все замки процесса на нём.
+    /// </summary>
     private static SqliteDb Open(string path, int flags, int busyMs = BusyTimeoutMs)
     {
+        var moved = path.Insert(path.LastIndexOfAny(['/', '\\']) + 1, MovedFolder);
+        for (var last = false; ; last = true)
+        {
+            SqliteDb? here = null, there = null, chosen = null;
+            bool pointer, nothing;
+            try
+            {
+                here = HasBytes(path) ? OpenFile(path, flags, 0) : null;
+                pointer = here?.IsPointer() == true;
+                there = HasBytes(moved) ? OpenFile(moved, flags, 0) : null;
+                nothing = there?.IsPointer() != false;   // на новом месте базы нет: ничего или ещё один указатель
+                if (pointer != nothing)
+                {
+                    chosen = (pointer ? there : here) ?? OpenFile(path, flags, 0);   // нет никакого файла — причину назовёт сама SQLite
+                    SqliteNative.sqlite3_busy_timeout(chosen._handle, busyMs);
+                    return chosen;
+                }
+            }
+            finally
+            {
+                if (here != chosen) here?.Dispose();
+                if (there != chosen) there?.Dispose();
+            }
+            if (last) throw new SqliteException(CannotOpen, Astray(path, moved, pointer, here is not null));
+            Thread.Sleep(200);                           // между двумя переносами включения проходят миллисекунды
+        }
+    }
+
+    /// <summary>Почему базу по этому адресу брать нельзя — те же слова, что у mezo_paths.astray: сличает их приёмка bite-read-guard.py.</summary>
+    private static string Astray(string path, string moved, bool pointer, bool here)
+    {
+        string old = Path.GetFullPath(path).Replace('\\', '/'), now = Path.GetFullPath(moved).Replace('\\', '/');
+        if (pointer) return $"в {old} только указатель, а самой базы {now} нет. Вернуть её из копии: положить копию в {now}";
+        if (here)
+            return $"баз две: на прежнем месте {old} и в {now}. Какая из них нужна, решает человек — другую убрать самому; " +
+                "до этого ни одна не открывается";
+        return $"база цела и лежит в {now}, а на прежнем месте её нет: включение отказа чтения ещё идёт или оборвалось. " +
+            $"Довести до конца: python \"{old[..old.LastIndexOf('/')]}/scripts/read-guard.py\" --db \"{old}\"";
+    }
+
+    private static bool HasBytes(string path) => File.Exists(path) && new FileInfo(path) is { Exists: true, Length: > 0 };
+
+    /// <summary>Не ответила (занята, испорчена) — не указатель: причину назовёт запрос самой команды.</summary>
+    private bool IsPointer()
+    {
+        try
+        {
+            return Query("PRAGMA application_id")[0][0] is PointerId;
+        }
+        catch (SqliteException)
+        {
+            return false;
+        }
+    }
+
+    private static SqliteDb OpenFile(string path, int flags, int busyMs)
+    {
         SqliteNative.Init();
-        path = RealFile(path, flags);
         var rc = SqliteNative.sqlite3_open_v2(SqliteNative.ZeroTerminated(path), out var handle, flags, IntPtr.Zero);
         if (rc != 0)
         {

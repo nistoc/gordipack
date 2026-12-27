@@ -68,7 +68,7 @@ def _load_wall(scripts_dir: Path):
 
 def _open(db) -> sqlite3.Connection:
     import mezo_paths
-    return sqlite3.connect(f"file:{mezo_paths.real_db(db)}?mode=ro", uri=True)
+    return sqlite3.connect(mezo_paths.file_uri(mezo_paths.real_db(db)), uri=True)
 
 
 def enable_command(scripts_dir, db) -> str:
@@ -109,15 +109,15 @@ def judge_guard(scripts_dir, db) -> tuple[str, str]:
 
 
 def judge_reading(scripts_dir, db) -> tuple[str, str]:
-    """(исход, слова) для отказа чтения мимо службы: «off» и «on» — всё на месте · «stale» — указатель отстал от схемы · «fail» — базы нет на
-    прежнем месте или их две · «absent» — в этом выпуске такого отказа нет."""
+    """(исход, слова) для отказа чтения мимо службы: «off» и «on» — всё на месте · «stale» — указатель отстал от схемы · «fail» — база не
+    на своём месте, не читается или их две · «absent» — в этом выпуске такого отказа нет."""
     path = Path(scripts_dir) / "read-guard.py"
     if not path.is_file():
         return "absent", ""
     guard = _load(path)
     try:
         state, words = guard.state_of(db)
-    except sqlite3.Error as e:
+    except (OSError, sqlite3.Error) as e:
         return "fail", f"отказ чтения мимо службы не проверен: база не читается ({e})"
     if state == "stale":
         words += f". Обновить: {guard.command(db)}"

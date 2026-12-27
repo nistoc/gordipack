@@ -414,7 +414,7 @@ def open_pack_db(source: Path) -> sqlite3.Connection:
             f"⛔ в пакете нет базы правил: пакет старее этой возможности или собран без "
             f"неё (ждал {db_path})."
         )
-    return sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    return sqlite3.connect(mezo_paths.file_uri(db_path), uri=True)
 
 
 def subprocess_env() -> dict:

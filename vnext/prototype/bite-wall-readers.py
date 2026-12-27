@@ -42,7 +42,7 @@ BREAKS = {
     "from-import": ("db_opens.py", "if n.module in MODULES and a.name in OPENERS:", "if False:", "④"),
     "dryrun": ("db_opens.py", 'modules, functions, bindings = {"sqlite3", "dryrun"}', 'modules, functions, bindings = {"sqlite3"}', "⑤"),
     "assigned": ("db_opens.py", "for name, value in bindings:", "for name, value in ():", "⑥"),
-    "handed-over": ("db_opens.py", "            lines.append(n.lineno)\n    return sorted(lines)", "            pass\n    return sorted(lines)", "⑦"),
+    "handed-over": ("db_opens.py", "            places.append((n.lineno, None))\n    return places", "            pass\n    return places", "⑦"),
     "cs-short-new": ("guard-wall-readers.py", r"|\bSqliteConnection\??\s+\w+\s*=\s*new\s*\(", "", "⑧"),
     "cs-comments": ("guard-wall-readers.py", "CS_OPEN.finditer(code)", "CS_OPEN.finditer(text)", "⑧"),
     "memory-counted": ("db_opens.py", "if not (isinstance(target, ast.Constant) and target.value == MEMORY):", "if True:", "⑨"),

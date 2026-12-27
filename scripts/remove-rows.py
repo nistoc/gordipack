@@ -81,7 +81,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dryrun                         # noqa: E402
-from mezo_paths import real_db, resolve_db  # noqa: E402  R15a: путь к БД — от расположения скрипта
+from mezo_paths import file_uri, real_db, resolve_db  # noqa: E402  R15a: путь к БД — от расположения скрипта
 try:
     import mezo_wall                  # noqa: E402  отказ записи мимо службы (шаг 8б)
 except ImportError:                   # прежний выпуск без mezo_wall.py: отказа записи там нет вовсе
@@ -248,7 +248,7 @@ def main():
         # «выполнено и откачено». Заодно — печать без чужого банера холостого прогона
         # (dryrun.py печатает свой ДВАЖДЫ, включая atexit ПОСЛЕ возврата из main): наша
         # строка «ничего не снято: для снятия добавь --apply» обязана быть ПОСЛЕДНЕЙ.
-        conn = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True, timeout=5)
+        conn = sqlite3.connect(file_uri(args.db), uri=True, timeout=5)
     conn.execute("PRAGMA busy_timeout=5000")
 
     if not find_table(conn, args.table):

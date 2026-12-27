@@ -14,12 +14,14 @@
 Служба узнаёт указатель по числу в заголовке и открывает настоящий файл; программы и роли называют прежний путь, ни одна команда не
 меняется. Программам, которые открывают файл сами по праву (копия базы, установщик, шаги схемы), путь даёт mezo_paths.real_db.
 
-ПОРЯДОК ПЕРЕЕЗДА: занять базу одному и сбросить её журнал в файл → собрать указатель рядом → перенести базу → поставить указатель. Базу
-держит другая программа — отказ, не изменено ничего. Обрыв между двумя последними шагами: база цела на новом месте, каждая команда
-контура называет эту программу, и повтор доводит дело до конца. --remove кладёт базу поверх указателя одним действием.
+ПОРЯДОК ПЕРЕЕЗДА: занять базу одному и сбросить её журнал в файл → собрать указатель рядом → убедиться, что файл больше ни у кого не
+открыт, и перенести его → сверить число таблиц → поставить указатель. Базу держит другая программа — отказ, не изменено ничего. Обрыв
+между переносом и указателем: база цела на новом месте, каждая команда контура называет эту программу, и повтор доводит дело до конца.
+--remove кладёт базу поверх указателя одним действием. Одновременно идёт одна такая команда: вторая ждёт несколько секунд и отказывает.
 
 УСЛОВИЯ ВКЛЮЧЕНИЯ (проверяются и при --dry-run); не выполнено хоть одно — отказ, база не тронута:
   · служба контура цела и умеет открывать базу за указателем;
+  · система отвечает, открыт ли файл базы у другой программы: Windows и Linux — да, macOS — нет, там отказ не включается;
   · программы пакета, стоящие в контуре, файл базы по прежнему адресу сами не открывают (разбор кода — db_opens.py).
 Программы самого контура, которые открывают базу сами, называются строкой: после включения они получат отказ.
 
@@ -28,18 +30,26 @@
 
 ГРАНИЦА: это защита от случайного чтения, не от умысла. Кто знает, где лежит файл, откроет его и там.
 
-КОДЫ: 0 — включён, снят, уже так или холостой прогон прошёл; 1 — отказано, база не тронута; 2 — не запустился: базы нет или их две.
+КОДЫ: 0 — включён, снят, уже так или холостой прогон прошёл; 1 — отказано; 2 — не запустился: базы нет, она не читается или баз две.
 """
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import sys
 import tempfile
+import time
 from pathlib import Path
-from urllib.parse import quote
+
+if os.name == "nt":
+    import _winapi
+    import msvcrt
+else:
+    import fcntl
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -48,8 +58,16 @@ import db_opens  # noqa: E402
 import mezo_paths  # noqa: E402
 
 REASON = "база_открывается_только_через_службу_mezo_read"      # имя несуществующей функции: его и видит чужая программа
-WAIT = 5.0                          # сколько секунд ждать занятую базу, как sqlite3.connect
+WAIT = 5.0                          # сколько секунд ждать занятую базу или другую такую же команду, как sqlite3.connect
 READ_ONLY = b"\x03"                 # байт 18 заголовка: «писать в этот файл SQLite не умеет» — новую таблицу внутри указателя не завести
+
+
+class Refused(Exception):
+    """Дальше нельзя, причина — словами."""
+
+
+class Busy(Refused):
+    """Файл базы держит другая программа."""
 
 
 def _quoted(name) -> str:
@@ -57,7 +75,11 @@ def _quoted(name) -> str:
 
 
 def open_to_read(path) -> sqlite3.Connection:
-    return sqlite3.connect("file:" + quote(Path(path).as_posix(), safe="/:") + "?mode=ro", uri=True, timeout=WAIT)
+    return sqlite3.connect(mezo_paths.file_uri(path), uri=True, timeout=WAIT)
+
+
+def tables(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
 
 
 def command(db, *keys) -> str:
@@ -105,31 +127,37 @@ def build_pointer(conn, db) -> Path:
     return path
 
 
+def _put_pointer(pointer, db) -> None:
+    """Поставить указатель — только туда, где базы нет: на прежнем месте она уже может лежать снова."""
+    if mezo_paths.has_bytes(db) and not mezo_paths.is_pointer(db):
+        raise Refused(f"на прежнем месте {Path(db).as_posix()} уже лежит база: указатель поверх неё не ставлю")
+    _replace(pointer, db)
+
+
 def state_of(db) -> tuple[str, str]:
-    """(состояние, слова): off · on · stale (указатель отстал от схемы) · half (база только на новом месте) · lost (указатель без базы) ·
-    both (две базы) · absent (базы нет)."""
+    """(состояние, слова): off · on · stale (указатель отстал от схемы) · unread (база за указателем не читается) · half, both, lost — база
+    не на своём месте (mezo_paths.astray) · absent (базы нет)."""
     db, moved = Path(db), mezo_paths.moved_db(db)
+    trouble = mezo_paths.astray(db)
+    if trouble:
+        return trouble
     if not mezo_paths.is_pointer(db):
-        here = db.is_file() and db.stat().st_size > 0
-        if moved.is_file():
-            if here:
-                return "both", (f"на прежнем месте ({db.as_posix()}) база, и в {moved.as_posix()} лежит ещё одна: какая из них нужна, "
-                                f"решает человек — лишнюю убрать самому")
-            return "half", (f"база цела и лежит в {moved.as_posix()}, а на прежнем месте её нет: включение отказа чтения оборвалось. "
-                            f"Довести до конца: {command(db)}")
-        return ("off", "отказ чтения мимо службы выключен") if here else ("absent", f"нет файла базы {db.as_posix()}")
-    if not moved.is_file():
-        return "lost", f"в {db.as_posix()} только указатель, а самой базы {moved.as_posix()} нет: вернуть её из копии"
-    base, pointer = open_to_read(moved), open_to_read(db)
+        return ("off", "отказ чтения мимо службы выключен") if mezo_paths.has_bytes(db) else ("absent", f"нет файла базы {db.as_posix()}")
     try:
-        want = views_for(base)
-        try:
+        with contextlib.closing(open_to_read(moved)) as base:
+            want = views_for(base)
+        if not want:
+            raise sqlite3.DatabaseError("в файле нет ни одной таблицы")
+    except sqlite3.DatabaseError as e:
+        if is_locked(e):
+            raise
+        return "unread", (f"отказ чтения мимо службы включён, но база {moved.as_posix()} не читается: {e}. Вернуть её из копии: положить "
+                          f"копию туда же; вернуть на прежнее место файл как есть: {command(db, '--remove')}")
+    try:
+        with contextlib.closing(open_to_read(db)) as pointer:
             have = dict(pointer.execute("SELECT name, sql FROM sqlite_master"))
-        except sqlite3.DatabaseError:                  # указатель испорчен: снять отказ и собрать новый это не мешает
-            have = {}
-    finally:
-        base.close()
-        pointer.close()
+    except sqlite3.DatabaseError:                      # указатель испорчен: снять отказ и собрать новый это не мешает
+        have = {}
     if have == want:
         return "on", f"отказ чтения мимо службы включён, указатель знает все таблицы и представления ({len(want)})"
     parts = [f"{what}: {', '.join(names)}" for what, names in (
@@ -138,18 +166,52 @@ def state_of(db) -> tuple[str, str]:
     return "stale", f"отказ чтения мимо службы включён, но указатель отстал от схемы ({'; '.join(parts)})"
 
 
+@contextlib.contextmanager
+def one_command(db):
+    """Одна команда за раз: на время блока эту базу переносим и указатель ставим только мы. Замок держит система и снимает сама, даже если
+    программа умерла; оставшийся файл ничего не значит."""
+    path = Path(db).parent / "wall" / "read-guard.lock"
+    path.parent.mkdir(exist_ok=True)
+    with open(path, "ab") as f:
+        until = time.monotonic() + WAIT
+        while True:
+            try:
+                if os.name == "nt":
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as e:
+                if time.monotonic() > until:
+                    raise Refused("эту базу сейчас включает, снимает или обновляет другая такая же команда: дождаться её конца и "
+                                  "повторить") from e
+            time.sleep(0.1)
+        yield
+
+
 def refresh(db) -> str | None:
-    """Указатель отстал от схемы — собрать и поставить новый. Слова о сделанном; None — обновлять нечего."""
-    state, words = state_of(db)
+    """Указатель отстал от схемы — собрать и поставить новый. Слова о сделанном; None — обновлять нечего. Зовёт и schema_journal.py."""
+    with one_command(db):
+        return _refresh(db, *state_of(db))
+
+
+def _refresh(db, state, words) -> str | None:
     if state != "stale":
         return None
-    base = open_to_read(mezo_paths.moved_db(db))
-    try:
-        path = build_pointer(base, db)
-    finally:
-        base.close()
-    os.replace(path, db)
+    _new_pointer_at(db)
     return f"указатель на прежнем месте базы обновлён; до этого — {words}"
+
+
+def _new_pointer_at(db) -> None:
+    """База на новом месте — собрать по ней указатель и поставить на прежнее."""
+    with contextlib.closing(open_to_read(mezo_paths.moved_db(db))) as base:
+        pointer = build_pointer(base, db)
+    try:
+        _put_pointer(pointer, db)
+    finally:
+        pointer.unlink(missing_ok=True)
+    drop_tails(db)
 
 
 # ── условия включения ───────────────────────────────────────────────────────────────────────────────────────────
@@ -173,17 +235,30 @@ def service_trouble(db) -> str | None:
         probe = folder / "probe.db"
         moved = mezo_paths.moved_db(probe)
         moved.parent.mkdir(parents=True)
-        base = sqlite3.connect(moved)
-        base.executescript("CREATE TABLE t (word TEXT); INSERT INTO t VALUES ('из базы')")
-        os.replace(build_pointer(base, probe), probe)
-        base.close()
+        with contextlib.closing(sqlite3.connect(moved)) as base:
+            base.executescript("CREATE TABLE t (word TEXT); INSERT INTO t VALUES ('из базы')")
+            os.replace(build_pointer(base, probe), probe)
         got = mezo_read.connect(probe, __file__, quiet=True).execute("SELECT word FROM t").fetchone()[0]
         return None if got == "из базы" else f"служба контура прочла за указателем не то: {got!r}"
     except (sqlite3.Error, mezo_read.NoService) as e:
         return f"служба контура не открывает базу за указателем ({str(e).strip()}): сначала обновить контур — update-tools.py --apply"
     finally:
         mezo_read.shutdown()                           # служба держит файлы пробы, а дальше держала бы и базу
-        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            shutil.rmtree(folder)
+        except OSError as e:
+            print(f"⚠️ папка пробы осталась, убрать её самому: {folder.as_posix()} ({e})")
+
+
+def moving_trouble(db) -> str | None:
+    """Почему базу здесь не перенести без риска; None — можно. Кто-то держит её прямо сейчас — это не сюда: скажет сам перенос."""
+    try:
+        with nobody_else(db):
+            return None
+    except Busy:
+        return None
+    except (OSError, Refused) as e:
+        return f"система не отвечает, открыт ли файл базы у другой программы ({e}): запись, начатая в минуту переноса, потерялась бы"
 
 
 def install_folders(db) -> list[Path]:
@@ -194,64 +269,131 @@ def install_folders(db) -> list[Path]:
 
 def direct_openers(db) -> tuple[list[str], list[str]]:
     """Программы, которые открывают базу по прежнему адресу: (рабочие программы пакета, остальные — свои у контура и старые черновики)."""
-    base = open_to_read(db)
-    try:
+    with contextlib.closing(open_to_read(db)) as base:
         row = base.execute("SELECT value FROM meta WHERE key = 'template_files_sha'").fetchone()
-    finally:
-        base.close()
     shipped = {Path(k).name for k in json.loads(row[0])} if row and row[0] else set()
     working, others = [], []
-    for folder in install_folders(db):
-        for path in sorted(folder.glob("*.py")):
-            if path.name.startswith("bite-"):
-                continue                               # приёмки работают с подставными базами
-            try:
-                lines = db_opens.keeps_old_address(path.name, path.read_text(encoding="utf-8-sig"))
-            except (SyntaxError, ValueError, OSError):
-                lines = []                             # не разобрать — не запустится и сама
-            if lines:
-                # отпечатков установки нет — своё от поставленного не отличить, и строже считать программу рабочей
-                own = path.stem in db_opens.DRAFTS or (shipped and path.name not in shipped)
-                (others if own else working).append(path.name if own else f"{path.as_posix()} (строки {', '.join(map(str, lines))})")
+    local = db.parent / "local"                        # своё у контура: пакет туда ничего не ставит
+    for path in [p for folder in install_folders(db) for p in sorted(folder.glob("*.py"))] + sorted(local.rglob("*.py")):
+        if path.name.startswith("bite-"):
+            continue                                   # приёмки работают с подставными базами
+        try:
+            lines = db_opens.keeps_old_address(path.name, path.read_text(encoding="utf-8-sig"))
+        except (SyntaxError, ValueError, OSError):
+            lines = []                                 # не разобрать — не запустится и сама
+        if not lines:
+            continue
+        if path.is_relative_to(local):
+            others.append(path.relative_to(db.parent).as_posix())
+        # отпечатков установки нет — своё от поставленного не отличить, и строже считать программу рабочей
+        elif path.stem in db_opens.DRAFTS or (shipped and path.name not in shipped):
+            others.append(path.name)
+        else:
+            working.append(f"{path.as_posix()} (строки {', '.join(map(str, lines))})")
     return working, others
 
 
 # ── переезд ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-class Busy(Exception):
-    """Базу держит другая программа."""
+def is_locked(error) -> bool:
+    return isinstance(error, sqlite3.OperationalError) and "locked" in str(error)
 
 
 def take_alone(path) -> sqlite3.Connection:
-    """Соединение, кроме которого базу никто не держит; журнал сброшен в файл. Кто-то держит — Busy."""
-    conn = sqlite3.connect(path, timeout=WAIT, isolation_level=None)
+    """Соединение, кроме которого базу никто не держит; журнал сброшен в файл. Файла нет — отказ, а не новый пустой файл на его месте."""
+    conn = sqlite3.connect(mezo_paths.file_uri(path, "rw"), uri=True, timeout=WAIT, isolation_level=None)
     try:
         conn.execute("PRAGMA locking_mode = EXCLUSIVE")
         conn.execute("BEGIN EXCLUSIVE")
         conn.execute("COMMIT")
         if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
             raise Busy("журнал базы не сбрасывается в файл")
-    except (sqlite3.OperationalError, Busy) as e:
+        if not tables(conn):
+            raise sqlite3.DatabaseError("в файле нет ни одной таблицы")
+    except BaseException:
         conn.close()
-        raise Busy(str(e)) from e
+        raise
     return conn
 
 
-def _move(conn, source, target) -> None:
-    """Перенести файл базы, пока её держим только мы. Windows открытый файл не переносит — там соединение закрывается прямо перед
-    переносом; на остальных системах замок держится до его конца."""
+@contextlib.contextmanager
+def nobody_else(path):
+    """На время блока файл не открыт больше ни у кого; открыт — Busy. Отдаёт вопрос «всё ещё никто?». Замка SQLite мало: программа, которая
+    открыла базу и ждёт, держит файл без замка и после переноса записала бы в журнал у прежнего адреса. Windows открытый файл не
+    переносит сама. Linux даёт исключительное право на файл, только если он ни у кого не открыт, а нового желающего задерживает — это видно."""
     if os.name == "nt":
-        conn.close()
+        yield lambda: True
+        return
+    if not hasattr(fcntl, "F_SETLEASE"):
+        raise Refused("такого вопроса у неё нет")
+    signal.signal(signal.SIGIO, signal.SIG_IGN)        # им ядро сообщает о новом желающем; по умолчанию он завершает программу
+    fd = os.open(path, os.O_RDWR)
     try:
-        for log in (f"{source}-wal", f"{target}-wal"):  # свой непустой журнал потерялся бы, чужой применился бы к базе на новом месте
-            if os.path.exists(log) and os.path.getsize(log):
-                raise Busy(f"журнал {log} не пуст")
-        os.replace(source, target)
-    except OSError as e:
-        raise Busy(e.strerror or str(e)) from e
+        try:
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+        except BlockingIOError as e:
+            raise Busy(f"{Path(path).as_posix()} открыт: {_who_holds(path)}") from e
+        yield lambda: fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK
     finally:
-        conn.close()
+        os.close(fd)
+
+
+def _who_holds(path) -> str:
+    file, found = os.stat(path), []
+    for fd in Path("/proc").glob("[0-9]*/fd/*"):
+        with contextlib.suppress(OSError):             # чужие процессы не показывают своих файлов
+            if os.path.samestat(os.stat(fd), file) and fd.parts[2] not in (str(os.getpid()), *found):
+                found.append(fd.parts[2])
+    return f"процесс {', '.join(found)}" if found else "процесс другого пользователя, номера не видно"
+
+
+def _replace(source, target) -> None:
+    """os.replace, который отличает занятый файл от прочих бед: Windows на занятую цель отвечает «нет доступа»."""
+    try:
+        os.replace(source, target)
+    except PermissionError as e:
+        for path in (source, target) if os.name == "nt" else ():
+            try:
+                _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0))
+            except OSError as held:
+                if held.winerror == 32:                # ERROR_SHARING_VIOLATION
+                    raise Busy(f"{Path(path).as_posix()} открыт") from e
+        raise
+
+
+def _move(conn, source, target) -> int | None:
+    """Перенести файл базы туда, где базы нет; число таблиц — если база читалась (conn не None). Соединение закрывается здесь: с ним файл
+    не перенесёт Windows, а Linux не скажет, держит ли его кто-то ещё."""
+    count = None
+    if conn:
+        with contextlib.closing(conn):
+            count = tables(conn)
+    if not mezo_paths.has_bytes(source) or mezo_paths.is_pointer(source):
+        raise Refused(f"в {Path(source).as_posix()} уже не база: её перенесла другая программа")
+    if mezo_paths.has_bytes(target) and not mezo_paths.is_pointer(target):
+        raise Refused(f"в {Path(target).as_posix()} уже лежит другой файл: поверх него базу не кладу")
+    with nobody_else(source) as still_nobody:
+        for log in (f"{place}{tail}" for place in (source, target) for tail in ("-wal", "-journal")):
+            if os.path.exists(log) and os.path.getsize(log):       # свой потерялся бы, чужой применился бы к базе на новом месте
+                raise Refused(f"журнал {Path(log).as_posix()} не пуст: записи из него потерялись бы или легли бы в чужую базу")
+        _replace(source, target)
+        if not still_nobody():
+            _take_back(target, source)
+            raise Busy(f"{Path(source).as_posix()} открыла программа, начавшая работу в минуту переноса")
+    if conn:
+        with contextlib.closing(sqlite3.connect(mezo_paths.file_uri(target, "rw"), uri=True, timeout=WAIT)) as moved:
+            got = tables(moved)
+        if got != count:
+            _take_back(target, source)
+            raise Refused(f"таблиц до переноса было {count}, после — {got}")
     drop_tails(source)
+    return count
+
+
+def _take_back(target, source) -> None:
+    """Вернуть перенесённую базу, если её место ещё пусто. Не вернулась — она цела на новом месте, и повтор команды доведёт дело до конца."""
+    if not mezo_paths.has_bytes(source):
+        _replace(target, source)
 
 
 def drop_tails(path) -> None:
@@ -262,41 +404,41 @@ def drop_tails(path) -> None:
             left.unlink()
 
 
-def move_in(db) -> None:
-    """База — на новое место, указатель — на прежнее."""
+def move_in(db) -> int:
+    """База — на новое место, указатель — на прежнее. Вернуть число таблиц базы, сосчитанное до переноса."""
     moved = mezo_paths.moved_db(db)
     conn = take_alone(db)
     try:
-        pointer = build_pointer(conn, db)
         moved.parent.mkdir(parents=True, exist_ok=True)
-        _move(conn, db, moved)
-    except Busy:
+        pointer = build_pointer(conn, db)
+        count = _move(conn, db, moved)
+        try:
+            _put_pointer(pointer, db)
+        except (OSError, Refused):                     # указатель не встал
+            _take_back(moved, db)
+            raise
+    except BaseException:
+        conn.close()
         clean_up(db)
         raise
-    finally:
-        conn.close()
-    try:
-        os.replace(pointer, db)
-    except OSError:
-        os.replace(moved, db)                          # указатель не встал — базу вернуть; не вышло и это — повтор команды доведёт
-        raise
-
-
-def finish_half(db) -> None:
-    """База уже на новом месте — осталось поставить указатель."""
-    base = open_to_read(mezo_paths.moved_db(db))
-    try:
-        pointer = build_pointer(base, db)
-    finally:
-        base.close()
-    os.replace(pointer, db)
-    drop_tails(db)
+    return count
 
 
 def move_back(db) -> None:
-    """База — на прежнее место, поверх указателя."""
+    """База — на прежнее место, поверх указателя. Не читается — возвращается как есть: сверять нечего."""
     moved = mezo_paths.moved_db(db)
-    _move(take_alone(moved), moved, db)
+    try:
+        conn = take_alone(moved)
+    except sqlite3.DatabaseError as e:
+        if is_locked(e):
+            raise
+        conn = None
+    try:
+        _move(conn, moved, db)
+    except (OSError, Refused):
+        if not mezo_paths.has_bytes(db) and mezo_paths.has_bytes(moved):
+            _new_pointer_at(db)                        # база вернулась за указатель, а он уже затёрт
+        raise
     clean_up(db)
 
 
@@ -306,25 +448,20 @@ def clean_up(db) -> None:
     moved = mezo_paths.moved_db(db)
     if not moved.is_file():
         drop_tails(moved)
-    try:
+    with contextlib.suppress(OSError):                 # каталога нет или в нём ещё что-то лежит
         moved.parent.rmdir()
-    except OSError:
-        pass                                           # каталога нет или в нём ещё что-то лежит
 
 
-def reads_through_service(db) -> str | None:
-    """Прочла ли служба базу по прежнему адресу; None — прочла, иначе причина."""
+def reads_through_service(db, want) -> str | None:
+    """Прочла ли служба базу по прежнему адресу — все want таблиц; None — прочла, иначе причина."""
     import mezo_read
-    base = open_to_read(mezo_paths.moved_db(db))
     try:
-        count = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
-        want = base.execute(count).fetchone()[0]
-        got = mezo_read.connect(db, __file__, quiet=True).execute(count).fetchone()[0]
+        with contextlib.closing(mezo_read.connect(db, __file__, quiet=True)) as conn:
+            got = tables(conn)
         return None if got == want else f"таблиц видно {got}, а в базе их {want}"
     except (sqlite3.Error, mezo_read.NoService) as e:
         return str(e).strip()
     finally:
-        base.close()
         mezo_read.shutdown()
 
 
@@ -338,16 +475,16 @@ def enable(db, state, words, dry) -> int:
         if dry:
             print(f"✅ холостой прогон: {words}; без --dry-run — поставлю новый указатель, база не тронута")
         elif state == "stale":
-            print(f"✅ {refresh(db)}")
+            print(f"✅ {_refresh(db, state, words)}")
         else:
-            finish_half(db)
+            _new_pointer_at(db)
             print(f"✅ включение доведено до конца: {state_of(db)[1]}")
         return 0
-    trouble = service_trouble(db)
+    troubles = [t for t in (service_trouble(db), moving_trouble(db)) if t]
     working, others = direct_openers(db)
     if others:
         print(f"ℹ️ сами открывают файл базы и после включения получат отказ: {', '.join(others)}")
-    problems = ([trouble] if trouble else []) + [
+    problems = troubles + [
         f"{p} — открывает файл базы сама и остановилась бы. Обновить: update-tools.py --apply; в пакете её больше нет — убрать"
         for p in working]
     for p in problems:
@@ -358,11 +495,11 @@ def enable(db, state, words, dry) -> int:
     if dry:
         print(f"✅ холостой прогон: условия выполнены; база переехала бы в {mezo_paths.moved_db(db).as_posix()}. База не тронута")
         return 0
-    move_in(db)
-    trouble = reads_through_service(db)
+    trouble = reads_through_service(db, move_in(db))
     if trouble:
+        print(f"⛔ служба не прочла базу за указателем ({trouble}): возвращаю базу на прежнее место")
         move_back(db)
-        print(f"⛔ включение отменено: служба не прочла базу за указателем ({trouble}); база возвращена на прежнее место")
+        print("⛔ включение отменено: база возвращена на прежнее место")
         return 1
     print(f"✅ {state_of(db)[1]}")
     print(f"   база: {mezo_paths.moved_db(db).as_posix()} · пути в командах прежние · снять: {command(db, '--remove')}")
@@ -389,17 +526,29 @@ def main(argv=None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     db = Path(a.db or HERE.parent / mezo_paths.DB_NAME).resolve()
     db = mezo_paths.pointer_of(db) or db               # назвали сам файл за указателем
+    before = None
     try:
-        state, words = state_of(db)
-        if state in ("absent", "lost", "both"):
-            print(f"⛔ не запустился: {words}")
-            return 2
-        return remove(db, state) if a.remove else enable(db, state, words, a.dry_run)
-    except (Busy, OSError, sqlite3.OperationalError) as e:
-        half = mezo_paths.moved_db(db).is_file() and not db.is_file()
-        print(f"⛔ файл держит другая программа ({e}): "
-              + ("перенос не закончен, база цела — её доведёт повтор команды" if half else "ничего не изменено"))
-        print("   Закройте то, что открывает базу этого контура (просмотр в браузере, другие программы), и повторите ту же команду")
+        before = state_of(db)
+        if before[0] != "absent":                      # нет базы — нет и каталога, где лежать замку
+            with one_command(db):
+                before = state, words = state_of(db)
+                if a.remove and state not in ("absent", "lost", "both"):
+                    return remove(db, state)
+                if state not in ("absent", "lost", "both", "unread"):
+                    return enable(db, state, words, a.dry_run)
+        print(f"⛔ не запустился: {before[1]}")
+        return 2
+    except (Refused, OSError, sqlite3.Error) as e:
+        busy = isinstance(e, Busy) or is_locked(e)
+        print(f"⛔ файл базы держит другая программа: {e}" if busy else f"⛔ не вышло: {e}")
+        if before:
+            try:
+                now = state_of(db)
+            except (OSError, sqlite3.Error) as again:
+                now = ("", f"состояние базы не прочесть ({again})")
+            print("   Ничего не изменено" if now == before else f"   Сейчас: {now[1]}")
+        if busy:
+            print("   Закройте то, что открывает базу этого контура (просмотр в браузере, другие программы), и повторите ту же команду")
         return 1
 
 
