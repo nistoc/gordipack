@@ -116,7 +116,7 @@ def read_record(mezo_read, tools: pathlib.Path, db: pathlib.Path) -> tuple[str |
     try:
         con = mezo_read.connect(db, tools / "verify-install.py", quiet=True)
         try:
-            row = con.execute("SELECT value FROM meta WHERE key=?", (RECORD_KEY,)).fetchone()
+            row = con.named("meta-value", key=RECORD_KEY).fetchone()
         finally:
             con.close()
     except sqlite3.Error as e:

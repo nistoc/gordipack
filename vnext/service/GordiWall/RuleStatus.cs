@@ -18,6 +18,12 @@ internal static class RuleStatus
     private static readonly int[] CancelledTail = [0x41D, 0x41E];
     private const int LetterO = 0x41E, LetterA = 0x410, LetterE = 0x415, LetterYo = 0x401, NoEntrySign = 0x26D4;
 
+    /// <summary>
+    /// Действует ли правило — готовым выражением для именованных запросов (ReadQueries.Rules.cs), строка правила в них названа x.
+    /// 1 — действует, 0 — снято (revoked) или заменено другим (superseded), NULL — поля состояния в базе нет, судит текст правила.
+    /// </summary>
+    public const string InForceSql = "(SELECT (SELECT status = 'active' FROM rules WHERE rule_key = x.rule_key) FROM (SELECT NULL AS status))";
+
     /// <summary>'status' in {r[1] for r in conn.execute("PRAGMA table_info(rules)")}: спрашивается у базы.</summary>
     public static bool HasStatusField(SqliteDb conn)
     {

@@ -181,9 +181,7 @@ def _collect(conn, db_path, role: str, out: list) -> None:
             # «вот что изменилось, сходи посмотри», и три имени из восьми вели к надгробиям.
             # ⚡ Класс: УКАЗАТЕЛЬ, НЕ РАЗЛИЧАЮЩИЙ ЖИВОЕ И МЁРТВОЕ, ПОСЫЛАЕТ УЧИТЬСЯ
             # У ОТМЕНЁННОГО — и делает это голосом механизма, то есть убедительно.
-            fresh = conn.execute(
-                "SELECT rule_key, version, COALESCE(status,'active') FROM rules "
-                "WHERE updated_at > ? ORDER BY updated_at DESC", (oldest,)).fetchall()
+            fresh = conn.named("rule-changed", after=oldest).fetchall()
             if fresh:
                 dead_count = sum(1 for _, _, st in fresh if st != "active")
                 names = " · ".join(

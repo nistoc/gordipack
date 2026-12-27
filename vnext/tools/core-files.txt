@@ -24,7 +24,6 @@ scripts/check-retired-mechanism.py
 scripts/clean-words.py
 scripts/check-rules-mirror.py
 scripts/dashboard.py
-scripts/db_opens.py
 scripts/db-q.py
 scripts/dryrun.py
 scripts/export-channels.py
@@ -55,6 +54,7 @@ scripts/mezo_memory.py
 scripts/mezo_paths.py
 scripts/mezo_read.py
 scripts/mezo_refs.py
+scripts/mezo_refusals.py
 scripts/mezo_sessions.py
 scripts/mezo_stand.py
 scripts/mezo_wall.py
@@ -62,7 +62,6 @@ scripts/new-bridge-letter.py
 scripts/phoenix_lag.py
 scripts/plain_words.py
 scripts/read-broadcasts.py
-scripts/read-guard.py
 scripts/read-messages.py
 scripts/read-phoenix.py
 scripts/read_mark.py
@@ -88,6 +87,7 @@ scripts/update-tools.py
 scripts/urgency.py
 scripts/verify-install.py
 scripts/write-message.py
+scripts/write-refusals.py
 vnext/prototype/init-group-vnext.py
 vnext/prototype/guard-printed-forms.py
 vnext/prototype/measure-memory-search.py
