@@ -314,7 +314,9 @@ def case_service_keeps(run) -> tuple:
     rest = text[:cut] + "".join(kept)
     before, checks, seen = kit.fingerprint(db), [], []
     moved = [{"topic": "Склад", "body": piece}]
-    for name, code, body, given in (("строка не из куска", 1, rest, [STAYS]), ("строка не из остатка", 1, text[:cut], kept),
+    same_length = [kept[0], text[:len(kept[1])]]        # знаки сходятся: выдаёт только то, что в куске этих слов нет
+    for name, code, body, given in (("строка не из куска", 1, rest, [STAYS]), ("не из куска, длина та же", 1, rest, same_length),
+                                    ("строка не из остатка", 1, text[:cut], kept),
                                     ("лишняя строка", 1, rest, kept + kept[:1]), ("не названа", 1, rest, None), ("не список", 64, rest, "x"),
                                     ("не строка", 64, rest, [1]), ("пустая", 64, rest, [""])):
         r = w.do(run, db, "archive-move", body=body, moved=moved, **({"kept": given} if given is not None else {}))
@@ -387,6 +389,7 @@ def case_unknown_chat(run) -> tuple:
     nameless = save(run, where, db, FULL + "строка вторая\n")
     foreign = kit.run_py(run.scripts("real") / SAVER, ["--db", db, "--role", OWNER, "--section", SECTION, "--body", FULL + "чужая рука\n",
                                                       "--actor", OTHER], env=run.env(where, CLAUDE_CODE_SESSION_ID=CHAT), cwd=where)
+    time.sleep(1.1)                         # отметку того же часа с двумя чатами служба честно не относит ни к одному
     after = save(run, where, db, FULL + "чужая рука\nсвоя\n", chat=SECOND)
     w.write_all(db, [["DELETE FROM audit_log WHERE action='memory_chat'", []]])      # версии, записанные до этого выпуска
     by_mark = save(run, where, db, FULL + "другой чат\n", chat=CHAT)
@@ -435,7 +438,9 @@ def case_reminder(run) -> tuple:
     card = "901"
     where, db = stand("fifth", "-3 hours", 4)
     dry = work(where, db, 0, "--dry-run")
-    fifth, sixth = work(where, db, 5), work(where, db, 6)
+    fifth = work(where, db, 5)
+    time.sleep(1.1)         # записи одной секунды служба считает одной: без паузы шестая оказалась бы второй пятой
+    sixth = work(where, db, 6)
     command = re.search(r"правок нет — отметь взгляд: python (.+)", fifth.out)
     done = typed(run, where, command[1]) if command else fifth
     w.write_all(db, [["INSERT INTO backlog_events (backlog_id, at, actor_role, event_type) VALUES (901, datetime('now', ?), ?, 'comment')",
@@ -535,7 +540,12 @@ def main() -> int:
             unbuilt = kit.plain(str(e))[:300]
     if broken_exe:
         control = w.Run(stand, "control", {}, broken_exe, exe_is_broken=True)
-        off = [c for c in sorted({SERVICE_BREAKS[n][3] for n in service_names}) if not judge(control, c)[0]]
+        off = []
+        for case in sorted({SERVICE_BREAKS[n][3] for n in service_names}):
+            ok, detail = judge(control, case)
+            if not ok:
+                off.append(case)
+                print(f"\n🔴 контроль, случай {case}: {kit.plain(detail)}")
         print(f"\n   контроль: копия службы с поломками, ни одна не включена — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
         failed += [f"контроль-{c}" for c in off]
 

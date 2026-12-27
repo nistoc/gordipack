@@ -185,7 +185,8 @@ def seed(root: Path) -> tuple[Path, Path]:
 def sources(edits: dict[str, str]) -> dict[str, str]:
     """Программы пакета, примеры к plugins и исходники службы: имя файла → текст, с правками поломки."""
     service = mezo_wall.tree_service_dir(HERE)
-    files = [path for folder in (HERE, mezo_target.scripts_root()) for path in sorted(folder.glob("*.py"))]
+    scripts = mezo_target.scripts_root()
+    files = [path for folder in (HERE, scripts, scripts / "hooks") for path in sorted(folder.glob("*.py"))]
     if service:
         files += [*sorted((service.parents[1] / "plugins").rglob("*.py")), *sorted((service / "GordiWall").glob("*.cs"))]
     return {path.name: edits.get(path.name) or path.read_text(encoding="utf-8-sig") for path in files}
@@ -281,7 +282,8 @@ SERVICE_BREAKS = (
 )
 
 
-def breaks(root: Path, bases: tuple[Path, Path]) -> int:
+def breaks(root: Path, bases: tuple[Path, Path], judge=judge, edits: tuple = BREAKS, service_edits: tuple = SERVICE_BREAKS) -> int:
+    """Поставить каждую поломку и убедиться, что её случай не прошёл; таблицы и судья — свои или соседней приёмки."""
     texts, survived, unchecked = sources({}), [], []
 
     def misplaced(name: str, file: str, old: str) -> bool:
@@ -296,12 +298,12 @@ def breaks(root: Path, bases: tuple[Path, Path]) -> int:
             survived.append(name)
         print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: ждали отказ случая {expected}")
 
-    for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
+    for number, (name, file, old, new, expected) in enumerate(edits, 1):
         print(f"═══ {file}: {name} ═══")
         if misplaced(name, file, old):
             continue
         caught(name, expected, judge(root / f"b{number}", bases, {file: texts[file].replace(old, new)}, only=expected, show=False))
-    for number, (name, file, old, new, expected) in enumerate(SERVICE_BREAKS, 1):
+    for number, (name, file, old, new, expected) in enumerate(service_edits, 1):
         print(f"═══ в копии службы, {file}: {name} ═══")
         if misplaced(name, file, old):
             continue
@@ -312,7 +314,7 @@ def breaks(root: Path, bases: tuple[Path, Path]) -> int:
             unchecked.append(name)
             continue
         caught(name, expected, judge(root / f"s{number}" / "stand", bases, only=expected, show=False, exe=exe))
-    total = len(BREAKS) + len(SERVICE_BREAKS)
+    total = len(edits) + len(service_edits)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else "")

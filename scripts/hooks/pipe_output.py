@@ -2,6 +2,12 @@
 # -*- coding: utf-8 -*-
 r"""ЗАПРЕТ ОБРЕЗКИ ВЫВОДА ИНСТРУМЕНТОВ КООРДИНАЦИИ — НА УРОВНЕ СРЕДЫ, А НЕ ИНСТРУМЕНТА.
 
+Обработчик события Claude Code: зовёт его entry.py этой папки перед каждой командой Bash. Команда PowerShell сюда не
+приходит: обрезка пишется там иначе (Select-Object -First), и этого разбора здесь нет.
+
+ОБХОД — слово MEZO_PIPE_GUARD=off перед самой командой; готовую строку печатает отказ. Слово читается из текста команды,
+потому что в среду hook приставка к команде не попадает. Значение в среде самого hook действует, как прежде.
+
 🎯 ЧЕЙ ЭТО ВОПРОС. Класс принесли соседи (контур tapas, 22.08 06:02 UTC, слово их владельца)
 и адресовали сюда поимённо. Их замер: за одну смену одна роль, ЗНАЮЩАЯ правило, нарушила
 его ШЕСТЬ раз; координатор того же контура назвал пять своих. Наш координатор — пять,
@@ -57,25 +63,25 @@ r"""ЗАПРЕТ ОБРЕЗКИ ВЫВОДА ИНСТРУМЕНТОВ КООРД
 инструмента, пойдёт читать его иначе или выключит запрет целиком.
 📌 Форма вызова программы — множество ЗАКРЫТОЕ и древнее (`имя`, `python имя`, обёртка
 перед ними), ровно как множество способов резать. Поэтому здесь перечень уместен по тому
-же доводу, что и в `РЕЖУЩИЕ`: перечисляются не подзащитные, а формы.
+же доводу, что и в `CUTTING`: перечисляются не подзащитные, а формы.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
 
-СЛОВО_ВЫКЛЮЧЕНИЯ = "off"
-ВЫКЛЮЧАТЕЛЬ = "MEZO_PIPE_GUARD"
+EVENTS = {"PreToolUse": "Bash"}
+
+OFF = "off"
+SWITCH = "MEZO_PIPE_GUARD"
 
 # Каталоги инструментов координации. Признак — МЕСТО, а не имя файла: см. шапку.
-КАТАЛОГИ = (".mezosync/scripts", ".mezosync\\scripts", "vnext-tools")
+FOLDERS = (".mezosync/scripts", ".mezosync\\scripts", "vnext-tools")
 
 # Обрезающие команды. Здесь список УМЕСТЕН и не противоречит доводу выше: перечисляются
 # не подзащитные (их множество открыто), а сами способы резать — их немного и они древние.
 # `cat` намеренно НЕ входит: он не режет, и краснеть на нём значило бы мерить канал.
-РЕЖУЩИЕ = re.compile(
+CUTTING = re.compile(
     r"(?:^|\||;|&&)\s*(?:head|tail|more|less)\b"
     r"|(?:^|\||;|&&)\s*sed\s+-n\b"
     r"|(?:^|\||;|&&)\s*(?:grep|rg|findstr|Select-String)\b"
@@ -83,50 +89,50 @@ import sys
     re.IGNORECASE)
 
 # Путь к инструменту координации: каталог инструментов + имя файла .py.
-# ⚠️ Само по себе НЕ значит «инструмент вызван» — см. `вызван()`: путь может стоять
+# ⚠️ Само по себе НЕ значит «инструмент вызван» — см. `invoked()`: путь может стоять
 # аргументом у читающей команды, и тогда режется вывод ЧИТАТЕЛЯ, а не инструмента.
-ИНСТРУМЕНТ = re.compile(
-    r"[^\s\"']*(?:" + "|".join(re.escape(k) for k in КАТАЛОГИ) + r")[\\/][\w.-]+\.py",
+TOOL = re.compile(
+    r"[^\s\"']*(?:" + "|".join(re.escape(k) for k in FOLDERS) + r")[\\/][\w.-]+\.py",
     re.IGNORECASE)
 
 # Формы запуска программы. Перечень уместен по доводу шапки: множество форм вызова
 # закрыто и древне, в отличие от множества подзащитных инструментов.
-ИНТЕРПРЕТАТОР = re.compile(r"^(?:[^\s]*[\\/])?(?:python[0-9w]*|py|pypy[0-9]*)(?:\.exe)?$",
-                           re.IGNORECASE)
-ОБЁРТКА = {"env", "nohup", "time", "sudo", "exec", "command", "&", "uv", "run",
-           "poetry", "pipenv", "npx", "winpty", "xargs"}
+INTERPRETER = re.compile(r"^(?:[^\s]*[\\/])?(?:python[0-9w]*|py|pypy[0-9]*)(?:\.exe)?$",
+                         re.IGNORECASE)
+WRAPPERS = {"env", "nohup", "time", "sudo", "exec", "command", "&", "uv", "run",
+            "poetry", "pipenv", "npx", "winpty", "xargs"}
 # Ключи интерпретатора, чьё значение стоит ОТДЕЛЬНЫМ словом: «python -X utf8 …», «python -W ignore …»
 VALUE_FLAGS = {"-X", "-W"}
-ПРИСВАИВАНИЕ = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
+# Перед чем встаёт слово обхода: `ИМЯ=off time …` искало бы программу time, а `time ИМЯ=off …` меряет время, как и просили
+LEAD = re.compile(r"\s*(?:time\s+)?")
 
 
-def разложить(cmd: str) -> list[list[str]]:
-    """Строка оболочки → список конвейеров, каждый — список звеньев.
+def pipelines(cmd: str) -> list[list[tuple[int, int]]]:
+    """Строка оболочки → список конвейеров, каждый — список звеньев: (начало, конец) в строке.
 
     ⚖️ ГРАНИЦА КОМАНД (`;` `&&` `||` `&` перевод строки) — НЕ звено конвейера (`|`).
     🩸 Первая редакция резала только по `|`, поэтому `||` читалось как два звена, и фильтр
     из второй команды приписывался инструменту из первой. Ложный отказ, случай ⑫.
     ⚖️ Труба ВНУТРИ кавычек не разделяет: `--body "a|b"` — одно звено.
+    Места, а не тексты: отказу нужно знать, куда в команде вписать слово обхода.
     """
-    конвейеры: list[list[str]] = []
-    звенья: list[str] = []
-    текущий: list[str] = []
-    кавычка = ""
-    i = 0
+    found: list[list[tuple[int, int]]] = []
+    links: list[tuple[int, int]] = []
+    start = i = 0
+    quote = ""
     while i < len(cmd):
         ch = cmd[i]
-        if кавычка:
-            текущий.append(ch)
-            if ch == кавычка:
-                кавычка = ""
+        if quote:
+            if ch == quote:
+                quote = ""
             i += 1
             continue
         if ch in "\"'":
-            кавычка = ch
-            текущий.append(ch)
+            quote = ch
             i += 1
             continue
-        граница = cmd[i:i + 2] in ("||", "&&")
+        double = cmd[i:i + 2] in ("||", "&&")
         # 🩸 `&` — ГРАНИЦА КОМАНД ТОЛЬКО КОГДА ЭТО ФОНОВЫЙ ЗАПУСК, А НЕ ЧАСТЬ
         # ПЕРЕНАПРАВЛЕНИЯ (`2>&1`, `>&2`, `&>файл`). Дыру принёс @COORD 23.08 22:13,
         # поймав на СЕБЕ: восьмое нарушение правила за сутки, и механизм смолчал.
@@ -138,58 +144,55 @@ def разложить(cmd: str) -> list[list[str]]:
         # случай ⑭ у меня был — но на `&&`, а не на `&` внутри перенаправления.
         # 📌 Замер точнее заявки: коллега считал, что дыра в ХВОСТОВОМ `2>&1`. На деле
         # хвостовой безвреден, а губит стоящий ПЕРЕД конвейером — случаи ⑰⑱.
-        if ch == "&" and not граница:
-            пред = cmd[i - 1] if i else ""
-            след = cmd[i + 1] if i + 1 < len(cmd) else ""
-            if пред in "><" or след.isdigit() or след in "><":
-                текущий.append(ch)      # часть перенаправления, команду не рвёт
-                i += 1
+        if ch == "&" and not double:
+            before = cmd[i - 1] if i else ""
+            after = cmd[i + 1] if i + 1 < len(cmd) else ""
+            if before in "><" or after.isdigit() or after in "><":
+                i += 1                  # часть перенаправления, команду не рвёт
                 continue
-        if граница or ch in ";\n&":
-            звенья.append("".join(текущий))
-            текущий = []
-            конвейеры.append(звенья)
-            звенья = []
-            i += 2 if граница else 1
+        if double or ch in ";\n&|":
+            links.append((start, i))
+            start = i = i + (2 if double else 1)
+            if double or ch != "|":
+                found.append(links)
+                links = []
             continue
-        if ch == "|":
-            звенья.append("".join(текущий))
-            текущий = []
-            i += 1
-            continue
-        текущий.append(ch)
         i += 1
-    звенья.append("".join(текущий))
-    конвейеры.append(звенья)
-    return конвейеры
+    links.append((start, len(cmd)))
+    found.append(links)
+    return found
 
 
-def слова(звено: str) -> list[str]:
+def words(link: str) -> list[str]:
     """Звено по словам, кавычки держат пробел вместе."""
-    из_слов, текущее, кавычка = [], [], ""
-    for ch in звено:
-        if кавычка:
-            if ch == кавычка:
-                кавычка = ""
+    found, current, quote = [], [], ""
+    for ch in link:
+        if quote:
+            if ch == quote:
+                quote = ""
             else:
-                текущее.append(ch)
+                current.append(ch)
             continue
         if ch in "\"'":
-            кавычка = ch
+            quote = ch
             continue
         if ch.isspace():
-            if текущее:
-                из_слов.append("".join(текущее))
-                текущее = []
+            if current:
+                found.append("".join(current))
+                current = []
             continue
-        текущее.append(ch)
-    if текущее:
-        из_слов.append("".join(текущее))
-    return из_слов
+        current.append(ch)
+    if current:
+        found.append("".join(current))
+    return found
 
 
-def вызван(звено: str) -> bool:
-    """Стои́т ли инструмент координации на месте ИСПОЛНЯЕМОГО, а не аргумента.
+def switched_off(value: str) -> bool:
+    return value.strip().lower() == OFF
+
+
+def invoked(link: str) -> bool:
+    """Стои́т ли инструмент координации на месте ИСПОЛНЯЕМОГО, а не аргумента — и без слова обхода перед ним.
 
     🩸 `grep -n "check" .mezosync/scripts/guard-all.py | head -30` — инструмент здесь
     ПРЕДМЕТ чтения; режется вывод `grep`, а не вывод инструмента. Первая редакция искала
@@ -198,74 +201,66 @@ def вызван(звено: str) -> bool:
     путь инструмента → вызван · интерпретатор → ждём путь следующим · что угодно иное →
     это чужая команда, и путь в ней может быть только аргументом.
     """
-    ждём_путь = skip_value = False
-    for слово in слова(звено):
+    expect_path = skip_value = False
+    for word in words(link):
         if skip_value:          # значение ключа «-X utf8» — не путь и не чужая команда
             skip_value = False
             continue
-        if ПРИСВАИВАНИЕ.match(слово):
+        if ASSIGNMENT.match(word):
+            name, _, value = word.partition("=")
+            if name == SWITCH and switched_off(value):
+                return False    # обход действует, как в оболочке, — только на команду, перед которой стоит
             continue
-        if ИНСТРУМЕНТ.fullmatch(слово):
+        if TOOL.fullmatch(word):
             return True
-        if слово.lower() in ОБЁРТКА or ИНТЕРПРЕТАТОР.match(слово):
-            ждём_путь = True
+        if word.lower() in WRAPPERS or INTERPRETER.match(word):
+            expect_path = True
             continue
-        if ждём_путь and слово.startswith("-"):
-            skip_value = слово in VALUE_FLAGS
+        if expect_path and word.startswith("-"):
+            skip_value = word in VALUE_FLAGS
             continue        # флаги интерпретатора и обёртки: -u, -I, -Xutf8
         return False
     return False
 
 
-def разбор(cmd: str) -> tuple[bool, str]:
-    """→ (обрезан ли вывод инструмента координации, чем именно).
+def find_cuts(cmd: str) -> tuple[str, list[int]]:
+    """→ (чем обрезан вывод инструмента координации, где в строке стоят обрезанные вызовы); не обрезан — ("", []).
 
     ⚖️ СУДИМ ПО ЗВЕНЬЯМ ОДНОГО КОНВЕЙЕРА, А НЕ ПО ВСЕЙ СТРОКЕ. Первая редакция искала оба
-    признака в тексте целиком — и красила `guard-all.py > файл; grep что-то другое.txt`,
+    признака в тексте целиком — и отказывала на `guard-all.py > файл; grep что-то другое.txt`,
     где инструмент и фильтр не связаны вовсе. Обрезка есть только там, где фильтр стои́т
     ПОСЛЕ вызова инструмента в ОДНОМ конвейере.
     """
-    for звенья in разложить(cmd):
-        for i, звено in enumerate(звенья):
-            if not вызван(звено):
+    cutter, places = "", []
+    for links in pipelines(cmd):
+        texts = [cmd[start:end] for start, end in links]
+        for i, text in enumerate(texts):
+            if not invoked(text):
                 continue
-            for хвост in звенья[i + 1:]:
-                m = РЕЖУЩИЕ.search("|" + хвост)
-                if m:
-                    return True, m.group(0).strip("| ;&")
-    return False, ""
+            cuts = [m.group(0).strip("| ;&") for m in (CUTTING.search("|" + tail) for tail in texts[i + 1:]) if m]
+            if cuts:
+                cutter = cutter or cuts[0]
+                places.append(links[i][0] + LEAD.match(text).end())
+    return cutter, places
 
 
-def main() -> int:
-    try:
-        данные = json.load(sys.stdin)
-    except (json.JSONDecodeError, ValueError):
-        # ⛔ «НЕ СМОГ ПРОЧИТАТЬ» НЕ РАВНО «ВСЁ ЧИСТО», но и запрещать вслепую нельзя:
-        # непрочитанный ввод — не улика. Молчим и НЕ решаем (правило read-failure-blocks-write
-        # требует не выдавать непрочитанное за пустое: мы ничего и не утверждаем).
-        return 0
-    if (os.environ.get(ВЫКЛЮЧАТЕЛЬ) or "").strip().lower() == СЛОВО_ВЫКЛЮЧЕНИЯ:
-        return 0
-    cmd = str((данные.get("tool_input") or данные).get("command") or "")
-    if not cmd:
-        return 0
-    обрезано, чем = разбор(cmd)
-    if not обрезано:
-        return 0
-    print(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "deny",
-        "permissionDecisionReason": (
-            f"⛔ ОБРЕЗКА ВЫВОДА ИНСТРУМЕНТА КООРДИНАЦИИ («{чем}») — запрещена правилом "
-            "no-pipe-tool-output. У этих инструментов значимое лежит В ОБОИХ КОНЦАХ: "
-            "у читающего ленту так разрезан ключ подтверждения, у пишущего записку "
-            "подтверждение записи стои́т третьей строкой С КОНЦА. Обрезав, роль не видит, "
-            "что запись прошла, и шлёт заново — так родились дубли у двух ролей за день. "
-            "👉 Сужай ЗАПРОС, а не вывод: --limit, отбор по роли, конкретный ключ. "
-            "Нужен весь вывод глазами — перенаправь в файл и прочитай файл ЦЕЛИКОМ."
-        )}}, ensure_ascii=False))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+def handle(event: dict, contour) -> dict | None:
+    if switched_off(os.environ.get(SWITCH) or ""):
+        return None
+    cmd = str((event.get("tool_input") or {}).get("command") or "")
+    cutter, places = find_cuts(cmd)
+    if not places:
+        return None
+    retry = cmd
+    for at in reversed(places):         # с конца: вставка не сдвигает места, которые ещё впереди
+        retry = f"{retry[:at]}{SWITCH}={OFF} {retry[at:]}"
+    return {"deny": (
+        f"⛔ ОБРЕЗКА ВЫВОДА ИНСТРУМЕНТА КООРДИНАЦИИ («{cutter}») — запрещена правилом "
+        "no-pipe-tool-output. У этих инструментов значимое лежит В ОБОИХ КОНЦАХ: "
+        "у читающего ленту так разрезан ключ подтверждения, у пишущего записку "
+        "подтверждение записи стои́т третьей строкой С КОНЦА. Обрезав, роль не видит, "
+        "что запись прошла, и шлёт заново — так родились дубли у двух ролей за день. "
+        "👉 Сужай ЗАПРОС, а не вывод: --limit, отбор по роли, конкретный ключ. "
+        "Нужен весь вывод глазами — перенаправь в файл и прочитай файл ЦЕЛИКОМ.\n"
+        "Обрезка нужна осознанно — повтори так:\n"
+        f"{retry}")}

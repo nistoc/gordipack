@@ -289,6 +289,13 @@
 #                выпуск 26.12, исчезнувшее из памяти роли: добавлена bite-memory-lost.py (своя: базу строит устройством
 #                bite-memory-write.py). «Было» 0 39 0 — 14 случаев, 24 нарочные поломки (7 службы, 17 клиентов) и строка
 #                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
+#                выпуск именованных запросов к правилам, правам и ролям: добавлена bite-rules-named.py (своя: базу строит из
+#                схемы источника, сеет её посевом bite-read-session.py). «Было» 0 5 0 — 4 случая и строка итога; десять
+#                нарочных поломок — только с ключом --break, он стоит в шаге CI. bite-house-marks.py 0 81 0 → 0 82 0 —
+#                ⑭: служба соседа запроса не знает, обновить сказано его контур.
+#                выпуск 27.12, запись проверяет себя: добавлена bite-write-checks.py (своя: базу строит устройством
+#                bite-card-close-answer.py). «Было» 0 93 0 — 49 случаев, 43 нарочные поломки (35 службы, 8 программ) и
+#                строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 #                выпуск 26.12, сверка памяти с базой: добавлены две свои — bite-memory-facts.py, «было» 0 27 0: 8 случаев,
 #                18 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 49 0: 12 случаев, 36 поломок (8 службы,
 #                28 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
@@ -340,7 +347,11 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
-bite-house-marks.py                      Г1     own  0 81 0
+bite-helper-lines.py                     Г1     own  0 6 0
+bite-hooks-entry.py                      Г1     own  0 38 0
+bite-hooks-install.py                    Г1     own  0 40 0
+bite-hooks-update.py                     Г1     own  0 14 0
+bite-house-marks.py                      Г1     own  0 82 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0
@@ -371,6 +382,7 @@ bite-messages-archive.py                 Г1     done  0 8 0
 bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0
 bite-overdue-claim.py                    Г1     done  0 15 0
+bite-owner-answer.py                     Г1     own  0 33 0
 bite-owner-word-hour.py                  Г1     own  0 104 0
 bite-pass-by-index.py                    Г1     done  0 8 0
 bite-periscope-read.py                   Г1     own  0 7 0
@@ -379,6 +391,7 @@ bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
+bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
@@ -391,12 +404,14 @@ bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
 bite-rules-from-pack.py                  Г1     done  0 139 0
+bite-rules-named.py                      Г1     own  0 5 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
 bite-session-store-choice.py             Г1     done  0 30 0
 bite-set-rule-revoke.py                  Г1     done  0 28 0
 bite-shared-read.py                      Г1     own  0 15 0
+bite-shared-repo-guard.py                Г1     own  0 26 0
 bite-shown-count.py                      Г1     done  0 9 1
 bite-sleeping-addressee.py               Г1     done  0 11 0
 bite-stand-cleanup.py                    Г1     own  0 0 0
@@ -410,3 +425,4 @@ bite-update-tools-rev.py                 Г1     own  0 40 0
 bite-verify-install.py                   Г1     own  0 25 0
 bite-wake-brief.py                       Г3     done  0 7 0
 bite-wall-readers.py                     Г1     own  0 60 0
+bite-write-checks.py                     Г1     own  0 93 0

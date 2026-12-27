@@ -7,6 +7,9 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
 пропуска: пропуск стоит одного обрезанного вывода, ложный отказ — доверия к механизму
 целиком, и первым его выключит тот, кому он нужнее всего.
 
+Испытуется обработчик scripts/hooks/pipe_output.py: его зовут через handle с тем же входом, что даёт Claude Code, и с тем
+же отбором по имени инструмента (EVENTS); случай ㉔ — через entry.py, как в настройках контура.
+
 Случаи (различающий = обязан ответить ИНАЧЕ, а не одинаково):
   ① контроль: обрезка вывода инструмента координации → ОТКАЗ с причиной
   ② ВСТРЕЧНЫЙ: тот же инструмент БЕЗ фильтра → молчит                       РАЗЛИЧАЮЩИЙ
@@ -18,12 +21,18 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
   ⑧ НОВЫЙ инструмент, которого нет ни в одном списке → ловится по месту     РАЗЛИЧАЮЩИЙ
   ⑨ обрезка ФАЙЛА, куда ушёл вывод, — четвёртая дыра, названная нашим COORD ⛔ ЗНАЕМ, ЧТО НЕ ЛОВИМ
   ⑩ слово выключения гасит, а опечатка в нём — НЕ гасит                     РАЗЛИЧАЮЩИЙ
-  ⑪ ввод не разобрался → молчит, а не запрещает вслепую                     РАЗЛИЧАЮЩИЙ
+  ⑪ команды во входе нет → молчит, а не запрещает вслепую                   РАЗЛИЧАЮЩИЙ
   ⑫ `||` и `&&` — ГРАНИЦА КОМАНД, а не звено конвейера → молчит             РАЗЛИЧАЮЩИЙ
   ⑬ путь инструмента АРГУМЕНТОМ читателя (режется вывод читателя) → молчит  РАЗЛИЧАЮЩИЙ
   ⑭ ВСТРЕЧНЫЙ к ⑫: вызов ПОСЛЕ `&&` и обрезан → ОТКАЗ                       РАЗЛИЧАЮЩИЙ
   ⑮ ВСТРЕЧНЫЙ к ⑬: путь ПЕРВЫМ словом (без интерпретатора) → ОТКАЗ          РАЗЛИЧАЮЩИЙ
   ⑯ ВСТРЕЧНЫЙ к ⑬: присваивание и обёртка перед вызовом не прячут его       РАЗЛИЧАЮЩИЙ
+  ⑰–㉑ перенаправления с `&` и ключи интерпретатора — разбор у самих случаев
+  ㉒ точная команда, напечатанная отказом, проходит
+  ㉓ ВСТРЕЧНЫЙ к ㉒: слово обхода в кавычках, с другим значением, у другой команды или после → ОТКАЗ   РАЗЛИЧАЮЩИЙ
+  ㉔ через entry.py: отказ приходит ответом Claude Code, а команда без обрезки — без ответа             РАЗЛИЧАЮЩИЙ
+
+    python bite-pipe-hook.py [--break]       --break — после случаев нарочные поломки в копии обработчика
 
 🩸 ⑫ и ⑬ — не выдумка разбора, а два ЖИВЫХ ложных отказа первого дня: @COORD 15:43 UTC
 (`sed -n … файл || find . | head -3`) и @PROTO 15:57 UTC (`grep -n … guard-all.py | head -30`).
@@ -36,217 +45,322 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import pathlib
+import runpy
+import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
+import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
 
-МЕХАНИЗМ = pathlib.Path(__file__).resolve().parent / "hook-pipe-tool-output.py"
-КОРЕНЬ = str(mezo_paths.container_root(__file__)).replace("\\", "/")
+HERE = pathlib.Path(__file__).resolve().parent
+NAMED = os.environ.get("MEZO_SCRIPTS_ROOT")
+SCRIPTS = (pathlib.Path(NAMED) if NAMED else HERE.parents[1] / "scripts" if HERE.parent.name == "vnext"
+           else HERE.parent / ".mezosync" / "scripts")
+HOOKS = SCRIPTS / "hooks"
+# Строка настроек Claude Code зовёт входную программу так же: без оболочки, через runpy
+START = [sys.executable, "-I", "-c", "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')"]
+SWITCH = "MEZO_PIPE_GUARD"
+RETRY = "повтори так:\n"
+ROOT = "/work/contour"      # путь контура в тексте команды: команда не исполняется, и каталога такого нет
+
 CASES = DIFFER = 0
+FAILED: list[str] = []
+SHOW = True             # на копии с поломкой случаи не печатаются: их провал — то, чего там ждут
+MODULE: dict = {}       # испытуемый обработчик: сам файл или его копия с поломкой
 
 
 def case(title, ok, detail, differ=False):
     global CASES, DIFFER
     CASES += 1
     DIFFER += bool(differ)
-    print(f"{'✅' if ok else '🔴'} {title}")
-    print(f"   {detail}")
-    return ok
+    if not ok:
+        FAILED.append(title.split()[0])
+    if SHOW:
+        print(f"{'✅' if ok else '🔴'} {title}")
+        print(f"   {detail}")
 
 
-def спросить(cmd: str, env_extra: dict | None = None, сырой: str | None = None) -> dict:
-    """→ разобранный ответ механизма ({} — промолчал)."""
-    ввод = сырой if сырой is not None else json.dumps(
-        {"tool_name": "Bash", "tool_input": {"command": cmd}}, ensure_ascii=False)
-    r = subprocess.run([sys.executable, str(МЕХАНИЗМ)], input=ввод, capture_output=True,
-                       text=True, encoding="utf-8", timeout=120,
-                       env=dict(os.environ, **(env_extra or {})))
-    out = (r.stdout or "").strip()
-    if not out:
-        return {}
-    return json.loads(out).get("hookSpecificOutput", {})
+def ask(cmd: str, switch: str | None = None, given: dict | None = None) -> str:
+    """→ причина отказа; пустая строка — промолчал. switch — значение выключателя в среде hook, given — вход вместо команды."""
+    if "Bash" not in MODULE["EVENTS"].get("PreToolUse", "").split("|"):
+        return ""
+    if switch is not None:
+        os.environ[SWITCH] = switch
+    try:
+        event = {"hook_event_name": "PreToolUse", "session_id": "chat-1", "cwd": ".", "tool_name": "Bash",
+                 **({"tool_input": {"command": cmd}} if given is None else given)}
+        return (MODULE["handle"](event, pathlib.Path(ROOT)) or {}).get("deny", "")
+    finally:
+        os.environ.pop(SWITCH, None)
 
 
-def отказ(ответ: dict) -> bool:
-    return ответ.get("permissionDecision") == "deny"
+def retry_of(refusal: str) -> str:
+    """Команда, которую отказ велит повторить, — дословно."""
+    return refusal.partition(RETRY)[2]
 
 
-def main() -> int:
-    ok = True
-    if not МЕХАНИЗМ.exists():
-        # mezo_stand эта приёмка не подключает — отказ кодом 2 своей рукой (как mezo_stand.refuse)
-        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {МЕХАНИЗМ}", file=sys.stderr)
-        sys.exit(2)
-    инстр = f"python {КОРЕНЬ}/.mezosync/scripts/read-messages.py --role PROTO"
+def through_entry(contour: pathlib.Path, cmd: str) -> dict:
+    event = {"hook_event_name": "PreToolUse", "session_id": "chat-1", "cwd": ".", "tool_name": "Bash", "tool_input": {"command": cmd}}
+    r = subprocess.run([*START, str(contour / ".mezosync" / "scripts" / "hooks" / "entry.py")],
+                       input=json.dumps(event).encode(), capture_output=True, timeout=120, env=mezo_stand.stand_env(contour))
+    return json.loads(r.stdout or b"{}").get("hookSpecificOutput", {}) if r.returncode == 0 else {"код": r.returncode}
+
+
+def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
+    """Все случаи на одном файле обработчика; отдаёт метки непрошедших."""
+    global CASES, DIFFER, MODULE
+    CASES = DIFFER = 0
+    FAILED.clear()
+    MODULE = runpy.run_path(str(handler))
+    tool = f"python {ROOT}/.mezosync/scripts/read-messages.py --role PROTO"
 
     # ① КОНТРОЛЬ. Без него всё дальнейшее молчание неотличимо от слепоты.
-    о = спросить(f"{инстр} | head -5")
-    ok &= case("① обрезка вывода инструмента координации — ОТКАЗ с причиной",
-               отказ(о) and "head" in о.get("permissionDecisionReason", "")
-               and "ОБОИХ КОНЦАХ" in о.get("permissionDecisionReason", ""),
-               "отказ обязан называть, ЧТО именно режет и почему это дорого")
+    why = ask(f"{tool} | head -5")
+    case("① обрезка вывода инструмента координации — ОТКАЗ с причиной",
+         "«head»" in why and "ОБОИХ КОНЦАХ" in why,
+         "отказ обязан называть, ЧТО именно режет и почему это дорого")
 
     # ② ВСТРЕЧНЫЙ: тот же инструмент без фильтра.
-    ok &= case("② ВСТРЕЧНЫЙ: тот же инструмент БЕЗ фильтра — молчит",
-               not спросить(инстр),
-               "иначе механизм запрещал бы саму работу с инструментами", differ=True)
+    case("② ВСТРЕЧНЫЙ: тот же инструмент БЕЗ фильтра — молчит",
+         not ask(tool),
+         "иначе механизм запрещал бы саму работу с инструментами", differ=True)
 
     # ③ ВСТРЕЧНЫЙ: тот же фильтр, но к чужой команде. Правило про инструменты координации,
     #    а не про любую оболочку: `git log | head` — не его предмет.
-    ok &= case("③ ВСТРЕЧНЫЙ: тот же фильтр к ЧУЖОЙ команде — молчит",
-               not спросить("git log --oneline | head -5")
-               and not спросить("ls -la | tail -3"),
-               "запрет шире своего предмета — верный способ, чтобы его выключили", differ=True)
+    case("③ ВСТРЕЧНЫЙ: тот же фильтр к ЧУЖОЙ команде — молчит",
+         not ask("git log --oneline | head -5")
+         and not ask("ls -la | tail -3"),
+         "запрет шире своего предмета — верный способ, чтобы его выключили", differ=True)
 
     # ④ КАНАЛ ПРОТИВ НАМЕРЕНИЯ. Дыра ② соседей: их модуль видит трубу и не видит, что
     #    на её конце. Мы видим имя и потому МОЛЧИМ на безвредном.
-    ok &= case("④ `| cat` — не режет, молчим",
-               not спросить(f"{инстр} | cat"),
-               "их модуль здесь срабатывает (мерит канал), наш — нет: в тексте видно имя",
-               differ=True)
+    case("④ `| cat` — не режет, молчим",
+         not ask(f"{tool} | cat"),
+         "их модуль здесь срабатывает (мерит канал), наш — нет: в тексте видно имя",
+         differ=True)
 
     # ⑤ ФИЛЬТР ДО ИНСТРУМЕНТА: вывод инструмента не обрезан, обрезан вход.
-    ok &= case("⑤ фильтр ДО инструмента — молчит",
-               not спросить(f"grep -l что-то *.md | xargs -I@ {инстр}"),
-               "обрезка — это фильтр ПОСЛЕ инструмента; до — сужение входа", differ=True)
+    case("⑤ фильтр ДО инструмента — молчит",
+         not ask(f"grep -l что-то *.md | xargs -I@ {tool}"),
+         "обрезка — это фильтр ПОСЛЕ инструмента; до — сужение входа", differ=True)
 
     # ⑥ РАЗНЫЕ КОМАНДЫ ЧЕРЕЗ `;`. 🪤 Первая редакция искала оба признака во всей строке
     #    и краснела здесь: инструмент и фильтр не связаны вовсе.
-    ok &= case("⑥ инструмент и фильтр в РАЗНЫХ командах — молчит",
-               not спросить(f"{инстр} > вывод.txt; grep ошибка другой-файл.log"),
-               "ложный отказ на несвязанных командах — прямая дорога к выключению",
-               differ=True)
+    case("⑥ инструмент и фильтр в РАЗНЫХ командах — молчит",
+         not ask(f"{tool} > вывод.txt; grep ошибка другой-файл.log"),
+         "ложный отказ на несвязанных командах — прямая дорога к выключению",
+         differ=True)
 
     # ⑦ ТРУБА ВНУТРИ КАВЫЧЕК — не конвейер.
-    ok &= case("⑦ труба внутри кавычек не считается конвейером",
-               not спросить(f"{инстр} --body \"a|head -1\""),
-               "иначе текст записки, содержащий трубу, читался бы как обрезка", differ=True)
+    case("⑦ труба внутри кавычек не считается конвейером",
+         not ask(f"{tool} --body \"a|head -1\""),
+         "иначе текст записки, содержащий трубу, читался бы как обрезка", differ=True)
 
     # ⑧ НОВЫЙ ИНСТРУМЕНТ. 🎯 Само правило заведено после того, как запрет по ИМЕНИ
     #    не перенёсся на соседний инструмент. Признак — МЕСТО, и новый файл накрыт сразу.
-    ok &= case("⑧ НОВЫЙ инструмент, которого нет ни в одном списке — ловится по месту",
-               отказ(спросить(f"python {КОРЕНЬ}/vnext-tools/такого-ещё-нет.py | tail -2")),
-               "перечень имён неполон ровно на тот инструмент, которым ещё не обожглись",
-               differ=True)
+    case("⑧ НОВЫЙ инструмент, которого нет ни в одном списке — ловится по месту",
+         ask(f"python {ROOT}/vnext-tools/такого-ещё-нет.py | tail -2"),
+         "перечень имён неполон ровно на тот инструмент, которым ещё не обожглись",
+         differ=True)
 
     # ⑨ ГРАНИЦА, НАЗВАННАЯ ВСЛУХ. Четвёртая дыра нашего COORD: вывод ушёл в файл,
     #    обрезали ПОЗЖЕ чтением файла. Здесь механизм молчит — и это НЕ победа, а предел.
     #    Случай стои́т в приёмке, чтобы предел был записан, а не забыт.
-    ok &= case("⑨ ⛔ ЗНАЕМ, ЧТО НЕ ЛОВИМ: обрезка ФАЙЛА, куда ушёл вывод",
-               not спросить("tail -5 вывод.txt"),
-               "разрыв во ВРЕМЕНИ: инструмента в этой команде уже нет. Предел записан "
-               "случаем, а не обещанием — молчание здесь ожидаемо и не выдаётся за чистоту")
+    case("⑨ ⛔ ЗНАЕМ, ЧТО НЕ ЛОВИМ: обрезка ФАЙЛА, куда ушёл вывод",
+         not ask("tail -5 вывод.txt"),
+         "разрыв во ВРЕМЕНИ: инструмента в этой команде уже нет. Предел записан "
+         "случаем, а не обещанием — молчание здесь ожидаемо и не выдаётся за чистоту")
 
     # ⑩ ВЫКЛЮЧАТЕЛЬ. Узкое слово — приём соседей, взят целиком: выключатель, гаснущий
     #    от чего угодно непустого, гасится ОПЕЧАТКОЙ, и молча.
-    ok &= case("⑩ слово выключения гасит, опечатка в нём — НЕ гасит",
-               not спросить(f"{инстр} | head -5", {"MEZO_PIPE_GUARD": "off"})
-               and отказ(спросить(f"{инстр} | head -5", {"MEZO_PIPE_GUARD": "0"}))
-               and отказ(спросить(f"{инстр} | head -5", {"MEZO_PIPE_GUARD": "false"})),
-               "приём взят у соседей: `0` и `false` НЕ гасят — иначе запрет снимается "
-               "опечаткой и молча", differ=True)
+    case("⑩ слово выключения гасит, опечатка в нём — НЕ гасит",
+         not ask(f"{tool} | head -5", "off")
+         and ask(f"{tool} | head -5", "0")
+         and ask(f"{tool} | head -5", "false"),
+         "приём взят у соседей: `0` и `false` НЕ гасят — иначе запрет снимается "
+         "опечаткой и молча", differ=True)
 
-    # ⑪ НЕ РАЗОБРАЛСЯ ВВОД — молчим. Непрочитанное не улика: запрещать вслепую значит
-    #    ломать работу на своей же неудаче разбора.
-    ok &= case("⑪ ввод не разобрался — молчит, а не запрещает вслепую",
-               not спросить("", сырой="это не разбирается вовсе"),
-               "механизм, падающий в запрет от своей же неудачи, останавливает контур",
-               differ=True)
+    # ⑪ КОМАНДЫ НЕТ — молчим. Непрочитанное не улика: запрещать вслепую значит
+    #    ломать работу на своей же неудаче разбора. Вход, который не разбирается вовсе, судит entry.py и её приёмка.
+    case("⑪ команды во входе нет — молчит, а не запрещает вслепую",
+         not ask("", given={}) and not ask("", given={"tool_input": {}}) and not ask("", given={"tool_input": {"command": None}}),
+         "механизм, падающий в запрет от своей же неудачи, останавливает контур",
+         differ=True)
 
     # ⑫ ЖИВОЙ ЛОЖНЫЙ ОТКАЗ @COORD, 15:43 UTC. `||` — граница КОМАНД: фильтр из второй
     #    команды не имеет отношения к инструменту из первой.
     #    ⚠️ Третий пример здесь ОБЯЗАТЕЛЕН и добавлен по промаху нарочной поломки: в первых
     #    двух инструмент НЕ вызван (стои́т аргументом `sed` / фильтр в другой команде),
-    #    поэтому их держит ВТОРАЯ защита — `вызван()`. Сломай разбор границ — и они
+    #    поэтому их держит ВТОРАЯ защита — `invoked()`. Сломай разбор границ — и они
     #    останутся зелёными. Свойство «граница команд» различает только случай, где вызов
     #    настоящий, а фильтр — за `||`. 🎯 Поломка, которую нельзя заставить сработать,
     #    и случай, который держится не своим свойством, — одна и та же беда.
-    ok &= case("⑫ `||` и `&&` — граница КОМАНД, а не звено конвейера — молчит",
-               not спросить(f"{инстр} || ls | head -3")
-               and not спросить(f"sed -n '1,5p' {КОРЕНЬ}/vnext-tools/plain-words-comments.py "
-                                f"|| find . -name '*.py' | head -3")
-               and not спросить(f"{инстр} > вывод.txt && grep ошибка другой.log | tail -2"),
-               "живой случай @COORD: разборщик резал только по `|`, и `||` читалось "
-               "как два звена одного конвейера", differ=True)
+    case("⑫ `||` и `&&` — граница КОМАНД, а не звено конвейера — молчит",
+         not ask(f"{tool} || ls | head -3")
+         and not ask(f"sed -n '1,5p' {ROOT}/vnext-tools/plain-words-comments.py "
+                     f"|| find . -name '*.py' | head -3")
+         and not ask(f"{tool} > вывод.txt && grep ошибка другой.log | tail -2"),
+         "живой случай @COORD: разборщик резал только по `|`, и `||` читалось "
+         "как два звена одного конвейера", differ=True)
 
     # ⑬ ЖИВОЙ ЛОЖНЫЙ ОТКАЗ @PROTO, 15:57 UTC. Путь инструмента — ПРЕДМЕТ чтения; режется
     #    вывод читателя. Запрет про вывод ИНСТРУМЕНТА, а не про всякую строку с его именем.
-    ok &= case("⑬ путь инструмента АРГУМЕНТОМ читателя — молчит",
-               not спросить(f"grep -n 'def check' {КОРЕНЬ}/.mezosync/scripts/guard-all.py "
-                            f"| head -30")
-               and not спросить(f"wc -l {КОРЕНЬ}/vnext-tools/hook-pipe-tool-output.py "
-                                f"| tail -1"),
-               "режется вывод grep/wc — их правило no-pipe-tool-output не защищает "
-               "и защищать не может", differ=True)
+    case("⑬ путь инструмента АРГУМЕНТОМ читателя — молчит",
+         not ask(f"grep -n 'def check' {ROOT}/.mezosync/scripts/guard-all.py "
+                 f"| head -30")
+         and not ask(f"wc -l {ROOT}/vnext-tools/measure-old-words.py "
+                     f"| tail -1"),
+         "режется вывод grep/wc — их правило no-pipe-tool-output не защищает "
+         "и защищать не может", differ=True)
 
     # ⑭ ВСТРЕЧНЫЙ к ⑫: за границей команд стои́т НАСТОЯЩИЙ вызов, и он обрезан.
     #    Без этого случая починка ⑫ могла бы разрешить обрезку во всём, что после `&&`.
-    ok &= case("⑭ ВСТРЕЧНЫЙ: вызов ПОСЛЕ `&&`, обрезан — ОТКАЗ",
-               отказ(спросить(f"cd {КОРЕНЬ} && {инстр} | head -5"))
-               and отказ(спросить(f"ls; {инстр} | tail -2")),
-               "самая частая форма живого вызова — с переходом в каталог; ослабить её "
-               "значило бы снять запрет почти целиком", differ=True)
+    case("⑭ ВСТРЕЧНЫЙ: вызов ПОСЛЕ `&&`, обрезан — ОТКАЗ",
+         ask(f"cd {ROOT} && {tool} | head -5")
+         and ask(f"ls; {tool} | tail -2"),
+         "самая частая форма живого вызова — с переходом в каталог; ослабить её "
+         "значило бы снять запрет почти целиком", differ=True)
 
     # ⑮ ВСТРЕЧНЫЙ к ⑬: путь стои́т ПЕРВЫМ словом — это вызов без интерпретатора.
-    ok &= case("⑮ ВСТРЕЧНЫЙ: путь ПЕРВЫМ словом, без интерпретатора — ОТКАЗ",
-               отказ(спросить(f"{КОРЕНЬ}/.mezosync/scripts/guard-all.py | head -20")),
-               "различаем место слова в команде, а не наличие слова `python`", differ=True)
+    case("⑮ ВСТРЕЧНЫЙ: путь ПЕРВЫМ словом, без интерпретатора — ОТКАЗ",
+         ask(f"{ROOT}/.mezosync/scripts/guard-all.py | head -20"),
+         "различаем место слова в команде, а не наличие слова `python`", differ=True)
 
     # ⑯ ВСТРЕЧНЫЙ к ⑬: вызов, укрытый присваиванием и обёрткой, остаётся вызовом.
-    ok &= case("⑯ ВСТРЕЧНЫЙ: присваивание и обёртка перед вызовом не прячут его — ОТКАЗ",
-               отказ(спросить(f"MEZO_X=1 python -u {КОРЕНЬ}/vnext-tools/measure-old-words.py "
-                              f"| tail -3"))
-               and отказ(спросить(f"env python {КОРЕНЬ}/.mezosync/scripts/set-rule.py "
-                                  f"--list | head -9")),
-               "иначе запрет снимается приписыванием слова перед командой — и молча",
-               differ=True)
+    case("⑯ ВСТРЕЧНЫЙ: присваивание и обёртка перед вызовом не прячут его — ОТКАЗ",
+         ask(f"MEZO_X=1 python -u {ROOT}/vnext-tools/measure-old-words.py "
+             f"| tail -3")
+         and ask(f"env python {ROOT}/.mezosync/scripts/set-rule.py "
+                 f"--list | head -9"),
+         "иначе запрет снимается приписыванием слова перед командой — и молча",
+         differ=True)
 
     # ⑰ 🩸 ЖИВАЯ ДЫРА, найденная @COORD 23.08 22:13 на СЕБЕ: восьмое нарушение правила
     #    за сутки, и механизм смолчал. Открыла её починка ложного отказа накануне —
     #    `&` стал границей команд, а `2>&1` содержит `&`, и команда рвалась ровно между
     #    инструментом и фильтром.
-    ok &= case("⑰ перенаправление ПЕРЕД конвейером не разрывает команду — ОТКАЗ",
-               отказ(спросить(f"{инстр} 2>&1 | head -1"))
-               and отказ(спросить(f"{инстр} 2>&1 | head -1 2>&1")),
-               "молчащее РАЗРЕШЕНИЕ читается как проверка: роль перестаёт следить "
-               "за формой вызова, потому что за неё следит механизм", differ=True)
+    case("⑰ перенаправление ПЕРЕД конвейером не разрывает команду — ОТКАЗ",
+         ask(f"{tool} 2>&1 | head -1")
+         and ask(f"{tool} 2>&1 | head -1 2>&1"),
+         "молчащее РАЗРЕШЕНИЕ читается как проверка: роль перестаёт следить "
+         "за формой вызова, потому что за неё следит механизм", differ=True)
 
     # ⑱ ОСТАЛЬНЫЕ ФОРМЫ ПЕРЕНАПРАВЛЕНИЯ вокруг `&` — тот же класс, другие написания.
-    ok &= case("⑱ прочие формы перенаправления с `&` — ОТКАЗ",
-               отказ(спросить(f"{инстр} >&2 | head -3"))
-               and отказ(спросить(f"{инстр} &> вывод.txt | tail -2")),
-               "заявка называла одну форму; признак берётся по устройству "
-               "перенаправления, а не по одному написанию", differ=True)
+    case("⑱ прочие формы перенаправления с `&` — ОТКАЗ",
+         ask(f"{tool} >&2 | head -3")
+         and ask(f"{tool} &> вывод.txt | tail -2"),
+         "заявка называла одну форму; признак берётся по устройству "
+         "перенаправления, а не по одному написанию", differ=True)
 
     # ⑲ ВСТРЕЧНЫЙ к ⑰⑱: одиночный `&` как ФОНОВЫЙ запуск обязан остаться границей команд.
     #    Без него починка ⑰ вернула бы ложный отказ на несвязанных командах.
-    ok &= case("⑲ ВСТРЕЧНЫЙ: фоновый `&` остаётся границей команд — молчит",
-               not спросить(f"{инстр} & ls | head -3"),
-               "иначе фильтр из соседней фоновой команды снова приписывался бы "
-               "инструменту", differ=True)
+    case("⑲ ВСТРЕЧНЫЙ: фоновый `&` остаётся границей команд — молчит",
+         not ask(f"{tool} & ls | head -3"),
+         "иначе фильтр из соседней фоновой команды снова приписывался бы "
+         "инструменту", differ=True)
 
     # ⑳ ЗНАЧЕНИЕ КЛЮЧА ОТДЕЛЬНЫМ СЛОВОМ: «-X utf8» читалось как чужая команда, и запрет молчал
-    путь = f"{КОРЕНЬ}/.mezosync/scripts/guard-all.py"
-    ok &= case("⑳ «python -X utf8 <инструмент> | tail» и «-W ignore» — ОТКАЗ",
-               отказ(спросить(f"python -X utf8 {путь} | tail -5"))
-               and отказ(спросить(f"python -W ignore -X utf8 {путь} | head -3")),
-               "обычная форма вызова на Windows; до 23.12.2026 механизм её пропускал", differ=True)
+    path = f"{ROOT}/.mezosync/scripts/guard-all.py"
+    case("⑳ «python -X utf8 <инструмент> | tail» и «-W ignore» — ОТКАЗ",
+         ask(f"python -X utf8 {path} | tail -5")
+         and ask(f"python -W ignore -X utf8 {path} | head -3"),
+         "обычная форма вызова на Windows; до 23.12.2026 механизм её пропускал", differ=True)
     # ㉑ ВСТРЕЧНЫЙ: пропускается РОВНО одно слово — значение ключа, а не всё до пути инструмента
-    ok &= case("㉑ ВСТРЕЧНЫЙ: после «-X utf8» стоит чужая программа, или фильтра нет — молчит",
-               not спросить(f"python -X utf8 чужой.py {путь} | tail -5")
-               and not спросить(f"python -X utf8 {путь}"),
-               "иначе отказ получала бы чужая программа, которой инструмент дан аргументом", differ=True)
+    case("㉑ ВСТРЕЧНЫЙ: после «-X utf8» стоит чужая программа, или фильтра нет — молчит",
+         not ask(f"python -X utf8 чужой.py {path} | tail -5")
+         and not ask(f"python -X utf8 {path}"),
+         "иначе отказ получала бы чужая программа, которой инструмент дан аргументом", differ=True)
 
+    # ㉒ ОБХОД ИЗ ОТКАЗА. Приставка к команде в среду hook не попадает: слово читается из текста команды.
+    lines = {
+        f"{tool} | head -5": f"{SWITCH}=off {tool} | head -5",
+        f"cd {ROOT} && {tool} 2>&1 | tail -3; ls": f"cd {ROOT} && {SWITCH}=off {tool} 2>&1 | tail -3; ls",
+        f"{tool} > a.txt; {tool} | head -1\n{path} | grep x":
+            f"{tool} > a.txt; {SWITCH}=off {tool} | head -1\n{SWITCH}=off {path} | grep x",
+        f"time {tool} | tail -1": f"time {SWITCH}=off {tool} | tail -1",
+        f"X=1 {tool} | tail -1": f"{SWITCH}=off X=1 {tool} | tail -1",
+    }
+    wrong = [line for line, want in lines.items() if retry_of(ask(line)) != want or ask(want)]
+    case("㉒ точная команда, напечатанная отказом, проходит", not wrong,
+         f"строк {len(lines)}; не прошли: {' · '.join(wrong) or 'таких нет'}")
+
+    # ㉓ ВСТРЕЧНЫЙ к ㉒: слово, которое в оболочке не подействовало бы на эту команду, её не отпускает.
+    held = (f"{tool} --body '{SWITCH}=off' | head -5", f"{SWITCH}=0 {tool} | head -5", f"{SWITCH}=off ls; {tool} | head -5",
+            f"{tool} | {SWITCH}=off head -5; {tool} | head -5", f"echo {SWITCH}=off && {tool} | tail -2")
+    passed = [line for line in held if not ask(line)]
+    case("㉓ ВСТРЕЧНЫЙ: слово в кавычках, с другим значением, у другой команды или после — ОТКАЗ", not passed,
+         f"строк {len(held)}; прошли зря: {' · '.join(passed) or 'таких нет'}", differ=True)
+
+    # ㉔ ЧЕРЕЗ ВХОДНУЮ ПРОГРАММУ, как в настройках контура.
+    contour = stand / "contour"
+    hooks = contour / ".mezosync" / "scripts" / "hooks"
+    hooks.mkdir(parents=True)
+    shutil.copy2(HOOKS / "entry.py", hooks)
+    shutil.copy2(handler, hooks / "pipe_output.py")
+    refused, silent = through_entry(contour, f"{tool} | head -5"), through_entry(contour, tool)
+    case("㉔ через entry.py: отказ приходит ответом Claude Code, а команда без обрезки — без ответа",
+         refused.get("permissionDecision") == "deny" and silent == {}
+         and retry_of(refused.get("permissionDecisionReason", "")) == f"{SWITCH}=off {tool} | head -5",
+         f"обрезанная — {refused.get('permissionDecision', 'пропущена')}, целая — {silent.get('permissionDecision', 'пропущена')}", differ=True)
+    return list(dict.fromkeys(FAILED))
+
+
+# что сломано · образец в pipe_output.py · замена · случай, который обязан не пройти
+BREAKS = (
+    ("граница команд забыта: || читается как звено", '            if double or ch != "|":', '            if ch != "|":', "⑫"),
+    ("путь инструмента ищется где угодно в звене", "            return True\n        if word.lower()",
+     "            return True\n        if TOOL.search(link):\n            return True\n        if word.lower()", "⑬"),
+    ("слово обхода из команды не читается", "            if name == SWITCH and switched_off(value):", "            if False:", "㉒"),
+    ("слово обхода вписано в начало строки, а не перед вызовом",
+     "places.append(links[i][0] + LEAD.match(text).end())", "places.append(0)", "㉒"),
+    ("слово обхода отпускает, где бы ни стояло", "    if not places:\n", '    if not places or f"{SWITCH}={OFF}" in cmd:\n', "㉓"),
+    ("обработчик не объявляет событие", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PostToolUse": "Bash"}', "㉔"),
+)
+
+
+def breaks(handler: pathlib.Path, stand: pathlib.Path) -> int:
+    global SHOW
+    SHOW = False
+    text, survived = handler.read_text(encoding="utf-8"), 0
+    for number, (name, old, new, expected) in enumerate(BREAKS):
+        if text.count(old) != 1:
+            print(f"🔴 НЕ ПОСТАВЛЕНА: {name} — образец найден {text.count(old)} раз")
+            survived += 1
+            continue
+        folder = stand / f"break-{number}"
+        folder.mkdir()
+        (folder / handler.name).write_text(text.replace(old, new), encoding="utf-8")
+        failed = judge(folder / handler.name, folder)
+        survived += expected not in failed
+        print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}, "
+              f"не прошли: {', '.join(failed) or 'таких нет'}")
+    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(BREAKS) - survived} из {len(BREAKS)}")
+    return 1 if survived else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--break", dest="broken", action="store_true", help="после случаев — нарочные поломки в копии обработчика")
+    args = parser.parse_args()
+    handler = HOOKS / "pipe_output.py"
+    for need in (handler, HOOKS / "entry.py"):
+        if not need.is_file():
+            mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {need}")
+    os.environ.pop(SWITCH, None)
+    print(f"⚖️ испытуется: {handler}")
+    stand = mezo_stand.new("bite-pipe-hook-")
+    failed = judge(handler, stand)
     print()
-    print(f"{'✅ ЗАПРЕТ ОБРЕЗКИ ПРИНЯТ' if ok else '🔴 НЕ ПРИНЯТ'} — случаев {CASES}, "
+    print(f"{'🔴 НЕ ПРИНЯТ — не прошли: ' + ', '.join(failed) if failed else '✅ ЗАПРЕТ ОБРЕЗКИ ПРИНЯТ'} — случаев {CASES}, "
           f"различающих {DIFFER}")
-    return 0 if ok else 1
+    code = 1 if failed else breaks(handler, stand) if args.broken else 0
+    mezo_stand.release(stand)       # уборка отложена до исхода прогона
+    return code
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(mezo_stand.finish(main()))

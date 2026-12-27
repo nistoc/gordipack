@@ -255,6 +255,8 @@ def build_write_request(a):
         # Модуль refs_check не подключился — null: тело скажет об этом теми же словами, что и прежде.
         "refs_checker": str(refs_check.CHECKER) if refs_check is not None else None,
         "python": sys.executable, "env_role": os.environ.get("MEZO_ROLE"),
+        # Чей это чат: служба сверит номер с рукой, которой пишут (--actor)
+        "chat": os.environ.get("CLAUDE_CODE_SESSION_ID"),
     }
 
 

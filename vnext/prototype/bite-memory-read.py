@@ -179,16 +179,18 @@ def seed(root: Path) -> Path:
 
 
 def fill(con: sqlite3.Connection):
-    """Посев памяти, ленты и карточек из bite-read-session.py; его модуль — в ответ."""
+    """Посев памяти, ленты, карточек, свода и ролей из bite-read-session.py; его модуль — в ответ."""
     session = read_session_bite()
     session.seed_memory(con)
     session.seed_feed(con)
+    session.seed_rules(con)
     return session
 
 
 def programs(edits: dict[str, str]) -> dict[str, str]:
     """Рабочие программы и модули: имя → исходник, с правками поломки."""
-    folders = (HERE, mezo_target.script("read-phoenix.py").parent)
+    scripts = mezo_target.script("read-phoenix.py").parent
+    folders = (HERE, scripts, scripts / "hooks")
     found = {path.name: path for folder in folders for path in folder.glob("*.py") if not path.name.startswith("bite-")}
     return {name: edits.get(name) or path.read_text(encoding="utf-8") for name, path in found.items()}
 
