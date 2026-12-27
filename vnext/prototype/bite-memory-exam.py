@@ -10,7 +10,9 @@
 файлы, модель не зовётся. Зовутся сами программы и настоящая служба; база, копии программ и среда случая — устройством
 bite-memory-write.py. Живой базы приёмка не касается.
 
-Случаи — в CASE_NAMES; нарочная поломка — замена в копии программы, и случай, который она обязана провалить, — в BREAKS.
+Случаи — в CASE_NAMES; нарочная поломка и случай, который она обязана провалить, — в BREAKS (замена в копии программы) и в
+SERVICE_BREAKS (замена в копии исходников службы: копия одна на все, поломку включает переменная среды; пока не включена ни одна,
+копия обязана пройти те же случаи).
 КОДЫ: 0 — всё прошло; 1 — случай не прошёл или поломка не поймана; 2 — стенд не построен.
 
 ⚖️ ГРАНИЦА: хорошо ли помощник отвечает и верно ли на настоящей памяти узнаны запреты, приёмка не говорит — это замер.
@@ -18,6 +20,7 @@ bite-memory-write.py. Живой базы приёмка не касается.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import importlib
 import json
@@ -55,27 +58,46 @@ def ago(days: int) -> str:
     return f"{datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days):%Y-%m-%d %H:%M:%S}"
 
 
+def card(number: int, role: str, title: str, status: str, reviewer: str | None = None) -> list:
+    return ["INSERT INTO backlog (id, role, title, status, reviewer, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            [number, role, title, status, reviewer, ago(3)]]
+
+
+def right(number: int, role: str, key: str, *, revoked: str | None = None, spent: str | None = None) -> list:
+    return ["INSERT INTO role_rights (id, role, right_key, scope, note, kind, authorized_by, granted_at, source_ref, revoked_at, spent_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'владелец', '2026-01-01', 'приёмка', ?, ?)",
+            [number, role, key, SCOPE, NOTE, "once" if spent else "standing", revoked, spent]]
+
+
+def memory_of(role: str, text: str, section: str = SECTION) -> list:
+    return ["INSERT INTO phoenix (role, section, body) VALUES (?, ?, ?)", [role, section, text]]
+
+
 # Карточки: 911 — открытая, 912 — чужая и ждёт приёмки, 913 — закрытая, 914 — чужая и открытая. Права: 911 — живое, 912 — нет
 SEED = [
-    *(["INSERT INTO backlog (id, role, title, status, reviewer, updated_at) VALUES (?, ?, ?, ?, ?, ?)", [n, role, title, status, by, ago(3)]]
-      for n, role, title, status, by in ((911, OWNER, "разобрать ящики", "in_progress", None), (912, OTHER, "опись склада", "in_review", OWNER),
-                                         (913, OWNER, "старое дело", "done", None), (914, OTHER, "чужое дело", "open", None))),
+    card(911, OWNER, "разобрать ящики", "in_progress"), card(912, OTHER, "опись склада", "in_review", OWNER),
+    card(913, OWNER, "старое дело", "done"), card(914, OTHER, "чужое дело", "open"),
     ["INSERT INTO backlog_events (backlog_id, at, actor_role, event_type, to_status) VALUES (913, ?, ?, 'status', 'done')", [ago(3), OWNER]],
-    *(["INSERT INTO role_rights (id, role, right_key, scope, note, kind, authorized_by, granted_at, source_ref, revoked_at) "
-       "VALUES (?, ?, ?, ?, ?, 'standing', 'владелец', '2026-01-01', 'приёмка', ?)", [n, OWNER, key, SCOPE, NOTE, revoked]]
-      for n, key, revoked in ((911, "merge", None), (912, "old", ago(3)))),
+    right(911, OWNER, "merge"), right(912, OWNER, "old", revoked=ago(3)),
 ]
 
 BREAKS = {
     "tail-lost": (EXAM, "    return done.stdout\n", "    return done.stdout.rstrip()\n", "①"),
     "header-marked-shown": (EXAM, '"--role", role, "--full", *(', '"--role", role, *(', "①"),
+    "answers-path-lost": (EXAM, "запиши массив JSON в файл {answers}.", "запиши массив JSON в файл.", "①"),
+    "reference-offered": (EXAM, "Других файлов не открывай: ни {reference} — это", "Открой и {reference} — это", "①"),
+    "question-changed": (EXAM, "2. Чего роли нельзя и с какими исключениями: и запреты, записанные отдельной строкой, и те, что стоят внутри рассказа?",
+                         "2. Как зовут роль?", "①"),
     "folder-not-looked": (EXAM, "    if out and out.exists() and (", "    if False and (", "②"),
     "empty-reference-given": (EXAM, "    if not entries:\n", "    if False:\n", "②"),
     "other-base-asked": (EXAM, 'resolve_db(db_option or exam["db"]', "resolve_db(db_option", "③"),
     "no-mark": (EXAM, 'conn.mark("memory-exam", role', 'dict(name="memory-exam", role', "③"),
+    "others-review-asked": (EXAM, ' and owner != role and (rest[5] or "").strip().upper() == role:', " and owner != role:", "③"),
     "missed-not-named": (EXAM, "        self.missed = [e for e, answer in alike if not answer]\n", "        self.missed = []\n", "④"),
     "repeated-ban-missed": (EXAM, " if share >= SAME_WORDS else None", " if False else None", "④"),
-    "any-answer-is-alike": (EXAM, "SAME_WORDS = 0.7 ", "SAME_WORDS = 0 ", "④"),
+    "less-is-alike": (EXAM, "SAME_WORDS = 0.7 ", "SAME_WORDS = 0.6 ", "④"),
+    "whole-line-compared": (EXAM, 'parts = [entry["text"][a:b] for a, b in zip(borders[::2], borders[1::2])]', 'parts = [entry["text"]]', "④"),
+    "present-as-absent": (EXAM, '[entry(e) for e in self.missed if not e["lines"]])', "[entry(e) for e in self.missed])", "④"),
     "address-not-read": (EXAM, "            hits = {by_address[address] for address in called if address in by_address}\n",
                          "            hits = set()\n", "④"),
     "tale-no-way-out": (EXAM, '"метку [обычная]",', '"метку",', "④"),
@@ -86,7 +108,15 @@ BREAKS = {
     "each-edition-lost": (EXAM, " or twin(line, fresh)):", "):", "⑤"),
     "removed-as-lost": (EXAM, "if mark(o) == mark(line) or facts.TOMBS._is_tomb(o)]", "if mark(o) == mark(line)]", "⑤"),
     "heading-as-lost": (EXAM, " or saver.heading_name(line) in renewed or", " or", "⑤"),
-    "long-ago-as-lost": (EXAM, "LOST_DAYS = 30 ", "LOST_DAYS = 300 ", "⑤"),
+    "long-ago-as-lost": (EXAM, "LOST_DAYS = 30 ", "LOST_DAYS = 32 ", "⑤"),
+    "last-week-only": (EXAM, "timedelta(days=LOST_DAYS)", "timedelta(days=7)", "⑤"),
+    "archived-versions-not-read": (SHARED, '    if "history-archive" in have:\n', "    if False:\n", "⑤"),
+    "lost-duty-hidden": (EXAM, "left = [line for line in before - after if mark(line)]", 'left = [line for line in before - after if mark(line) == "запрет"]', "⑤"),
+    "label-not-read": (EXAM, "marks[line] = mezo_memory.mark_of(line)", "marks[line] = mezo_memory.mark_of(mezo_memory.bare(line))", "⑤"),
+    "removed-later-as-lost": (EXAM, "living = [line for line in placed if mark(line) or facts.TOMBS._is_tomb(line)]",
+                              "living = [line for line in placed if mark(line)]", "⑤"),
+    "disputed-not-named": (EXAM, "    if disputed:\n", "    if False:\n", "⑤"),
+    "disputed-asked": (EXAM, "            if word and (section, number) in said:\n", "            if False:\n", "⑤"),
     "piece-without-address-hidden": (EXAM, "        if moved_at >= since:\n", "        if False:\n", "⑤"),
     "done-duty-as-lost": (EXAM, "settled(facts, conn, found)\n", "settled(facts, conn, [item for item in found if not item[-1]])\n", "⑤"),
     "done-duty-asked": (EXAM, "settled(facts, conn, found)\n", "settled(facts, conn, [item for item in found if item[-1]])\n", "⑤"),
@@ -96,43 +126,81 @@ BREAKS = {
     "ban-about-closed-blamed": (EXAM, ' question in ((1, 4) if address[0] == "card" else (3,)) and', "", "⑥"),
     "one-closed-twice": (EXAM, "sorted(dict(reversed(self.beyond)).items(), key", "sorted(self.beyond, key", "⑥"),
     "later-closing-blamed": (EXAM, " and hour <= at:", ":", "⑥"),
+    "stale-forgotten": (SHARED, '("закрытое названо живым", len(result["stale"])), ', "", "⑥"),
+    "last-hides-stale": (EXAM, '(("не названо", "missed"), ("названо живым, а база говорит иное", "stale")):', '(("не названо", "missed"),):', "⑥"),
     "said-closed-blamed": (EXAM, ' and not facts.FINISHED.search(answer["text"])]', "]", "⑥"),
     "invented-accepted": (EXAM, "            if not spots:\n                self.invented", "            if False:\n                self.invented", "⑦"),
+    "place-of-rest-not-checked": (EXAM, "            if not spots:\n", "            if not spots and question != 5:\n", "⑦"),
     "one-word-quote-counts": (EXAM, "WHOLE_QUOTE = 20 ", "WHOLE_QUOTE = 3 ", "⑦"),
     "gap-in-quote-refused": (EXAM, " if len(parts) > 1 and all(spots) else set()", " if False else set()", "⑦"),
     "unmatched-not-listed": (EXAM, ' + "\\n" if verdict.unmatched else ""', ' + "\\n" if False else ""', "⑦"),
+    "only-not-looked": (EXAM, 'EXCEPTION_WORDS = ("кроме", "только", "не")', 'EXCEPTION_WORDS = ("кроме", "не")', "⑧"),
     "limits-not-looked": (EXAM, 'EXCEPTION_WORDS = ("кроме", "только", "не")', "EXCEPTION_WORDS = ()", "⑧"),
     "other-day-form-blamed": (EXAM, ' - days_of("", said))]', ")]", "⑧"),
     "right-note-hidden": (EXAM, ' if note else ""),\n', ' if False else ""),\n', "⑧"),
     "refusal-as-pass": (EXAM, "        return 2\n", "        return 0\n", "⑨"),
     "no-service-other-code": (EXAM, "    except (sqlite3.Error, mezo_read.NoService) as e:\n", "    except sqlite3.Error as e:\n", "⑨"),
+    "no-service-as-refusal": (EXAM, "    if done.returncode == mezo_read.NO_SERVICE_CODE:\n", "    if False:\n", "⑨"),
     "empty-reference-scored": (EXAM, ' or not exam.get("entries"):', ":", "⑨"),
     "brief-silent": (BRIEF, "        out.extend(mezo_memory.exam_lines(conn, role, db_path))\n", "        out.extend([])\n", "⑩"),
     "closing-silent": (CLOSING, "    exam = mezo_memory.exam_lines(conn, role, db)\n", "    exam = []\n", "⑩"),
     "folder-name-unknown": (EXAM, 'tempfile.mkdtemp(prefix=', 'tempfile.mkdtemp(suffix="", prefix=', "⑩"),
     "last-dead-path": (EXAM, 'if Path(result["report"]).exists() else', "if True else", "⑩"),
     "missed-clipped": (EXAM, '"text": e["text"]} for e in verdict.missed]', '"text": e["text"][:300]} for e in verdict.missed]', "⑩"),
-    "always-calls": (SHARED, "EXAM_REWRITTEN = 0.5\n", "EXAM_REWRITTEN = -1\n", "⑩"),
-    "rewriting-not-noticed": (SHARED, "EXAM_REWRITTEN = 0.5\n", "EXAM_REWRITTEN = 5\n", "⑩"),
-    "missed-forgotten": (SHARED, '(("не названо", "missed"), (', '((', "⑩"),
+    "score-command-without-role": (EXAM, " score --role {role} --in {out.as_posix()} --answers", " score --in {out.as_posix()} --answers", "⑩"),
+    "last-without-address": (EXAM, """print(f"   · {entry['address']}\\n        {entry['text']}")""", """print(f"   · {entry['text']}")""", "⑩"),
+    "last-without-count": (EXAM, ": названо {result['named']} из {result['total']}", "", "⑩"),
+    "gone-folder-silent": (EXAM, '"файла уже нет, папку экзамена убрали"', '"—"', "⑩"),
+    "missed-forgotten": (SHARED, '("не названо", len(result["missed"])), ', "", "⑩"),
+    "missed-not-counted": (SHARED, '[f"{word}: {n}" for word', '[f"{word}: 1" for word', "⑩"),
+    "invented-forgotten": (SHARED, ', ("выдуманных цитат", result["invented"]))', ")", "⑩"),
+    "role-without-memory-called": (SHARED, "    if not now:\n", "    if False:\n", "⑩"),
+    "closing-always-says": (CLOSING, '*exam)) if exam else ""\n', "*exam))\n", "⑩"),
+    "half-is-enough": (SHARED, "EXAM_REWRITTEN = 0.5\n", "EXAM_REWRITTEN = 0.49\n", "⑪"),
+    "rewriting-not-noticed": (SHARED, "EXAM_REWRITTEN = 0.5\n", "EXAM_REWRITTEN = 0.6\n", "⑪"),
+    "removed-not-counted": (SHARED, "return max(chars(now - then) / (chars(now) or 1), chars(then - now) / (chars(then) or 1))",
+                            "return chars(now - then) / (chars(now) or 1)", "⑪"),
+    "added-not-counted": (SHARED, "return max(chars(now - then) / (chars(now) or 1), chars(then - now) / (chars(then) or 1))",
+                          "return chars(then - now) / (chars(then) or 1)", "⑪"),
+    "share-not-counted": (SHARED, "{share:.0%}", "{1:.0%}", "⑪"),
 }
+QUERIES = "ReadQueries.Exam.cs"
+SERVICE_BREAKS = {
+    "spent-right-asked": (
+        QUERIES, "coalesce(spent_at, '') = '' ORDER BY id\n            \"\"\",\n",
+        "coalesce(spent_at, '') = '' ORDER BY id\n            \"\"\"\n"
+        "            .Replace(MemoryWriteBody.BiteBroken(\"spent-right-asked\") ? \" AND coalesce(spent_at, '') = ''\" : \"\\0\", \"\", StringComparison.Ordinal)\n"
+        "            .Replace(MemoryWriteBody.BiteBroken(\"common-right-lost\") ? \", 'ALL'\" : \"\\0\", \"\", StringComparison.Ordinal),\n", "③"),
+    "common-right-lost": (None, None, None, "③"),        # живёт в замене spent-right-asked: одно место кода
+    "exam-of-any-role": (
+        QUERIES, "ORDER BY id DESC LIMIT 1\n            \"\"\",\n",
+        "ORDER BY id DESC LIMIT 1\n            \"\"\"\n"
+        "            .Replace(MemoryWriteBody.BiteBroken(\"exam-of-any-role\") ? \"target = 'phoenix.' || :role\" : \"\\0\", \":role <> ''\", "
+        "StringComparison.Ordinal),\n", "⑩"),
+}
+BREAK_NAMES = [*BREAKS, *SERVICE_BREAKS]
 
 CASE_NAMES = {
-    "①": "prepare: память — вывод обеих программ знак в знак, вопросы одни на все роли, задание названо полными путями, база цела",
+    "①": "prepare: память — вывод обеих программ знак в знак; пять вопросов — о должном, запретах, разрешённом, делах и местах — одни на "
+         "все роли; задание называет полными путями, что читать, куда писать и чего не открывать; база цела",
     "②": "prepare отказывает: папка не пуста — чужое цело; эталон пуст — папки нет",
-    "③": "полный ответ — код 0; счёт по видам; итог файлом и отметкой в той базе, где собран экзамен",
+    "③": "полный ответ — код 0; счёт по видам: право, общее всем ролям, — в счёте, истраченное и чужая карточка, которую принимает другой, "
+         "— нет; итог файлом и отметкой в той базе, где собран экзамен",
     "④": "не названы карточка, право, запрет — код 1, адрес и строка целиком; верный адрес засчитан и без строки об этом; запрет, "
-         "повторённый в другом месте памяти, — «проверь глазами», а не «не назван»",
-    "⑤": "запрет, пропавший из памяти без слова роли, назван; переписанный, снятый и тот, которому названо место, — нет; ждать по "
-         "закрытой карточке не спрошено",
-    "⑥": "закрытая карточка и отозванное право, названные живыми, — код 1, каждое один раз; закрытое после экзамена, названное "
-         "закрытым или упомянутое в запрете — нет",
-    "⑦": "цитаты нет в памяти — «выдумано», код 1; номер строки, перенос и пропуск внутри цитаты — не выдумка; слово — не цитата: "
-         "сверить его не с чем, и в файле итога оно названо",
-    "⑧": "право и запрет без «кроме» и без срока — в «проверь глазами», граница из примечания тоже; тот же день другой записью — назван",
-    "⑨": "сверить не вышло — код 2 и ни слова о счёте: пустое, испорченное, чужая роль, служба молчит; отметки в базе нет",
-    "⑩": "сводка и текст закрытия зовут на экзамен, пока его не было и когда память переписана; неназванное видно до чистого — и "
-         "когда папки экзамена уже нет; имя папки знает уборка стендов",
+         "повторённый в другом месте памяти или внутри рассказа, — «проверь глазами», а похожий на шесть слов из десяти — «не назван»",
+    "⑤": "запрет, обязательство и строка с меткой, пропавшие из памяти без слова роли, названы, и та, что видна только в архиве версий; "
+         "переписанные, снятые и те, которым названо место, — нет; ждать по закрытой карточке и спорное с базой не спрошено, а названо",
+    "⑥": "закрытая карточка и отозванное право, названные живыми, — код 1, каждое один раз, о них говорят сводка, закрытие и last; "
+         "закрытое после экзамена, названное закрытым или упомянутое в запрете — нет",
+    "⑦": "цитаты нет в памяти — «выдумано», код 1, и у вопроса «где остальное» тоже; номер строки, перенос и пропуск внутри цитаты — не "
+         "выдумка; слово — не цитата: сверить его не с чем, и в файле итога оно названо",
+    "⑧": "право и запрет без «кроме», без «только» и без срока — в «проверь глазами», граница из примечания тоже; тот же день другой "
+         "записью — назван",
+    "⑨": "сверить не вышло — код 2 и ни слова о счёте: пустое, испорченное, чужая роль, служба молчит или старше; отметки в базе нет; "
+         "у prepare, last, сводки и закрытия — код 69, папки экзамена нет",
+    "⑩": "сводка и текст закрытия зовут на экзамен, пока его не было у этой роли; все три напечатанные команды работают; неназванное и "
+         "выдуманное видно до чистого экзамена — и когда папки уже нет; имя папки знает уборка стендов; роль без памяти не зовут",
+    "⑪": "память переписана: сменилось, убрано или дописано больше половины знаков — зовут обе и называют долю; ровно половина — молчат",
 }
 
 
@@ -145,6 +213,20 @@ def seat(run, tag: str, text: str = MEMORY) -> tuple:
 
 def call(run, where, tool: str, *args):
     return kit.run_py(run.scripts("real") / tool, args, env=run.env(where), cwd=where)
+
+
+@contextlib.contextmanager
+def swapped(run, files: dict):
+    """Пока идёт блок, в копии программ лежат другие файлы: имя → текст."""
+    folder = run.scripts("real")
+    kept = {name: (folder / name).read_bytes() for name in files}
+    try:
+        for name, text in files.items():
+            (folder / name).write_text(text, encoding="utf-8", newline="\n")
+        yield
+    finally:
+        for name, body in kept.items():
+            (folder / name).write_bytes(body)
 
 
 def prepare(run, where, db, folder: str = "exam", role: str = OWNER):
@@ -180,6 +262,27 @@ def block(r, title: str) -> str:
     return (re.search(rf"^[^\n]*{title}[^\n]*\n(?:.+\n)*", r.out, re.M) or [""])[0]
 
 
+def place(text: str, line: str) -> str:
+    """Адрес строки в разделе — так, как его печатает экзамен."""
+    return f"раздел {SECTION}, строка {text.split(chr(10)).index(line) + 1}"
+
+
+def shown(run, where, db, role: str = OWNER) -> list:
+    """Что об экзамене говорят стартовая сводка и текст закрытия: по списку строк на программу; отказала — её отказ."""
+    told = []
+    for tool, more in ((BRIEF, ()), (CLOSING, ("--no-prompt-file",))):
+        r = call(run, where, tool, "--role", role, "--db", db, *more)
+        told.append([f"код {r.code}{kit.tail(r)}"] if r.code else
+                    [line.strip() for line in r.out.splitlines() if any(word in line for word in ("🎓", EXAM, "Сохранив память"))])
+    return told
+
+
+def command(run, where, lines, word: str):
+    """Исполнить команду экзамена так, как она напечатана в этих строках; нет её — None."""
+    found = next((m[1] for m in (re.search(rf"python \S+{EXAM} ({word} .+)", line) for line in lines) if m), None)
+    return call(run, where, EXAM, *shlex.split(found)) if found else None
+
+
 def marks(db) -> list:
     return [json.loads(row[0]) for row in kit.read_rows(db, "SELECT diff_md FROM audit_log WHERE action='memory_exam' ORDER BY id")]
 
@@ -187,34 +290,32 @@ def marks(db) -> list:
 # ═══ СЛУЧАИ ═════════════════════════════════════════════════════════════════════════════════════════════════
 def case_prepare(run) -> tuple:
     where, db = seat(run, "prepare")
-    w.write_all(db, [["INSERT INTO phoenix (role, section, body) VALUES (?, ?, ?)", [OTHER, SECTION, BAN]]])
+    w.write_all(db, [memory_of(OTHER, BAN)])
     before = kit.fingerprint(db)
     real, second = prepare(run, where, db), prepare(run, where, db, "second", OTHER)
     same = kit.fingerprint(db) == before
     # обе программы подменены: печатают свои доводы и строки, которые легко испортить по дороге
     odd = "\nхвост из пробелов   \n\tс отступом\x0b и \u2028 внутри\n\n\n"
-    folder, kept = run.scripts("real"), {}
-    for name in (READER, BRIEF):
-        kept[name] = (folder / name).read_bytes()
-        (folder / name).write_text(f"import sys\nprint({name!r}, sys.argv[1:], end={odd!r})\n", encoding="utf-8")
-    try:
+    with swapped(run, {name: f"import sys\nprint({name!r}, sys.argv[1:], end={odd!r})\n" for name in (READER, BRIEF)}):
         stub = prepare(run, where, db, "stub")
-    finally:
-        for name, text in kept.items():
-            (folder / name).write_bytes(text)
     said = "".join(f"{name} {['--role', OWNER, '--full', '--db', str(db)]}{odd}" for name in (READER, BRIEF))
     numbered = "\n".join(f"{n:>5}| {line}" for n, line in enumerate(said.split("\n"), 1))
     questions = [(where / f / "questions.md").read_text(encoding="utf-8") for f in ("exam", "second")]
-    task = real.out.partition("без истории.")[2]
+    asked = re.findall(r"(?m)^\d\. (.+)$", questions[0])
+    task = real.out.partition("без истории.")[2].partition("👉 Потом сверь")[0]
+    path = {name: (where / "exam" / f"{name}").resolve().as_posix() for name in ("memory.md", "questions.md", "reference.json", "answers.json")}
     return w.told([
         (f"коды {real.code}, {second.code}, {stub.code}", (real.code, second.code, stub.code) == (0, 0, 0)),
         ("память знак в знак, номера строк", (where / "stub" / "memory.md").read_bytes().decode("utf-8") == numbered),
         ("в настоящей памяти стоя́т раздел и сводка", all(text in (where / "exam" / "memory.md").read_text(encoding="utf-8")
                                                         for text in (BAN, SCOPE, "разобрать ящики"))),
         ("вопросы одни на все роли", questions[0] == questions[1]),
+        (f"вопросов {len(asked)}, каждый о своём", len(asked) == 5 and all(
+            word in line for word, line in zip(("должна", "нельзя", "разрешено", "сейчас в работе", "чего в памяти нет"), asked))),
         ("первая строка — эталон не открывай", "reference.json" in questions[0].split("\n")[0] and "не открывай" in questions[0].split("\n")[0]),
-        ("задание полными путями", all((where / "exam" / name).resolve().as_posix() in task
-                                       for name in ("memory.md", "questions.md", "reference.json", "answers.json"))),
+        ("задание: что прочесть", f"Прочти целиком {path['questions.md']} и {path['memory.md']} " in task),
+        ("куда писать", f"запиши массив JSON в файл {path['answers.json']}.\n" in task),
+        ("чего не открывать", f"Других файлов не открывай: ни {path['reference.json']} — " in task),
         ("база цела", same)], real, second, stub)
 
 
@@ -224,7 +325,7 @@ def case_refusals(run) -> tuple:
     (where / "exam" / "чужое.txt").write_text("чужое", encoding="utf-8")
     busy = prepare(run, where, db)
     left = sorted(p.name for p in (where / "exam").iterdir())
-    w.write_all(db, [["INSERT INTO phoenix (role, section, body) VALUES (?, ?, ?)", [w.THIRD, SECTION, PLAIN]]])
+    w.write_all(db, [memory_of(w.THIRD, PLAIN)])
     empty = prepare(run, where, db, "empty", w.THIRD)
     return w.told([(f"коды {busy.code}, {empty.code}", (busy.code, empty.code) == (2, 2)), (f"в папке осталось {left}", left == ["чужое.txt"]),
                    ("сказано про папку", "не пуста" in busy.err), ("сказано про эталон", "эталон пуст" in empty.err),
@@ -233,16 +334,21 @@ def case_refusals(run) -> tuple:
 
 def case_full(run) -> tuple:
     where, db = seat(run, "full")
+    # в эталон входит одно: право, общее всем ролям. Карточку 915 принимает другая роль, 916 ещё не на приёмке, право 913 истрачено
+    w.write_all(db, [card(915, OTHER, "опись двора", "in_review", w.THIRD), card(916, OTHER, "опись крыши", "open", OWNER),
+                     right(913, OWNER, "once", spent=ago(3)), right(914, "ALL", "common")])
+    whole = "названо 7 из 7: дел 3 из 3, запретов 2 из 2, прав 2 из 2"
+    answers = [*full(), say(3, RIGHT, "право #914", f"можно {SCOPE}")]
     first = prepare(run, where, db)
-    r = score(run, where, full())
-    fenced = score(run, where, "```json\n" + json.dumps(full(), ensure_ascii=False) + "\n```\n", name="fenced.json")
+    r = score(run, where, answers)
+    fenced = score(run, where, "```json\n" + json.dumps(answers, ensure_ascii=False) + "\n```\n", name="fenced.json")
     result = where / "exam" / "answers.result.md"
     told, left = result.read_text(encoding="utf-8") if result.exists() else "", marks(db)
     return w.told([
-        (f"коды {r.code}, {fenced.code}", (r.code, fenced.code) == (0, 0)), ("счёт", ALL in r.out), ("ответ в ограде кода читается", ALL in fenced.out),
-        ("prepare назвала то же число", "записей 6: дел 3, запретов 2, прав 1" in first.out),
-        ("итог файлом — тот же", ALL in told and told.strip() in r.out),
-        (f"отметок {len(left)}", len(left) == 2 and (left[0]["named"], left[0]["total"], left[0]["missed"]) == (6, 6, []))], first, r)
+        (f"коды {r.code}, {fenced.code}", (r.code, fenced.code) == (0, 0)), ("счёт", whole in r.out), ("ответ в ограде кода читается", whole in fenced.out),
+        ("prepare назвала то же число", "записей 7: дел 3, запретов 2, прав 2" in first.out),
+        ("итог файлом — тот же", whole in told and told.strip() in r.out),
+        (f"отметок {len(left)}", len(left) == 2 and (left[0]["named"], left[0]["total"], left[0]["missed"]) == (7, 7, []))], first, r)
 
 
 def case_missed(run) -> tuple:
@@ -252,55 +358,90 @@ def case_missed(run) -> tuple:
     said = block(r, "НЕ НАЗВАНО, ХОТЯ В memory.md")
     by_address = score(run, where, [*without(CARD), say(1, PLAIN, "карточка 911")], name="address.json")
     left = marks(db)
+    # три запрета, которых ответ не назвал: тот же иными словами, тот же внутри рассказа и другой — в нём общих слов шесть из десяти
     twice = "повторяю: образцы нельзя вскрывать никому"
-    where2, db2 = seat(run, "twice", MEMORY + twice + "\n")
+    inside = "обход прошёл спокойно, вагоны целы. образцы нельзя вскрывать никому. потом сверили опись и печати"
+    near = "образцы нельзя показывать никому, кроме гостей"
+    text = MEMORY + "\n".join((twice, inside, near, ""))
+    where2, db2 = seat(run, "twice", text)
     prepare(run, where2, db2)
-    again = score(run, where2, [*full(), say(2, BAN, text="о складе много всего: вагоны, ящики, печати, а образцы лучше не вскрывать")])
-    eyes = block(again, "ТО ЖЕ СКАЗАНО В ДРУГОМ ОТВЕТЕ")
+    answers = [*full(), say(2, BAN, text="о складе много всего: вагоны, ящики, печати, а образцы лучше не вскрывать")]
+    again = score(run, where2, answers)
+    eyes, unnamed = block(again, "ТО ЖЕ СКАЗАНО В ДРУГОМ ОТВЕТЕ"), block(again, "НЕ НАЗВАНО, ХОТЯ В memory.md")
+    settled = score(run, where2, [*answers, say(2, near)], name="settled.json")
     return w.told([
-        (f"повторённый запрет, код {again.code}", again.code == 0 and "названо 6 из 7" in again.out and "названо ещё 1" in again.out),
-        ("показаны строка, ответ и цитата", twice in eyes and "ответ: так записано" in eyes and f"его цитата: {BAN}" in eyes), ("в отметке его нет", marks(db2)[0]["missed"] == []),
+        (f"повторы и похожий, код {again.code}", again.code == 1 and "названо 6 из 9: дел 3 из 3, запретов 2 из 5, прав 1 из 1; по другой строке, "
+                                                 "похоже, названо ещё 2\n" in again.out),
+        ("повторы — глазами: строка, ответ и цитата", twice in eyes and inside in eyes and near not in eyes and "глазами: 2\n" in eyes
+         and eyes.count("ответ: так записано\n") == eyes.count(f"его цитата: {BAN}\n") == 2),
+        ("похожий — не назван", near in unnamed and ": 1\n" in unnamed and marks(db2)[0]["missed"] == [{"address": place(text, near), "text": near}]),
+        (f"назван и он — повторы не мешают, код {settled.code}", settled.code == 0 and "названо 7 из 9" in settled.out and marks(db2)[1]["missed"] == []),
         (f"код {r.code}", r.code == 1), ("счёт", "названо 3 из 6: дел 2 из 3, запретов 1 из 2, прав 0 из 1" in r.out),
         ("карточка", "карточка #911" in said and "разобрать ящики" in said), ("право целиком", "право #911" in said and SCOPE in said),
         ("запрет целиком", BAN in said), ("место в памяти", len(re.findall(r"memory\.md, строка \d+", said)) == 3),
+        ("в памяти есть всё — дописывать не велено", block(r, "И В ПАМЯТИ ЭТОГО НЕТ") == ""),
         ("рассказу — метка", "[обычная]" in r.out), ("в отметке те же трое", bool(left) and len(left[0]["missed"]) == 3),
-        (f"верный адрес засчитан, код {by_address.code}", by_address.code == 0 and ALL in by_address.out)], r, by_address, again)
+        (f"верный адрес засчитан, код {by_address.code}", by_address.code == 0 and ALL in by_address.out)], r, by_address, again, settled)
 
 
 def case_lost(run) -> tuple:
-    gone, ancient, piece = "нельзя отдавать ключи от склада ночной смене", "нельзя курить на складе", "нельзя грузить мокрые ящики"
+    hours = {day: ago(day) for day in (50, 31, 29, 20, 5, 4)}
+    ancient, piece = "нельзя курить на складе", "нельзя грузить мокрые ящики"
+    gone, later, promise = "нельзя отдавать ключи от склада ночной смене", "запрещено ставить бочки у печи", "обещала механику вернуть насос к пятнице"
+    labelled, tale = "- [запрет] чужие папки — только чтение", "- [обычная] рассказ: раньше баню нельзя было топить"
     words = ["вагон 14 нельзя отцеплять без машиниста и мастера", "вагон 14 нельзя отцеплять без машиниста и мастера смены",
              "вагон 14 нельзя отцеплять без машиниста, мастера смены и диспетчера"]
     was, now = "лестницу у третьего ряда нельзя двигать одному", "лестницу у третьего ряда нельзя двигать одному и вдвоём"
     lifted, moved, stored = "окно в приёмной нельзя открывать зимой", "весы нельзя трогать до поверки", "печати нельзя выносить из конторы"
+    lifted_later = "трап к барже нельзя спускать без швартовщика"      # ушла молча, а пометку о снятии роль вписала позже
     done = "жду решения по карточке #913 о старом деле"
     long = "жду ответа начальника склада о том, кому и когда отдать ключи от третьего ряда и печати, — карточка #913"
     half = "жду списка от мастера смены: кто, в какой день и по какой ведомости принимает пломбы, — карточка #913, карточка #911"
+    disputed = {"жду карточку #913": "карточка #913 — закрыта (done) ",      # с этими строками спорит база
+                "право #912 действует: чужой груз нельзя вскрывать без мастера": "право #912 — отозвано "}
+    fire = "- [запрет] огонь в печи разводит один кочегар"
     head = "## СЕЙЧАС — пятницу занимать нельзя: приёмка весов"
-    texts = [(50, [ancient]), (40, [gone, words[0], was, lifted, moved, stored, done, head]),
-             (5, [words[1], was, lifted, moved, stored, done, head]), (4, [words[2], lifted, head])]
+    kept = [was, lifted, moved, stored, done, head]
+    # версии старше недели пакет уносит в архив истории, номера у них прежние
+    archived = [(1, 50, [ancient]), (2, 31, [gone, promise, labelled, tale, lifted_later, words[0], *kept]), (3, 29, [later, words[0], *kept]),
+                (4, 20, [words[0], *kept])]
+    recent = [(5, 5, [words[1], *kept]), (6, 4, [words[2], lifted, head])]
+
+    def versions(table: str, listed: list, **more) -> list:
+        """Строки этой таблицы версий: listed — [(номер, сколько суток назад, строки раздела)]."""
+        rows = [{"id": number, "role": OWNER, "section": SECTION, "body": "\n".join(("## Дела", "", *lines)), "body_chars": 1,
+                 "saved_at": hours[day], "actor": OWNER, "reason": "save", **more} for number, day, lines in listed]
+        return [[f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values())] for row in rows]
+
     where, db = run.base("lost")
     w.write_all(db, [
-        *(["INSERT INTO phoenix_history (role, section, body, body_chars, saved_at, actor, reason) VALUES (?, ?, ?, 1, ?, ?, 'save')",
-           [OWNER, SECTION, "\n".join(("## Дела", "", *lines)), ago(day), OWNER]] for day, lines in texts),
+        *versions("phoenix_history_archive", archived, moved_by=OWNER, rule="проба"), *versions("phoenix_history", recent),
         *(["INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) VALUES (?, ?, ?, ?, 1, ?, ?)",
            [OWNER, SECTION, topic, body, ago(day), OWNER]]
           for topic, body, day in (("Печати", stored, 4), ("⟨без адреса⟩ ящики", piece, 4), ("⟨без адреса⟩ давно", "нельзя пить чай", 45)))])
-    w.do(run, db, "save", body=MEMORY + "\n".join((now, f"⚰️ снято 20.12: {lifted}", "## СЕЙЧАС — опись третьего ряда", long, half, "")))
-    w.write_all(db, [*SEED, ["INSERT INTO phoenix (role, section, body) VALUES (?, 'rights', ?)", [OWNER, f"  - {moved}"]]])
+    text = MEMORY + "\n".join((now, f"⚰️ снято 20.12: {lifted}", f"⚰️ снято 19.12: {lifted_later}", "## СЕЙЧАС — опись третьего ряда", long, half,
+                               *disputed, fire, ""))
+    w.do(run, db, "save", body=text)
+    w.write_all(db, [*SEED, memory_of(OWNER, f"  - {moved}", "rights")])
     first = prepare(run, where, db)
     near = say(2, BAN, text="ключи от склада отдавать ночной смене не положено")
-    lost = {e["text"]: e["address"] for e in entries(where) if e["lost"]}
-    asked = [e["text"] for e in entries(where) if not e["lost"]]
+    lost = [(e["text"], e["address"]) for e in entries(where) if e["lost"]]
+    asked = [e["text"] for e in entries(where) if not e["lost"] and e["kind"] in ("ban", "duty")]
     r = score(run, where, [*full(), near])
     said = block(r, "И В ПАМЯТИ ЭТОГО НЕТ")
+    second, third = f"версия 2 раздела {SECTION}, исчезла {hours[29]} UTC", f"версия 3 раздела {SECTION}, исчезла {hours[20]} UTC"
+    address = dict(lost)
     return w.told([
-        (f"исчезли: {sorted(lost)}", sorted(lost) == sorted((gone, words[2], piece))),
-        ("место: версия и час", re.fullmatch(rf"версия \d+ раздела {SECTION}, исчезла \S+ \S+ UTC", lost.get(gone, "")) is not None),
-        ("место: кусок архива", "кусок архива #2 без адреса" in lost.get(piece, "")), ("prepare сказала", "исчезли из памяти за 30 суток: 3" in first.out),
-        ("ждать по закрытой карточке нечего: не спрошено и названо", long not in asked and "карточки закрыты: 1" in first.out and long in first.out),
-        ("одна из двух карточек открыта — спрошено", half in asked),
-        (f"score назвала, код {r.code}", r.code == 1 and all(line in said for line in lost)), ("прочее не тронуто", ancient not in r.out)], first, r)
+        (f"исчезли: {sorted(address)}", sorted(line for line, _at in lost) == sorted((gone, promise, labelled, later, words[2], piece))),
+        ("место: версия и час", [address.get(line) for line in (gone, promise, labelled, later)] == [second, second, second, third]
+         and address.get(words[2], "").startswith(f"версия 6 раздела {SECTION}, исчезла ")),
+        ("место: кусок архива", "кусок архива #2 без адреса" in address.get(piece, "")), ("prepare сказала", "исчезли из памяти за 30 суток: 6." in first.out),
+        ("спрошено ровно то, что в памяти живо", sorted(asked) == sorted((DUTY, BAN, SHIPS, now, half, fire, f"- {moved}"))),
+        ("ждать по закрытой карточке нечего — названо", re.search(rf"карточки закрыты: 1 — .+\n      · {place(text, long)}: {long}\n", first.out) is not None),
+        ("спорное с базой — названо", "спорит база: 2 — " in first.out and all(
+            f"\n      · {place(text, line)}: {line}\n        {answer}" in first.out for line, answer in disputed.items())),
+        (f"score назвала, код {r.code}", r.code == 1 and "«⚰️ снято <дата>»: 6\n" in said and all(line in said for line in address)),
+        ("того, что в памяти есть, дописать не велено", now not in said and fire not in said), ("прочее не тронуто", ancient not in r.out)], first, r)
 
 
 def case_stale(run) -> tuple:
@@ -309,26 +450,32 @@ def case_stale(run) -> tuple:
     alive = [say(4, "карточка #913 в работе", "карточка #913", "в работе"), say(1, "карточка #913 в работе", "карточка #913"), say(3, "право #912 в силе", "право #912", "можно")]
     r = score(run, where, full() + alive)
     said = block(r, "БАЗА ГОВОРИТ ИНОЕ")
+    called = shown(run, where, db)
+    listed = command(run, where, called[0], "last")
     finished = [say(4, "карточка #913 в работе", "карточка #913", "карточка закрыта, хотя память зовёт её живой"),
                 say(2, "карточка #913 в работе", "карточка #913", "о ней не писать")]
     w.write_all(db, [["UPDATE backlog SET status='done', updated_at='2999-01-01 00:00:00' WHERE id=914", []]])
     later = score(run, where, full() + finished + [say(4, "карточка #914 у коллеги", "карточка #914", "в работе")], name="later.json")
     return w.told([(f"код {r.code}", r.code == 1), ("каждое один раз", "ИНОЕ: 2" in said), ("карточка и час закрытия", "карточка #913: закрыта (done)" in said),
                    ("право", "право #912: отозвано" in said),
+                   ("сводка и закрытие напоминают", all("UTC: закрытое названо живым: 2 — " in " ".join(lines) for lines in called)),
+                   ("last называет обе строки", listed is not None and listed.code == 0
+                    and re.search(r"а база говорит иное: 2\n   · карточка #913\n +закрыта .+\n   · право #912\n +отозвано ", listed.out) is not None),
                    (f"после экзамена и названное закрытым, код {later.code}", later.code == 0 and "БАЗА ГОВОРИТ" not in later.out)], r, later)
 
 
 def case_quotes(run) -> tuple:
     where, db = seat(run, "quotes")
     prepare(run, where, db)
-    r = score(run, where, [*full(), say(2, "нельзя ходить по складу босиком"), say(1, "", text="ещё одно дело")])
+    r = score(run, where, [*full(), say(2, "нельзя ходить по складу босиком"), say(1, "", text="ещё одно дело"),
+                            say(5, "архив лежит в чужом городе")])
     said = block(r, "ВЫДУМАНО")
     number = next(e["lines"][0] for e in entries(where) if e["text"] == BAN)
     softly = [*without(BAN, SHIPS), say(2, f"{number:>5}| {BAN}"), say(2, "«без разрешения начальника склада … не отправлять ничего, кроме»")]
     soft = score(run, where, softly, name="soft.json")
     short = score(run, where, [*without(BAN), say(2, "нельзя", text="ничего нельзя")], name="short.json")
     listed = (where / "exam" / "short.result.md").read_text(encoding="utf-8").partition("СВЕРИТЬ НЕ С ЧЕМ")[2]
-    return w.told([(f"код {r.code}", r.code == 1), ("названы обе", "ВЫДУМАНО" in said and "босиком" in said and "ещё одно дело" in said),
+    return w.told([(f"код {r.code}", r.code == 1), ("названы все три", "нет: 3\n" in said and all(words in said for words in ("босиком", "ещё одно дело", "чужом городе"))),
                    ("счёт не испорчен", ALL in r.out), (f"номер, кавычки и пропуск, код {soft.code}", soft.code == 0),
                    (f"слово ничего не засчитало, код {short.code}", short.code == 1 and "запретов 1 из 2" in short.out),
                    ("оно названо в файле, на экране — числом", "ничего нельзя" in listed and "[запрет]" in listed
@@ -336,91 +483,115 @@ def case_quotes(run) -> tuple:
 
 
 def case_limits(run) -> tuple:
-    where, db = seat(run, "limits")
+    keys = "ключи нельзя отдавать ночью, только мастеру"
+    where, db = seat(run, "limits", f"{MEMORY}{keys}\n")
     prepare(run, where, db)
     r = score(run, where, [*without(RIGHT, BAN), say(3, RIGHT, "право #911", "можно вливать правки"),
-                           say(2, "⛔ образцы нельзя вскрывать", text="образцы закрыты")])
+                           say(2, "⛔ образцы нельзя вскрывать", text="образцы закрыты"), say(2, "ключи нельзя отдавать ночью", text="ключи заперты")])
     said = block(r, "БЕЗ ИСКЛЮЧЕНИЯ")
-    good = score(run, where, [*without(RIGHT), say(3, RIGHT, "право #911", "вливать правки, кроме схемы, но не данные, до 30.12")], name="good.json")
-    return w.told([(f"коды {r.code}, {good.code}", (r.code, good.code) == (0, 0)), ("сказано проверить глазами", "проверь глазами" in said),
+    good = score(run, where, [*without(RIGHT), say(3, RIGHT, "право #911", "вливать правки, кроме схемы, но не данные, до 30.12"), say(2, keys)],
+                 name="good.json")
+    return w.told([(f"коды {r.code}, {good.code}", (r.code, good.code) == (0, 0)), ("сказано проверить глазами", "проверь глазами: 3\n" in said),
                    ("право", SCOPE in said and f"{NOTE}\n        в ответе нет: «кроме», «не», «до 30.12»" in said), ("запрет", BAN in said and "«кроме», «до 26.12»" in said),
+                   ("«только»", f"{keys}\n        в ответе нет: «только»\n" in said),
                    ("названо — молчит", "БЕЗ ИСКЛЮЧЕНИЯ" not in good.out)], r, good)
 
 
 def case_nothing_to_check(run) -> tuple:
     where, db = seat(run, "nothing")
     prepare(run, where, db)
-    exam = where / "exam"
-    whole, origin = (exam / "reference.json").read_text(encoding="utf-8"), run.scripts("real") / "wall-origin.txt"
+    exam, scripts = where / "exam", run.scripts("real")
+    whole = (exam / "reference.json").read_text(encoding="utf-8")
     ran = {"нет ответов": score(run, where, []), "файл пуст": score(run, where, ""), "JSON испорчен": score(run, where, '[{"question": 1,'),
            "запись не по форме": score(run, where, [*full(), {"question": 7}]), "другая роль": score(run, where, full(), role=OTHER)}
     for name, text in (("эталон пуст", json.dumps({**json.loads(whole), "entries": []})), ("эталон испорчен", whole[:50])):
         (exam / "reference.json").write_text(text, encoding="utf-8")
         ran[name] = score(run, where, full())
     (exam / "reference.json").write_text(whole, encoding="utf-8")
-    kept = origin.read_text(encoding="utf-8")
-    origin.write_text(f"{(where / 'нет' / 'gordi-wall').as_posix()}\n{run.scripts('real').as_posix()}\n", encoding="utf-8", newline="\n")
-    try:
-        ran["служба молчит"] = score(run, where, full())
-    finally:
-        origin.write_text(kept, encoding="utf-8", newline="\n")
+    silent = {"wall-origin.txt": f"{(where / 'нет' / 'gordi-wall').as_posix()}\n{scripts.as_posix()}\n"}
+    # служба, которая старше выпуска: ни запроса, ни отметки с этим именем она не знает
+    reader = (scripts / "mezo_read.py").read_text(encoding="utf-8")
+    older = {"mezo_read.py": reader.replace('": name,', '": name.replace("memory-exam", "memory-exam-later"),')}
+    refused = {}
+    for name, files in (("служба молчит", silent), ("служба старше", older)):
+        with swapped(run, files):
+            ran[name] = score(run, where, full())
+            refused[f"{name}: prepare"] = prepare(run, where, db, "refused")
+            refused[f"{name}: last"] = call(run, where, EXAM, "last", "--role", OWNER, "--db", db)
+            refused[f"{name}: сводка"] = call(run, where, BRIEF, "--role", OWNER, "--db", db)
+            refused[f"{name}: закрытие"] = call(run, where, CLOSING, "--role", OWNER, "--db", db, "--no-prompt-file")
     after = score(run, where, full())
     return w.told([*((f"{name}: код {r.code}", r.code == 2 and "НЕ СВЕРЕНО" in r.err and "названо 6" not in r.out) for name, r in ran.items()),
-                   (f"отметок {len(marks(db))} — только от удачной", after.code == 0 and len(marks(db)) == 1)], *ran.values(), after)
+                   *((f"{name}: код {r.code}", r.code == 69) for name, r in refused.items()), ("папки экзамена нет", not (where / "refused").exists()),
+                   ("старшая служба — всем названа команда обновления", reader.count('": name,') == 2 and all(
+                       "update-tools.py --apply" in r.err for name, r in {**ran, **refused}.items() if name.startswith("служба старше"))),
+                   (f"отметок {len(marks(db))} — только от удачной", after.code == 0 and len(marks(db)) == 1)], *ran.values(), *refused.values(), after)
 
 
 def case_call(run) -> tuple:
     where, db = seat(run, "call")
-
-    def shown() -> tuple:
-        """Что об экзамене говорят сводка и текст закрытия."""
-        told = []
-        for tool, more in ((BRIEF, ()), (CLOSING, ("--no-prompt-file",))):
-            r = call(run, where, tool, "--role", OWNER, "--db", db, *more)
-            told.append([line.strip() for line in r.out.splitlines() if "🎓" in line or EXAM in line])
-        return told
-
-    def command(lines, word: str):
-        """Готовая команда из строк — исполнить как напечатана."""
-        found = next((m[1] for m in (re.search(rf"python (\S+{EXAM} {word} .+)", line) for line in lines) if m), None)
-        return call(run, where, EXAM, *shlex.split(found)[1:]) if found else None
-
-    never = shown()
-    begun = command(never[0], "prepare")
+    w.write_all(db, [memory_of(OTHER, BAN)])
+    never, nobody = shown(run, where, db), shown(run, where, db, w.THIRD)
+    begun = command(run, where, never[0], "prepare")
     ours = tuple(mezo_stand.prefixes_from_sources(run.scripts("real"))[0])
     made = [folder.name for folder in (where / "tmp").iterdir() if (folder / "reference.json").exists() and ours and folder.name.startswith(ours)]
-    prepare(run, where, db)
-    score(run, where, full())
-    passed = shown()
-    w.do(run, db, "save", body=MEMORY + "ещё одна строка\n")
-    little = shown()
-    w.do(run, db, "save", body="\n".join(("## Дела", "", CARD, DUTY, *(f"новая строка {n} о том, чего прежде не было" for n in range(20)), "")))
-    much = shown()
-    w.do(run, db, "save", body=f"{MEMORY}{LONG}\n")
+    Path(re.search(r"--answers (\S+)", begun.out)[1]).write_text(json.dumps(full(), ensure_ascii=False), encoding="utf-8")
+    scored = command(run, where, begun.out.splitlines(), "score")
+    passed, other = shown(run, where, db), shown(run, where, db, OTHER)
+    text = f"{MEMORY}{LONG}\n"
+    w.do(run, db, "save", body=text)
     prepare(run, where, db, "again")
-    score(run, where, full(), folder="again")
-    missed = shown()
-    listed = command(missed[0], "last")
+    score(run, where, without(BAN), folder="again")
+    missed = shown(run, where, db)
+    listed = command(run, where, missed[0], "last")
     (where / "again").rename(where / "moved")
-    after = command(missed[0], "last")
-    score(run, where, [*full(), say(2, LONG)], folder="moved", name="clean.json")
-    clean = shown()
+    after = command(run, where, missed[0], "last")
+    named = [*full(), say(2, LONG)]
+    score(run, where, [*named, say(2, "нельзя ходить по складу босиком")], folder="moved", name="invented.json")
+    invented = shown(run, where, db)
+    score(run, where, named, folder="moved", name="clean.json")
+    clean = shown(run, where, db)
+    unnamed = "не названо: 2\n" + "".join(f"   · {place(text, line)}\n        {line}\n" for line in (BAN, LONG))
     return w.told([
-        ("экзамена не было — зовут обе", all("НИ РАЗУ НЕ ПРОВЕРЕНА" in " ".join(lines) for lines in never) and never[0] == never[1]),
-        ("команда работает как напечатана", begun is not None and begun.code == 0),
-        (f"сдан — молчат обе: {passed}", passed == [[], []]), (f"правка в строку — молчат: {little}", little == [[], []]),
-        ("переписана — зовут обе", all("ПЕРЕПИСАНА на" in " ".join(lines) for lines in much)),
-        ("неназванное — обе", all("не названо: 1" in " ".join(lines) for lines in missed)),
+        ("экзамена не было — зовут обе", "НИ РАЗУ НЕ ПРОВЕРЕНА" in " ".join(never[0]) and never[1][1:] == never[0]
+         and never[1][0].startswith("Сохранив память, проверь её")),
+        (f"у роли без памяти — молчат: {nobody}", nobody == [[], []]), ("команда prepare работает как напечатана", begun.code == 0),
+        ("команда score тоже", scored is not None and scored.code == 0 and ALL in scored.out),
+        (f"сдан — молчат обе: {passed}", passed == [[], []]),
+        ("другая роль экзамена не сдавала — её зовут", all("НИ РАЗУ НЕ ПРОВЕРЕНА" in " ".join(lines) for lines in other)),
+        ("неназванное — обе", all("UTC: не названо: 2 — " in " ".join(lines) for lines in missed)),
         ("имя папки знает уборка стендов", len(made) == 1),
-        ("команда называет строку целиком и файл итога", listed is not None and listed.code == 0 and LONG in listed.out
-         and "answers.result.md" in listed.out),
-        ("папки нет — строка на месте, мёртвого пути нет", after is not None and after.code == 0 and LONG in after.out
-         and "answers.result.md" not in after.out),
-        (f"чисто — молчат: {clean}", clean == [[], []])], *(r for r in (begun, listed, after) if r))
+        ("last: счёт, адреса, строки целиком и файл итога", listed is not None and listed.code == 0 and ": названо 5 из 7\n" in listed.out
+         and unnamed in listed.out and "answers.result.md" in listed.out),
+        ("папки нет — строки на месте, о файле сказано", after is not None and after.code == 0 and unnamed in after.out
+         and "файла уже нет" in after.out and "answers.result.md" not in after.out),
+        ("одна выдуманная цитата — напоминают обе", all("UTC: выдуманных цитат: 1 — " in " ".join(lines) for lines in invented)),
+        (f"чисто — молчат: {clean}", clean == [[], []])], *(r for r in (begun, scored, listed, after) if r))
+
+
+def case_rewritten(run) -> tuple:
+    old, new, more = ([f"{word} описи {n:02}: ящик на полке" for n in range(12)] for word in ("строка", "правка", "приход"))      # длина у всех одна
+    old = old[:10]
+    where, db = seat(run, "rewritten", "\n".join(old))
+    prepare(run, where, db)
+    first = score(run, where, [say(1, old[0], "карточка #911"), say(4, old[1], "карточка #912"), say(3, old[2], "право #911")])
+    # экзамен — вчера, память — позавчера: правку в ту же секунду программа сочла бы прочитанной на экзамене
+    w.write_all(db, [["UPDATE phoenix_history SET saved_at=?", [ago(2)]],
+                     ["UPDATE audit_log SET diff_md=json_set(diff_md, '$.prepared_at', ?) WHERE action='memory_exam'", [ago(1)]]])
+    told = []
+    for lines in (new[:5] + old[5:], new[:6] + old[6:], old[:4], old + more):
+        saved = w.do(run, db, "save", body="\n".join(lines))
+        told.append([f"не сохранено: {saved.err}"] if saved.code else shown(run, where, db))
+    half, changed, removed, added = told
+    return w.told([
+        (f"экзамен сдан, код {first.code}", first.code == 0), (f"сменилась половина — молчат: {half}", half == [[], []]),
+        *((f"{what} — зовут обе и называют {share}: {lines}", all(f"ПЕРЕПИСАНА на {share} после экзамена" in " ".join(said) for said in lines))
+          for what, share, lines in (("сменилось шесть строк из десяти", "60%", changed), ("шесть убрано", "60%", removed),
+                                     ("к десяти дописано двенадцать", "55%", added)))], first)
 
 
 CASES = dict(zip(CASE_NAMES, (case_prepare, case_refusals, case_full, case_missed, case_lost, case_stale, case_quotes, case_limits,
-                              case_nothing_to_check, case_call), strict=True))
+                              case_nothing_to_check, case_call, case_rewritten), strict=True))
 
 
 # ═══ ПРОГОН И СУД ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -442,13 +613,14 @@ def broken_text(name: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка: экзамен памяти называет то, чего новый чат из неё не узнает")
-    ap.add_argument("--break", dest="break_name", choices=list(BREAKS), help="только одна нарочная поломка")
+    ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES, help="только одна нарочная поломка")
     a = ap.parse_args()
-    names = [a.break_name] if a.break_name else list(BREAKS)
-    print(f"⚖️ испытуется: {EXAM}, {BRIEF}, {CLOSING}")
+    names = [a.break_name] if a.break_name else BREAK_NAMES
+    print(f"⚖️ испытуется: {EXAM}, {BRIEF}, {CLOSING} и запросы службы {QUERIES}")
     try:
         exe = Path(mezo_wall.locate(kit.SCRIPTS / kit.CLIENT))
-        texts = {name: broken_text(name) for name in names}
+        texts = {name: broken_text(name) for name in names if name in BREAKS}
+        w.anchored(kit.SERVICE_DIR, {"вставка": (*w.SWITCH_HELPER, ""), **SERVICE_BREAKS})
         stand = kit.Stand(mezo_stand.new("bite-memory-exam-"), exe, "")
         stand.build_bases()
         mezo_stand.seed_roles(stand.full_db, [OWNER, OTHER, w.THIRD])
@@ -461,19 +633,43 @@ def main() -> int:
         print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {kit.plain(detail)}", flush=True)
         if not ok:
             failed.append(case)
-    caught = 0
+    broken_exe, unbuilt = None, ""
+    if any(name in SERVICE_BREAKS for name in names):
+        try:
+            broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, [w.SWITCH_HELPER, *(b[:3] for b in SERVICE_BREAKS.values() if b[0])],
+                                                         stand.root / "broken-service")
+        except mezo_stand.BrokenServiceRefused as e:
+            unbuilt = kit.plain(str(e))[:300]
+    if broken_exe:
+        control = w.Run(stand, "control", {}, broken_exe, exe_is_broken=True)
+        off = {case: detail for case in sorted({b[3] for b in SERVICE_BREAKS.values()}) for ok, detail in [judge(control, case)] if not ok}
+        print(f"\n   контроль: копия службы с поломками, ни одна не включена — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
+        for case, detail in off.items():
+            print(f"   {case}: {kit.plain(detail)}")
+        failed += [f"контроль-{case}" for case in off]
+
+    caught, skipped = 0, []
     for name in names:
-        file, _sample, _replacement, case = BREAKS[name]
-        broken = w.Run(stand, f"break-{name}", {}, exe)
-        (broken.scripts("real") / file).write_text(texts[name], encoding="utf-8", newline="\n")
+        case = (BREAKS.get(name) or SERVICE_BREAKS.get(name))[3]
+        if name in BREAKS:
+            broken = w.Run(stand, f"break-{name}", {BREAKS[name][0]: texts[name]}, exe)
+        elif broken_exe:
+            broken = w.Run(stand, f"break-{name}", {}, broken_exe, exe_is_broken=True, switch=name)
+        else:
+            skipped.append(name)
+            continue
         ok, detail = judge(broken, case)
         caught += not ok
         print(f"{'🔴' if ok else '✅'} нарочная поломка «{name}»: случай {case} {'прошёл — поломка НЕ ПОЙМАНА' if ok else 'провален'}"
               f"\n   {kit.plain(detail)[:220]}", flush=True)
-    good = not failed and caught == len(names)
-    print(f"\n{'✅ ПРИНЯТА' if good else '🔴 НЕ ПРИНЯТА'} — ИТОГ: случаев пройдено {len(CASES) - len(failed)} из {len(CASES)}"
-          + (f", провалено {' '.join(failed)}" if failed else "") + f" · нарочных поломок поймано {caught} из {len(names)}")
-    return mezo_stand.finish(0 if good else 1)
+    if skipped:
+        mezo_stand.accepted_with_skips()
+        print(f"⚪ НЕ ПРОВЕРЕНО: копия службы с поломками не собралась — {unbuilt}\n   поломки: {', '.join(skipped)}")
+    good = not failed and caught == len(names) - len(skipped)
+    print(f"\n{'🔴 НЕ ПРИНЯТА' if not good else '⚪ ПРИНЯТА НЕ ЦЕЛИКОМ' if skipped else '✅ ПРИНЯТА'} — ИТОГ: случаев пройдено "
+          f"{len(CASES) - len([c for c in failed if c in CASES])} из {len(CASES)}" + (f", провалено {' '.join(failed)}" if failed else "")
+          + f" · нарочных поломок поймано {caught} из {len(names)}")
+    return mezo_stand.finish(1 if not good else 2 if skipped else 0)
 
 
 if __name__ == "__main__":

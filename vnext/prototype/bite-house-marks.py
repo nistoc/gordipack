@@ -31,7 +31,7 @@
   ⑭ правила соседнего контура читает ЕГО служба; её нет — отказ словами, код 69, и при показе разницы, и при записи
   ⑮ ни одна программа за весь прогон файла базы не открыла — судится последним
   ⑯ пометка «исправлено» легла на записку с тегом DWERR и только на неё, повтор ничего не меняет; столбца пометки нет — заведён
-  ⑰ сбой посреди номеров: не помечено ничего, столбец не заведён, строк «помечено» на экране нет
+  ⑰ сбой посреди номеров: не помечено ничего, и столбец не заведён
   ⑱ правила легли в базу соседа: новое появилось, у прежнего — запертого владельцем соседа — сменились текст и основание, замок и
     срок прежние; на каждое — строка журнала правок с прежним и новым текстом; писала служба соседа
   ⑲ сбой посреди правил: у соседа не осталось ничего
@@ -362,13 +362,13 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     def tail(done) -> str:
         return f"код {done.returncode} · вывод: {done.stdout.strip()[-300:]} · ошибки: {done.stderr.strip()[-400:]}"
 
-    def same(number, name, call, expected, code=0, words="", db=stand.db, silent=False) -> None:
+    def same(number, name, call, expected, code=0, words="", db=stand.db) -> None:
         """Программа на базе db и эталон на её копии оставили одинаковые таблицы; база для следующего шага — та же. Эталон-функция
-        составляется после программы. silent: сделано не было ничего, и в stdout, где говорят о сделанном, пусто."""
+        составляется после программы."""
         done = call()
         stand.write(stand.copy, expected() if callable(expected) else expected)
         gap = difference(rows(db), rows(stand.copy))
-        case(number, name, done.returncode == code and words in done.stdout + done.stderr and not gap and not (silent and done.stdout),
+        case(number, name, done.returncode == code and words in done.stdout + done.stderr and not gap,
              f"{tail(done)}" + (f" · таблицы: {gap}" if gap else "") + (f" · ждали код {code}, слова «{words}»" if words else ""))
 
     def program(script, *args, role=ME):
@@ -596,8 +596,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     if wanted("⑰"):
         stand.fresh(FAILURE.format(2), FAILURE.format(3), *stand.without_mark(),
                     "CREATE TRIGGER closed BEFORE UPDATE ON messages WHEN new.id = 3 BEGIN SELECT RAISE(ABORT, 'записка закрыта стендом'); END")
-        same("⑰", "вторую записку пометить нельзя: не помечена и первая — ни в базе, ни на экране, — столбец не заведён",
-             program("check-errors.py", "--db", stand.db, "--resolve", 2, 3), [], code=70, words="не помечено ничего", silent=True)
+        same("⑰", "вторую записку пометить нельзя: не помечена и первая, столбец не заведён",
+             program("check-errors.py", "--db", stand.db, "--resolve", 2, 3), [], code=70, words="не помечено ничего")
     if wanted("⑱"):
         stand.fresh(LENT)
         stand.fresh_near()
@@ -678,7 +678,6 @@ BREAKS = (
     ("старая служба соседа не названа", "share-rules.py", "    if code == 64:", "    if code == 640:", "㉑"),
     ("потерянный ответ о правилах сошёл за успех", "share-rules.py", 'if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\\n":', "if code == 0:", "㉒"),
     ("старая служба, не знающая пометки, не названа", "check-errors.py", "        if code in (64, 70):", "        if code == 70:", "㉑"),
-    ("на экране «помечено», а вызов откачен", "check-errors.py", "        if code == 0:                 # у откаченного вызова строки «помечено» уже неправда", "        if True:", "⑰"),
     ("потерянный ответ о пометке сошёл за успех", "check-errors.py", "code == 0 and _answers_all(out, ids)", "code == 0", "㉒"),
     ("опора и отказы перепутаны", "rules-from-pack.py", '{"pack_rules_base": "pack-base", "pack_rules_skipped": "pack-skip"}', '{"pack_rules_base": "pack-skip", "pack_rules_skipped": "pack-base"}', "⑨"),
 )

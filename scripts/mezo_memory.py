@@ -74,8 +74,8 @@ def open_to_read(db):
     """Соединение чтения через службу. Файла базы нет — отказ словами; службы нет — код 69 и причина (mezo_read.NoService)."""
     try:
         return mezo_read.connect(db, __file__)
-    except sqlite3.OperationalError as e:
-        sys.exit(f"ERR: {e}" if Path(db).exists() else f"ERR: БД не найдена: {db}")
+    except sqlite3.OperationalError:
+        sys.exit(f"ERR: БД не найдена: {db}")
 
 
 def text_sha(text):
@@ -279,9 +279,10 @@ def exam_lines(conn, role, db):
         return ["🎓 ПАМЯТЬ НИ РАЗУ НЕ ПРОВЕРЕНА: узнает ли из неё новый чат, что роль должна и чего ей нельзя, неизвестно",
                 f"   провести экзамен памяти: {begin}"]
     result, lines = json.loads(last[1]), []
-    bad = [f"{word}: {len(result[key])}" for word, key in (("не названо", "missed"), ("закрытое названо живым", "stale")) if result[key]]
+    counts = (("не названо", len(result["missed"])), ("закрытое названо живым", len(result["stale"])), ("выдуманных цитат", result["invented"]))
+    bad = [f"{word}: {n}" for word, n in counts if n]
     if bad:
-        lines = [f"🎓 ЭКЗАМЕН ПАМЯТИ {last[0]} UTC: {' · '.join(bad)} — новый чат этого из памяти не узнает",
+        lines = [f"🎓 ЭКЗАМЕН ПАМЯТИ {last[0]} UTC: {' · '.join(bad)} — экзамен не пройден чисто",
                  f"   прочесть поимённо: {tool} last {tail}"]
     then = [listed[-1][2] for listed in versions(conn, role, result["prepared_at"], result["prepared_at"]).values()]
     share = rewritten_share(then, now) if then else 0

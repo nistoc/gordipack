@@ -259,8 +259,7 @@ class Stand:
         rows = [line.split("\t", 3) for line in self.trace.read_text(encoding="utf-8").splitlines()]
         rows = [r for r in rows if r[1] == event and (name is None or r[0] == name)]
         if event == "sqlite3.connect":
-            rows = [r for r in rows if r[2] not in MAY_OPEN and self.is_db(r[3])
-                    and not (r[2] == "mezo_paths.py" and r[3].endswith("immutable=1"))]     # вопрос «указатель ли здесь», данных не читает
+            rows = [r for r in rows if r[2] not in MAY_OPEN and self.is_db(r[3])]
         return [f"{r[0]} ({r[2]}): {r[3]}" for r in rows]
 
 
