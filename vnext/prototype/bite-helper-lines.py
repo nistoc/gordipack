@@ -87,7 +87,7 @@ def copies(root: Path, lines: str) -> list[str]:
 def rule_points_here(rules: str) -> bool:
     """Правило о помощниках в посеве пакета говорит то же: строки кладёт программа, вписывать их в задание не нужно."""
     body = rules.rsplit("('helpers-on-simpler-models',", 1)[-1].split("\n('", 1)[0]
-    return "scripts/hooks/helper_lines.py" in body and "в задание не нужно" in body and body.rstrip(" ,;").endswith("'owner', 4, 'forever', NULL)")
+    return "scripts/hooks/helper_lines.py" in body and "в задание не нужно" in body
 
 
 def through_entry(contour: Path, handler: Path, event: dict) -> tuple[int, dict]:

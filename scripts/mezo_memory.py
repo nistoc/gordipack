@@ -13,6 +13,8 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
   · records_part, records_lines .. куски раздела для записей и строки об итоге;
   · mark_of, bare, similar_line .. узнать строку с запретом или обязательством и найти похожую на неё;
   · print_save_reminder .......... напомнить о сохранении памяти (его зовут write-message.py и backlog.py);
+  · versions ..................... прежние версии разделов за промежуток;
+  · exam_lines ................... не пора ли проверить память экзаменом (их зовут role-brief.py и role-prompts.py);
   · tool_path .................... где лежит инструмент второго каталога: его команду печатают роли.
 
 ⚖️ ТРИ ИСХОДА ВЫЗОВА, И ОНИ НЕ СЛИВАЮТСЯ:
@@ -33,6 +35,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections import Counter
 from pathlib import Path
 
 import mezo_read         # чтение памяти — через службу контура
@@ -71,8 +74,8 @@ def open_to_read(db):
     """Соединение чтения через службу. Файла базы нет — отказ словами; службы нет — код 69 и причина (mezo_read.NoService)."""
     try:
         return mezo_read.connect(db, __file__)
-    except sqlite3.OperationalError:
-        sys.exit(f"ERR: БД не найдена: {db}")
+    except sqlite3.OperationalError as e:
+        sys.exit(f"ERR: {e}" if Path(db).exists() else f"ERR: БД не найдена: {db}")
 
 
 def text_sha(text):
@@ -221,13 +224,73 @@ def print_save_reminder(script_file, db, role):
     section, seconds, records = row
     if seconds <= SAVE_HOURS * 3600 or not records or records % SAVE_EVERY:
         return
-    here = Path(__file__).resolve().parent
-    command = f"python {(here / 'save-phoenix.py').as_posix()} --role {role}"
-    if Path(db).resolve() != (here.parent / "mezosync.db").resolve():      # база не та, что рядом со скриптом
-        command += f" --db {Path(db).as_posix()}"
+    command = " ".join(role_command("save-phoenix.py", db, role))
     print(f"⏳ память роли {role} (раздел {section}) сохранена {seconds // 3600} ч назад, с тех пор {records} записей. Порог "
           f"объёма раздела запись НЕ останавливает: {command} --section {section} --file <файл>")
     print(f"   правок нет — отметь взгляд: {command} --section {section} --confirm")
+
+
+# ───────────────────────────── прежние версии и экзамен памяти ─────────────────────────────
+
+def versions(conn, role, since, until):
+    """Версии разделов роли: {раздел: [(номер, час, текст)]} — та, что действовала в час since, и все следующие до часа until.
+    Часть версий убрана в архив истории, поэтому таблиц две."""
+    have = parts(conn)
+    rows = conn.named("memory-versions", role=role, since=since, until=until).fetchall() if "history" in have else []
+    if "history-archive" in have:
+        rows += conn.named("memory-versions-folded", role=role, since=since, until=until)
+    found = {}
+    for section, *version in sorted(rows, key=lambda row: row[:2]):
+        found.setdefault(section, []).append(tuple(version))
+    return {section: [v for v in listed if v[1] < since][-1:] + [v for v in listed if v[1] >= since]
+            for section, listed in found.items()}
+
+
+# Экзамен (memory-exam.py): узнаёт ли новый чат из памяти роли, что роль должна и чего ей нельзя. Память переписана больше чем
+# на эту долю — прежний экзамен о ней уже не говорит. Число назовёт владелец контура.
+EXAM_REWRITTEN = 0.5
+
+
+def rewritten_share(then, now):
+    """Какая доля памяти сменилась: строки, которых экзамен не видел, к нынешним знакам или убранные — к прежним, что больше.
+    Строка, перенесённая в другой раздел, — не перемена."""
+    then, now = (Counter(line.strip() for text in texts for line in text.split("\n")) for texts in (then, now))
+
+    def chars(lines):
+        return sum(len(line) * times for line, times in lines.items())
+
+    return max(chars(now - then) / (chars(now) or 1), chars(then - now) / (chars(then) or 1))
+
+
+def role_command(script, db, role):
+    """Готовая команда программы, лежащей рядом: полный путь; --db — только когда база не та, что рядом со скриптами."""
+    here = Path(__file__).resolve().parent
+    tail = "" if Path(db).resolve() == (here.parent / "mezosync.db").resolve() else f" --db {Path(db).as_posix()}"
+    return f"python {(here / script).as_posix()}", f"--role {role}{tail}"
+
+
+def exam_lines(conn, role, db):
+    """Строки для роли об экзамене её памяти; говорить не о чем — пусто. Их печатают стартовая сводка и текст закрытия чата."""
+    now = [row[5] or "" for row in conn.named("memory-sections", role=role, texts=True)]
+    if not now:
+        return []
+    tool, tail = role_command("memory-exam.py", db, role)
+    begin = f"{tool} prepare {tail}"
+    last = conn.named("memory-exam", role=role).fetchone()
+    if last is None:
+        return ["🎓 ПАМЯТЬ НИ РАЗУ НЕ ПРОВЕРЕНА: узнает ли из неё новый чат, что роль должна и чего ей нельзя, неизвестно",
+                f"   провести экзамен памяти: {begin}"]
+    result, lines = json.loads(last[1]), []
+    counts = (("не названо", len(result["missed"])), ("закрытое названо живым", len(result["stale"])), ("выдуманных цитат", result["invented"]))
+    bad = [f"{word}: {n}" for word, n in counts if n]
+    if bad:
+        lines = [f"🎓 ЭКЗАМЕН ПАМЯТИ {last[0]} UTC: {' · '.join(bad)} — экзамен не пройден чисто",
+                 f"   прочесть поимённо: {tool} last {tail}"]
+    then = [listed[-1][2] for listed in versions(conn, role, result["prepared_at"], result["prepared_at"]).values()]
+    share = rewritten_share(then, now) if then else 0
+    if share > EXAM_REWRITTEN:
+        lines.append(f"🎓 ПАМЯТЬ ПЕРЕПИСАНА на {share:.0%} после экзамена {last[0]} UTC: о нынешней он не говорит")
+    return lines and [*lines, f"   исправил память — проведи экзамен заново: {begin}"]
 
 
 # ───────────────────────────── ответ службы ─────────────────────────────

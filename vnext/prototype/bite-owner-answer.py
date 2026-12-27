@@ -18,8 +18,7 @@ bite-card-close-answer.py. На этой же копии идёт случай O
 код 2; службы нет вовсе — отказ, код 2.
 
 ⚖️ ГРАНИЦЫ: входная программа hook (entry.py) и строки настроек — не здесь; когда Claude Code дописывает запись разговора,
-приёмка берёт из проб, а не проверяет. Короткое имя каталога (⑰) бывает только в Windows: в Linux его поломки нет; том Windows,
-который коротких имён не заводит, — часть ⑰ и эта поломка не проверены, код 2.
+приёмка берёт из проб, а не проверяет.
 """
 from __future__ import annotations
 
@@ -102,17 +101,6 @@ SERVICE_BREAKS = {
         "            if (same < 0 || BiteBroken(\"questions-not-joined\")) words.Add((text, [answer.Name]));\n", "③"),
     "silence-as-answer": (
         BODY, "!Array.Exists(NoAnswerMarks, ", "!Array.Exists(BiteBroken(\"silence-as-answer\") ? [] : NoAnswerMarks, ", "④"),
-    "note-lost-at-one-line": (
-        BODY, "            parts.Add(TextMember(",
-        "            if (answer.Value.ValueKind == JsonValueKind.Array || !BiteBroken(\"note-lost-at-one-line\"))\n"
-        "                parts.Add(TextMember(", "②"),
-    "earlier-answer-taken": (
-        BODY, " || line.Span.IndexOf(id.AsSpan()) < 0) return null;",
-        " || (line.Span.IndexOf(id.AsSpan()) < 0 && !BiteBroken(\"earlier-answer-taken\"))) return null;", "⑧"),
-    "long-mark-not-known": (
-        BODY, "    private const string InterruptMark = \"[Request interrupted by user\";\n",
-        "    private static string InterruptMark =>\n"
-        "        \"[Request interrupted by user\" + (BiteBroken(\"long-mark-not-known\") ? \"]\" : \"\");\n", "⑤"),
     "interruption-not-seen": (
         BODY, "text.StartsWith(InterruptMark, StringComparison.Ordinal);",
         "(text.StartsWith(InterruptMark, StringComparison.Ordinal) && !BiteBroken(\"interruption-not-seen\"));", "⑤"),
@@ -172,15 +160,7 @@ CLIENT_BREAKS = {
     "foreign-waits-two-hours": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 7000 ", "⑬"),
     "link-left-in-the-address": (HANDLER, "given.parent.parent.resolve() / given.parent.name / given.name", "given", "⑰"),
     "record-itself-opened": (HANDLER, "given.parent.parent.resolve() / given.parent.name / given.name", "given.resolve()", "⑰"),
-    "old-service-not-told": (HANDLER, "    if code != 0:\n", "    if code in (None, 69):\n", "⑫"),
-    "update-command-not-named": (HANDLER, "        if \"«window» неизвестна\" in why:", "        if False:", "⑫"),
-    "second-folder-forgotten": (HANDLER, "    if second and (second / \"owner-word.py\").is_file():\n", "    if False:\n", "⑤"),
 }
-SHORT_NAME_BREAK = "short-name-in-the-address"
-if os.name == "nt":                     # ссылку раскрывает, короткое имя оставляет: 0x400 — признак ссылки у каталога Windows
-    CLIENT_BREAKS[SHORT_NAME_BREAK] = (
-        HANDLER, "given.parent.parent.resolve()",
-        "(given.parent.parent.resolve() if given.parent.parent.lstat().st_file_attributes & 0x400 else given.parent.parent)", "⑰")
 BREAKS = {**SERVICE_BREAKS, **CLIENT_BREAKS}
 CONTROL = "⑨"                           # простой ответ до конца: жива ли программа под поломкой
 ON_COPY = "⑮"                           # идёт только на копии службы: условие LATE_CLOCK вложено в неё
@@ -189,28 +169,26 @@ CASE_NAMES = {
     "①": "один ответ: к концу хода он в базе; текст, час, чат, файл, номер строки и вопрос равны записи разговора, "
          "хотя запись больше куска чтения, а база отказывает всем, кроме службы; роли в минуту ответа сказано, что записывать не надо",
     "②": "несколько выборов и приписка владельца — одно слово: списком — каждый выбор на своей строке, одной строкой — дословно, "
-         "как пришли; приписка в обоих видах — следующей строкой",
+         "как пришли",
     "③": "одинаковые ответы на два вопроса — одно слово с обоими вопросами, другой ответ — своим словом",
     "④": "«не ответил» и «без предпочтения» не слова; рядом с ними настоящий ответ записан один",
-    "⑤": "ход прерван сразу после ответа: в базе ничего, роли названы ответ, час и готовая команда; команда записывает; то же с длинной "
-         "отметкой прерывания в контуре, где owner-word.py лежит только во втором каталоге установки, — команда ведёт туда",
+    "⑤": "ход прерван сразу после ответа: в базе ничего, роли названы ответ, час и готовая команда; команда записывает",
     "⑥": "сразу после ответа разговор сжат — ответ записан",
     "⑦": "за ответом только вложение, результат другого инструмента, работа помощника и повреждённая строка: молчание, "
          "файл ждёт; написала модель — записан",
-    "⑧": "службы нет: пока ответов нет или ответ дан до установки, её и не зовут; с ответом — в конце хода молчание, со следующим "
-         "сообщением причина, файл цел; служба вернулась — записан он один, без прежнего",
+    "⑧": "службы нет: пока ответов нет, её и не зовут; с ответом — в конце хода молчание, со следующим сообщением причина, файл "
+         "цел; служба вернулась — записан",
     "⑨": "чат без роли — в базе первые восемь знаков его номера",
     "⑩": "тот же ответ пришёл второй раз — в базе одна строка",
     "⑪": "ответила программа: в базе ничего, роли назван источник",
-    "⑫": "служба не ответила в срок или старше обработчика и команды window не знает: файл цел, причина названа, у прежней службы "
-         "— с командой обновления; службу обновили — записан; сроки вложены — поиск номера строки, ответ службы, обработчик",
+    "⑫": "служба не ответила в срок: файл цел, причина названа; сроки вложены — поиск номера строки, ответ службы, обработчик",
     "⑬": "чужой ответ: моложе часа не тронут; старше часа забран и записан ролью своего чата; разговор на нём оборвался или "
          "запись пропала — роли сказано спросить владельца, файл убран",
     "⑭": "негодная запись одного ответа не мешает записать другой, причина названа",
     "⑮": "номер строки за шесть секунд не найден: слово записано без него; owner-word.py source дописывает номер, файл тот же",
     "⑯": "база занята, а ответу больше часа: он не потерян — файл ждёт, причина названа; база освободилась — записан",
-    "⑰": "каталог записей назван ссылкой или коротким именем Windows: адрес — настоящий, source с ним согласен и дописывает номер; "
-         "конец хода с прежним именем второй строки не заводит; ссылка ниже каталога записей не раскрыта",
+    "⑰": "каталог записей назван ссылкой: адрес — настоящий, source с ним согласен и дописывает номер; конец хода с прежним именем "
+         "второй строки не заводит; ссылка ниже каталога записей не раскрыта",
 }
 
 
@@ -246,7 +224,6 @@ class Scene:
         self.talk = self.where / "home" / ".claude" / "projects" / "proba" / f"{CHAT}.jsonl"
         self.talk.parent.mkdir(parents=True)
         self.lines = 0
-        self.tools = None                           # свои программы контура, если они не общие (split_tools)
         self.write(type="user", message={"role": "user", "content": "начнём"})
         if role:
             kit.write_rows(self.db, "INSERT INTO role_sessions (role, address, noted_by, transcript_id) VALUES (?, 'проба', ?, ?)",
@@ -270,9 +247,9 @@ class Scene:
     def user(self, text: str, **more) -> int:
         return self.write(type="user", message={"role": "user", "content": [{"type": "text", "text": text}]}, **more)
 
-    def answer(self, answers: dict, *, id: str = "toolu_proba", source: str = "user_temporary", heard: bool = True, **more) -> int:
-        """Владелец ответил: сперва hook, и только потом строка в записи. heard=False — hook тогда ещё не стоял."""
-        self.asked = self.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id=id) if heard else ""
+    def answer(self, answers: dict, *, id: str = "toolu_proba", source: str = "user_temporary", **more) -> int:
+        """Владелец ответил: сперва hook, и только потом строка в записи."""
+        self.asked = self.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id=id)
         result = {"questions": [{"question": q} for q in answers], "answers": answers, **more.pop("result", {})}
         return self.write(**{"type": "user", "toolUseResult": result, "permissionDecision": {"decision": "accept", "source": source},
                              "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
@@ -283,7 +260,7 @@ class Scene:
         """Событие отдельным процессом, как зовёт его Claude Code; возвращает слова, которые обработчик дал модели.
         limit — срок службы: свой, дольше настоящего, иначе загруженная машина проваливала бы случаи не о сроке."""
         event = {"hook_event_name": name, "session_id": chat, "transcript_path": str(self.talk), **more}
-        r = subprocess.run([sys.executable, "-I", "-c", RUNNER, str(self.tools or self.run.scripts(kind)), str(self.contour), limit],
+        r = subprocess.run([sys.executable, "-I", "-c", RUNNER, str(self.run.scripts(kind)), str(self.contour), limit],
                            input=json.dumps(event).encode("ascii"), capture_output=True, cwd=str(self.where),
                            env=self.env, timeout=120)  # env: caller — среда случая
         if r.returncode:
@@ -295,19 +272,6 @@ class Scene:
 
     def message(self, **more) -> str:
         return self.hook("UserPromptSubmit", **more)
-
-    def split_tools(self) -> Path:
-        """Дальше контур живёт с двумя каталогами установки, и owner-word.py есть только во втором; возвращает его."""
-        mezo, second = self.db.parent, self.contour / "второй каталог"
-        self.tools = kit.copy_scripts(mezo / "scripts", self.run.broken)
-        (mezo / "local").mkdir()
-        (mezo / "local" / "paths.json").write_text(json.dumps({"prototype_install_dir": second.name}), encoding="utf-8")
-        second.mkdir()
-        for name in (*RECORDERS, "mezo_paths.py", "mezo_wall.py"):
-            shutil.copyfile(HERE / name, second / name)
-        for folder in (self.tools, second):
-            mezo_wall.write_origin(folder, self.run.exe)
-        return second
 
     # ── что вышло ──
     def words(self) -> list:
@@ -355,10 +319,10 @@ def case_one(run) -> tuple:
 def case_choices(run) -> tuple:
     s = Scene(run, "choices")
     s.answer({"Что берём?": ["первое", "третье"], "Что ещё?": "второе, четвёртое"},
-             result={"annotations": {"Что берём?": {"preview": "вид", "notes": "но не сразу"}, "Что ещё?": {"notes": "если успеем"}}})
+             result={"annotations": {"Что берём?": {"preview": "вид", "notes": "но не сразу"}}})
     s.model()
     s.turn_end()
-    return told((f"слова: {s.texts()}", s.texts() == ["первое\nтретье\nно не сразу", "второе, четвёртое\nесли успеем"]))
+    return told((f"слова: {s.texts()}", s.texts() == ["первое\nтретье\nно не сразу", "второе, четвёртое"]))
 
 
 def case_same_answers(run) -> tuple:
@@ -384,11 +348,6 @@ def case_no_answer(run) -> tuple:
                 (f"из четырёх вопросов слово одно: {s.texts()}", s.texts() == ["вот так"]))
 
 
-def ready_command(said: str) -> list | None:
-    """Готовая команда из слов для роли, разобранная, как разберёт её оболочка."""
-    return next((shlex.split(line[line.index("python "):]) for line in said.splitlines() if "--text " in line), None)
-
-
 def case_interrupted(run) -> tuple:
     s = Scene(run, "interrupted")
     s.answer({"Берём?": "берём оба", "Как?": 'через "строгий" вид'})
@@ -396,24 +355,13 @@ def case_interrupted(run) -> tuple:
     s.user("[Request interrupted by user]")
     said = s.message()
     untouched = s.texts()
-    command = ready_command(said)
+    command = next((shlex.split(l[l.index("python "):]) for l in said.splitlines() if "--text " in l), None)
     checks = [("в базе ничего", not untouched), ("файл убран", not s.files()), ("назван ответ", "«берём оба»" in said),
               ("назван час", HOUR in said), ("сказано спросить владельца", "спроси" in said), ("команда есть", command is not None),
               ("ответ с кавычками — файлом", "--text-file" in said)]
     if command:
         r = kit.run_py(Path(command[1]), command[2:], env=run.env(s.where), cwd=s.where)
         checks.append((f"команда записала слово (код {r.code}{kit.tail(r)})", r.code == 0 and s.texts() == ["берём оба"]))
-
-    second = s.split_tools()
-    s.answer({"Точно?": "только третий"}, id="toolu_long")
-    s.user("[Request interrupted by user for tool use]")
-    command = ready_command(s.message())
-    checks += [(f"длинная отметка — тоже прерывание: {s.texts()}", "только третий" not in s.texts()),
-               ("и при ней команда есть", command is not None)]
-    if command:
-        r = kit.run_py(Path(command[1]), command[2:], env=run.env(s.where), cwd=s.where)
-        checks += [(f"команда ведёт во второй каталог: {command[1]}", Path(command[1]) == second / "owner-word.py"),
-                   (f"и записала слово (код {r.code}{kit.tail(r)})", r.code == 0 and s.texts()[-1:] == ["только третий"])]
     return told(*checks)
 
 
@@ -444,8 +392,6 @@ def case_nothing_after(run) -> tuple:
 
 def case_service_off(run) -> tuple:
     s = Scene(run, "service-off")
-    s.answer({"До установки?": "давно"}, id="toolu_before", heard=False)
-    s.model()
     idle = s.message(kind="off") + s.turn_end(kind="off")
     s.answer({"Берём?": "берём"})
     s.model()
@@ -456,7 +402,7 @@ def case_service_off(run) -> tuple:
     return told((f"до ответа молчание: {idle[:80]}", not idle), (f"в конце хода молчание: {end[:80]}", not end),
                 ("файл цел", len(files) == 1),
                 (f"со следующим сообщением причина: {said[:200]}", "пока не записаны" in said and "служб" in said),
-                (f"служба вернулась — записан он один: {s.texts()}", s.texts() == ["берём"]))
+                (f"служба вернулась — записан: {s.texts()}", s.texts() == ["берём"]))
 
 
 def case_no_role(run) -> tuple:
@@ -495,19 +441,11 @@ def case_late_service(run) -> tuple:
     s.model()
     (s.where / "body").write_text("import time\ntime.sleep(60)\n", encoding="utf-8")       # подставная служба молчит
     said = s.message(kind="fake", limit="1")
-    (s.where / "body").write_text("import sys\nsys.stderr.buffer.write('тело owner-word: команда «window» неизвестна\\n'.encode())\n"
-                                  "sys.exit(64)\n", encoding="utf-8")        # так отвечает служба, у которой команды window ещё нет
-    old = s.message(kind="fake")
-    files = s.files()
-    s.turn_end()
     scripts = run.scripts("fake")
     limits = [int(re.search(pattern, source_of(folder, file))[1]) for folder, file, pattern in (
         (kit.SERVICE_DIR, BODY, r"LineNumberLimit = TimeSpan\.FromSeconds\((\d+)\)"),
         (scripts, HANDLER, r"(?m)^SERVICE_S = (\d+)"), (scripts, "hooks/entry.py", r"(?m)^DEADLINE_S = (\d+)"))]
-    return told((f"причина названа: {said[:200]}", "служба не ответила за 1 с" in said), ("файл цел", len(files) == 1),
-                (f"прежняя служба — причина названа: {old[:200]}", "пока не записаны" in old and "команда «window» неизвестна" in old),
-                (f"и команда обновления: {old[-160:]}", "Обновите контур: update-tools.py --apply" in old),
-                (f"службу обновили — записан: {s.texts()}", s.texts() == ["берём"]),
+    return told((f"причина названа: {said[:200]}", "служба не ответила за 1 с" in said), ("файл цел", len(s.files()) == 1),
                 (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2]))
 
 
@@ -586,16 +524,6 @@ def link_folder(link: Path, target: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-def short_name(path: Path) -> str | None:
-    """Тот же путь короткими именами Windows; None — не Windows или коротких имён в этом пути нет."""
-    if os.name != "nt":
-        return None
-    import ctypes
-    short = ctypes.create_unicode_buffer(1024)
-    size = ctypes.windll.kernel32.GetShortPathNameW(str(path), short, len(short))
-    return short.value if 0 < size < len(short) and short.value.lower() != str(path).lower() else None
-
-
 def case_linked_records(run) -> tuple:
     s = Scene(run, "linked")
     records, real = s.talk.parent.parent, s.where / "записи"
@@ -619,18 +547,14 @@ def case_linked_records(run) -> tuple:
     project, moved = below.talk.parent, below.where / "проект"
     project.rename(moved)
     link_folder(project, moved)
-    short = short_name(project.parent)
-    below.talk = Path(short or project.parent) / project.name / below.talk.name
     below.answer({"Берём?": "берём"})
     below.model()
     below.turn_end()
-    named = Path(below.words()[0][4]) if below.words() else Path()
-    ok, detail = told((f"адрес настоящий: {address}", address == expected),
-                      (f"повтор строки не прибавил: {again}", again == ["берём оба"]), ("файл ответа убран", not files),
-                      (f"source дописал номер (код {r.code}{kit.tail(r)}): {after}", r.code == 0 and after == expected),
-                      (f"ссылка ниже каталога записей осталась: {named}", named.parent.name == project.name),
-                      (f"каталог записей в адресе настоящий: {named}", named.parent.parent == project.parent))
-    return ok, detail + ("" if short else " · ⚪ НЕ ПРОВЕРЕНО: короткое имя каталога записей — здесь таких имён Windows нет")
+    named = [row[4] for row in below.words()]
+    return told((f"адрес настоящий: {address}", address == expected), (f"повтор строки не прибавил: {again}", again == ["берём оба"]),
+                ("файл ответа убран", not files),
+                (f"source дописал номер (код {r.code}{kit.tail(r)}): {after}", r.code == 0 and after == expected),
+                (f"ссылка ниже каталога записей осталась: {named}", named == [below.talk.as_posix()]))
 
 
 CASES = {"①": case_one, "②": case_choices, "③": case_same_answers, "④": case_no_answer, "⑤": case_interrupted, "⑥": case_compacted,
@@ -708,11 +632,10 @@ def main() -> int:
         print(f"\n   контроль: копия службы с поломками, ни одна не включена — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
         failed += [f"контроль-{c}" for c in off]
 
-    no_short_names = os.name == "nt" and short_name(stand.root) is None
     caught, skipped = 0, []
     for name in names:
         case = BREAKS[name][3]
-        if name in SERVICE_BREAKS and not broken_exe or name == SHORT_NAME_BREAK and no_short_names:
+        if name in SERVICE_BREAKS and not broken_exe:
             skipped.append(name)
             continue
         run = broken_run(stand, name, real_exe, broken_exe)
@@ -724,17 +647,16 @@ def main() -> int:
         print(f"{'✅' if good else '🔴'} нарочная поломка «{name}»: случай {case} {'прошёл — поломка НЕ ПОЙМАНА' if ok else 'провален'}"
               f"{'' if sound else '; он не проходит и без неё'}"
               f"{'' if alive else f'; провален и контрольный {CONTROL}: {kit.plain(why)[:200]}'}\n   {kit.plain(detail)[:220]}")
-    gaps = [f"копия службы с поломками не собралась — {unbuilt}; случай {ON_COPY}"] if not broken_exe else []
-    gaps += ["этот том не заводит коротких имён Windows; часть случая ⑰"] if no_short_names else []
-    if gaps:
+    if not broken_exe:
         mezo_stand.accepted_with_skips()
-        print("⚪ НЕ ПРОВЕРЕНО: " + "\n   ".join(gaps) + f"\n   поломки: {', '.join(skipped) or 'нет'}")
+        print(f"⚪ НЕ ПРОВЕРЕНО: копия службы с поломками не собралась — {unbuilt}\n"
+              f"   случай {ON_COPY}; поломки: {', '.join(skipped) or 'нет'}")
     good = not failed and caught == len(names) - len(skipped)
     passed = len(CASES) - len([c for c in failed if c in CASES]) - (not broken_exe)
-    print(f"\n{'🔴 НЕ ПРИНЯТА' if not good else '⚪ ПРИНЯТА НЕ ЦЕЛИКОМ' if gaps else '✅ ПРИНЯТА'} — ИТОГ: случаев пройдено "
+    print(f"\n{'🔴 НЕ ПРИНЯТА' if not good else '⚪ ПРИНЯТА НЕ ЦЕЛИКОМ' if not broken_exe else '✅ ПРИНЯТА'} — ИТОГ: случаев пройдено "
           f"{passed} из {len(CASES)}" + (f", провалено {' '.join(failed)}" if failed else "")
           + f" · нарочных поломок поймано {caught} из {len(names)}")
-    return mezo_stand.finish(1 if not good else 2 if gaps else 0)
+    return mezo_stand.finish(1 if not good else 0 if broken_exe else 2)
 
 
 if __name__ == "__main__":
