@@ -424,12 +424,11 @@ def advise(body: str, today=None) -> tuple[str, str, bool]:
 
 
 def read_section(conn, role, section):
-    r = conn.execute("SELECT body, saved_at FROM phoenix WHERE role=? AND section=?",
-                     (role, section)).fetchone()
+    r = conn.named("memory-section", role=role, section=section).fetchone()
     if not r:
         sys.exit(f"⛔ У роли {role} нет раздела «{section}». "
                  "Разделы: identity · state · plan · history · launcher · rebirth · sources")
-    return r
+    return r[:2]          # текст и час записи
 
 
 def show(conn, role, section):
@@ -545,18 +544,15 @@ def find_in_archive(conn, role, word):
     # тысячами знаков, а не мегабайтами; когда перестанет — это предмет карточки #525
     # (поиск), и там ему место, а не здесь в виде тихой неправоты.
     lowered = word.lower()
-    rows = [r for r in conn.execute(
-        "SELECT id, section, topic, body_chars, substr(moved_at,1,16), body "
-        "FROM phoenix_archive WHERE role=? ORDER BY id", (role,)).fetchall()
-        if lowered in r[2].lower() or lowered in r[5].lower()]
+    pieces = conn.named("memory-archive", role=role, texts=True).fetchall()
+    rows = [r for r in pieces if lowered in r[2].lower() or lowered in r[5].lower()]
     print("=" * 84)
     print(f"АРХИВ {role} — поиск «{word}»: найдено кусков {len(rows)}")
     print("=" * 84)
     if not rows:
         # ⚖️ Пустой ответ обязан отличать «не нашлось» от «искать негде»: одно «ничего»
         # на две разные беды заставляет спрашивающего гадать, и гадает он неверно.
-        total = conn.execute("SELECT COUNT(*) FROM phoenix_archive WHERE role=?",
-                             (role,)).fetchone()[0]
+        total = len(pieces)
         print(f"⚪ совпадений нет. В архиве роли {total} кусков — "
               + ("значит слово не встречается." if total else
                  "архив ПУСТ, то есть искать было негде: это не «нет такого», "
@@ -579,13 +575,9 @@ def find_in_archive(conn, role, word):
 
 
 def list_archive(conn, role):
-    rows = conn.execute(
-        "SELECT section, topic, body_chars, substr(moved_at,1,16), id "
-        "FROM phoenix_archive WHERE role=? ORDER BY section, id", (role,)).fetchall()
-    hot_chars = conn.execute(
-        "SELECT COALESCE(SUM(LENGTH(body)),0) FROM phoenix WHERE role=?",
-        (role,)).fetchone()[0]
-    archive_chars = sum(r[2] for r in rows)
+    rows = sorted(conn.named("memory-archive", role=role, texts=False), key=lambda r: r[1])   # по разделам, внутри — по номеру
+    hot_chars = sum(r[4] for r in conn.named("memory-sections", role=role, texts=False))
+    archive_chars = sum(r[3] for r in rows)
     print("=" * 84)
     print(f"ПАМЯТЬ {role}: горячее {hot_chars} знаков · архив {archive_chars} знаков "
           f"({len(rows)} кусков)")
@@ -595,7 +587,7 @@ def list_archive(conn, role):
         print("⚪ архив пуст — ничего не уносилось")
         return
     section = None
-    for s, topic, chars, when, id_ in rows:
+    for id_, s, topic, chars, when, _body in rows:
         if s != section:
             section = s
             print(f"\n── {s} ──")
@@ -619,8 +611,7 @@ def main() -> int:
 
     db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
     conn = mezo_memory.open_to_read(db)
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='phoenix_archive'"
-                        ).fetchone():
+    if "archive" not in mezo_memory.parts(conn):
         # путь шага — ОТ РАСПОЛОЖЕНИЯ ЭТОГО СКРИПТА (как у memory-records.py), а не от
         # --db (карточка #632, находка COORD 2026-09-14): «от --db» верно, только пока
         # db лежит рядом со scripts/ по формуле .mezosync/mezosync.db — а --db на КОПИЮ

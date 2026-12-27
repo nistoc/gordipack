@@ -118,16 +118,17 @@ BREAKS = {
            "    if args.file:\n        verdict = file_time_question(args.file, conn, role, args.section, body)",
            "    if False:\n        verdict = file_time_question(args.file, conn, role, args.section, body)"),
     "П3": ("find-phoenix.py",
-           "    params.append(limit)\n    sql = (",
-           "    where_clauses.append(\"pr.layer <> 'permanent'\")\n    params.append(limit)\n    sql = ("),
+           "    return conn.named(\"memory-search\", words=match_query, role=role, section=section, revoked=revoked_only, layer=layer,\n"
+           "                      limit=limit).fetchall()",
+           "    return [row for row in conn.named(\"memory-search\", words=match_query, role=role, section=section, revoked=revoked_only,\n"
+           "                                      layer=layer, limit=limit) if row[-1] != 'permanent']"),
     "П4": ("memory-records.py",
            "    elif plan:\n",
            "    elif False:\n"),
     # у ступени частичного совпадения (_fetch_records_or) снят отбор по слою; якорь уникален за счёт cap
     "П5": ("find-phoenix.py",
-           "    if layer:\n        where_clauses.append(\"pr.layer = ?\")\n        params.append(layer)\n"
-           "    params.append(cap)",
-           "    params.append(cap)"),
+           "candidates = _fetch_records(conn, role, or_query, args.section, args.revoked, cap, args.layer)",
+           "candidates = _fetch_records(conn, role, or_query, args.section, args.revoked, cap)"),
     # карточка #796: свежих записей нет вовсе — ни по часу, ни по появлению
     "П6": ("memory-records.py",
            "def is_fresh(row, edge):\n",

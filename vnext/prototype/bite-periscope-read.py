@@ -60,9 +60,9 @@ SERVICE_EDITS = (
      'Open(path, Environment.GetEnvironmentVariable("STAND_SERVICE") == "writable" ? OpenReadWrite : OpenReadOnlyFlag, busyMs)'),
     # Второй запрет записи — перед каждым вопросом: оставить его значит получить отказ и на базе, открытой на запись
     ("ReadSession.cs", "db.Exec(NoWrites);", 'if (Environment.GetEnvironmentVariable("STAND_SERVICE") != "writable") db.Exec(NoWrites);'),
-    ("ReadSession.cs", '                Bind(statement, q.GetProperty("params"));\n',
-     f'                if (q.GetProperty("params").GetRawText().Contains("{HANG}")) Thread.Sleep(Timeout.Infinite);\n'
-     '                Bind(statement, q.GetProperty("params"));\n'),
+    ("ReadSession.cs", '                Bind(statement, given);\n',
+     f'                if (given.GetRawText().Contains("{HANG}")) Thread.Sleep(Timeout.Infinite);\n'
+     '                Bind(statement, given);\n'),
     ("ReadSession.cs", "        private void Open(Utf8JsonWriter w, JsonElement q)\n        {\n",
      '        private void Open(Utf8JsonWriter w, JsonElement q)\n        {\n'
      '            if (Environment.GetEnvironmentVariable("STAND_SERVICE") == "slow" && q.GetProperty("db").GetString()!.EndsWith("not-a-base.db")) Thread.Sleep(3000);\n'),
