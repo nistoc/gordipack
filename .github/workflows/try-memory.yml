@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-rules-named.py --break;vnext/prototype/bite-improve-events.py;vnext/prototype/bite-skills-fresh.py;vnext/prototype/bite-retired-mechanism.py;@pack vnext/prototype/bite-memory-read.py;vnext/prototype/bite-gordi-issue.py --porcha common-first"}, {"n": 2, "calls": "vnext/prototype/bite-memory-read.py --break;vnext/prototype/bite-md-phase.py;vnext/prototype/bite-skills-foreign-contour.py;vnext/prototype/bite-exports-read.py --break;@pack vnext/prototype/bite-rules-named.py;vnext/tools/bite-wall-writers.py"}, {"n": 3, "calls": "vnext/prototype/bite-retired-prescription.py;vnext/prototype/bite-house-marks.py --break;vnext/prototype/bite-role-card.py;vnext/prototype/bite-wall-guard.py;vnext/prototype/bite-overdue-claim.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-exports-read.py --break;vnext/prototype/bite-rules-named.py --break;vnext/prototype/bite-pack-rule-refs.py;vnext/prototype/bite-pool-brief.py"}, {"n": 2, "calls": "vnext/prototype/bite-feed-narrow-view.py;vnext/prototype/bite-md-phase.py;vnext/prototype/bite-share-rules.py;vnext/prototype/bite-verify-install.py"}, {"n": 3, "calls": "vnext/prototype/bite-feed-read-ack.py;vnext/prototype/bite-skills-fresh.py;vnext/prototype/bite-rules-from-pack.py;pytest pack/tests/test_messaging.py"}, {"n": 4, "calls": "vnext/prototype/bite-feed-named.py --break;vnext/prototype/bite-read-session.py --break;vnext/prototype/bite-rules-annex.py"}]
     defaults:
       run:
         shell: bash
