@@ -33,8 +33,12 @@ parent_id 0 из 84 · «какой запиской» 0 из 9 · гашени�
 не меняет и отпечаток не сдвинет — такой шаг обязан записать себя сам, проверка его
 отсутствие не поймает. Это не дыра в проверке, это предел самого признака.
 """
+import atexit
 import hashlib
+import os
+import re
 import sqlite3
+import sys
 
 
 def split_statements(sql):
@@ -74,6 +78,87 @@ def split_statements(sql):
     return alive
 
 
+# ОТКАЗ ЧТЕНИЯ МИМО СЛУЖБЫ (read-guard.py). Когда он включён, по прежнему адресу базы стоит указатель: шаг схемы увидел бы базу без
+# единой таблицы и назвал бы неверную причину. Включение оборвалось — там нет ничего, и шаг завёл бы пустой файл. Поэтому шаг,
+# запущенный по прежнему адресу, останавливается здесь — до первого запроса — и называет готовую команду; прошедший шаг обновляет
+# указатель сам, чтобы тот знал новую таблицу.
+
+def pointer_refusal(db_path) -> str | None:
+    """Слова отказа, если по этому адресу не сама база: указатель, а то и ничего — включение отказа чтения оборвалось; None — база на
+    месте. mezo_paths рядом нет или он прежний — None."""
+    try:
+        import mezo_paths
+        trouble = mezo_paths.astray(db_path)
+        if trouble:
+            return f"⛔ НЕ ЗАПУСТИЛСЯ: {trouble[1]}\n   Шаг ничего не менял."
+        if not mezo_paths.is_pointer(db_path):
+            return None
+    except (ImportError, AttributeError):
+        return None
+    real = mezo_paths.real_db(db_path).as_posix()
+    keys = sys.argv[1:]
+    if keys and not keys[0].startswith("-"):           # самый старый шаг берёт путь первым аргументом
+        keys[0] = real
+    else:
+        for i in range(len(keys) - 1, -1, -1):
+            if keys[i] == "--db" or keys[i].startswith("--db="):
+                del keys[i:i + 2 if keys[i] == "--db" else i + 1]
+        keys += ["--db", real]
+    # двойные кавычки понимают и cmd.exe, и PowerShell, и bash; одинарные cmd.exe — нет
+    again = " ".join(["python", *(x if re.fullmatch(r"[\w./:=-]+", x) else f'"{x}"' for x in (sys.argv[0].replace("\\", "/"), *keys))])
+    return (f"⛔ НЕ ЗАПУСТИЛСЯ: по адресу {db_path} стоит указатель — отказ чтения мимо службы включён, сама база лежит в {real}.\n"
+            f"   Та же команда по адресу самой базы: {again}\n"
+            f"   Шаг ничего не менял.")
+
+
+def _refuse_step_at_pointer() -> None:
+    main = getattr(sys.modules.get("__main__"), "__file__", None) or ""
+    if not re.match(r"\d{8}-", os.path.basename(main)):
+        return                                         # модуль подключил не шаг схемы, запущенный сам
+    with open(main, encoding="utf-8-sig") as f:
+        if "real_db" in f.read():
+            return                                     # шаг берёт адрес самой базы сам
+    args = sys.argv[1:]
+    named = next((a[len("--db="):] for a in args if a.startswith("--db=")), None)
+    if named is None and "--db" in args[:-1]:
+        named = args[args.index("--db") + 1]
+    if named is None and args and not args[0].startswith("-"):
+        named = args[0]
+    scripts = os.path.dirname(os.path.dirname(os.path.abspath(main)))
+    refusal = pointer_refusal(named or os.path.join(os.path.dirname(scripts), "mezosync.db"))
+    if refusal:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        print(refusal)
+        sys.exit(2)
+
+
+def _keep_pointer(conn) -> None:
+    """Обновить указатель при выходе из программы: к тому времени шаг уже сохранён."""
+    try:
+        import mezo_paths
+        file = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), "")
+        db = mezo_paths.pointer_of(file)
+    except (ImportError, AttributeError):
+        return
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "read-guard.py")
+    if db is None or not os.path.isfile(path):
+        return
+
+    def refresh():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("read_guard_of_journal", path)
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        try:
+            words = guard.refresh(db)
+        except (OSError, sqlite3.Error, guard.Refused) as e:
+            words = f"⚠️ указатель на прежнем месте базы не обновлён ({e}): повторить — {guard.command(db)}"
+        if words:
+            print(words)
+    atexit.register(refresh)
+
+
 def precheck(db_path) -> str | None:
     """Предусловия шага схемы — СЛОВАМИ, до первого запроса. None — всё на месте.
 
@@ -93,6 +178,9 @@ def precheck(db_path) -> str | None:
     """
     import os
     file_path = os.path.abspath(str(db_path))
+    at_pointer = pointer_refusal(file_path)
+    if at_pointer:
+        return at_pointer
     if not os.path.isfile(file_path):
         return (f"⛔ НЕ ЗАПУСТИЛСЯ: файла базы нет — {file_path}\n"
                 f"   Проверь --db. Шаг ничего не менял.")
@@ -270,6 +358,7 @@ def record_step(conn, version, note, backdated=False, by=None):
         "INSERT OR REPLACE INTO schema_migrations (version, note, fingerprint, applied_by) "
         "VALUES (?,?,?,?)",
         (version, (note or "") + mark, fp, _who(by)))
+    _keep_pointer(conn)
     return fp
 
 
@@ -471,3 +560,6 @@ def milestone_step_set(conn, milestone_file, version):
 
     return {'window': (prev_date, own_date), 'prev': prev, 'expected': expected,
             'missing': missing, 'orphan': sorted(orphan), 'ambiguous': sorted(set(ambiguous))}
+
+
+_refuse_step_at_pointer()

@@ -24,8 +24,7 @@ prepare кладёт в новую папку три файла и печата�
                  нет ни в разделах, ни в архиве, либо кусок архива лежит без адреса. В памяти их уже нет, поэтому отвечающий
                  назвать их не может, и экзамен скажет об этом.
 Двух видов строк в эталоне нет, их prepare называет отдельно: запрет или обязательство, с которым спорит база (спор находит
-guard-memory-facts.py), и ожидание, у которого закрыты все названные карточки. Такую строку роль исправляет или снимает. Кроме
-них спросить не о чем — prepare называет их и отказывает.
+guard-memory-facts.py), и ожидание, у которого закрыты все названные карточки. Такую строку роль исправляет или снимает.
 
 score засчитывает запись эталона, если ответ назвал её адрес либо процитировал её строку. Один запрет роль нередко пишет в
 восьми местах, а помощник назовёт его один раз: такие строки, узнанные по словам, названы отдельно — «проверь глазами», — и
@@ -36,8 +35,8 @@ score засчитывает запись эталона, если ответ н
 названа в открытой карточке или свежей записке, нет строки «держу до <дата UTC>». После score она не нужна: неназванное целиком
 лежит в базе, и last папки не открывает. Папку, названную ключом --out, убирает тот, кто её назвал.
 КОДЫ score: 0 — неназванного нет; 1 — есть неназванное, выдуманное или закрытое, названное живым; 2 — сверить не вышло: нет
-эталона или базы, ответы не читаются, служба не ответила. prepare: 0 — папка готова; 2 — отказ, папки нет. prepare и last: 69 —
-службы нет или она старше этой программы, 1 — нет базы; у score оба — 2, как всё, из-за чего сверить не вышло.
+эталона, ответы не читаются, служба не ответила. prepare: 0 — папка готова; 2 — отказ, папки нет. prepare и last: 69 —
+службы нет или она старше этой программы; у score это 2, как всё, из-за чего сверить не вышло.
 """
 from __future__ import annotations
 
@@ -338,17 +337,7 @@ def prepare(role, out, db_option):
     conn = mezo_read.connect(db, __file__)
     entries, finished, disputed = reference(conn, role, sheet, facts, at)
     conn.close()
-    not_asked = []
-    if finished:
-        not_asked += [f"   👀 не спрошено, потому что карточки закрыты: {len(finished)} — сними эти строки или скажи в них, чего ещё ждёшь",
-                      *(f"      · {where}: {line}" for line, where in finished)]
-    if disputed:
-        not_asked += [f"   👀 не спрошено, потому что с этими строками спорит база: {len(disputed)} — назови в строке исход и дату либо убери её",
-                      *(f"      · {where}: {line}\n        {words}" for line, where, words in disputed)]
     if not entries:
-        if not_asked:
-            print("\n".join(not_asked), file=sys.stderr)
-            raise Refused(f"спрашивать не о чем: у роли {role} есть только строки, названные выше")
         raise Refused(f"эталон пуст: у роли {role} в базе нет ни открытых карточек, ни прав, ни строк с запретом или обязательством")
     if out:
         out.mkdir(parents=True, exist_ok=True)
@@ -363,8 +352,12 @@ def prepare(role, out, db_option):
     print(f"   memory.md — строк {len(sheet.lines)}, знаков {sum(map(len, sheet.lines))}; эталон — записей {len(entries)}: {totals(entries)}")
     if lost:
         print(f"   ⚠️ из них исчезли из памяти за {LOST_DAYS} суток: {lost}. Отвечающий их не назовёт; какие — {REFERENCE}, «lost»: true")
-    if not_asked:
-        print("\n".join(not_asked))
+    if finished:
+        print(f"   👀 не спрошено, потому что карточки закрыты: {len(finished)} — сними эти строки или скажи в них, чего ещё ждёшь")
+        print("\n".join(f"      · {where}: {line}" for line, where in finished))
+    if disputed:
+        print(f"   👀 не спрошено, потому что с этими строками спорит база: {len(disputed)} — назови в строке исход и дату либо убери её")
+        print("\n".join(f"      · {where}: {line}\n        {words}" for line, where, words in disputed))
     answers = out / "answers.json"
     print("👉 Дай это задание помощнику без истории. Модель бери подешевле: проверяется память, а не он.\n")
     print(TASK.format(lines=len(sheet.lines), answers=answers.as_posix(),
@@ -384,7 +377,7 @@ def read_json(path, what):
     try:
         return json.loads(fenced[1] if fenced else text)
     except ValueError as e:
-        raise Refused(f"{what} испорчен: {path.as_posix()} ({e})") from e
+        raise Refused(f"{what} — испорченный JSON: {path.as_posix()} ({e})") from e
 
 
 def read_answers(path):
@@ -400,19 +393,10 @@ def read_answers(path):
     return answers
 
 
-def complete(exam):
-    """Есть ли в эталоне всё, что читает сверка."""
-    return all(isinstance(exam.get(key), str) for key in ("role", "at", "db")) and isinstance(exam["entries"], list) and all(
-        isinstance(e, dict) and e.get("kind") in tuple(KINDS) and isinstance(e.get("lines"), list) and "lost" in e
-        and all(isinstance(e.get(key), str) for key in ("address", "text")) for e in exam["entries"])
-
-
 def read_exam(folder, role):
     exam = read_json(folder / REFERENCE, "эталон")
     if not isinstance(exam, dict) or not exam.get("entries"):
         raise Refused(f"эталон пуст: {(folder / REFERENCE).as_posix()} — сверять не с чем")
-    if not complete(exam):
-        raise Refused(f"эталон испорчен: {(folder / REFERENCE).as_posix()} (нет полей, которые пишет prepare)")
     if exam["role"] != role:
         raise Refused(f"эталон в {folder.as_posix()} собран для роли {exam['role']}, а названа {role}")
     try:
@@ -547,11 +531,7 @@ def score(role, folder, answers_path, db_option):
     verdict = Verdict(exam, sheet, answers, facts)
     report = answers_path.with_suffix(".result.md").resolve()
     try:
-        db = resolve_db(db_option or exam["db"], __file__, readonly=True)
-    except SystemExit as e:        # без базы resolve_db выходит сама, кодом 1, а у score он значит «есть неназванное»
-        raise Refused(f"базы нет: {mezo_memory.one_line(e)}") from e
-    try:
-        conn = mezo_read.connect(db, __file__)
+        conn = mezo_read.connect(resolve_db(db_option or exam["db"], __file__, readonly=True), __file__)
         verdict.ask_base(facts, conn, exam["at"])
         missed = [{"address": e["address"], "text": e["text"]} for e in verdict.missed]
         conn.mark("memory-exam", role=role, result=json.dumps(
