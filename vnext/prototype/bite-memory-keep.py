@@ -389,6 +389,7 @@ def case_unknown_chat(run) -> tuple:
     nameless = save(run, where, db, FULL + "строка вторая\n")
     foreign = kit.run_py(run.scripts("real") / SAVER, ["--db", db, "--role", OWNER, "--section", SECTION, "--body", FULL + "чужая рука\n",
                                                       "--actor", OTHER], env=run.env(where, CLAUDE_CODE_SESSION_ID=CHAT), cwd=where)
+    time.sleep(1.1)                         # отметку того же часа с двумя чатами служба честно не относит ни к одному
     after = save(run, where, db, FULL + "чужая рука\nсвоя\n", chat=SECOND)
     w.write_all(db, [["DELETE FROM audit_log WHERE action='memory_chat'", []]])      # версии, записанные до этого выпуска
     by_mark = save(run, where, db, FULL + "другой чат\n", chat=CHAT)
