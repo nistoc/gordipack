@@ -9,6 +9,7 @@ r"""ПРИЁМКА: вызов Python без программы получает
   ③ ВСТРЕЧНЫЙ: Python назван, а не запущен, либо печатает своё и выходит — молчит
   ④ отказ называет вызов с его ключами и печатает три формы; каждая из них проходит
   ⑤ команды во входе нет — молчит
+  ⑦ границы, названные в документе: вызов в кавычках, скобках, if и цикле, «$PY -», «python -i файл» — проходит
   ⑥ через entry.py: отказ приходит ответом Claude Code; вызов с программой и та же команда в PowerShell — без ответа
 
     python bite-python-stdin.py [--break]       --break — после случаев нарочные поломки в копии обработчика
@@ -40,7 +41,7 @@ START = [sys.executable, "-I", "-c", "import runpy,sys; runpy.run_path(sys.argv[
 
 WAITS = (
     "python", "python -", "python -X utf8 -", "python -Xutf8 -u -", "python -uB", "py -3 -", "python3.14 -", "pythonw.exe -",
-    "python - < /dev/null", "python < NUL", "python - </dev/null 2>&1", "python - > out.txt", "python - 2> err.txt a b",
+    "python - < /dev/null", "python < NUL", "python - </dev/null 2>&1", "python - > out.txt", "python - 2> err.txt a b", "python -i", "python -iu -",
     "C:/Python/python.exe -", '"C:/Program Files/Python/python.exe" -', "X=1 timeout 115 python -X utf8 -",
     "timeout -k 5 110 python -", "env python -", "cd C:/x && python -", "ls; python -", "python - | tail -3", "python -\nls",
     "cat > a.py <<EOF\nprint(1)\nEOF\npython -", "python \\\n -X utf8 -", "cat > a.txt <<-EOF\n\tтекст\n\tEOF\npython -",
@@ -55,6 +56,10 @@ NOT_RUN = (
     'PY="C:/Python314/python.exe"\n"$PY" a.py', "PY=python; $PY a.py",
     "cat > a.sh <<EOF\npython\nEOF", "cat <<-EOF\n\tpython -\n\tEOF\nls", 'git commit -m "x\npython\ny"', "ls | xargs python",
     "python --version", "python -V", "python -VV", "python3 -h", "py -0", "py -0p", "",
+)
+UNSEEN = (
+    'bash -c "python -"', "sh -c 'python'", "(python -)", "( python - )", "{ python -; }", "x=$(python -)", "if python -; then ls; fi",
+    "for x in 1 2; do python -; done", "while true; do python -; done", "$PY -", '"$PY" -', "python -i a.py",
 )
 FORMS = "Повтори одной из этих форм:\n"
 
@@ -114,6 +119,9 @@ def judge(handler: Path, stand: Path, entry: bool = True) -> list[str]:
          not any(module["handle"](event, stand) for event in ({}, {"tool_input": {}}, {"tool_input": {"command": None}})),
          "непрочитанное — не повод запрещать")
 
+    held = [cmd for cmd in UNSEEN if ask(cmd)]
+    case("⑦", "границы, названные в документе, верны: такой вызов проходит", not held, f"команд {len(UNSEEN)}; остановлены: {shown(held)}")
+
     if not entry:
         return list(FAILED)
     contour = stand / "contour"
@@ -147,6 +155,8 @@ BREAKS = (
     ("продолжение строки рвёт команду", r"\\\r?\n|", "", "①"),
     ("значение ключа -X принято за программу", "            skip = word in VALUE_FLAGS\n", "            skip = False\n", "④"),
     ("-c в связке ключей не узнан", "[^-cmhV?]+", "[^-mhV?]+", "②"),
+    ("ключ -i принят за программу", "[^-cmhV?]+", "[^-cmhiV?]+", "①"),
+    ("вызов в скобках, if и цикле остановлен, а документ говорит иное", 'WRAPPERS = {"env", ', 'WRAPPERS = {"(", "if", "do", "env", ', "⑦"),
     ("справка и версия приняты за вызов без программы", "[^-cmhV?]+", "[^-cm]+", "③"),
     ("перечень версий py -0 принят за вызов без программы", "-(?!0)", "-", "③"),
     ("текст heredoc читается как команды", "without_heredocs(str((event", "str(str((event", "③"),

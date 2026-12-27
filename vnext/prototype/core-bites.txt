@@ -410,7 +410,7 @@ bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
-bite-python-stdin.py                     Г1     own  0 7 0
+bite-python-stdin.py                     Г1     own  0 8 0
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-guard.py                       Г1     own  0 69 0
