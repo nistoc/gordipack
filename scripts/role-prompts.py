@@ -37,7 +37,7 @@ def group_label(conn) -> str:
     вариант — имя каталога контейнера без ведущей точки. Раньше здесь стояло впечатанное
     «Atlas» — верно для этого контура, но переносить его как есть в другой контур значило бы
     называть роли чужим именем."""
-    row = conn.execute("SELECT value FROM meta WHERE key='group_name'").fetchone()
+    row = conn.named("meta-value", key="group_name").fetchone()
     name = (row[0] or "").strip() if row else ""
     return name or container_root().name.lstrip(".")
 
@@ -81,8 +81,7 @@ def counts(conn, role):
     if pools:
         cards = sorted((r[0], r[2]) for r in conn.named("card-list", role=role, open=1, texts=0) if r[7] in pools)
     # Три исхода, а не два: «снято» и «в своде нет» — разные ответы роли (см. rhythm_block).
-    rule_row = conn.execute(
-        "SELECT status FROM rules WHERE rule_key='sync-alarm-in-chat'").fetchone()
+    rule_row = conn.named("rule-status", key="sync-alarm-in-chat").fetchone()
     return backlog_debt, bloated, cards, (rule_row[0] if rule_row else None)
 
 

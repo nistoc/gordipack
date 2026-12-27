@@ -556,7 +556,7 @@ def _legacy_hint(key: str, candidates: list):
         if where is None and key in _LEGACY_META_KEYS and db is not None:
             con = _connect_read(db, timeout=2)
             try:
-                row = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+                row = con.named("meta-value", key=key).fetchone()
             finally:
                 con.close()
             if row and row[0]:
@@ -1044,6 +1044,12 @@ class CoordinatorLookup(NamedTuple):
 
 
 def _alive_roles(con):
+    """[(роль, причина)] живых ролей с непустой причиной. Своим соединением sqlite3 сюда приходят программы, которые пишут."""
+    if hasattr(con, "named"):
+        rows = con.named("role-list", role=None).fetchall()
+        if any(r[1] is None for r in rows):     # столбец обязателен: пусто — шаг схемы не сведён, а не «живых ролей нет»
+            raise sqlite3.OperationalError("no such column: lifecycle")
+        return [(r[0], r[3]) for r in rows if r[1] == "alive" and r[3] is not None]
     return con.execute(_ALIVE_ROLES_SQL).fetchall()
 
 
