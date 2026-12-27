@@ -221,16 +221,20 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
 
     # ⑤ «ВСЁ ВОКРУГ» ПРИ ЧУЖИХ ФАЙЛАХ. Случай 29.07.
     contour3, repo3 = new_contour(tmp / "c")
-    (repo3 / "начало.md").unlink()
     third = Chat(module, contour3, "смена-3", repo3)
+    third.before("git status")
+    git(repo3, "mv", "начало.md", "переехал.md")        # прежний час изменения файл уносит с собой
+    moved = third.before("git add -A")
+    git(repo3, "mv", "переехал.md", "начало.md")
+    (repo3 / "начало.md").unlink()
     gone = third.before("git add -A")
     leave_foreign(repo3, "чужое-1.md", "чужое-2.md", "папка/чужое-3.md", "начало.md")
     for name in ("моё-новое.md", "папка/моё.md"):       # папка от этой записи моложе чата, а чужой файл в ней — нет
         third.wrote(repo3 / name)
     around = third.before("git add -A && git commit -m 'всё'")
-    case("⑤ «всё вокруг» при чужих файлах — новых, изменённых, в новой папке, удалённых — отказ, файлы названы ПОИМЁННО",
+    case("⑤ «всё вокруг» при чужих файлах — новых, изменённых, в новой папке, удалённых, переименованных — отказ, файлы названы ПОИМЁННО",
          all(f"· {name}\n" in around for name in ("чужое-1.md", "чужое-2.md", "папка/чужое-3.md", "начало.md"))
-         and "моё" not in around and "· начало.md (удалён, кем — неизвестно)" in gone,
+         and "моё" not in around and "· начало.md (удалён, кем — неизвестно)" in gone and "· переехал.md\n" in moved,
          "отказ без имён нельзя ни оспорить, ни исполнить: роль не узнает, "
          "что именно чужое", differ=True)
 
@@ -420,7 +424,9 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
                inside.before(f"pushd ../{clean.name}; git status; popd; git add -A"),
                eighth.before("(cd соседний && git add -A)"), eighth.before('bash -c "cd соседний && git add -A && git status"'),
                # каталог в переменной и несуществующий неизвестны: команда судится там, где стоит чат
-               inside.before('cd "$R" && git add -A'), inside.before('cd "/нет/такого" && git add -A')]
+               inside.before('cd "$R" && git add -A'), inside.before('cd "/нет/такого" && git add -A'),
+               # а известный из той же строки каталог — сильнее каталога чата
+               eighth.before('cd соседний && cd "$R" && git add -A')]
     passed = [eighth.before(f"cd соседний && git add начало.md && cd ../{clean.name} && git add -A"),
               inside.before(f"(cd ../{clean.name} && git add -A)"), inside.before(f"cd ../{clean.name} && git add -A")]
     inside.after(f"cd ../{clean.name} && git commit -m 'а' && cd ../соседний && git commit -m 'б'")
@@ -533,6 +539,7 @@ BREAKS = (
     ("путь тетради не читается", ' or given.get("notebook_path")', "", "㉔"),
     ("журнал пишется без блокировки", "for _ in range(100):", "for _ in ():", "㉕"),
     ("непрочитанный журнал правку отпускает", "    if journal is None:\n", '    if journal is None:\n        return ""\n', "④"),
+    ("переименованный судят по старому имени", 'name = name.split(" -> ", 1)[1]', 'name = name.split(" -> ", 1)[0]', "⑤"),
     ("новая папка судится целиком", ', "--untracked-files=all")', ")", "⑤"),
     ("смотрят только новые файлы", "    for line in state.splitlines():\n",
      '    for line in (s for s in state.splitlines() if s.startswith("??")):\n', "⑤"),

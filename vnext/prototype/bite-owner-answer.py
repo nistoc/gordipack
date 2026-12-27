@@ -173,6 +173,7 @@ CLIENT_BREAKS = {
     "link-left-in-the-address": (HANDLER, "given.parent.parent.resolve() / given.parent.name / given.name", "given", "⑰"),
     "record-itself-opened": (HANDLER, "given.parent.parent.resolve() / given.parent.name / given.name", "given.resolve()", "⑰"),
     "old-service-not-told": (HANDLER, "    if code != 0:\n", "    if code in (None, 69):\n", "⑫"),
+    "update-command-not-named": (HANDLER, "        if \"«window» неизвестна\" in why:", "        if False:", "⑫"),
     "second-folder-forgotten": (HANDLER, "    if second and (second / \"owner-word.py\").is_file():\n", "    if False:\n", "⑤"),
 }
 SHORT_NAME_BREAK = "short-name-in-the-address"
@@ -201,8 +202,8 @@ CASE_NAMES = {
     "⑨": "чат без роли — в базе первые восемь знаков его номера",
     "⑩": "тот же ответ пришёл второй раз — в базе одна строка",
     "⑪": "ответила программа: в базе ничего, роли назван источник",
-    "⑫": "служба не ответила в срок или старше обработчика и команды window не знает: файл цел, причина названа; службу обновили — "
-         "записан; сроки вложены — поиск номера строки, ответ службы, обработчик",
+    "⑫": "служба не ответила в срок или старше обработчика и команды window не знает: файл цел, причина названа, у прежней службы "
+         "— с командой обновления; службу обновили — записан; сроки вложены — поиск номера строки, ответ службы, обработчик",
     "⑬": "чужой ответ: моложе часа не тронут; старше часа забран и записан ролью своего чата; разговор на нём оборвался или "
          "запись пропала — роли сказано спросить владельца, файл убран",
     "⑭": "негодная запись одного ответа не мешает записать другой, причина названа",
@@ -505,6 +506,7 @@ def case_late_service(run) -> tuple:
         (scripts, HANDLER, r"(?m)^SERVICE_S = (\d+)"), (scripts, "hooks/entry.py", r"(?m)^DEADLINE_S = (\d+)"))]
     return told((f"причина названа: {said[:200]}", "служба не ответила за 1 с" in said), ("файл цел", len(files) == 1),
                 (f"прежняя служба — причина названа: {old[:200]}", "пока не записаны" in old and "команда «window» неизвестна" in old),
+                (f"и команда обновления: {old[-160:]}", "Обновите контур: update-tools.py --apply" in old),
                 (f"службу обновили — записан: {s.texts()}", s.texts() == ["берём"]),
                 (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2]))
 
