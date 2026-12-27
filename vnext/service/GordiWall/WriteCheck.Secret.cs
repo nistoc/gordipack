@@ -45,12 +45,12 @@ internal sealed class SecretCheck : IWriteCheck
 
     public string? Refuse(CardsConn conn, WriteItem item)
     {
-        var places = item.Texts.SelectMany(text => Find(text.Value).Select(f => $"{f.Kind} — {text.Field}, строка {f.Line}" + (WriteChecks.BiteBroken("value-printed") ? text.Value : "")))
+        var places = item.Texts.SelectMany(text => Find(text.Value).Select(f => $"{f.Kind} — {text.Field}, строка {f.Line}"))
             .Distinct().ToList();
         if (places.Count == 0) return null;
         return "в тексте пароль или ключ доступа (само значение здесь не печатается):\n"
                + string.Concat(places.Select(place => $"      · {place}\n"))
-               + "   👉 убери значение, назови место, где оно лежит, и повтори команду\n"
+               + (WriteChecks.BiteBroken("value-printed") ? item.Texts[0].Value : "") + "   👉 убери значение, назови место, где оно лежит, и повтори команду\n"
                + "   👉 это пример или имя — напиши __ИМЯ__, <…> или $ИМЯ";
     }
 

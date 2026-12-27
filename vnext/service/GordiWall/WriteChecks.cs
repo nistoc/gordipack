@@ -96,7 +96,8 @@ internal static class WriteChecks
     // ───────────── из запроса ─────────────
 
     /// <summary>Ключ «chat». Программы прежнего выпуска его не шлют: номер неизвестен.</summary>
-    public static string? ChatIn(JsonElement r) => r.TryGetProperty("chat", out _) ? FeedWriteBody.OptText(r, "chat") : BiteBroken("chat-from-env") ? Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID") : null;
+    public static string? ChatIn(JsonElement r) => r.TryGetProperty("chat", out _) ? FeedWriteBody.OptText(r, "chat") : BiteBroken("chat-from-env")
+            ? Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID") : null;
 
     /// <summary>
     /// Пара «текст или файл» после чтения файла. Файл читается один раз: проверено ровно то, что ляжет в базу. Не
