@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-exam.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-hooks-entry.py;vnext/prototype/bite-hooks-update.py;vnext/prototype/bite-owner-answer.py;vnext/prototype/bite-shared-repo-guard.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-hooks-install.py;vnext/prototype/bite-helper-lines.py --break;vnext/prototype/bite-pipe-hook.py --break;vnext/prototype/bite-fresh-circuit.py"}]
     defaults:
       run:
         shell: bash
