@@ -6,13 +6,14 @@
     python vnext/prototype/bite-write-checks.py --break <имя>    # случаи и одна нарочная поломка
 
 ЧТО СУДИТСЯ. Служба vnext/service/GordiWall: место вызова проверок (WriteChecks.cs), сами проверки (WriteCheck.*.cs) и счёт
-отказов (WriteRefusals.cs). Запросы идут прямо в тело службы: номер чата программы записки и карточек пришлют позже, а
-судить его надо уже сейчас. Через программы — только ㊷ (write-message.py) и ㉒ (save-phoenix.py под службой MCP).
+отказов (WriteRefusals.cs) — запросами прямо в тело службы. Последняя часть — программы: номер чата доезжает до службы, отказ
+самой программы посчитан один раз (mezo_refusals.py), сводка (write-refusals.py) говорит правду.
 Живой базы приёмка не касается. Настоящей службы нет — отказ, код 2: судить нечем.
 
-Случаи разделены на пять частей; нарочная поломка гонит только случаи своей части и обязана провалить ровно названные.
-Все поломки вложены в ОДНУ копию исходников службы и включаются переменной среды BITE_WRITE_CHECKS_BREAK; без неё копия
-обязана пройти все случаи (контроль). База и среда случая — устройством bite-card-close-answer.py.
+Случаи разделены на шесть частей; нарочная поломка гонит только случаи своей части и обязана провалить ровно названные.
+Поломки службы вложены в ОДНУ копию её исходников и включаются переменной среды BITE_WRITE_CHECKS_BREAK; без неё копия
+обязана пройти все случаи (контроль). Поломка программы — правка своей копии scripts, сборки она не требует. База и среда
+случая — устройством bite-card-close-answer.py.
 
 ⚖️ ГРАНИЦЫ: пароли и ключи здесь выдуманы; доля верных у подсказки о просьбе здесь не меряется — она снята на записках
 живого контура; доставку сигнала приёмка не проверяет.
@@ -200,7 +201,23 @@ SERVICE_BREAKS = {
         f"+ ({on('text-differs')} ? \"ответь здесь\" : \"читай лентой, не этим сообщением. Отвечать — в ленту.\");", set("㊳㊶")),
     "no-limit": (SIGNAL, "if (to.Count > Most)", f"if (to.Count > Most && !{on('no-limit')})", {"㊶"}),
 }
-BREAK_NAMES = list(SERVICE_BREAKS)
+CHAT_SENT = 'os.environ.get("CLAUDE_CODE_SESSION_ID")'
+# поломки программ: файл scripts, образец (встречается ровно раз), замена, какие случаи обязаны провалиться
+SCRIPT_BREAKS = {
+    "note-chat-lost": ("write-message.py", CHAT_SENT, "None", {"㊻"}),
+    "card-chat-lost": ("backlog.py", CHAT_SENT, "None", {"㊼"}),
+    "broadcast-chat-lost": ("broadcast.py", CHAT_SENT, "None", {"㊽"}),
+    "program-count-off": ("mezo_refusals.py", "    if dry_run:\n        return\n", "    return\n", set("㊸㊺")),
+    "program-dry-counted": ("mezo_refusals.py", "    if dry_run:\n        return\n", "", {"㊹"}),
+    "service-refusal-twice": (
+        "write-message.py", "        sys.exit(code)\n\n    # Исход неизвестен",
+        "        mezo_refusals.count(__file__, request[\"db\"], request[\"role\"], \"feed:note\", \"other\")\n"
+        "        sys.exit(code)\n\n    # Исход неизвестен", {"㊻"}),
+    "days-ignored": ("write-refusals.py", "days=a.days)", "days=3650)", {"㊾"}),
+    "crash-as-refusal": ("write-refusals.py", "        if check.endswith(CRASH):\n", "        if False:\n", {"㊾"}),
+}
+BREAKS = {**SERVICE_BREAKS, **SCRIPT_BREAKS}
+BREAK_NAMES = list(BREAKS)
 
 CASE_NAMES = {
     "①": "записка с паролем: код 1, записки нет, в базе прибавилась только строка счёта",
@@ -245,8 +262,16 @@ CASE_NAMES = {
     "㊵": "копия (--cc): сигнала нет",
     "㊶": "трое — три вызова, четверо — одна строка с командой",
     "㊷": "write-message.py целиком: код 0, номер записки назван, сигнал и подсказка видны",
+    "㊸": "write-message.py отказал сам (адресат, блок кода, основание, повтор): строка счёта на каждый отказ, имя проверки названо",
+    "㊹": "те же отказы вхолостую: коды те же, счёт пуст",
+    "㊺": "save-phoenix.py отказал сам (пустой раздел, чужая правка, резкое сокращение): посчитано",
+    "㊻": "write-message.py из чата другой роли: отказ службы, посчитан один раз; своя роль — пишется",
+    "㊼": "backlog.py из чата другой роли: то же",
+    "㊽": "broadcast.py из чата другой роли: то же",
+    "㊾": "write-refusals.py: пусто — «нет»; число только за срок; сбой проверки — отдельной строкой «⚠️», не отказом",
 }
-PARTS = [set("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭"), set("⑮⑯⑰⑱⑲⑳㉑㉒㉓"), set("㉔㉕㉖㉗㉘㉙㉚"), set("㉛㉜㉝㉞㉟㊱㊲"), set("㊳㊴㊵㊶㊷")]
+PARTS = [set("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭"), set("⑮⑯⑰⑱⑲⑳㉑㉒㉓"), set("㉔㉕㉖㉗㉘㉙㉚"), set("㉛㉜㉝㉞㉟㊱㊲"), set("㊳㊴㊵㊶㊷"),
+         set("㊸㊹㊺㊻㊼㊽㊾")]
 
 
 # ═══ ЗАПРОСЫ ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -796,6 +821,91 @@ def case_42(run):
                  ("сигнал адресату", "session_id=\"local_beta\"" in said), ("подсказка", HINT in said)], r)
 
 
+# ═══ ЧАСТЬ «ПРОГРАММЫ» ══════════════════════════════════════════════════════════════════════════════════════
+def program(run, where: Path, name: str, db: Path, *args, **env) -> kit.Ran:
+    return kit.run_py(run.scripts("real") / name, ["--db", db, *args], env=run.env(where, **env), cwd=where)
+
+
+# ключи write-message.py, код отказа и имя проверки в счёте; последний — повтор записки, записанной перед ним
+OWN_REFUSALS = [(["--to", "НЕТТАКОЙ", "--body", "текст"], 5, "unknown-addressee"), (["--body", "```\nобрыв"], 2, "open-fence"),
+                (["--priority", "critical", "--body", "текст"], 4, "no-basis"), (["--body", "записка пробы"], 3, "duplicate")]
+
+
+def own_refusals(run, tag: str, *more) -> tuple:
+    """Четыре отказа подряд: (база, прогоны, все ли коды те)."""
+    where, db = run.base(tag)
+    first = program(run, where, "write-message.py", db, "--role", A, "--body", "записка пробы")
+    ran = [program(run, where, "write-message.py", db, "--role", "alpha", *args, *more) for args, _code, _check in OWN_REFUSALS]
+    return db, [first, *ran], first.code == 0 and [r.code for r in ran] == [code for _args, code, _check in OWN_REFUSALS]
+
+
+def case_43(run):
+    db, ran, codes = own_refusals(run, "own-refusals")
+    return told([("коды", codes), ("записка одна", notes(db) == 1),
+                 ("счёт", refusals(db) == [(A, "feed:note", check) for _args, _code, check in OWN_REFUSALS])], *ran)
+
+
+def case_44(run):
+    db, ran, codes = own_refusals(run, "own-refusals-dry", "--dry-run")
+    return told([("коды", codes), ("счёт пуст", refusals(db) == [])], *ran)
+
+
+def case_45(run):
+    where, db = run.base("own-refusals-memory")
+    save = [A, "--section", "state"]
+    first = program(run, where, "save-phoenix.py", db, "--role", *save, "--body", "строка раздела пробы\n" * 40)
+    ran = [program(run, where, "save-phoenix.py", db, "--role", *save, *more) for more in (
+        ["--body", "  "], ["--body", "строка раздела пробы", "--expect-version", "77"], ["--body", "коротко"])]
+    return told([("первое сохранение", first.code == 0), ("коды", [r.code for r in ran] == [1, 1, 1]),
+                 ("счёт", refusals(db) == [(A, "memory:save", check) for check in ("empty-body", "stale-version", "shrink")])],
+                first, *ran)
+
+
+def foreign_program(run, tag: str, name: str, target: str, args) -> tuple:
+    """Программа из чата роли B: от имени A — отказ и одна строка счёта, от имени B — запись."""
+    where, db = run.base(tag)
+    seat_chat(db, B, CHAT[B])
+    env = {CHAT_ENV: CHAT[B]}
+    alien = program(run, where, name, db, *args(A), **env)
+    counted = refusals(db)
+    mine = program(run, where, name, db, *args(B), **env)
+    return told([("чужая: код 1", alien.code == 1), ("названа роль чата", f"записан за ролью {B}" in alien.err),
+                 ("посчитано один раз", counted == [(A, target, "foreign-chat")]),
+                 ("своя: код 0", mine.code == 0), ("счёт прежний", refusals(db) == counted)], alien, mine)
+
+
+def case_46(run):
+    return foreign_program(run, "chat-note", "write-message.py", "feed:note", lambda role: ["--role", role, "--body", "записка пробы"])
+
+
+def case_47(run):
+    return foreign_program(run, "chat-card", "backlog.py", "backlog:add", lambda role: [
+        "add", "--role", role, "--actor", role, "--title", "карточка пробы", "--body", "тело", "--done-when", "критерий"])
+
+
+def case_48(run):
+    return foreign_program(run, "chat-broadcast", "broadcast.py", "feed:broadcast", lambda role: ["--role", role, "--body", "объявление"])
+
+
+def case_49(run):
+    where, db = run.base("summary")
+    empty = program(run, where, "write-refusals.py", db, "--line")
+    for hand, target, check, ago in ((A, "feed:note", "foreign-chat,secret", 0), (B, "backlog:claim", "other", 3),
+                                     (A, "feed:note", "duplicate", 10), (C, "feed:note", "foreign-chat:сбой", 1)):
+        kit.write_rows(db, "INSERT INTO audit_log (timestamp, actor_role, action, target, diff_md) "
+                           "VALUES (datetime('now', ?), ?, 'write_refused', ?, ?)", f"-{ago} days", hand, target, check)
+    line = program(run, where, "write-refusals.py", db, "--line")
+    full = program(run, where, "write-refusals.py", db)
+    said = line.out.splitlines()
+    return told([("пусто: код 0 и «нет»", empty.code == 0 and empty.out.strip() == "✅ отказов записи за 7 сут нет"),
+                 ("коды 0", line.code == full.code == 0), ("строк две", len(said) == 2),
+                 ("сбой отдельно", said[:1] == ["⚠️ проверка записи не выполнялась, и записи прошли без неё: чужая роль 1 — за 7 сут"]),
+                 ("число за срок", said[1:] and said[1].startswith("ℹ️ отказов записи за 7 сут: 2 — ")),
+                 ("обе проверки", said[1:] and "чужая роль 1" in said[1] and "пароль или ключ в тексте 1" in said[1]),
+                 ("чья рука", f"чья рука: {B} 1 · {A} 1" in full.out),
+                 ("что писали", "лента (note) 1" in full.out and "карточки (claim) 1" in full.out)], empty, line, full)
+
+
 CASES = dict(zip(CASE_NAMES, [globals()[f"case_{n}"] for n in range(1, len(CASE_NAMES) + 1)]))
 
 
@@ -821,6 +931,16 @@ def service_edits() -> list:
     return edits
 
 
+def broken_script(name: str) -> dict:
+    """Копия программы с поломкой: {файл scripts: текст}. Образец обязан встретиться ровно один раз."""
+    file, anchor, replacement, _expected = SCRIPT_BREAKS[name]
+    text = (kit.SCRIPTS / file).read_bytes().decode("utf-8").replace("\r\n", "\n")
+    if text.count(anchor) != 1:
+        raise kit.Refused(f"поломку вложить некуда: образец встретился в {file} {text.count(anchor)} раз, а нужно ровно 1 — "
+                          f"{anchor.strip()[:90]!r}")
+    return {file: text.replace(anchor, replacement)}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="приёмка проверок записи и счёта отказов")
     ap.add_argument("--break", dest="break_name", choices=BREAK_NAMES, help="только одна нарочная поломка (без ключа — все)")
@@ -833,37 +953,42 @@ def main() -> int:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: настоящей службы нет: {e}. Это не «провал» и не «принята».")
     try:
         edits = service_edits()
+        scripts = {name: broken_script(name) for name in SCRIPT_BREAKS}
         stand = kit.Stand(mezo_stand.new("bite-write-checks-"), real_exe, "")
         stand.build_bases()
         mezo_stand.seed_roles(stand.full_db, ROLES)
-        broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, edits, stand.root / "broken-service")
-        built = ""
+        broken_exe, built = None, ""
+        if any(name in SERVICE_BREAKS for name in names):
+            broken_exe = mezo_stand.build_broken_service(kit.SCRIPTS / kit.CLIENT, edits, stand.root / "broken-service")
     except (kit.Refused, mezo_stand.BrokenServiceRefused) as e:
         if isinstance(e, kit.Refused):
             mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {kit.plain(str(e))[:400]}. Это не «провал» и не «принята».")
-        broken_exe, built = None, kit.plain(str(e))[:300]
+        built = kit.plain(str(e))[:300]
 
     results = run_cases(kit.Run(stand, "clean", {}, real_exe), CASES)
     for case, (ok, detail) in results.items():
         print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {kit.plain(detail)}")
     failed = [case for case, (ok, _d) in results.items() if not ok]
-    if broken_exe is None:
+    if built:
         print(f"\n⛔ нарочные поломки не проверены: копия службы не построена: {built}")
         return mezo_stand.finish(1 if failed else 2)
 
-    control = run_cases(kit.Run(stand, "control", {}, broken_exe, exe_is_broken=True), CASES)
-    off = [case for case, (ok, _d) in control.items() if not ok]
-    print(f"\n   контроль: копия службы с поломками без переключателя — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
+    control, off = {}, []
+    if broken_exe is not None:
+        control = run_cases(kit.Run(stand, "control", {}, broken_exe, exe_is_broken=True), CASES)
+        off = [case for case, (ok, _d) in control.items() if not ok]
+        print(f"\n   контроль: копия службы с поломками без переключателя — {'провалила ' + ' '.join(off) if off else 'как чистая'}")
     for case in off:
         print(f"   {case}: {kit.plain(control[case][1])}")
     failed += [f"контроль-{case}" for case in off]
 
     caught = 0
     for name in names:
-        expected = SERVICE_BREAKS[name][3]
+        expected = BREAKS[name][3]
         part = next(cases for cases in PARTS if expected <= cases)
-        broken = run_cases(kit.Run(stand, f"break-{name}", {}, broken_exe, exe_is_broken=True, switch=name),
-                           [case for case in CASES if case in part])
+        run = (kit.Run(stand, f"break-{name}", scripts[name], real_exe) if name in scripts else
+               kit.Run(stand, f"break-{name}", {}, broken_exe, exe_is_broken=True, switch=name))
+        broken = run_cases(run, [case for case in CASES if case in part])
         fell = {case for case, (ok, _d) in broken.items() if not ok}
         caught += fell == expected
         print(f"{'✅' if fell == expected else '🔴'} нарочная поломка «{name}»: провалились {' '.join(sorted(fell)) or 'никто'} · "
