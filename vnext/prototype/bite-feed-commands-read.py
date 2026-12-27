@@ -244,7 +244,7 @@ class Stand:
             ("INSERT INTO messages (id, writer_role, body_md, timestamp) "
              "VALUES (2, ?, 'вторая записка стенда', '2026-01-01 00:00:00')", OTHER),
             ("INSERT INTO message_addressee (message_id, role, kind) VALUES (2, ?, 'to')", ME),
-            ("INSERT INTO backlog (id, role, title, status, tags) VALUES (1, ?, 'карточка стенда', 'open', 'gordi-issue #1')", ME),
+            ("INSERT INTO backlog (id, role, title, status, tags) VALUES (1, ?, 'карточка стенда', 'open', '[\"gordi-issue #1\"]')", ME),
             ("INSERT INTO backlog (id, role, title, body_md) VALUES (2, ?, 'чужая карточка', 'ждёт ALPHA')", OTHER),
             ("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, 'state', 'память стенда', '2026-01-01 00:00:00')", ME),
             ("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by) "
@@ -665,13 +665,14 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
                     continue
                 r = stand.run(stand.copy_of(name), *args, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
                 said = r.stderr if code else r.stdout + r.stderr
-                bad = [word for word in words or ("",) if f"{word}служба не ответила на запрос: запроса «" not in said]
+                bad = [word for word in words or ("",) if not re.search(re.escape(word) + r"служба не ответила на запрос: (\w+: )?запроса «", said)]
                 checks[f"{call}: код {code}, причина и команда обновления"] = (
                     r.returncode == code and not bad and "-of-tomorrow» служба не знает" in said and "Traceback" not in said
                     and "Обновите контур: update-tools.py --apply" in said and not (code and r.stdout))
                 runs += [] if checks[f"{call}: код {code}, причина и команда обновления"] else [r]
             cards = stand.command("backlog.py", "list", "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
             checks["список карточек работает"] = cards.returncode == 0 and "карточка стенда" in cards.stdout
+            runs += [] if checks["список карточек работает"] else [cards]
             if stand.example:
                 quiet = stand.run(stand.copy_of(EXAMPLE.name), "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
                 checks["пример без --explain молчит"] = (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", "")
