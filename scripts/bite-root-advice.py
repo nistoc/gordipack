@@ -36,8 +36,8 @@ SCRIPTS = pathlib.Path(__file__).resolve().parent
 OK = FAIL = 0
 
 # Нарочная поломка ⑨-бис: признак базы снова «файл есть», как до починки (б).
-BREAK_ANCHOR = "        return Path(path).is_file() and Path(path).stat().st_size > 0\n"
-BREAK_TEXT = "        return Path(path).is_file()\n"
+BREAK_ANCHOR = "        return path.is_file() and path.stat().st_size > 0\n"
+BREAK_TEXT = "        return path.is_file()\n"
 
 
 def case(name, cond, detail=""):

@@ -53,6 +53,8 @@ import mezo_paths  # пути машины выводятся, не впечат
 import mezo_read   # чтение базы — через службу
 import mezo_hints   # карточка #586: лекция ниже показывается роли один раз, дальше — строкой-ссылкой
 
+LIVE = mezo_paths.live_db()
+
 # Ссылка вида «#123». Отсекаем «##» и хвост слова, чтобы не ловить якоря и цвета.
 REF = re.compile(r"(?<![\w#])#(\d{1,5})\b")
 
@@ -249,14 +251,11 @@ CONTINUATION = re.compile(
 QUOTED = re.compile(r"«[^»]{0,80}»|`[^`]{0,80}`")
 
 
-def addresses(text: str) -> list:
-    """[(слово-тип, номер, где начато слово, где стоит номер вместе с «#»)] — пояснённые номера, по порядку.
-    Этим же разбором guard-memory-facts.py находит в памяти ролей карточки, права, записки и события."""
-    found = []
+def find(text: str) -> list:
+    """[(строка, колонка, «#N», окрестность)] — только НЕразрешимые и НЕ цитированные."""
+    ok_at = set()
     for m in EXPLAIN.finditer(text):
-        number = re.search(r"#?\d{1,5}$", m.group(0)).group(0)
-        word = re.match(r"\S+", m.group(0)).group(0).rstrip(".").lower()
-        found.append((word, int(number.lstrip("#")), m.start(), m.end() - len(number)))
+        ok_at.add(m.end() - len(re.search(r"#?\d{1,5}$", m.group(0)).group(0)))
         # ⇒ и дальше по цепочке: пока идут ТОЛЬКО разделители и номера, слово-тип
         #   продолжает их оправдывать. Первое же иное слово обрывает цепочку.
         pos = m.end()
@@ -264,15 +263,8 @@ def addresses(text: str) -> list:
             cont = CONTINUATION.match(text, pos)
             if not cont:
                 break
-            found.append((word, int(cont.group(1)), m.start(),
-                          cont.start(1) - (1 if text[cont.start(1) - 1:cont.start(1)] == "#" else 0)))
+            ok_at.add(cont.start(1) - (1 if text[cont.start(1) - 1:cont.start(1)] == "#" else 0))
             pos = cont.end()
-    return found
-
-
-def find(text: str) -> list:
-    """[(строка, колонка, «#N», окрестность)] — только НЕразрешимые и НЕ цитированные."""
-    ok_at = {at for *_, at in addresses(text)}
     quoted = [(m.start(), m.end()) for m in QUOTED.finditer(text)]
     out = []
     for m in REF.finditer(text):
@@ -436,7 +428,7 @@ def report(text: str, where: str, quiet: bool = False, *, role: str | None = Non
 
 
 def scan(kind: str, last: int) -> int:
-    con = mezo_read.connect(mezo_paths.live_db(), __file__, check=True)
+    con = mezo_read.connect(LIVE, __file__, check=True)
     con.row_factory = sqlite3.Row
     if kind == "cards":
         rows = con.execute("SELECT id, role, title || char(10) || COALESCE(body_md,'') t "
@@ -514,7 +506,7 @@ def main() -> int:
         conn = None
         if args.role:
             try:
-                db_path = Path(args.db) if args.db else mezo_paths.live_db()
+                db_path = Path(args.db) if args.db else LIVE
                 conn = mezo_read.connect(db_path, __file__, quiet=True)
             except (Exception, mezo_read.NoService):   # noqa: BLE001 — беда открытия НЕ дороже полного текста
                 conn = None            # mezo_hints.подсказка(conn=None, ...) печатает целиком

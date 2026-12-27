@@ -237,7 +237,7 @@ internal static class RoleRightsBody
     /// </summary>
     private static CardsConn Connect(BodyOutput io, string db, bool writes)
     {
-        var exists = db.Length == 0 || (!db.Contains('\0') && (File.Exists(db) || Directory.Exists(db) || SqliteDb.MovedAway(db)));
+        var exists = db.Length == 0 || (!db.Contains('\0') && (File.Exists(db) || Directory.Exists(db)));
         if (!exists) throw CardsCommon.Die(io, $"⛔ базы нет: {db}");
         var opened = SqliteDb.CreateNew(db);
         try

@@ -166,7 +166,7 @@ internal static class SetRegistryBody
     }
 
     /// <summary>
-    /// Базы здесь не создают: файла нет — «ERR: БД не найдена». Холостого прогона
+    /// sqlite3.connect(f"file:{db}?mode=rw", uri=True): строка как есть, файла нет — «ERR: БД не найдена». Холостого прогона
     /// с копией в памяти у этого скрипта нет: без --apply он просто не пишет.
     /// </summary>
     private static CardsConn Open(Args a, BodyOutput io)
@@ -175,11 +175,11 @@ internal static class SetRegistryBody
         if (a.Db.Contains('\0')) throw Trace("в пути базы нулевой знак: у скрипта здесь ValueError");
         try
         {
-            return new CardsConn(SqliteDb.OpenExisting(a.Db), io, dry: false);
+            return new CardsConn(SqliteDb.OpenUri($"file:{a.Db}?mode=rw"), io, dry: false);
         }
         catch (SqliteException e) when (CardsCommon.IsOperationalError(e))
         {
-            throw CardsCommon.Die(io, $"ERR: БД не найдена: {a.Db}{e.InBrackets}");
+            throw CardsCommon.Die(io, $"ERR: БД не найдена: {a.Db}");
         }
     }
 

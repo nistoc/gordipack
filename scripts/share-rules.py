@@ -20,8 +20,7 @@
   · ⛔ правила, снятые у нас, НЕ переносятся: соседу нельзя отдавать то, чем мы сами
     не пользуемся. Он получит их как приказ, а у нас они сняты.
 
-Базу соседа читает и пишет ЕГО служба, а свою читает наша: файл базы программа не открывает. Служба соседа бывает старше нашей и
-нашего запроса не знать — тогда отказ говорит обновить контур СОСЕДА. Запись по приглашению (--apply
+Базу соседа читает и пишет ЕГО служба, а свою читает наша: файл базы программа не открывает. Запись по приглашению (--apply
 --invited) — тело «rules-transfer» службы соседа (vnext/service/GordiWall/RulesTransferBody.cs): правила ложатся одной
 транзакцией, целиком или никак, и на каждое — строка его журнала правок.
 КОДЫ: 0 — сделано · 1 — часть правил отклонена или запись не удалась · 6 — ответ службы не разобран: правила могли лечь ·
@@ -37,7 +36,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_read  # noqa: E402
 import mezo_wall  # noqa: E402
-import rule_status  # noqa: E402 — действует ли правило
 
 NEWLINE = chr(10)
 UNKNOWN_OUTCOME_CODE = 6     # тот же код, что у write-message.py и read-broadcasts.py
@@ -70,19 +68,14 @@ def their_client(their_db: pathlib.Path) -> pathlib.Path:
     return their_db.parent / "scripts" / "set-rule.py"
 
 
-def read_theirs(their_db: pathlib.Path, name: str) -> dict:
-    """{ключ: текст} всех правил соседа, снятых тоже, — через службу соседа."""
+def open_theirs(their_db: pathlib.Path, name: str):
+    """База соседа — через службу соседа."""
     try:
-        conn = mezo_read.connect(their_db, their_client(their_db), quiet=True)
-        try:
-            return {key: body for key, body, _locked, _live in conn.named("rule-list")}
-        finally:
-            conn.close()
+        return mezo_read.connect(their_db, their_client(their_db), quiet=True)
     except mezo_read.NoService as e:
-        reason = str(e).removesuffix(" Обновите контур: update-tools.py --apply")
-        print(f"⛔ служба контура «{name}» базу не прочла: {reason}\n"
-              f"   Мимо его службы чужую базу не читаем. Обновить надо контур СОСЕДА, не наш: попроси его выполнить у себя "
-              f"update-tools.py --apply и повтори.", file=sys.stderr)
+        print(f"⛔ служба контура «{name}» базу не прочла: {e}\n"
+              f"   Мимо его службы чужую базу не читаем. Попроси соседа обновить контур (update-tools.py --apply) "
+              f"и повтори.", file=sys.stderr)
         raise
 
 
@@ -138,15 +131,19 @@ def main() -> int:
 
     db = a.db or mezo_paths.live_db()
     ours = mezo_read.connect(db, __file__)
-    donor = ours.named("meta-value", key="group_name").fetchone()
+    donor = ours.execute("SELECT value FROM meta WHERE key='group_name'").fetchone()
     donor = donor[0] if donor else "неизвестный контур"
     their_db = neighbour(ours, a.to)
-    hers = read_theirs(their_db, a.to)
+    theirs = open_theirs(their_db, a.to)
 
     donor_root = mezo_paths.container_root(__file__)
     their_root = their_db.parent.parent
 
-    mine = {key: (body, locked) for key, body, locked, live in ours.named("rule-list") if rule_status.in_force(body, live)}
+    mine = {r[0]: (r[1], r[2]) for r in ours.execute(
+        "SELECT rule_key, body, locked_by FROM rules "
+        "WHERE status IS NULL OR status != 'revoked'")}
+    hers = {r[0]: r[1] for r in theirs.execute("SELECT rule_key, body FROM rules")}
+    theirs.close()
 
     # ⚖️ Расписку о переносе при сличении СНИМАЕМ: иначе уже отданное правило вечно числится
     # «разошедшимся» — только потому, что мы сами приписали ему сверху три строки. Замер бы
@@ -179,7 +176,7 @@ def main() -> int:
     plan, refused = [], []
     for k in keys:
         if k not in mine:
-            row = ours.named("rule-one", key=k).fetchone()
+            row = ours.execute("SELECT status FROM rules WHERE rule_key=?", (k,)).fetchone()
             refused.append((k, "снято у нас — отдавать нельзя" if row else "у нас такого нет"))
             continue
         body = HEAD_FMT.format(donor=donor, when=when) + retarget(mine[k][0], donor_root, their_root)
