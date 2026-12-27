@@ -90,8 +90,8 @@ def build_db(path, push_version=PUSH_VERSION, trace=True, frozen=None, push="tom
     with_field = frozen is not None or push == "field"
     con = sqlite3.connect(path)
     con.execute("CREATE TABLE rules (id INTEGER PRIMARY KEY, rule_key TEXT, body TEXT,"
-                " locked_by TEXT, version INTEGER"
-                + (", status TEXT, revoked_at TEXT, revoked_by TEXT, updated_at TEXT,"
+                " locked_by TEXT, version INTEGER, updated_at TEXT"
+                + (", status TEXT, revoked_at TEXT, revoked_by TEXT,"
                    " authorized TEXT, source_ref TEXT" if with_field else "") + ")")
     con.execute("CREATE TABLE audit_log (id INTEGER PRIMARY KEY, target TEXT)")
     con.execute("INSERT INTO rules (rule_key, body, locked_by, version) VALUES (?,?,?,?)",

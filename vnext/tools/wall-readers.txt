@@ -32,7 +32,6 @@ vnext/prototype/guard-role-standard.py · остаётся · мест 2 · св
 vnext/prototype/guard-section-lag.py · остаётся · мест 1 · своя подставная база самопроверки
 vnext/prototype/guard-seed-rules.py · остаётся · мест 1 · временная база, в которую разбирается посев правил
 vnext/prototype/guard-stale-commands.py · остаётся · мест 1 · своя подставная база самопроверки
-scripts/rules-from-pack.py · остаётся · мест 1 · открывает базу правил пакета, а не контура
 vnext/prototype/scratch-folders.py · остаётся · мест 1 · открывает файлы баз в черновых папках, а не базу контура: ищет копии
 vnext/tools/build-pack-rules-db.py · остаётся · мест 3 · сборка пакета: строит базу правил пакета, базы контура не касается
 vnext/tools/diff-schema-sample.py · остаётся · мест 2 · сборка пакета: сличает образец схемы с базой контура, в работе контура не участвует

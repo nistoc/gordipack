@@ -409,6 +409,13 @@ jobs:
         if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-named.py --break
 
+      # Запросы к правилам, правам и ролям лежат в службе; текст SQL к любой таблице в программах — только в местах из
+      # перечня с причинами, а действует ли правило, решает одно условие на всех. С --break — десять нарочных поломок, пять из
+      # них в копиях службы.
+      - name: Приёмка именованных запросов к правилам, правам и ролям (bite-rules-named.py)
+        if: matrix.part == 4
+        run: python pack/vnext/prototype/bite-rules-named.py --break
+
       # Большой раздел памяти разгружается строками, и кусок архива отдаётся дословно: блок в 190 000 знаков внутри одной пары
       # оград делится, непарная ограда и чужая версия — отказ. С --break — восемь нарочных поломок, заменами в копии программы.
       - name: Приёмка переноса памяти строками (bite-memory-archive-lines.py)
@@ -705,6 +712,12 @@ jobs:
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-feed-named.py
+
+      # Та же приёмка, что в задании python: ответы на те же вопросы даёт winsqlite3.
+      - name: Приёмка именованных запросов к правилам, правам и ролям (bite-rules-named.py)
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-rules-named.py
 
       # Та же приёмка, что в задании python: концы строк в файлах выгрузок и смерть процесса службы здесь — по-виндоусовски.
       - name: Приёмка чтения базы выгрузками и замерами через службу (bite-exports-read.py)
