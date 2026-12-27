@@ -10,11 +10,11 @@ backlog_view.py — ОДНО место, откуда берётся ответ 
 🎯 ⇒ Список, который надо позвать, надо помнить. Здесь он встраивается в ДВА вывода,
 которые роль и так читает: ленту (каждый синк) и сохранённую память (каждое пробуждение).
 
-⚠️ ПОЧЕМУ ОТДЕЛЬНЫЙ МОДУЛЬ, А НЕ ДВЕ КОПИИ ЗАПРОСА. Предикат «открытые карточки роли»
-уже живёт в backlog.py (`list`). Скопировав его в читалку и в сохранённую память, я получил бы ТРИ
-правды об одном: критерий #112 ② требует, чтобы список в сохранённой памяти СОВПАДАЛ с `backlog.py
-list --role <та же роль>`, а разошлись бы они молча — при первой же правке предиката
-в одном месте из трёх. Константы поэтому импортируются ИЗ backlog.py, а не повторяются.
+⚠️ ПОЧЕМУ ОТДЕЛЬНЫЙ МОДУЛЬ, А НЕ ДВЕ КОПИИ. Критерий #112 ② требует, чтобы список в сохранённой памяти
+СОВПАДАЛ с `backlog.py list --role <та же роль>`. Какие карточки открыты, решает служба: здесь — её запрос
+card-list, у команды list — тело backlog-read. Что перечни состояний у них одни, сличает приёмка
+bite-feed-named.py, случай ④. Порядок и просрочку объявлений считают функции backlog.py — они импортируются,
+а не повторяются.
 
 Зовут: read-messages.py (хвост батча, пять первых и число остальных) · read-phoenix.py (§4½, список
 целиком: память читают один раз при пробуждении, и дело, которого там нет, роль сочтёт несуществующим) —
@@ -24,9 +24,8 @@ list --role <та же роль>`, а разошлись бы они молча 
 
 from pathlib import Path
 
-from backlog import (OPEN_STATUSES, PRIORITY_ORDER,      # ЕДИНСТВЕННЫЙ источник предиката
-                     active_pool_tracks, pool_sort_key,  # и порядка «пул первым» (шаг 0, 27.08)
-                     live_and_overdue, pool_open_ids)    # и просрочки объявлений (П②, 27.08)
+from backlog import (active_pool_tracks, pool_sort_key,  # порядок «пул первым» (шаг 0, 27.08)
+                     live_and_overdue, pool_open_ids)    # и просрочка объявлений (П②, 27.08)
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.as_posix()
 
@@ -50,12 +49,7 @@ def open_cards(conn, role):
     уже стоило фантома «синк умер 2 часа назад».
     """
     roles = [role.upper(), "SHARED"]
-    params = roles + list(OPEN_STATUSES)
-    rows = conn.execute(
-        "SELECT id, role, title, status, priority, done_when, "
-        "       CAST(julianday('now') - julianday(created_at) AS INTEGER), parent_track "
-        f"FROM backlog WHERE role IN ({','.join('?' * len(roles))}) "
-        f"AND status IN ({','.join('?' * len(OPEN_STATUSES))})", params).fetchall()
+    rows = [r[:8] for r in conn.named("card-list", role=None, open=1, texts=0) if r[1] in roles]
     # Порядок — ИМПОРТИРОВАННЫМ ключом backlog.py (пул первым, дальше срочность и номер):
     # критерий #112 ② требует, чтобы этот список совпадал с `backlog.py list` — своя копия
     # сортировки разошлась бы с ним молча. parent_track стоит ПОСЛЕДНИМ полем: ключ так ждёт.

@@ -76,7 +76,7 @@ sys.exit(done.returncode)
 '''
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случай) ════════════════════════════════════════════════
-CHATS, QUERIES = "MemoryWriteBody.Chat.cs", "ReadQueries.cs"
+CHATS, QUERIES = "MemoryWriteBody.Chat.cs", "ReadQueries.Memory.cs"
 SERVICE_BREAKS = {
     "kept-not-checked": (w.ARCHIVE, "StringComparison.Ordinal))) is { } stray)\n",
                          "StringComparison.Ordinal))) is { } stray\n                && !BiteBroken(\"kept-not-checked\"))\n", "⑦"),
