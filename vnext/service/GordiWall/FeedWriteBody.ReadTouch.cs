@@ -165,7 +165,7 @@ internal static partial class FeedWriteBody
         if (conn.One(ChatSeenRow, role, chat) is not null) return [];
         var (foreign, mineToo) = ForeignOwners(conn, chat, role);
         // чужой чат: ни возврата, ни строки chat_seen
-        if (foreign.Count > 0 && role.Length == 0)
+        if (foreign.Count > 0)
         {
             if (!mineToo) return [];
             return [$"⚠️ отметка прочитанного не возвращается: номер чата {PyText.Head(chat, 8)}… записан в реестре чатов "
