@@ -38,7 +38,7 @@
   ㉘ служба прежнего выпуска имени запроса не знает: команды отвечают кодом 69, кто падать не вправе — говорит об этом строкой;
     перечень программ и их слов — OLD_SERVICE
   ㉙ правило, заменённое другим, не действует: ритм, форма ответа и просмотр базы в сводке — «снято» или «не активно», будильник не
-    заводится, шапки о переходе нет, строки сна нет, фаза не пишется; действующих в сводке одно, снятых после сохранения памяти шесть, всего семь
+    заводится, шапки о переходе нет, строки сна нет; действующих в сводке одно, снятых после сохранения памяти шесть, всего семь
 
 Открытия и запуски службы считает ловушка sys.addaudithook: она подключается к каждому запуску через sitecustomize.
 
@@ -56,7 +56,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -190,7 +189,6 @@ SLEEP_LINE = "import sys, sync_backoff\nprint(sync_backoff.reader_line(*sys.argv
 OLD_SERVICE["rule|role|right|meta"] = (
     ("rules-from-pack.py", NO_SERVICE, ()),
     ("rules-from-pack.py --summary", 2, ()),
-    ("rules-from-pack.py --summary --source pack", 2, ()),       # так её зовёт обновление контура
     ("share-rules.py --to near --diff", NO_SERVICE, ()),
     (f"role-brief.py --role {ME}", NO_SERVICE, ()),
     (f"role-card.py --role {ME}", NO_SERVICE, ()),
@@ -251,9 +249,6 @@ class Stand:
             [{"number": n, "title": f"заявка {n}", "createdAt": "2026-01-02T03:04:05Z", "comments": []} for n in (1, 2)]),
             encoding="utf-8")
         (root / "letter.md").write_text("Текст письма стенда.\n", encoding="utf-8")
-        (root / "pack" / "rules").mkdir(parents=True)
-        with closing(sqlite3.connect(root / "pack" / "rules" / "pack-rules.db")) as pack:
-            pack.execute("CREATE TABLE pack_rules (rule_key TEXT)")
         self.exe = str(mezo_wall.locate(SCRIPTS / "mezo_wall.py"))
         self.service(self.exe)
         self.build_base()
@@ -288,7 +283,10 @@ class Stand:
             ("INSERT INTO backlog (id, role, title, body_md) VALUES (2, ?, 'чужая карточка', 'ждёт ALPHA')", OTHER),
             ("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, 'state', 'память стенда', '2026-01-01 00:00:00')", ME),
             ("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by) "
-             "VALUES (?, 'умение стенда', 'проверено на стенде', '2026-01-01 00:00:00 UTC', ?)", ME, ME)):
+             "VALUES (?, 'умение стенда', 'проверено на стенде', '2026-01-01 00:00:00 UTC', ?)", ME, ME),
+            # записей роли после сохранения памяти — четыре, записка случая ⑥ станет пятой: тогда и звучит напоминание
+            *(("INSERT INTO backlog_events (backlog_id, at, actor_role, event_type) VALUES (1, ?, ?, 'comment')",
+               f"2026-01-02 00:0{i}:00", ME) for i in range(4))):
             con.execute(sql, values)
         con.commit()
         con.close()
@@ -466,7 +464,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             "номер назван": f"OK #3 [{ME}]" in sent.stdout, "записка одна": stand.rows("SELECT count(*) FROM messages") == [(3,)],
             "повтор называет её номер": "ЧТО #3 " in again.stderr,
             "молчащий адресат назван": "НЕ ПОДАВАЛ ПРИЗНАКОВ ЖИЗНИ" in sent.stdout,
-            "память роли названа": f"ПАМЯТЬ РОЛИ {ME} НЕ ПОДТВЕРЖДАЛАСЬ" in sent.stdout}, dry, sent, again)
+            "память роли названа": f"⏳ память роли {ME} (раздел state) сохранена" in sent.stdout}, dry, sent, again)
     if wanted("⑦"):
         r = stand.run("vnext-tools/role-card.py", "--role", ME)
         case("⑦", "карточка роли собрана по базе", {**answered(r), "зона": "зона стенда" in r.stdout, "умение": "умение стенда" in r.stdout}, r)
@@ -556,7 +554,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             **answered(r), "записка одна": stand.rows("SELECT count(*) FROM messages") == [(3,)], "номер назван": f"OK #3 [{ME}]" in r.stdout,
             "молчание адресатов не проверено": "давно ли молчат адресаты, не проверено" in r.stderr,
             "достижимость не сверена": "НЕ сверена: служба не ответила — " in r.stdout,
-            "подсказка о памяти не собрана": "подсказку о памяти собрать не удалось: служба не ответила — " in r.stdout}, r)
+            "подсказка о памяти не собрана": "давно ли сохранена память, узнать не удалось: " in r.stdout}, r)
     if wanted("⑰"):
         stand.service(sys.executable)
         r = stand.command(*commands["①"], FEED_SERVICE=stand.exe, FEED_STOP_AFTER="12")
@@ -720,8 +718,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
                 bad = [word for word in words or ("",) if not re.search(re.escape(word) + r"служба не ответила на запрос: (\w+: )?запроса «", said)]
                 checks[f"{call}: код {code}, причина и команда обновления"] = (
                     r.returncode == code and not bad and "-of-tomorrow» служба не знает" in said and "Traceback" not in said
-                    # из отказа сводки правил (код 2) обновление показывает только последнюю строку
-                    and "Обновите контур: update-tools.py --apply" in ("".join(said.splitlines()[-1:]) if code == 2 else said)
+                    and "Обновите контур: update-tools.py --apply" in said
                     and not (code and len(r.stdout.splitlines()) > (name == "read-phoenix.py")))
                 runs += [] if checks[f"{call}: код {code}, причина и команда обновления"] else [r]
             cards = stand.command("backlog.py", "list", "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
@@ -752,8 +749,6 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         brief, prompts, woke, counted, phase, sleep = (stand.command(*call) for call in (
             ("role-brief.py", "--role", OTHER), commands["②"], ("read-phoenix.py", "--role", ME), ("stats.py", "--json"), ("md-phase.py",),
             ("sleep_line.py", str(stand.db), ME)))
-        kept = "SELECT (SELECT count(*) FROM audit_log), (SELECT count(*) FROM meta WHERE key = 'md_phase')"
-        before, written = stand.rows(kept), stand.command("md-phase.py", "--set", "3", "--actor", OTHER)
         changed = woke.stdout.partition("САМОГО СТАРОГО РАЗДЕЛА ПАМЯТИ: ")[2].splitlines()[:3]
         replaced = " · ".join(f"⚰️{key} v1 (superseded)" for key in reversed(ASKED_RULES))
         case("㉙", "заменённое правило не действует ни в одной программе", {
@@ -768,10 +763,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             and changed[1:2] == [f"   {replaced} · ⚰️revoked-rule v1 (revoked) · live-rule v1"] and "из них СНЯТЫХ: 6 " in changed[2],
             "числа контура — все правила": counted.returncode == 0 and json.loads(counted.stdout)["totals"]["rules"] == 7,
             "фаза перехода: правило снято": "правило перехода снято (status = superseded)" in phase.stdout,
-            "запись фазы: отказ": written.returncode == 2 and "снято (status = superseded)" in written.stderr and not written.stdout,
-            "запись фазы: база не тронута": stand.rows(kept) == before and before[0][1] == 0,
             "сон: строки нет, счёт нового есть": sleep.stdout.startswith("📬 с прошлого чтения: ") and "СЛЕДУЮЩАЯ СВЕРКА" not in sleep.stdout},
-             brief, prompts, woke, counted, phase, written, sleep)
+             brief, prompts, woke, counted, phase, sleep)
     return failed
 
 
@@ -793,14 +786,14 @@ BREAKS = (
     ("проверки до записи открывают базу сами", "write-message.py", "        return mezo_read.connect(db_path, __file__, timeout=5)\n",
      "        return sqlite3.connect(db_path)\n", "⑥"),
     ("о конце холостого прогона не сказано", "dryrun.py", "    atexit.register(_finish, None)\n", "", "⑥"),
-    ("подсказка о памяти открывает базу сама", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
-     "con = sqlite3.connect(db_path)", "⑥"),
+    ("подсказка о памяти открывает базу сама", "mezo_memory.py", "contextlib.closing(mezo_read.connect(db, script_file, quiet=True))",
+     "contextlib.closing(sqlite3.connect(db))", "⑥"),
     ("службы нет до записи — слова потеряны", "write-message.py", "    except mezo_read.NoService:\n        _stop_without_service(lost)\n",
      "    except ZeroDivisionError:\n        _stop_without_service(lost)\n", "⑮"),
     ("отказ после записи роняет записку", "write-message.py", "    except mezo_read.NoService as e:\n        print(\"⚠️ давно",
      "    except ZeroDivisionError as e:\n        print(\"⚠️ давно", "⑯"),
-    ("отказ подсказки о памяти роняет записку", "write-message.py", "    except mezo_read.NoService as exc:     # записка уже",
-     "    except ZeroDivisionError as exc:     # записка уже", "⑯"),
+    ("отказ подсказки о памяти роняет записку", "mezo_memory.py", "    except (sqlite3.Error, mezo_read.NoService) as e:\n        print(f\"  (давно ли",
+     "    except ZeroDivisionError as e:\n        print(f\"  (давно ли", "⑯"),
     ("карточка роли открывает базу сама", "role-card.py", "con = mezo_read.connect(db, __file__)\n    con.row_factory",
      "con = " + OPEN_ITSELF + "\n    con.row_factory", "⑦"),
     ("напоминание открывает базу само", "hook-unread-digest.py", "con = mezo_read.connect(db, __file__, timeout=1.0, quiet=True)",
@@ -818,8 +811,8 @@ BREAKS = (
     ("без клиента службы пример падает", "unread-notes.py", "    except ImportError as err:", "    except ZeroDivisionError as err:", "⑭"),
     ("без службы пример шумит", "unread-notes.py", "timeout=0.5, quiet=True)", "timeout=0.5)", "⑭"),
     ("чтение через службу сочтено записью мимо неё", GUARD_STEP, ' and not source.startswith("mezo_read.connect(")', "", "⑳"),
-    ("писатель ленты открывает базу сам", "write-message.py", "con = mezo_read.connect(db_path, __file__, quiet=True)",
-     "con = sqlite3.connect(db_path)", "⑳"),
+    ("писатель ленты открывает базу сам", "write-message.py", "conn = mezo_read.connect(db_path, __file__, timeout=5, quiet=True)",
+     "conn = sqlite3.connect(db_path)", "⑳"),
     ("право печатается началом", "role-brief.py", "out += whole(scope, ", "out += whole((scope or '')[:90], ", "㉑"),
     ("навыки под задачу печатаются началом", "role-brief.py", "out += whole(skills or ", "out += whole((skills or '')[:150] or ", "㉑"),
     ("умение печатается началом", "role-brief.py", 'out += whole(f"{skill} (замер {mat[:10]}"', 'out += whole(f"{skill[:80]} (замер {mat[:10]}"', "㉑"),
@@ -881,11 +874,6 @@ BREAKS = (
     ("снятые после сохранения памяти не сосчитаны", "machine_layer.py", 'dead_count = sum(1 for _, _, st in fresh if st != "active")',
      "dead_count = 0", "㉙"),
     ("число правил потеряно", "stats.py", 'rules = len(_rows(lambda: conn.named("rule-list")))', "rules = 0", "㉙"),
-    ("сводка правил отвечает кодом службы", "rules-from-pack.py", "    except mezo_read.NoService:\n        return 2 ",
-     "    except mezo_read.NoService:\n        raise ", "㉘"),
-    ("последняя строка отказа сводки правил — без причины", "rules-from-pack.py", "    except mezo_read.NoService:\n        return 2 ",
-     "    except ZeroDivisionError:\n        return 2 ", "㉘"),
-    ("фаза записана по заменённому правилу", "md-phase.py", 'if state != "active":', 'if state in ("нет", "revoked"):', "㉙"),
     ("сон по заменённому правилу", "sync_backoff.py", 'return bool(row) and row[0] == "active"', 'return bool(row) and row[0] != "revoked"', "㉙"),
 )
 

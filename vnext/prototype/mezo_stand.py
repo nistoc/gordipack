@@ -194,6 +194,7 @@ import atexit
 import contextlib
 import datetime as dt
 import gc
+import hashlib
 import io
 import json
 import math
@@ -1104,6 +1105,21 @@ def seed_roles(db, names) -> list[str]:
     if lost:
         raise SystemExit(f"ERR: seed_roles: роли не легли в базу {db}: {', '.join(lost)}")
     return names
+
+
+def content_digest(db) -> str:
+    """Отпечаток СОДЕРЖИМОГО базы — схема и строки всех таблиц, а не байты файла, — без счёта отказов записи.
+
+    Отказ записи сам строка журнала (audit_log, action 'write_refused') и шаг его счётчика номеров. «Отказано, база не
+    изменилась» значит «ничего, кроме этой строки»; сам счёт судит bite-write-checks.py."""
+    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    try:
+        kept = [line for line in con.iterdump()
+                if not (line.startswith('INSERT INTO "audit_log"') and ",'write_refused'," in line)
+                and not line.startswith("INSERT INTO \"sqlite_sequence\" VALUES('audit_log',")]
+    finally:
+        con.close()
+    return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
 
 
 def traces(db, marks) -> dict:

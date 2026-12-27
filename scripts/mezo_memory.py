@@ -11,6 +11,8 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
   · parts ........................ что из памяти ролей в этой базе заведено;
   · write ........................ позвать службу и разобрать исход;
   · records_part, records_lines .. куски раздела для записей и строки об итоге;
+  · mark_of, bare, similar_line .. узнать строку с запретом или обязательством и найти похожую на неё;
+  · print_save_reminder .......... напомнить о сохранении памяти (его зовут write-message.py и backlog.py);
   · tool_path .................... где лежит инструмент второго каталога: его команду печатают роли.
 
 ⚖️ ТРИ ИСХОДА ВЫЗОВА, И ОНИ НЕ СЛИВАЮТСЯ:
@@ -23,9 +25,12 @@ vnext/service/GordiWall/MemoryWriteBody*.cs. Она же её и читает (m
 живут в обоих каталогах. Правишь один — правь оба (сверяет vnext/tools/guard-pack-pairs.py).
 """
 
+import contextlib
+import difflib
 import hashlib
 import importlib.util
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -157,6 +162,74 @@ def records_lines(records, reason, command, dry, only_changes=False):
         + [f"   {lost_line(r)}" for r in lost]
 
 
+# ───────────────────────────── запреты и обязательства ─────────────────────────────
+# Строку, где переписано одно слово, отчёт о сохранении считает правкой, а не потерей: «нельзя» → «можно» и выпавшее
+# «кроме» роль не увидела бы. Поэтому такие строки программа узнаёт сама и показывает парой «было → стало».
+# Слова выбраны замером: из 561 сохранения за 30 суток строки показали бы 62, не больше двух за раз; лишняя — одна из десяти.
+# Не взяты: «кроме», «должно», «обязан» — без другого слова из перечня это почти всегда не запрет; «⛔» — половина лишних.
+# «Без слова владельца не …»: между «слова» и «не» — до двух слов, это добавлено после замера. «Без слова прощания он не
+# ушёл» узнаётся тоже: лишняя пара дешевле пропущенного запрета.
+# Метка в начале строки снимает сомнение: [запрет] и [обязательство] — да, [обычная] — нет.
+BAN = re.compile(r"(?<![а-яё])(?:нельзя|(?<!не )запрещ(?:ено|ён|ена|ены|аю)|не (?:трога|удаля|отправля|стира)(?:ть|й|йте|ю|ем)"
+                 r"|не пуш(?:ить|у|им)|только по (?:[а-яё]+ ){0,2}(?:слову|разрешению)"
+                 r"|без (?:[а-яё]+ ){0,2}(?:слова|разрешения) (?:[а-яё]+ ){0,2}не)(?![а-яё])", re.I)
+DUTY = re.compile(r"(?<![а-яё])(?:обеща(?:л|ла|ли|ю|ем)|должна|жд(?:у|ём|ем))(?![а-яё])", re.I)
+LABEL = re.compile(r"^(\s*(?:(?:[-*•]|\d+[.)])\s+)?)\[(запрет|обязательство|обычная)\]\s*", re.I)
+
+
+def mark_of(line):
+    """→ «запрет» · «обязательство» · None. Метка сильнее слов; снятое («⚰️», «~~») — уже не запрет."""
+    label = LABEL.match(line)
+    if label:
+        return None if label[2].lower() == "обычная" else label[2].lower()
+    if "⚰" in line or "~~" in line:
+        return None
+    return "запрет" if BAN.search(line) else "обязательство" if DUTY.search(line) else None
+
+
+def bare(line):
+    """Строка без метки и крайних пробелов: поставить или снять метку — не правка текста."""
+    return LABEL.sub(r"\1", line).strip()
+
+
+def similar_line(line, others, cutoff):
+    """Самая похожая на line строка из others — без различия регистра — или None."""
+    folded = {other.casefold(): other for other in reversed(others)}
+    whole = next((other for key, other in folded.items() if line.casefold() in key), None)
+    found = [] if whole else difflib.get_close_matches(line.casefold(), list(folded), 1, cutoff)
+    return whole or (folded[found[0]] if found else None)
+
+
+# ───────────────────────────── напоминание о сохранении ─────────────────────────────
+# Числа — замером за 30 суток: при часе и пяти записях напоминание у каждой команды звучало бы до 6 раз в сутки у одной
+# роли; у каждой пятой записи — 1,7 раза у неё и реже раза в три дня у остальных.
+SAVE_HOURS = 1
+SAVE_EVERY = 5
+
+
+def print_save_reminder(script_file, db, role):
+    """Сказать роли, что память отстала от работы: прошло больше SAVE_HOURS и записей с тех пор — 5, 10, 15…
+    Зовут после состоявшейся записи. Сбой напоминания её не отменяет: он назван строкой."""
+    try:
+        with contextlib.closing(mezo_read.connect(db, script_file, quiet=True)) as conn:
+            row = conn.named("memory-work-since-save", role=role).fetchone()
+    except (sqlite3.Error, mezo_read.NoService) as e:
+        print(f"  (давно ли сохранена память, узнать не удалось: {one_line(e)})")
+        return
+    if row is None:
+        return
+    section, seconds, records = row
+    if seconds <= SAVE_HOURS * 3600 or not records or records % SAVE_EVERY:
+        return
+    here = Path(__file__).resolve().parent
+    command = f"python {(here / 'save-phoenix.py').as_posix()} --role {role}"
+    if Path(db).resolve() != (here.parent / "mezosync.db").resolve():      # база не та, что рядом со скриптом
+        command += f" --db {Path(db).as_posix()}"
+    print(f"⏳ память роли {role} (раздел {section}) сохранена {seconds // 3600} ч назад, с тех пор {records} записей. Порог "
+          f"объёма раздела запись НЕ останавливает: {command} --section {section} --file <файл>")
+    print(f"   правок нет — отметь взгляд: {command} --section {section} --confirm")
+
+
 # ───────────────────────────── ответ службы ─────────────────────────────
 
 def _count(value, least=0):
@@ -211,6 +284,11 @@ def _stored_ok(stored):
                               and isinstance(stored.get("sha256"), str))
 
 
+def _last_chat_ok(chat):
+    """Кто записал прошлую версию раздела; None — служба прежнего выпуска, она об этом не говорит."""
+    return chat is None or (isinstance(chat, dict) and chat.get("state") in ("none", "same", "other", "foreign", "unknown"))
+
+
 def _answer_ok(answer, request):
     """Каждый факт, по которому печатает инструмент, назван и допустим; холостой ли прогон — как просили."""
     if not isinstance(answer, dict) or answer.get("dry_run") is not request["dry_run"]:
@@ -235,7 +313,7 @@ def _answer_ok(answer, request):
         return _hour(answer.get("at"))
     return (_hour(answer.get("saved_at")) and _count_or_none(answer.get("version", 0), 1)
             and _count_or_none(answer.get("archived", "")) and _stored_ok(answer.get("stored", 0))
-            and _lost_ok(answer, request.get("lost")))
+            and _lost_ok(answer, request.get("lost")) and _last_chat_ok(answer.get("last_chat")))
 
 
 def _parsed(out, request):
@@ -279,7 +357,8 @@ def write(script_file, request, look):
         # Служба отказала до записи или откатила всё: из этого вызова в базе ничего нет
         for i, line in enumerate(said):
             print(f"⛔ {line}" if i == 0 and line.startswith(lost) else line, file=sys.stderr)
-        if code == 64:
+        # Запреты, оставленные в разделе при переносе (ключ «kept»), служба прежнего выпуска считает лишними знаками
+        if code == 64 or (request.get("kept") and "Знаки не сошлись" in err):
             print(f"⛔ {lost}: служба не приняла запрос. Если служба старше этого инструмента — сначала собери и "
                   f"проверь службу его выпуска (порядок — в UPGRADE.md выпуска).", file=sys.stderr)
         sys.exit(code)
