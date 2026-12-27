@@ -74,41 +74,40 @@ def _q1(conn, sql, params=()):
         return None
 
 
-def collect(conn, since_min):
-    win = f"-{int(since_min)} minutes"
+def _rows(read):
+    """Строки именованного запроса; таблицы в этой базе нет — пусто."""
+    try:
+        return read().fetchall()
+    except sqlite3.OperationalError:
+        return []
 
+
+def collect(conn, since_min):
     group = _q1(conn, "SELECT value FROM meta WHERE key='group_name'") or "?"
-    # ⚡ Вид: статистика меряет контур ЗА ВСЁ ВРЕМЯ, и перенос старых записок в архив
+    # ⚡ Вся лента, с архивом: статистика меряет контур ЗА ВСЁ ВРЕМЯ, и перенос старых записок в архив
     # не должен показывать «лента усохла» (карточка #538 шаг ③).
-    total_msg = _q1(conn, "SELECT COUNT(*) FROM messages_all") or 0
-    roles = _q1(conn, "SELECT COUNT(DISTINCT writer_role) FROM messages") or 0
+    authors = _rows(lambda: conn.named("feed-authors-all"))
+    total_msg = sum(notes for _role, notes, *_ in authors)
+    roles = len(_rows(lambda: conn.named("feed-authors-live")))
     rules = _q1(conn, "SELECT COUNT(*) FROM rules") or 0
 
-    recent = _q1(conn,
-        "SELECT COUNT(*) FROM messages WHERE timestamp >= datetime('now', ?)", (win,)) or 0
+    recent = sum(n for (n,) in _rows(lambda: conn.named("feed-recent-count", minutes=int(since_min))))
 
     # per-role: всего сообщений + время последней ноты (liveness)
-    per_role = {}
-    try:
-        for role, cnt, last in conn.execute(
-            "SELECT writer_role, COUNT(*), MAX(timestamp) FROM messages_all GROUP BY writer_role ORDER BY writer_role"):
-            per_role[role] = {"messages": cnt, "last": last}
-    except sqlite3.OperationalError:
-        pass
+    per_role = {role: {"messages": cnt, "last": last} for role, cnt, last in authors}
 
-    # ошибки двойной записи
-    dwerr_open = _q1(conn,
-        # ⚡ Вид: незакрытая ошибка двойной записи не гаснет от возраста (карточка #538 шаг ③).
-        "SELECT COUNT(*) FROM messages_all WHERE tags LIKE '%\"DWERR\"%' AND (resolved IS NULL OR resolved=0)") or 0
-    dwerr_total = _q1(conn, "SELECT COUNT(*) FROM messages_all WHERE tags LIKE '%\"DWERR\"%'") or 0
+    # ошибки двойной записи — по всей ленте: незакрытая не гаснет от возраста (карточка #538 шаг ③).
+    # ⚡ Поле resolved — шестое в строке запроса
+    resolved = [row[5] for row in _rows(lambda: conn.named("feed-write-errors"))]
+    dwerr_open, dwerr_total = sum(not done for done in resolved), len(resolved)
 
     # phoenix — сохранённая память ролей
     phoenix_cnt = _q1(conn, "SELECT COUNT(*) FROM phoenix") or 0
 
     # отметки прочитанного — отставание ролей
+    max_id = next((last or 0 for (last,) in _rows(lambda: conn.named("feed-last-live", not_by=None))), 0)
     cursors = {}
-    try:
-        max_id = _q1(conn, "SELECT MAX(id) FROM messages") or 0
+    for name, last, _at in _rows(lambda: conn.named("feed-marks", role=None)):
         # В read_cursors живут ДУБЛИ ПО РЕГИСТРУ: живые 'COORD'/'ING'… и мёртвые
         # 'coord'/'ing'… (last_read_id=0, реликт инициализации 2026-07-11 20:59).
         # SQLite сортирует BINARY ⇒ uppercase раньше lowercase ('C'=67 < 'c'=99), и при
@@ -117,15 +116,11 @@ def collect(conn, since_min):
         # ОБРАТНОЕ истине: скрывала и тех, кто уже перешёл, и тех, кто отстал.
         # Нашёл ING (#2029) живым фактом: догнал курсор до 0 — метрика не заметила.
         # ЛЕЧИМ КОРЕНЬ, А НЕ ДАННЫЕ (его же довод): удалить дубли — дисциплина, они
-        # вернутся при следующей инициализации и метрика снова тихо соврёт. Агрегируем
-        # в SQL по регистр-независимому ключу и берём МАКСИМУМ: ноль-дубль проигрывает
+        # вернутся при следующей инициализации и метрика снова тихо соврёт. Складываем
+        # по регистр-независимому ключу и берём МАКСИМУМ: ноль-дубль проигрывает
         # живой строке, а не затирает её.
-        for role, lr in conn.execute(
-                "SELECT UPPER(reader_role), MAX(last_read_id) FROM read_cursors "
-                "GROUP BY UPPER(reader_role) ORDER BY 1"):
-            cursors[role] = {"read": lr, "behind": max_id - lr}
-    except sqlite3.OperationalError:
-        pass
+        cursors[name.upper()] = max(last, cursors.get(name.upper(), last))
+    cursors = {role: {"read": read, "behind": max_id - read} for role, read in sorted(cursors.items())}
 
     return {
         "group": group,

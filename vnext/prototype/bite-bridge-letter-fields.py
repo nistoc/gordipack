@@ -528,7 +528,8 @@ def main() -> int:
         con = sqlite3.connect(db4)
         con.executescript("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);"
                           "CREATE TABLE cross_links (source_group TEXT, target_group TEXT, target_db_path TEXT);"
-                          "CREATE TABLE roles (role TEXT); CREATE TABLE messages (id INTEGER, writer_role TEXT);"
+                          "CREATE TABLE roles (role TEXT); CREATE TABLE messages (id INTEGER, writer_role TEXT, "
+                          "body_md TEXT, priority TEXT);"
                           "INSERT INTO meta VALUES ('group_name', 'atlas');"
                           "INSERT INTO roles VALUES ('PROTO'), ('COORD');")
         con.execute("INSERT INTO cross_links VALUES ('atlas', 'neigh', ?)", (str(nb4 / ".mezosync" / "mezosync.db"),))
@@ -542,8 +543,11 @@ def main() -> int:
         write(box4 / "2026-10-13-to-third.md", "письмо соседа третьему", {"id": "neigh:atlas-neigh/2026-10-13-to-third",
               "from": "COORD@neigh", "to": "COORD@third", "kind": "status"})
         sb = load(scripts / "sync_backoff.py", "sync_backoff_e7")
-        letters = sb._bridge_letters(con, db4, "PROTO", 0)
         con.close()
+        # разбор писем спрашивает авторов ленты у службы — соединение ему даёт она, как в работе
+        service = load(scripts / "mezo_read.py", "mezo_read").connect(db4, scripts / "sync_backoff.py")
+        letters = sb._bridge_letters(service, db4, "PROTO", 0)
+        service.close()
         by_file = {x["file"]: x for x in letters}
         mine = by_file.get("2026-10-13-to-proto.md", {})
         third = by_file.get("2026-10-13-to-third.md", {})

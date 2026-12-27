@@ -341,22 +341,17 @@ def last_note_of(conn, from_role: str, to_role: str):
     Печатник тогда честно берёт СТАРУЮ записку, числящуюся адресату, и показывает соседу
     номер недельной давности вместо свежего. Молча — а сигнал тем и силён, что ему верят.
     ⇒ если у отправителя есть записка НОВЕЕ найденной, об этом говорится вслух."""
-    r = conn.execute(
-        "SELECT m.id FROM messages m JOIN message_addressee a ON a.message_id = m.id "
-        "WHERE m.writer_role = ? AND upper(a.role) = ? ORDER BY m.id DESC LIMIT 1",
-        (from_role, to_role)).fetchone()
-    latest = conn.execute("SELECT id FROM messages WHERE writer_role = ? ORDER BY id DESC LIMIT 1",
-                          (from_role,)).fetchone()
-    if r:
+    addressed, latest = conn.named("feed-last-to", by=from_role, to=to_role).fetchone()
+    if addressed:
         warning = None
-        if latest and latest[0] > r[0]:
-            warning = (f"у тебя есть записка #{latest[0]} НОВЕЕ, но она не числится {to_role} "
-                       f"полем адресата — в сигнал пошла #{r[0]}. Если хотел сигналить о свежей, "
+        if latest > addressed:
+            warning = (f"у тебя есть записка #{latest} НОВЕЕ, но она не числится {to_role} "
+                       f"полем адресата — в сигнал пошла #{addressed}. Если хотел сигналить о свежей, "
                        f"проверь, кому она адресована ПОЛЯМИ, а не только в шапке текста")
-        return r[0], warning
+        return addressed, warning
     if latest:
-        return latest[0], (f"ни одна твоя записка не числится {to_role} полем адресата — взята "
-                           f"последняя вообще, #{latest[0]}. Проверь, тому ли сигналишь")
+        return latest, (f"ни одна твоя записка не числится {to_role} полем адресата — взята "
+                        f"последняя вообще, #{latest}. Проверь, тому ли сигналишь")
     return None, None
 
 
@@ -388,13 +383,10 @@ def claim_info(conn, card: int):
     Поэтому: держателя берём, срок — только если он записан машинной формой, иначе говорим,
     что не разобрали (находка TAXO, приёмка карточки #548 14:13 UTC)."""
     # Последнее событие взятия ИЛИ снятия: если свежее — снятие, карточку никто не держит.
-    r = conn.execute(
-        "SELECT event_type, actor_role, body_md, at FROM backlog_events "
-        "WHERE backlog_id = ? AND event_type IN ('claim', 'claim_release') "
-        "ORDER BY id DESC LIMIT 1", (card,)).fetchone()
-    if r is None or r[0] == 'claim_release':
+    r = conn.named("card-claims", card=card).fetchone()
+    if r is None or r[3] == 'claim_release':
         return None
-    holder, claim_text, when = r[1], r[2] or "", r[3]
+    holder, claim_text, when = r[4], r[5] or "", r[6]
     m = re.search(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?)\s*UTC", claim_text)
     deadline_text = f"взятие до {m.group(1)} UTC" if m else "срок взятия не разобран, смотри карточку"
     expired = False

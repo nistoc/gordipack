@@ -512,6 +512,10 @@ def main() -> int:
     args = parser.parse_args()
     if not PROJECT.is_dir():
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: исходников Перископа нет — {PROJECT}")
+    if SCHEMA is None:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: у копии Перископа нет схемы базы — {(PROJECT.parents[1] / 'schema').as_posix()}/mezosync_v*.sql")
+    if not ALIVE.is_file():
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: у копии Перископа нет {ALIVE.as_posix()} — случаю ⑤ нечего испытывать")
     print(f"⚖️ испытуется: {PROJECT.as_posix()}")
     root = mezo_stand.new("periscope-read-")
     dll = build(root / "app")
