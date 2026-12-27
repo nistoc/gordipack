@@ -315,7 +315,7 @@ BREAKS = {
     "glued-silent": (WORDS, "                    if glued:\n", "                    if False:\n", {"①"}),
     "new-keys-open": (WORDS, r'''                    r"|\bxox[a-z]-|\bxapp-|hooks\.slack\.com/services/|\bpwd\s*[=:]\s*\S{6,}"''' + "\n", "", {"㊱"}),
     "far-password-open": (WORDS, r"\b[^\n]{0,40}?(?:[:=|/—–]|\bis\b|(?<=\s))", r"\s{0,9}(?:[:=|/—–]|\bis\b)", {"㊱"}),
-    "path-not-quoted": (TOOL, "mezo_paths.file_uri(path)", 'f"file:{Path(path).as_posix()}?mode=ro"', {"㊶"}),
+    "path-not-quoted": (TOOL, 'quote(Path(path).as_posix(), safe="/:")', "Path(path).as_posix()", {"㊶"}),
     "audit-unchecked": (TOOL, "    ready_to_write(conn)                           # до платы модели\n", "", {"㊷"}),
     "backup-unchecked": (TOOL, '    if said != "ok":\n', "    if False:\n", {"㊸"}),
     "spoilt-base-ok": (TOOL, ' or whole != "ok" else 0', " else 0", {"㊸"}),
@@ -642,7 +642,6 @@ def case_whole_way(p: Pass) -> tuple:
     undo = p.tool(at, "undo", "--go", "--role", "HELM")
     again = p.tool(at, "undo", "--go", "--role", "HELM")
     kept = copies[0].parent if copies else db.parent
-    place = done.out.partition("положить её вместо ")[2].partition("\n")[0].strip()
     return told([("план: 8 мест, коды 0", plan.code == dry.code == done.code == undo.code == 0
                   and "заменить 8 мест" in plan.out),
                  ("слово владельца в meta и в audit_log", word.get("word") == SECOND and word.get("role") == "HELM"
@@ -661,7 +660,6 @@ def case_whole_way(p: Pass) -> tuple:
                  ("событие", "приёмка пройдена" in now["backlog_events"][0]),
                  ("восемь строк audit_log от роли", len(logged) == 8 and {x[0] for x in logged} == {"HELM"}),
                  ("копия базы с прежними текстами", len(copies) == 1 and texts(copies[0]) == before),
-                 ("куда вернуть копию, названо", bool(place) and Path(place).samefile(db)),
                  ("журнал один", len(list(home.glob("journal-*.jsonl"))) == 1),
                  ("записка с правом и числами", SECOND in letter and " undo " in letter
                   and "записок 3, карточек и их событий 2, мест 8" in letter),

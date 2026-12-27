@@ -46,7 +46,7 @@ def main() -> int:
     ap.add_argument("--db", default=None, help="иная база — только для проверок на копии")
     a = ap.parse_args()
     db = pathlib.Path(a.db) if a.db else mezo_paths.live_db()
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         print(f"⛔ базы нет: {db} — сверять нечем (это НЕ «сошлось»)")
         return 2
     con = mezo_read.connect(db, __file__, check=True)

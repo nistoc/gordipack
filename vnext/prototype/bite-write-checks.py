@@ -156,8 +156,8 @@ SERVICE_BREAKS = {
         "late-crash-loud", CHECKS, "Run(io, item, check, () => check.After(conn, item, number)) ?? []",
         "check.After(conn, item, number)", {"⑨"}),
     "dry-counted": (
-        COUNT, "        if (dryRun || !File.Exists(db) && !SqliteDb.MovedAway(db)) return;\n",
-        f"        if ((dryRun && !{on('dry-counted')}) || !File.Exists(db) && !SqliteDb.MovedAway(db)) return;\n", set("⑧⑬")),
+        COUNT, "        if (dryRun || !File.Exists(db)) return;\n",
+        f"        if ((dryRun && !{on('dry-counted')}) || !File.Exists(db)) return;\n", set("⑧⑬")),
     "dry-card-counted": (
         CARDS, "new(a.Db, a.DryRun, $\"backlog:{a.Cmd}\"",
         f"new(a.Db, a.DryRun && !{on('dry-card-counted')}, $\"backlog:{{a.Cmd}}\"", {"⑧"}),

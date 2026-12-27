@@ -516,7 +516,7 @@ def run_measurement(
 ) -> dict:
     fow = load_find_owner_word(fow_path)
 
-    if not mezo_paths.has_db(db_path):
+    if not db_path.is_file():
         sys.exit(f"⛔ ОТКАЗ МЕРИТЬ: базы mezosync нет по пути — {db_path}")
     con = mezo_read.connect(db_path, __file__)
     try:

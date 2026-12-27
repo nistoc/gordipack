@@ -445,7 +445,7 @@ def main():
     ap.add_argument("--out", default=".mezosync/generated/dashboard.html")
     args = ap.parse_args()
 
-    if not mezo_paths.has_db(args.db):
+    if not os.path.exists(args.db):
         raise SystemExit(f"БД не найдена: {args.db}")
 
     data = collect(args.db)

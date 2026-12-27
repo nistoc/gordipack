@@ -31,7 +31,7 @@ import sys
 # бы приказ буквально и попала бы не в свою базу — молча и с успешным итогом на экране.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import mezo_paths  # noqa: E402
-DB = str(mezo_paths.real_db(sys.argv[1] if len(sys.argv) > 1 else mezo_paths.live_db(__file__)))
+DB = sys.argv[1] if len(sys.argv) > 1 else str(mezo_paths.live_db(__file__))
 c = sqlite3.connect(DB, timeout=15)
 c.execute("PRAGMA foreign_keys=OFF")
 

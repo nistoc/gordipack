@@ -176,9 +176,6 @@ internal static class ReadSession
               + "captured_at TEXT NOT NULL DEFAULT (datetime('now')), snapshot_json TEXT NOT NULL)"),
             new("INSERT INTO stats_log (snapshot_json) VALUES (:snapshot)"),
         ],
-        // память роли проверена экзаменом (memory-exam.py): итог — документом JSON, его читает запрос memory-exam
-        ["memory-exam"] = [new("INSERT INTO audit_log (actor_role, action, target, diff_md) "
-                             + "VALUES (:role, 'memory_exam', 'phoenix.' || :role, :result)")],
         // с каким текстом пакета правила сверены и от каких контур отказался (rules-from-pack.py): каждой — свой ключ meta
         ["pack-base"] = [new("INSERT INTO meta (key, value) VALUES ('pack_rules_base', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value")],
         ["pack-skip"] = [new("INSERT INTO meta (key, value) VALUES ('pack_rules_skipped', :value) ON CONFLICT(key) DO UPDATE SET value = excluded.value")],

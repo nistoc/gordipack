@@ -874,7 +874,7 @@ def selftest():
                         (role, sec, body))
     con.commit()
     con.close()
-    con = sqlite3.connect(mezo_paths.file_uri(tmp), uri=True)
+    con = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
     mt = script_mtimes()
     # 🪤 СЧЁТ СЛУЧАЕВ — норма STUD (#2991): «прогон, не назвавший ЧИСЛО выполненных
     #    проверок, не считается прогоном». Он поймал у себя прогон тестов, вернувший
@@ -945,7 +945,7 @@ def main():
     if a.selftest:
         return selftest()
     db = Path(a.db)
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         print(f"⛔ ГАРД НЕ ПОСТАВЛЕН: БД не найдена: {db}")
         return 2
     con = mezo_read.connect(db, __file__, check=True)

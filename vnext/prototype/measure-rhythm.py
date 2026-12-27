@@ -235,12 +235,11 @@ def read_role_names(db_arg: str | None) -> tuple[frozenset[str] | None, str]:
     """
     try:
         db_path = pathlib.Path(db_arg) if db_arg else pathlib.Path(mezo_paths.live_db())
-        there = mezo_paths.has_db(db_path)
     except SystemExit as e:
         return None, f"путь к базе контура не определён ({e})"
     except Exception as e:  # noqa: BLE001 — причина уходит в печать, а не глотается
         return None, f"путь к базе контура не определён ({type(e).__name__}: {e})"
-    if not there:
+    if not db_path.is_file():
         return None, f"базы нет по пути {db_path}"
     try:
         con = mezo_read.connect(db_path, __file__)
