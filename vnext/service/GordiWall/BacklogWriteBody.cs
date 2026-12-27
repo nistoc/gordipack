@@ -209,7 +209,8 @@ internal static partial class BacklogWriteBody
     /// <summary>Исполнить тело. Возвращает код выхода; весь вывод — в <paramref name="io"/>.</summary>
     public static int Run(JsonElement request, BodyOutput io)
     {
-        var a = Parse(request);
+        var a = ReadOnce(Parse(request));
+        var item = ItemOf(a, WriteChecks.ChatIn(request));
         try
         {
             // Соединение открыто ВНУТРИ try: текст отказа печатается раньше строки завершения холостого прогона,
@@ -217,6 +218,7 @@ internal static partial class BacklogWriteBody
             using var cards = CardsCommon.Conn(io, a.Db, a.DryRun, writes: true);
             try
             {
+                WriteChecks.Before(io, cards, item, a.Cmd == "add" ? "⛔ карточка НЕ заведена" : $"⛔ карточка #{a.Id} НЕ изменена");
                 Dispatch(cards, io, a);
             }
             catch (Exception e) when (a.DryRun && e is not CardsExit && e is not BodyRequestException)
@@ -230,9 +232,29 @@ internal static partial class BacklogWriteBody
         }
         catch (CardsExit e)
         {
-            return e.Code;
+            return WriteRefusals.Count(item, e);
         }
     }
+
+    /// <summary>Файлы с текстами читаются один раз, до проверок: проверено ровно то, что запишет подкоманда.</summary>
+    private static Args ReadOnce(Args a)
+    {
+        var (body, bodyFile) = WriteChecks.ReadOnce(a.Body, a.BodyFile);
+        var (doneWhen, doneWhenFile) = WriteChecks.ReadOnce(a.DoneWhen, a.DoneWhenFile);
+        var (text, textFile) = WriteChecks.ReadOnce(a.Text, a.TextFile);
+        var (note, noteFile) = WriteChecks.ReadOnce(a.Note, a.NoteFile);
+        return a with
+        {
+            Body = body, BodyFile = bodyFile, DoneWhen = doneWhen, DoneWhenFile = doneWhenFile, Text = text, TextFile = textFile,
+            Note = note, NoteFile = noteFile,
+        };
+    }
+
+    /// <summary>Чья рука: --actor, а у add без него — роль карточки, как и у самой записи.</summary>
+    private static WriteItem ItemOf(Args a, string? chat) =>
+        new(a.Db, a.DryRun, $"backlog:{a.Cmd}", string.IsNullOrEmpty(a.Actor) ? a.Role ?? "" : a.Actor, "--actor ", chat,
+            WriteChecks.Texts(("название", a.Title), ("тело", a.Body), ("критерий", a.DoneWhen), ("критерий", a.Text),
+                ("пояснение", a.Note), ("причина вне набора", a.OffPool)));
 
     private static void Dispatch(CardsConn cards, BodyOutput io, Args a)
     {
