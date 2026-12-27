@@ -79,7 +79,6 @@ BY_TEXT = "читает через службу текстом SQL: память
 # Где текст SQL к таблицам памяти остался: (программа, функция) → почему
 LEFT = {
     ("read_mark.py", "latest_mark"): "зовёт её first_touch: он пишет и идёт своим соединением sqlite3",
-    ("write-message.py", "_save_phoenix_alongside"): BY_TEXT,
     ("dashboard.py", "collect"): BY_TEXT,
     ("stats.py", "collect"): BY_TEXT,
     ("role-prompts.py", "counts"): BY_TEXT,
