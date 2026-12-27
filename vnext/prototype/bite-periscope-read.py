@@ -16,8 +16,8 @@
   ⑤ службы нет, служба старше Перископа, --wall называет не то — статус «error», ответ 503 и причина словами; команда
     periscope-alive.py такой Перископ живым не называет
   ⑥ после обхода и оборванного запроса нет ни одного процесса службы, файлы базы те же
-  ⑦ контур отклоняет чтение мимо службы (read-guard.py): Перископ открывает базу по прежнему адресу, показывает её одну
-    и видит новую запись
+  ⑦ контур отклоняет чтение мимо службы (read-guard.py): Перископ открывает базу по прежнему адресу, показывает её одну, с её
+    размером и временем, и видит новую запись
 
 ЗОВУТ ТАК (нужен .NET SDK 10; нет его или мало памяти на сборку — код 2 с причиной):
     python bite-periscope-read.py             случаи
@@ -453,8 +453,11 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
     if wanted("⑦"):
         db = stand.contour.parent.resolve() / "guarded" / ".mezosync" / "mezosync.db"   # полный путь: указатель называет его, а не короткое имя Windows
         moved = seed_guarded(db)
+        for file, when in ((db, 1_600_000_000), (moved, 1_700_000_000)):       # показано должно быть время самой базы, а не указателя
+            os.utime(file, (when, when))
         with run(db, "--dir", db.parent, "--wall", stand.exe) as periscope:
-            bad = mismatches(periscope, "/sources", {"#": 1, "0.path": str(db), "0.isActive": True, "0.sizeBytes": moved.stat().st_size})
+            bad = mismatches(periscope, "/sources", {"#": 1, "0.path": str(db), "0.isActive": True, "0.sizeBytes": moved.stat().st_size,
+                                                     "0.modifiedUtc": "2023-11-14T22:13:20+00:00"})
             before = periscope.ask("/overview")[1]["messages"]["value"]
             con = sqlite3.connect(moved)
             con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority) VALUES ('STAND', '2026-12-26 10:00:00', 'новая', '[]', 'normal')")
@@ -485,6 +488,8 @@ BREAKS = (
      "return !@@ && File.Exists(moved) ? moved : path;", "⑦"),
     ("отказ прежней базы достаётся новой", "Services/SnapshotRefreshService.cs", "catch when (sources.ActivePath != path)", "catch when (!@@ && sources.ActivePath != path)", "④"),
     ("отказ службы не мешает назвать Перископ живым", "periscope-alive.py", ' and j.get("status") != "ok":', ' and j.get("status") is None:', "⑤"),
+    ("вместо времени базы показано время указателя", "Services/SourceRegistry.cs", "                            new DateTimeOffset(real.LastWriteTimeUtc",
+     "                            new DateTimeOffset((@@ ? fi : real).LastWriteTimeUtc", "⑦"),
 )
 
 

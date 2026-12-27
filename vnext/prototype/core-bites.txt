@@ -303,10 +303,10 @@
 #                выпуск 27.12, экзамен памяти: добавлена bite-memory-exam.py (своя: базу строит устройством
 #                bite-memory-write.py). «Было» 0 58 0 — 10 случаев, 47 нарочных поломок и строка итога; службы нет — код 2.
 #                выпуск 27.12, отказ чтения мимо службы: добавлена bite-read-guard.py (своя: контур собирает из учебного
-#                пакета, живой базы не касается). «Было» 0 56 0 — по строке на случай, на Linux 59; 46 нарочных поломок, там 48, — только с ключом
-#                --break, он стоит в шаге CI. Службы нет — код 2. bite-periscope-read.py 0 7 0 → 0 8 0 — случай ⑦, база за
-#                указателем (посчитано по устройству приёмки: ей нужна сборка Перископа). bite-hooks-install.py 0 40 0 → 0 42 0 —
-#                случай ⑲ и его поломка: прежняя строка hook, файла которой уже нет.
+#                пакета, живой базы не касается). «Было» 0 69 0 — по строке на случай, на Linux 73; 73 нарочные поломки, там 78, — только с ключом
+#                --break, он стоит в шаге CI: две — в копии службы, одной сборкой. Службы нет — код 2. bite-periscope-read.py 0 7 0 → 0 8 0 — случай ⑦, база за
+#                указателем (посчитано по устройству приёмки: ей нужна сборка Перископа). bite-hooks-install.py 0 40 0 → 0 44 0 —
+#                случаи ⑲ и ⑳ с поломками: прежняя строка hook, файла которой уже нет, и уход каждой из трёх прежних строк.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -354,7 +354,7 @@ bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
 bite-helper-lines.py                     Г1     own  0 6 0
 bite-hooks-entry.py                      Г1     own  0 38 0
-bite-hooks-install.py                    Г1     own  0 42 0
+bite-hooks-install.py                    Г1     own  0 44 0
 bite-hooks-update.py                     Г1     own  0 14 0
 bite-house-marks.py                      Г1     own  0 82 0
 bite-improve-baseline.py                 Г1     own  0 34 0
@@ -400,7 +400,7 @@ bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
-bite-read-guard.py                       Г1     own  0 56 0
+bite-read-guard.py                       Г1     own  0 69 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
 bite-read-session.py                     Г1     own  0 22 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
