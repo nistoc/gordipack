@@ -57,6 +57,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -124,9 +125,8 @@ def about(n) -> str:
 
 
 def open_db(path, write=False) -> sqlite3.Connection:
-    path = mezo_paths.real_db(path)
     # «#» и «%» в пути без кодирования читались бы как части адреса, и открылась бы другая, пустая база
-    target = str(path) if write else mezo_paths.file_uri(path)
+    target = str(path) if write else "file:" + quote(Path(path).as_posix(), safe="/:") + "?mode=ro"
     conn = sqlite3.connect(target, uri=not write, timeout=20)
     conn.isolation_level = None
     if write and mezo_wall is not None:
@@ -394,7 +394,8 @@ def cmd_check(a) -> int:
     print(count.beyond({**WRITE, **SUGGEST}), end="")
     if count.total:
         print(f"   чаще всего: {count.often(4 if a.summary else None)}")
-        print(foreign(count), end="")
+        if count.total > count.ours:
+            print(f"   из них {count.total - count.ours} — в правилах пакета и снятых правилах: их владельцу не предлагаем")
         for where, piece, say in count.examples(1 if a.summary else 5, {**WRITE, **SUGGEST}):
             print(f"   пример, {where}: «{flat(piece)}» → {say}")
         print(f"   {COLOURS}")
@@ -437,12 +438,6 @@ def cmd_remind(a) -> int:
     return 0
 
 
-def foreign(count) -> str:
-    """Сколько найденных мест не предлагают владельцу: одна строка для счёта и для вопроса; таких мест нет — пусто."""
-    rest = count.total - count.ours
-    return f"   из них {rest} — в правилах пакета и снятых правилах: их владельцу не предлагаем\n" if rest else ""
-
-
 def cmd_question(a) -> int:
     words, conn = plain_words.load(a.base), open_db(a.base)
     count, state = Count(conn, a.base, words, a.source), load_state(conn)
@@ -476,7 +471,6 @@ def cmd_question(a) -> int:
 Где. База {Path(a.base).as_posix()}.
    Мест в записках и карточках, которые программа может изменить: {spaced(count.writable)}.
    Всего найдено {spaced(count.total)}: {count.kinds()}. Чаще всего: {count.often(4)}.""")
-    print(foreign(count), end="")
     for item in examples:
         print("   Пример, {}: «{}» → {}".format(item[0], flat(item[1]), item[2]))
     print(f"""   Правила и память ролей программа не меняет, а только предлагает замены файлом.
@@ -1195,7 +1189,7 @@ def ready_to_write(conn) -> None:
 
 
 def make_backup(conn, db, plan_file: Path) -> Path:
-    """Копия базы файлом: положить её туда, где лежит сама база (mezo_paths.real_db), — и всё как до записи. Не backup-db.py: та держит выгрузку в памяти,
+    """Копия базы файлом: положить её на место базы — и всё как до записи. Не backup-db.py: та держит выгрузку в памяти,
     и на базе в 360 МБ свободная память кончалась. Рядом — план и обе программы: по ним видно, чем писали."""
     out = Path(db).parent / "backups" / f"words-clean-{stamp()}" / "mezosync.db"
     out.parent.mkdir(parents=True)
@@ -1250,7 +1244,7 @@ def cmd_apply(a) -> int:
     ready_to_write(conn)
     said, raw = permission(a, conn, state), read_plan(a, state)
     copy = make_backup(conn, a.base, folder / "plan.json")
-    print(f"копия базы: {copy.as_posix()}; понадобится вернуть — положить её вместо {mezo_paths.real_db(a.base).as_posix()}", flush=True)
+    print(f"копия базы: {copy.as_posix()}", flush=True)
     count = Count(conn, a.base, words, a.source)
     rows, missed, before, shut, here = planned_rows(conn, words, raw["edits"])
     # повтор той же записи после срыва помнит первую копию: вторая снята уже с частью замен. Возврат запись забывает.
