@@ -31,7 +31,7 @@
   ⑭ правила соседнего контура читает ЕГО служба; её нет — отказ словами, код 69, и при показе разницы, и при записи
   ⑮ ни одна программа за весь прогон файла базы не открыла — судится последним
   ⑯ пометка «исправлено» легла на записку с тегом DWERR и только на неё, повтор ничего не меняет; столбца пометки нет — заведён
-  ⑰ сбой посреди номеров: не помечено ничего, и столбец не заведён
+  ⑰ сбой посреди номеров: не помечено ничего, столбец не заведён, строк «помечено» на экране нет
   ⑱ правила легли в базу соседа: новое появилось, у прежнего — запертого владельцем соседа — сменились текст и основание, замок и
     срок прежние; на каждое — строка журнала правок с прежним и новым текстом; писала служба соседа
   ⑲ сбой посреди правил: у соседа не осталось ничего
@@ -362,13 +362,13 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     def tail(done) -> str:
         return f"код {done.returncode} · вывод: {done.stdout.strip()[-300:]} · ошибки: {done.stderr.strip()[-400:]}"
 
-    def same(number, name, call, expected, code=0, words="", db=stand.db) -> None:
+    def same(number, name, call, expected, code=0, words="", db=stand.db, silent=False) -> None:
         """Программа на базе db и эталон на её копии оставили одинаковые таблицы; база для следующего шага — та же. Эталон-функция
-        составляется после программы."""
+        составляется после программы. silent: сделано не было ничего, и в stdout, где говорят о сделанном, пусто."""
         done = call()
         stand.write(stand.copy, expected() if callable(expected) else expected)
         gap = difference(rows(db), rows(stand.copy))
-        case(number, name, done.returncode == code and words in done.stdout + done.stderr and not gap,
+        case(number, name, done.returncode == code and words in done.stdout + done.stderr and not gap and not (silent and done.stdout),
              f"{tail(done)}" + (f" · таблицы: {gap}" if gap else "") + (f" · ждали код {code}, слова «{words}»" if words else ""))
 
     def program(script, *args, role=ME):
@@ -591,8 +591,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     if wanted("⑰"):
         stand.fresh(FAILURE.format(2), FAILURE.format(3), *stand.without_mark(),
                     "CREATE TRIGGER closed BEFORE UPDATE ON messages WHEN new.id = 3 BEGIN SELECT RAISE(ABORT, 'записка закрыта стендом'); END")
-        same("⑰", "вторую записку пометить нельзя: не помечена и первая, столбец не заведён",
-             program("check-errors.py", "--db", stand.db, "--resolve", 2, 3), [], code=70, words="не помечено ничего")
+        same("⑰", "вторую записку пометить нельзя: не помечена и первая — ни в базе, ни на экране, — столбец не заведён",
+             program("check-errors.py", "--db", stand.db, "--resolve", 2, 3), [], code=70, words="не помечено ничего", silent=True)
     if wanted("⑱"):
         stand.fresh(LENT)
         stand.fresh_near()
@@ -688,6 +688,7 @@ SERVICE_BREAKS = (
     ("отметка ложится по частям: конец", "ReadSession.cs", 'total_changes()")[0][0]!;\n            db.Exec("COMMIT");', 'total_changes()")[0][0]!;', "⑪"),
     ("помечена и чужая записка", "FeedWriteBody.Resolve.cs", r"WHERE id = ? AND tags LIKE '%\"DWERR\"%'", "WHERE id = ?", "⑯"),
     ("пометки ложатся по одной", "FeedWriteBody.Resolve.cs", "            conn.Execute(MarkResolved, id);", "            conn.Commit(); conn.Execute(MarkResolved, id);", "⑰"),
+    ("на экране «помечено», а вызов откачен", "check-errors.py", "        if code == 0:                 # у откаченного вызова строки «помечено» уже неправда", "        if True:", "⑰"),
     ("правило соседу без строки журнала правок", "RulesTransferBody.cs", '                SetRuleBody.LogEdit(conn, $"контур {donor}", key, old);', "                _ = old;", "⑱"),
     ("правила соседу ложатся по одному", "RulesTransferBody.cs", "                var old = SetRuleBody.RuleRow(conn, key);", "                conn.Commit(); var old = SetRuleBody.RuleRow(conn, key);", "⑲"),
     ("запись правил соседу база не узнаёт как запись службы", "RulesTransferBody.cs", "dry: false, writes: true)", "dry: false, writes: false)", "⑳"),
