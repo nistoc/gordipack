@@ -24,7 +24,8 @@
   ⑱ наблюдение: два опроса — одна служба; служба умерла между опросами — следующий заводит новую и говорит об этом
   ⑲ служба зависла: напоминание отпускает ход человека в срок и говорит об этом
   ⑳ шаг, включающий отказ записи мимо службы, признаёт write-message.py клиентом службы: иначе новый контур не собрать
-  ㉑ сводка печатает право целиком; у длинного вопроса владельцу названы число оставшихся знаков и команда, у заголовка — «…»
+  ㉑ сводка печатает целиком право, навыки под задачу, умение и срок его годности, приёмщика и что изменилось в освободившемся
+     инструменте; у длинного вопроса владельцу названы число оставшихся знаков и команда, у заголовка — «…»
   ㉒ при пробуждении названы все открытые карточки роли, при чтении ленты — пять и число остальных
   ㉓ большой раздел памяти: текст для закрытия чата и отказ при потере раздела ведут в архив, а не к вырезанию
 
@@ -479,12 +480,23 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         stand.add("INSERT INTO backlog (id, role, title, status, blocked_reason) VALUES (3, ?, ?, 'awaiting_word', ?)",
                   (ME, "Вопрос стенда", "Первая строка вопроса.\n" + "Довод стенда. " * 20))
         stand.add("INSERT INTO backlog (id, role, title, body_md) VALUES (4, ?, ?, 'ждёт ALPHA')", (OTHER, "Длинный заголовок " * 10))
+        long = {name: f"{name}: " + "слова стенда " * 12 + f"конец — {name}." for name in
+                ("навыки", "умение", "срок умения", "приёмщик", "перемена")}          # длиннее прежней обрезки, короче 200
+        stand.add("INSERT INTO tracks (track_id, title, status, skills) VALUES ('TRACK-STAND', 'набор стенда', 'active', ?)", (long["навыки"],))
+        stand.add("UPDATE backlog SET parent_track = 'TRACK-STAND' WHERE id = ?", (1,))
+        stand.add("INSERT INTO role_skill (role, skill, evidence, measured_at, written_by, until_cond) "
+                  "VALUES (?, ?, 'проверено на стенде', '2026-01-02 00:00:00 UTC', ?, ?)", (ME, long["умение"], ME, long["срок умения"]))
+        stand.add("INSERT INTO backlog (id, role, title, status, reviewer) VALUES (5, ?, 'сдано на стенде', 'in_review', ?)", (ME, long["приёмщик"]))
+        stand.add("INSERT INTO tool_leases (id, role, tools, reason, until_utc, released_at, note) "
+                  "VALUES (1, ?, 'stand.py', 'правка стенда', '2026-01-01 00:00:00', datetime('now'), ?)", (OTHER, long["перемена"]))
+        stand.add("INSERT INTO tool_lease_waits (lease_id, role, tool) VALUES (1, ?, 'stand.py')", (ME,))
         r = stand.command(*commands["①"])
         text = " ".join(r.stdout.split())
         asked = next((line for line in r.stdout.splitlines() if "Первая строка вопроса." in line), "")
         named = next((line for line in r.stdout.splitlines() if "карточка #4 " in line), "")
-        case("㉑", "сводка: право целиком, обрыв остального виден", {
+        case("㉑", "сводка: содержательное целиком, обрыв остального виден", {
             **answered(r), "право до последних слов": "Слова права. " * 30 + "Кроме отправки за пределы стенда." in text,
+            **{f"{name} до последних слов": said in text for name, said in long.items()},
             "у вопроса — сколько осталось и команда": " знаков: python " in asked and asked.endswith("backlog.py show 3"),
             "у заголовка — «…»": named.endswith("…")}, r)
     if wanted("㉒"):
@@ -560,6 +572,11 @@ BREAKS = (
     ("писатель ленты открывает базу сам", "write-message.py", "conn = mezo_read.connect(db_path, __file__, timeout=5, quiet=True)",
      "conn = sqlite3.connect(db_path)", "⑳"),
     ("право печатается началом", "role-brief.py", "out += whole(scope, ", "out += whole((scope or '')[:90], ", "㉑"),
+    ("навыки под задачу печатаются началом", "role-brief.py", "out += whole(skills or ", "out += whole((skills or '')[:150] or ", "㉑"),
+    ("умение печатается началом", "role-brief.py", 'out += whole(f"{skill} (замер {mat[:10]}"', 'out += whole(f"{skill[:80]} (замер {mat[:10]}"', "㉑"),
+    ("срок умения печатается началом", "role-brief.py", "протухнет: {cond}", "протухнет: {cond[:50]}", "㉑"),
+    ("приёмщик печатается началом", "role-brief.py", 'f"приёмщик: {who}"', 'f"приёмщик: {who[:28]}"', "㉑"),
+    ("перемена в инструменте печатается началом", "role-brief.py", "out += whole(change_note, ", "out += whole(change_note[:90], ", "㉑"),
     ("вопрос владельцу обрывается молча", "role-brief.py", "{clip(question, 84, f'python {S}/backlog.py show {bid}')}", "{question[:84]}", "㉑"),
     ("заголовок обрывается молча", "role-brief.py", "{age_text(age)}] {clip(t, 70)}", "{age_text(age)}] {t[:70]}", "㉑"),
     ("при пробуждении карточек пять", "read-phoenix.py", "            lines = reminder_block(args.db, role, top=None)\n"

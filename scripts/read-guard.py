@@ -55,6 +55,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import db_opens  # noqa: E402
+import mezo_hooks  # noqa: E402
 import mezo_paths  # noqa: E402
 
 SHARING_VIOLATION = 32      # ответ Windows «файл занят другой программой»
@@ -269,11 +270,12 @@ def install_folders(db) -> list[Path]:
 
 
 def direct_openers(db) -> tuple[list[str], list[str]]:
-    """Программы, которые открывают базу по прежнему адресу: (рабочие программы пакета, остальные — свои у контура и старые черновики)."""
+    """Программы, которые открывают базу по прежнему адресу: (рабочие программы пакета, остальные — свои у контура, старые черновики и
+    прежние файлы hook, которых настройки уже не зовут)."""
     with contextlib.closing(open_to_read(db)) as base:
         row = base.execute("SELECT value FROM meta WHERE key = 'template_files_sha'").fetchone()
     shipped = {Path(k).name for k in json.loads(row[0])} if row and row[0] else set()
-    working, others = [], []
+    working, others, unused = [], [], mezo_hooks.unused_old_files(HERE)
     local = db.parent / "local"                        # своё у контура: пакет туда ничего не ставит
     for path in [p for folder in install_folders(db) for p in sorted(folder.glob("*.py"))] + sorted(local.rglob("*.py")):
         if path.name.startswith("bite-"):
@@ -287,7 +289,7 @@ def direct_openers(db) -> tuple[list[str], list[str]]:
         if path.is_relative_to(local):
             others.append(path.relative_to(db.parent).as_posix())
         # отпечатков установки нет — своё от поставленного не отличить, и строже считать программу рабочей
-        elif path.stem in db_opens.DRAFTS or (shipped and path.name not in shipped):
+        elif path.stem in db_opens.DRAFTS or path.name in unused or (shipped and path.name not in shipped):
             others.append(path.name)
         else:
             working.append(f"{path.as_posix()} (строки {', '.join(map(str, lines))})")
@@ -499,7 +501,7 @@ def enable(db, state, words, dry) -> int:
     if others:
         print(f"ℹ️ сами открывают файл базы и после включения получат отказ: {', '.join(others)}")
     problems = troubles + [
-        f"{p} — открывает файл базы сама и остановилась бы. Обновить: update-tools.py --apply; в пакете её больше нет — убрать"
+        f"{p} — открывает файл базы сама и остановилась бы. Обновить: update-tools.py --apply — прежнюю строку hook снимает второй запуск"
         for p in working]
     for p in problems:
         print(f"⛔ условие включения не выполнено: {p}")

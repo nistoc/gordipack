@@ -31,6 +31,10 @@ def hooks(label):
     said = json.loads(p.read_text(encoding="utf-8")).get("hooks", {}) if p.exists() else {}
     own = {event: sum("mezo_hooks" in json.dumps(x) or ".mezosync" in json.dumps(x) for x in rows) for event, rows in said.items()}
     print(f"   ⚙️ {label}: строки hook в settings.json: {own or 'нет'}")
+    for rows in said.values():                          # строка, файла которой нет, остановила бы и команды, и сообщения
+        for path in re.findall(r"vnext-tools/hook-[a-z-]+[.]py", json.dumps(rows)):
+            print(f"   {'✅' if (C / path).is_file() else '🔴'} {label}: прежняя строка зовёт {path}")
+            bad.extend([] if (C / path).is_file() else [f"{label}: строка hook без файла {path}"])
     return sum(own.values())
 
 
@@ -124,16 +128,24 @@ if not BACK:
     said = json.loads(paths.read_text(encoding="utf-8")) if paths.exists() else {}
     paths.write_text(json.dumps({**said, "container": str(C), "prototype_install_dir": "vnext-tools"}, ensure_ascii=False, indent=1), encoding="utf-8")
     run("отпечатки второго каталога записаны", 0, sys.executable, T / "update-tools.py", "--source", src, "--record-only", show=4)
+    settings = C / ".claude" / "settings.json"          # прежние строки hook — как у контура, который ставил их руками
+    settings.parent.mkdir(exist_ok=True)
+    was = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+    for event, name in (("PreToolUse", "hook-pipe-tool-output"), ("PostToolUse", "hook-shared-repo-guard"), ("UserPromptSubmit", "hook-unread-digest")):
+        was.setdefault("hooks", {}).setdefault(event, []).append(
+            {"hooks": [{"type": "command", "command": f'python "$CLAUDE_PROJECT_DIR/vnext-tools/{name}.py"'}]})
+    settings.write_text(json.dumps(was, ensure_ascii=False, indent=2), encoding="utf-8")
 state("до обновления")
+hooks("до обновления")
 work("до обновления")
 UP = [sys.executable, T / "update-tools.py", "--source", PACK]
 run("план обновления", 0, *UP, "--rev", NEW, show=15)
 run("обновление", 0, *UP, "--rev", NEW, "--apply", show=25)
 state("после обновления")
 hooks("после обновления")
+run("обновление второй раз", 0, *UP, "--rev", NEW, "--apply", show=12)
+state("после второго раза")
 if not BACK:
-    run("обновление второй раз", 0, *UP, "--rev", NEW, "--apply", show=12)
-    state("после второго раза")
     known = {p.stem for p in (src / "scripts/migrations").glob("2026*.py")}   # свежая база прежней версии их уже содержит
     have = {r[0] for r in sqlite3.connect(f"file:{base().as_posix()}?mode=ro", uri=True).execute("SELECT version FROM schema_migrations")}
     for step in sorted((T / "migrations").glob("2026*.py")):
@@ -189,6 +201,8 @@ if BACK:
     hooks("снова новая")
     work("снова новая")
 else:
+    if WHAT == "dec08":                                 # прежний файл hook убрали руками: строка не должна вернуться
+        (SECOND / "hook-unread-digest.py").unlink()
     run("назад ключом --rev", None, *UP, "--rev", OLD, "--apply", show=25)
     state("после --rev назад")
     hooks("после --rev назад")
