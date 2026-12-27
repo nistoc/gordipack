@@ -13,6 +13,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 
 import pytest
@@ -271,6 +272,7 @@ def test_foreign_settings_survive_the_build(tmp_path):
     assert settings["hooks"]["PreToolUse"] == [foreign, _pack_lines()["PreToolUse"]]
     kept = list((container / ".mezosync" / "released").glob("*/settings.json"))
     assert [p.read_bytes() for p in kept] == [before], "прежний файл настроек не сохранён копией"
+    assert re.fullmatch(r"\d{8}-\d{6}Z", kept[0].parent.name), "каталог копии зовётся не часом UTC"
 
 
 def test_unreadable_settings_are_left_alone(tmp_path):

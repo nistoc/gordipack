@@ -28,11 +28,11 @@ NAMES = {
     "unknown-addressee": "незнакомый адресат", "open-fence": "незакрытый блок кода", "no-basis": "critical без основания",
     "word-hour": "час вопроса вместо часа ответа", "own-letter": "разбор своего же письма", "empty-body": "пустой раздел",
     "service-block": "служебный блок в разделе", "old-version": "прежний текст раздела", "stale-version": "раздел изменила другая рука",
-    "older-file": "файл старше раздела", "shrink": "раздел резко сокращён", "request-without-card": "просьба без карточки",
+    "older-file": "файл старше раздела", "shrink": "раздел резко сокращён", "request-card": "просьба без карточки",
     "ready-signal": "готовый сигнал", "other": "прочие отказы",
 }
 CRASH = ":сбой"
-WHAT = {"feed": "лента", "backlog": "карточки", "memory": "память роли"}
+WHAT = {"feed": "лента", "backlog": "карточки", "memory": "память роли", "improve": "карточки-меры"}
 
 
 def said(check: str) -> str:

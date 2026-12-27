@@ -29,7 +29,11 @@ SERVICE_S = 12          # меньше срока, который entry.py да�
 
 def remember(event: dict, folder: pathlib.Path) -> None:
     """Файл на каждый ответ, а не общий: hook двух окон идут разом и портили бы его друг другу."""
-    transcript = pathlib.Path(event["transcript_path"])
+    # Файл назван так же, как его назовёт find-owner-word.py: ссылка и короткое имя в пути до каталога записей раскрыты, ниже него
+    # путь прежний. Иначе owner-word.py source принял бы одну запись за две. Саму запись раскрывать нельзя: в Windows такой
+    # вызов на записи работающего чата не возвращается
+    given = pathlib.Path(event["transcript_path"])
+    transcript = given.parent.parent.resolve() / given.parent.name / given.name
     answer = {"session": event["session_id"], "transcript": transcript.as_posix(), "tool_use_id": event["tool_use_id"],
               "offset": transcript.stat().st_size}
     folder.mkdir(parents=True, exist_ok=True)

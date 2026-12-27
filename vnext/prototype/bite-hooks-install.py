@@ -6,8 +6,8 @@
     python vnext/prototype/bite-hooks-install.py --break <имя>    # случаи и одна нарочная поломка
     python vnext/prototype/bite-hooks-install.py --no-build       # без случая ⑱: он собирает контур и ждёт службу
 
-ЧТО СУДИТСЯ. Случаи ①–⑰, ⑲ и ⑳ зовут scripts/mezo_hooks.py — тот код, что общий у сборки, обновления и проверки установки, — на
-учебных контурах во временной папке: настоящая входная программа, учебные обработчики (в ⑳ — обработчики пакета), свой файл настроек. Случай ⑱ целиком:
+ЧТО СУДИТСЯ. Все случаи, кроме ⑱, зовут scripts/mezo_hooks.py — тот код, что общий у сборки, обновления и проверки установки, — на
+учебных контурах во временной папке: настоящая входная программа, учебные обработчики (в ㉑ — обработчики пакета), свой файл настроек. Случай ⑱ целиком:
 init-group.py собирает контур, verify-install.py его судит, строку снимают — и он называет снятое.
 
 Поломки — в BREAKS (копия mezo_hooks.py) и VERIFY_BREAKS (копия verify-install.py рядом с настоящей, в собранном контуре):
@@ -155,7 +155,8 @@ def removed_by_hand(m):
     lines, findings = c.judge()
     c.install(restore=True)
     back = c.settings()["hooks"]["PreToolUse"]
-    return ("PreToolUse: строку пакета сняли руками" in words and left == [FOREIGN]
+    command = "PreToolUse: строку пакета сняли руками — не возвращаю; вернуть: update-tools.py --restore-hooks --apply"
+    return (command in words.splitlines() and left == [FOREIGN]
             and "shell — PreToolUse (Bash): СНЯТ РУКАМИ" in lines and "stop — Stop: стоит" in lines
             and "сняты руками (PreToolUse)" in findings and "--restore-hooks --apply" in findings
             and back == [FOREIGN, c.record["put"]["PreToolUse"]] and not c.judge()[1]
@@ -293,8 +294,9 @@ def line_of_old_version_is_found(m):
     for path in fresh.glob("*.py"):
         (c.hooks / path.name).write_bytes(path.read_bytes())
     lines, findings = c.judge()
+    command = f'python "{(c.scripts.resolve() / "update-tools.py").as_posix()}" --apply'
     return ("shell — PreToolUse (Bash|PowerShell): стоит строка прежней версии" in lines and "stop — Stop: НЕ СТАВИЛСЯ" in lines
-            and "прежней версии (PreToolUse, Stop)" in findings), f"{lines}\n{findings}"
+            and f"прежней версии (PreToolUse, Stop); поставить: {command}" in findings), f"{lines}\n{findings}"
 
 
 def bad_handlers_are_named(m):
@@ -325,24 +327,26 @@ def all_hooks_switched_off(m):
 
 
 def switched_off_handler(m):
-    c = Contour(m, shell=BASH, loud={"PreToolUse": "Write", "Stop": ""})
-    c.record = {"off": ["loud", "незнакомый"]}
+    c = Contour(m, shell=BASH, loud={"PreToolUse": "Write", "Stop": ""}, quiet={"Stop": ""})
+    c.record = {"off": ["quiet", "loud", "незнакомый"]}
     c.install()
     hooks = c.settings()["hooks"]
     lines, findings = c.judge()
     return ([*hooks] == ["PreToolUse"] and hooks["PreToolUse"][0]["matcher"] == "Bash"
-            and hooks["PreToolUse"][0]["hooks"][0]["args"][-1] == "loud"
-            and c.record["off"] == ["loud", "незнакомый"] and "loud — Stop: выключен в этом контуре" in lines and not findings
+            and hooks["PreToolUse"][0]["hooks"][0]["args"][-1] == "loud,quiet"
+            and c.record["off"] == ["loud", "quiet", "незнакомый"] and not findings
+            and all(f"{name} — Stop: выключен в этом контуре" in lines for name in ("loud", "quiet"))
             ), f"{hooks}\n{lines}\n{findings}"
 
 
 def told_about_git_and_other_folder(m):
     c = Contour(m, shell=BASH)
     c.has({})
-    plain = "git" in c.m.plan(c.scripts, c.hooks, None).words[-1]
-    for args in (["init", "-q"], ["add", ".claude"]):
-        subprocess.run(["git", "-C", str(c.root), *args], capture_output=True, timeout=60)
-    tracked = "лежит в git" in c.m.plan(c.scripts, c.hooks, None).words[-1]
+    told = []                       # без хранилища; хранилище есть, а файл в него не добавлен; добавлен
+    for args in ([], ["init", "-q"], ["add", ".claude"]):
+        if args:
+            subprocess.run(["git", "-C", str(c.root), *args], capture_output=True, timeout=60)
+        told.append("лежит в git" in "\n".join(m.plan(c.scripts, c.hooks, None).words))
     other = c.root / "другое имя" / "scripts"
     Contour.release(other / "hooks", shell=BASH)
     try:
@@ -351,8 +355,32 @@ def told_about_git_and_other_folder(m):
     except m.SettingsRefused as e:
         refused = "другое имя" in str(e)
     lines, findings = m.judge(other, None)
-    return (not plain and tracked and refused and "другое имя" in lines[0] and not findings
-            ), f"без git сказано о нём — {plain}, в git сказано — {tracked}, другой каталог — отказ {refused}, находки {findings}"
+    return (told == [False, False, True] and refused and "другое имя" in lines[0] and not findings
+            ), f"сказано о git: без него, без файла в нём, с файлом — {told}; другой каталог — отказ {refused}, находки {findings}"
+
+
+def every_old_line_is_replaced(m):
+    """Настройки прежнего выпуска целиком: три программы, вторая зовётся на двух событиях."""
+    c = Contour(m, pipe_output=BASH, shared_repo={"PreToolUse": "Bash|PowerShell", "PostToolUse": "Bash|Write"},
+                unread_digest={"UserPromptSubmit": ""})
+    old = c.root / "vnext-tools"
+    old.mkdir()
+    pipe, shared, digest = "hook-pipe-tool-output.py", "hook-shared-repo-guard.py", "hook-unread-digest.py"
+    for name in (pipe, shared, digest):
+        (old / name).write_text("print()\n", encoding="utf-8")
+
+    def line(name: str, key: str = "") -> dict:
+        return {"type": "command", "command": f'python "$CLAUDE_PROJECT_DIR/vnext-tools/{name}"{key}'}
+    was = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [line(pipe), line(shared, " --judge")]}],
+                     "PostToolUse": [{"matcher": "Bash|Write|Edit|NotebookEdit", "hooks": [line(shared, " --record")]}],
+                     "UserPromptSubmit": [{"hooks": [line(digest)]}]}}
+    c.has(was)
+    c.install()
+    now, ours = c.settings()["hooks"], {event: [group] for event, group in c.record["put"].items()}
+    c.release(c.root / "версия без hook")
+    c.install(c.root / "версия без hook")
+    return (now == ours and [*ours] == ["PostToolUse", "PreToolUse", "UserPromptSubmit"] and c.settings() == was
+            ), f"после замены {now}\nпосле возврата версии {c.settings()}"
 
 
 CASES = {
@@ -363,6 +391,7 @@ CASES = {
     "⑤": ("правленая руками не тронута и новой версией; названа, но не находка", edited_by_hand),
     "⑥": ("прежняя строка пакета заменена обработчиком, соседняя команда цела; к версии без hook — возвращена", old_line_is_replaced),
     "⑦": ("прежняя строка остаётся, если её обработчик не приехал или выключен", old_line_without_successor),
+    "⑳": ("все три прежние программы заменены; к версии без hook настройки возвращены целиком", every_old_line_is_replaced),
     "⑧": ("негодный файл настроек — отказ, байты те же, проверка установки его называет", unreadable_settings),
     "⑨": ("команда из настроек работает и отмечает час; без входной программы — код 1, а не 2", the_line_works),
     "⑩": ("строке дано больше времени, чем обработчику", deadline_leaves_room),
@@ -371,10 +400,10 @@ CASES = {
     "⑬": ("строка прежней версии и не поставленная — находки", line_of_old_version_is_found),
     "⑭": ("негодный файл обработчика и обработчик, который не загружается, названы", bad_handlers_are_named),
     "⑮": ("disableAllHooks найден в каждом из трёх файлов, старшинство их соблюдено", all_hooks_switched_off),
-    "⑯": ("выключенный в контуре: событие без строки, остальным он передан аргументом", switched_off_handler),
+    "⑯": ("выключенные в контуре: событие без строки, остальным переданы аргументом оба", switched_off_handler),
     "⑰": ("о настройках в git сказано; контур под другим именем каталога — отказ словами, но не находка", told_about_git_and_other_folder),
     "⑲": ("прежняя строка, файла которой в контуре уже нет, не возвращается и названа", old_line_without_file),
-    "⑳": ("каждая из трёх прежних строк уходит, когда приехали обработчики пакета", every_old_line_leaves),
+    "㉑": ("каждая из трёх прежних строк уходит, когда приехали обработчики пакета", every_old_line_leaves),
 }
 # имя → (что заменить в копии mezo_hooks.py, на что, случай, который обязан это заметить)
 BREAKS = {
@@ -390,7 +419,7 @@ BREAKS = {
     "прежняя строка возвращается без файла": (" and not lost(hook)", "", "⑲"),
     "прежняя строка не возвращается": ("lambda hook: successor(hook) not in new.handlers", "lambda hook: False", "⑥"),
     "прежняя строка снята без замены": ("lambda hook: successor(hook) in running", "lambda hook: successor(hook) is not None", "⑦"),
-    "обработчик назван не именем своего файла": ('"hook-unread-digest.py": "unread_digest"', '"hook-unread-digest.py": "unread-digest"', "⑳"),
+    "обработчик назван не именем своего файла": ('"hook-unread-digest.py": "unread_digest"', '"hook-unread-digest.py": "unread-digest"', "㉑"),
     "негодные настройки — как пустые": ('        raise SettingsRefused(f"{path.as_posix()} не разбирается',
                                         '        return {}\n        raise SettingsRefused(f"{path.as_posix()} не разбирается', "⑧"),
     "строка зовёт файл напрямую": ('"args": ["-I", "-c", RUN, ', '"args": [', "⑨"),
@@ -403,6 +432,12 @@ BREAKS = {
                                      "(path,)", "⑮"),
     "выключенные не передаются": ('*([",".join(silent)] if silent else [])', "", "⑯"),
     "имя каталога не сверяется": ("    if mezo.name != MEZO_NAME:\n", "    if False:\n", "⑰"),
+    "о снятом сказано без команды": (" — не возвращаю; вернуть: update-tools.py --restore-hooks --apply", " — не возвращаю", "④"),
+    "не поставленное названо без команды": ("; поставить: {tool} --apply", "", "⑬"),
+    "передан один выключенный из двух": ('",".join(silent)', "silent[0]", "⑯"),
+    "о git сказано и без файла в нём": ('"ls-files", "--error-unmatch", path.name', '"rev-parse", "--git-dir"', "⑰"),
+    "прежний запрет забирать чужое остаётся": ('"hook-shared-repo-guard.py": "shared_repo",', "", "⑳"),
+    "прежний счёт непрочитанного остаётся": ('"hook-unread-digest.py": "unread_digest"', "", "⑳"),
 }
 VERIFY_BREAKS = {
     "проверка установки не судит hook": (" or hook_findings:", ":", "⑱"),

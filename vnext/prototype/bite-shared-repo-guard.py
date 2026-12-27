@@ -16,9 +16,9 @@ r"""ПРИЁМКА: команда, берущая предмет ПО ПОЛО�
   ① правка СВОЕГО последнего коммита — проходит                             (прогон «своя»)
   ② правка ПОСЛЕ чужого коммита — отказ, называющий ЧТО в нём               РАЗЛИЧАЮЩИЙ
   ③ отказ ② НЕ ссылается на автора (все роли под одним именем)              РАЗЛИЧАЮЩИЙ
-  ④ смена ещё не коммитила — отказ «НЕ ЗНАЮ», отличный от «чужой»           РАЗЛИЧАЮЩИЙ
+  ④ смена ещё не коммитила или её журнал не прочитан — отказ «НЕ ЗНАЮ», отличный от «чужой»   РАЗЛИЧАЮЩИЙ
   ⑤ «всё вокруг» при чужих незаписанных файлах — отказ, файлы ПОИМЁННО      РАЗЛИЧАЮЩИЙ
-  ⑥ ВСТРЕЧНЫЙ: те же файлы, но записанные ЭТОЙ сменой — проходит            РАЗЛИЧАЮЩИЙ
+  ⑥ ВСТРЕЧНЫЙ: те же файлы, но записанные ЭТОЙ сменой, и молодой незаписанный — проходит; он же старше чата — отказ   РАЗЛИЧАЮЩИЙ
   ⑦ ВСТРЕЧНЫЙ: чистое дерево — «всё вокруг» проходит                        РАЗЛИЧАЮЩИЙ
   ⑧ поимённое добавление не трогается никогда                               РАЗЛИЧАЮЩИЙ
   ⑨ репозиторий ВНЕ контура — не наш предмет, молчим                        РАЗЛИЧАЮЩИЙ
@@ -33,7 +33,8 @@ r"""ПРИЁМКА: команда, берущая предмет ПО ПОЛО�
   ⑱ через entry.py: commit запомнен одним событием, отказ и пропуск приходят на следующих
   ⑲ `git -C` называет хранилище и сильнее `cd`; ВСТРЕЧНЫЙ: чистое хранилище из-за грязного соседа не отказ   РАЗЛИЧАЮЩИЙ
   ⑳ запись каталога из Git Bash (/c/…) — только Windows, на Linux случай пропущен
-  ㉑ у каждой команды строки свой каталог: второй `cd`, скобки, popd, два commit; ВСТРЕЧНЫЙ: чистый каталог   РАЗЛИЧАЮЩИЙ
+  ㉑ у каждой команды строки свой каталог: второй `cd`, скобки, popd, два commit; каталог в переменной — прежний;
+     ВСТРЕЧНЫЙ: чистый каталог                                              РАЗЛИЧАЮЩИЙ
   ㉒ commit, не сдвинувший HEAD, чужой последний своим не делает; ВСТРЕЧНЫЙ: сдвинувший — делает    РАЗЛИЧАЮЩИЙ
   ㉓ строка на 100 КБ разбирается не дольше 0,5 с, и опасная команда в её конце узнана
   ㉔ тетрадь, записанная этим чатом, — своя; ВСТРЕЧНЫЙ: до записи — чужая   РАЗЛИЧАЮЩИЙ
@@ -210,8 +211,10 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     contour2, repo2 = new_contour(tmp / "b")
     newcomer = Chat(module, contour2, "смена-2", repo2)
     unknown = newcomer.before("git commit --amend --no-edit")
-    case("④ смена ещё не коммитила — отказ «НЕ ЗНАЮ», отличный от «чужой»",
-         "НЕ ЗНАЕТ" in unknown and "УЖЕ НЕ ТВОЙ" not in unknown,
+    (contour2 / ".mezosync" / ".hook-state" / "смена-2б.json").write_text("{", encoding="utf-8")
+    unread = Chat(module, contour2, "смена-2б", repo2).before("git commit --amend --no-edit")
+    case("④ смена ещё не коммитила или её журнал не прочитан — отказ «НЕ ЗНАЮ», отличный от «чужой»",
+         "НЕ ЗНАЕТ" in unknown and "НЕ ПРОЧИТАН" in unread and "УЖЕ НЕ ТВОЙ" not in unknown + unread,
          "тихо пропустить здесь значило бы вернуть ту же беду; и назвать это "
          "«чужим» тоже нельзя — мы не проверяли", differ=True)
 
@@ -231,8 +234,16 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     fourth = Chat(module, contour4, "смена-4", repo4)
     for name in ("а.md", "б.md"):
         fourth.wrote(repo4 / name)
-    case("⑥ ВСТРЕЧНЫЙ: те же файлы, но записанные ЭТОЙ сменой — проходит",
-         not fourth.before("git add -A"),
+    # Файл из команды Bash в журнал не попадает. Он моложе чата, значит мог быть и своим: такой не держит — и свежий файл соседа тоже.
+    unwritten = repo4 / "из-команды.md"
+    unwritten.write_text("вывод команды", encoding="utf-8")
+    os.utime(unwritten, (time.time() + 1,) * 2)     # часы файлов бывают на миллисекунды позади часов программы
+    young = fourth.before("git add -A")
+    os.utime(unwritten, (time.time() - 7200,) * 2)
+    aged = fourth.before("git add -A")
+    unwritten.unlink()
+    case("⑥ ВСТРЕЧНЫЙ: записанные ЭТОЙ сменой и молодой незаписанный — проходит; он же старше чата — отказ",
+         not young and "из-команды.md" in aged and "а.md" not in aged,
          "без него ⑤ проходил бы у механизма, запрещающего «всё вокруг» ВСЕГДА — "
          "то есть не различающего вовсе", differ=True)
 
@@ -390,12 +401,14 @@ def judge(handler: pathlib.Path, tmp: pathlib.Path) -> list[str]:
     refused = [eighth.before(f"cd {clean.name} && git add начало.md && cd ../соседний && git add -A"),
                inside.before(f"(cd ../{clean.name} && git status) && git add -A"),
                inside.before(f"pushd ../{clean.name}; git status; popd; git add -A"),
-               eighth.before("(cd соседний && git add -A)"), eighth.before('bash -c "cd соседний && git add -A && git status"')]
+               eighth.before("(cd соседний && git add -A)"), eighth.before('bash -c "cd соседний && git add -A && git status"'),
+               # каталог в переменной и несуществующий неизвестны: команда судится там, где стоит чат
+               inside.before('cd "$R" && git add -A'), inside.before('cd "/нет/такого" && git add -A')]
     passed = [eighth.before(f"cd соседний && git add начало.md && cd ../{clean.name} && git add -A"),
               inside.before(f"(cd ../{clean.name} && git add -A)"), inside.before(f"cd ../{clean.name} && git add -A")]
     inside.after(f"cd ../{clean.name} && git commit -m 'а' && cd ../соседний && git commit -m 'б'")
     amends = [inside.before("git commit --amend --no-edit"), inside.before(f"git -C ../{clean.name} commit --amend --no-edit")]
-    case("㉑ у каждой команды строки свой каталог: второй `cd`, скобки, popd, два commit",
+    case("㉑ у каждой команды строки свой каталог: второй `cd`, скобки, popd, два commit; каталог в переменной — прежний",
          all("чужое-8.md" in why for why in refused) and not any(passed) and not any(amends),
          f"отказов {sum(map(bool, refused))} из {len(refused)}, зря — {sum(map(bool, passed))}; "
          f"из двух commit запомнено {amends.count('')}", differ=True)
@@ -500,6 +513,10 @@ BREAKS = (
      '        text = line[start:end]\n        re.search(r"\\bgit\\b[^|;&]*--amended", text)\n', "㉓"),
     ("путь тетради не читается", ' or given.get("notebook_path")', "", "㉔"),
     ("журнал пишется без блокировки", "for _ in range(100):", "for _ in ():", "㉕"),
+    ("непрочитанный журнал правку отпускает", "    if journal is None:\n", '    if journal is None:\n        return ""\n', "④"),
+    ("возраст файла не смотрят", "if full.exists() and full.stat().st_mtime >= began:", "if False:", "⑥"),
+    ("команду в неизвестном каталоге не судят", "return there if there.is_dir() else folder",
+     "return there if there.is_dir() else Path(there.anchor)", "㉑"),
 )
 
 
