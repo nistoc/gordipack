@@ -57,6 +57,7 @@ scripts/md-phase.py
 scripts/messages-fold.py
 scripts/mezo_hints.py
 scripts/mezo_improve.py
+scripts/memory-exam.py
 scripts/mezo_memory.py
 scripts/mezo_paths.py
 scripts/mezo_hooks.py
