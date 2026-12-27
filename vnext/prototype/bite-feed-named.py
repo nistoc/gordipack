@@ -84,7 +84,8 @@ LONG = "объявление " + "ё" * 300
 UNORDERED = ("feed-parts", "memory-parts", "memory-archive-origins")
 # Без ORDER BY, но больше одной строки у них не бывает: ответ — счёт либо строка, названная ключом
 SINGLE = ("feed-batch", "feed-chat-seen", "feed-last-live", "feed-last-to", "feed-unread", "feed-unread-addressed", "feed-recent-count",
-          "memory-section", "memory-last-version", "memory-section-version", "memory-record")
+          "memory-section", "memory-last-version", "memory-section-version", "memory-record",
+          "rule-status", "rule-one", "rule-terms", "rule-pack-text", "meta-value", "meta-audit-next")
 QUERY = re.compile(r'^ +\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', re.M | re.S)
 
 
@@ -367,7 +368,9 @@ SERVICE_BREAKS = (
 )
 
 
-def breaks(root: Path, bases: tuple[Path, Path, Path]) -> int:
+def breaks(root: Path, bases: tuple[Path, ...], judge=judge, edits: tuple = BREAKS, service_edits: tuple = SERVICE_BREAKS, strict: tuple = ()) -> int:
+    """Поставить каждую поломку и убедиться, что её случай не прошёл; таблицы и судья — свои или соседней приёмки. strict — имена
+    из UNORDERED: у каждого приёмка на время ждёт порядка строк, и случай ② или ⑥ обязан не пройти."""
     texts, survived, unchecked = sources({}), [], []
 
     def misplaced(name: str, file: str, old: str) -> bool:
@@ -383,37 +386,38 @@ def breaks(root: Path, bases: tuple[Path, Path, Path]) -> int:
             survived.append(name)
         print(f"{'✅ поймана' if found else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
 
-    for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
+    for number, (name, file, old, new, expected) in enumerate(edits, 1):
         print(f"═══ {file}: {name} ═══")
         if misplaced(name, file, old):
             continue
         caught(name, expected, judge(root / f"b{number}", bases, {file: texts[file].replace(old, new)}, only=expected, show=False))
-    print("═══ приёмка ждёт от feed-parts порядка строк, которого он не обещает ═══")
-    # Строки feed-parts идут в том порядке, в каком заведены таблицы, и от записанного он отличается ровно на одной из двух баз.
-    # На какой — решает схема, а она у пакета и у контура разная: судят обе, и ещё раз — поменяв их местами
-    loose = tuple(name for name in UNORDERED if name != "feed-parts")
-    for place, (made, order) in {"order": ("как в схеме", bases), "turned": ("наоборот", bases[::-1])}.items():
-        caught(f"порядок строк feed-parts, таблицы заведены {made}", "② feed-parts или ⑥ feed-parts",
-               judge(root / place, order, only="②⑥", show=False, unordered=loose))
+    # Строки такого запроса идут в том порядке, в каком заведены таблицы, и от записанного он отличается ровно на одной из двух
+    # баз. На какой — решает схема, а она у пакета и у контура разная: судят обе, и ещё раз — поменяв их местами
+    for name in strict:
+        print(f"═══ приёмка ждёт от {name} порядка строк, которого он не обещает ═══")
+        for place, (made, order) in {"order": ("как в схеме", bases), "turned": ("наоборот", bases[::-1])}.items():
+            caught(f"порядок строк {name}, таблицы заведены {made}", f"② {name} или ⑥ {name}",
+                   judge(root / f"{place}-{name}", order, only="②⑥", show=False, unordered=tuple(n for n in UNORDERED if n != name)))
     copies: list[list[tuple]] = []
-    for edit in SERVICE_BREAKS:
+    for edit in service_edits:
         copy = next((c for c in copies if " " in edit[4] and all(" " in other[4] and other[4] != edit[4] for other in c)), None)
         if copy is None:
             copies.append(copy := [])
         copy.append(edit)
-    for number, edits in enumerate(copies, 1):
-        print(f"═══ в копии службы {number}: {' · '.join(edit[0] for edit in edits)} ═══")
-        edits = [edit for edit in edits if not misplaced(*edit[:3])]
+    for number, copy in enumerate(copies, 1):
+        print(f"═══ в копии службы {number}: {' · '.join(edit[0] for edit in copy)} ═══")
+        copy = [edit for edit in copy if not misplaced(*edit[:3])]
         try:
-            exe = mezo_stand.build_broken_service(HERE / "mezo_read.py", [edit[1:4] for edit in edits], root / f"s{number}")
+            exe = mezo_stand.build_broken_service(HERE / "mezo_read.py", [edit[1:4] for edit in copy], root / f"s{number}")
         except mezo_stand.BrokenServiceRefused as e:
             print(f"⚪ НЕ ПРОВЕРЕНО: {e}")
-            unchecked += [edit[0] for edit in edits]
+            unchecked += [edit[0] for edit in copy]
             continue
-        failed = judge(root / f"s{number}" / "stand", bases, only=edits[0][4][0], show=False, exe=exe) if edits else []
-        for name, _file, _old, _new, expected in edits:
+        cases = "".join(re.findall("[①-⑳]", " ".join(edit[4] for edit in copy)))
+        failed = judge(root / f"s{number}" / "stand", bases, only=cases, show=False, exe=exe) if copy else []
+        for name, _file, _old, _new, expected in copy:
             caught(name, expected, failed)
-    total = len(BREAKS) + 2 + len(SERVICE_BREAKS)
+    total = len(edits) + 2 * len(strict) + len(service_edits)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else "")
@@ -436,7 +440,7 @@ def main() -> int:
         print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(dict.fromkeys(number[0] for number in failed))}")
         return 1
     print("✅ ПРИНЯТО: таблицы ленты и карточек знает служба, программы зовут её запросы по именам")
-    return breaks(root / "breaks", bases) if args.broken else 0
+    return breaks(root / "breaks", bases, strict=("feed-parts",)) if args.broken else 0
 
 
 if __name__ == "__main__":

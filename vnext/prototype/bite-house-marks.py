@@ -18,8 +18,9 @@
   ③ сон до сверки и счёт нового: первый вызов, тишина, новая записка, сброс, чтение ленты
   ④ то же на старой базе: таблицы sync_backoff нет; столбца отметки моста нет, журнала схемы — тоже (столбец заводит служба);
     журнал схемы есть — столбец на ходу не заводится, программа называет шаг схемы
-  ⑤ отметка пересоздания; вторая за час не ставится
-  ⑥ фаза перехода: запись, повтор, снятие; холостой прогон не пишет ничего и показывает ту же шапку, что покажет запись
+  ⑤ отметка пересоздания; вторая за час не ставится, роли вне реестра — тоже
+  ⑥ фаза перехода: запись, повтор, снятие; холостой прогон не пишет ничего и показывает ту же шапку, что покажет запись, и тот же
+    номер строки журнала правок
   ⑦ адрес чата: прежняя строка ушла в историю; на базе без столбца transcript_id — тоже
   ⑧ снимок счётчиков; таблицы stats_log нет — заводится
   ⑨ память сверки с пакетом: опора и отказы
@@ -301,6 +302,11 @@ NOTE = "INSERT INTO messages (id, writer_role, body_md) VALUES ({0}, 'BETA', 'н
 FAILURE = "INSERT INTO messages (id, writer_role, body_md, tags) VALUES ({0}, 'BETA', 'ошибка двойной записи', '[\"CORE\", \"DWERR\"]')"
 RESOLVED = "UPDATE messages SET resolved = 1 WHERE id = {0}"
 LENT = "INSERT INTO rules (rule_key, body, locked_by, status) VALUES ('lent-rule', 'новое правило', 'owner', 'active')"
+# Правила, которые у нас уже не действуют: снятое и заменённое другим
+GONE = ("INSERT INTO rules (rule_key, body, status, revoked_at, revoked_by, revoked_reason) VALUES "
+        "('gone-rule', 'снятое правило', 'revoked', '2026-01-02 03:04:05', 'owner', 'порядок сменился')",
+        "INSERT INTO rules (rule_key, body, status, superseded_by) SELECT 'replaced-rule', 'прежнее правило', 'superseded', id FROM rules "
+        "WHERE rule_key = 'stand-rule'")
 INVITED = ("--to", "near", "--keys", "lent-rule,stand-rule", "--apply", "--invited", "письмо соседа")
 # Запрос, которым правила соседу клала прежняя программа
 PUT_RULE = ("INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized, source_ref, expiry_kind, status) "
@@ -428,6 +434,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
              words="20260822-sync-backoff-bridge-mtime.py")
     if wanted("⑤"):
         stand.fresh()
+        same("⑤", "роли нет в реестре: код 2, отметки нет", program("rebirth-mark.py", "--db", stand.db, "--role", "НИКТО", role="НИКТО"), [],
+             code=2, words="роли НИКТО нет в реестре", silent=True)
         call = program("rebirth-mark.py", "--db", stand.db, "--role", ME)
         same("⑤", "холостой прогон отметки не ставит", program("rebirth-mark.py", "--db", stand.db, "--role", ME, "--dry-run"), [],
              words="база не тронута")
@@ -439,11 +447,11 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         done = stand.probe("mark", "rebirth", json.dumps({"role": ME}))
         case("⑤", "вторую не ставит и сама отметка службы", done.returncode == 0 and json.loads(done.stdout)["changed"] == 0, tail(done))
     if wanted("⑥"):
-        stand.fresh()
+        stand.fresh("INSERT INTO audit_log (id, actor_role, action, target) VALUES (41, 'BETA', 'проба', 'посев')")
         phase = ("md-phase.py", "--db", stand.db, "--actor", ME)
         upsert = "INSERT OR REPLACE INTO meta (key, value) VALUES ('md_phase', '{0}')"
 
-        def shown(done) -> str:                          # без строки о номере в журнале и общей строки холостого прогона
+        def shown(done) -> str:                          # без общей строки холостого прогона
             return "\n".join(line for line in done.stdout.splitlines() if "холост" not in line.lower())
         dry = stand.run(*phase, "--set", "4", "--dry-run")
         case("⑥", "холостой прогон ничего не пишет", dry.returncode == 0 and rows(stand.db) == rows(stand.copy), tail(dry))
@@ -453,6 +461,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         case("⑥", "фаза записана, строка журнала правок рядом; показ — тот же, что обещал холостой прогон",
              wet.returncode == 0 and not gap and shown(wet) == shown(dry),
              f"{tail(wet)} · таблицы: {gap} · холостой показал: {shown(dry)[-300:]}")
+        told = [re.findall(r"строка журнала правок (\d+)", done.stdout) for done in (dry, wet)]
+        case("⑥", "номер строки журнала правок холостой прогон назвал тот, который она получила", told == [["42"], ["42"]], str(told))
         same("⑥", "повтор той же фазы строк не добавляет", program(*phase, "--set", "4"), [], words="уже записано")
         same("⑥", "другая фаза", program(*phase, "--set", "1"),
              [audit(ME, "md_phase_set", "meta.md_phase", "4 → 1"), upsert.format(1)])
@@ -562,12 +572,20 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             stand.service(True)
         case("⑬", "база без службы не тронута", rows(stand.db) == rows(stand.copy), difference(rows(stand.db), rows(stand.copy)))
     if wanted("⑭"):
-        stand.fresh(LENT)
+        stand.fresh(LENT, *GONE)
         stand.fresh_near()
         ask = ("--db", stand.db, "--to", "near", "--diff")
         done = stand.run("share-rules.py", *ask)
         case("⑭", "расхождение с соседом показано по данным его базы", done.returncode == 0 and "текст расходится: 1" in done.stdout
              and "stand-rule" in done.stdout, tail(done))
+        case("⑭", "снятое и заменённое у нас в счёт не идут и недостающими у соседа не названы",
+             "правил 2 · у нас живых 3" in done.stdout and "нет вовсе: 1\n" in done.stdout and "gone-rule" not in done.stdout
+             and "replaced-rule" not in done.stdout, tail(done))
+        with swapped(stand.scripts / "share-rules.py", 'conn.named("rule-list")', 'conn.named("rule-list-of-tomorrow")'):
+            done = stand.run("share-rules.py", *ask)
+        case("⑭", "служба соседа запроса не знает: код 69, обновить сказано ЕГО контур, а не наш",
+             done.returncode == NO_SERVICE and "контур СОСЕДА" in done.stderr and "Обновите контур" not in done.stderr
+             and "Traceback" not in done.stderr and not done.stdout.strip(), tail(done))
         for path in stand.origins:
             if stand.neighbour in path.parents:
                 path.write_text(f"{(stand.root / 'нет' / 'gordi-wall').as_posix()}\n{path.parent.as_posix()}\n", encoding="utf-8", newline="\n")
@@ -594,8 +612,12 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         same("⑰", "вторую записку пометить нельзя: не помечена и первая — ни в базе, ни на экране, — столбец не заведён",
              program("check-errors.py", "--db", stand.db, "--resolve", 2, 3), [], code=70, words="не помечено ничего", silent=True)
     if wanted("⑱"):
-        stand.fresh(LENT)
+        stand.fresh(LENT, *GONE)
         stand.fresh_near()
+        same("⑱", "снятое, заменённое и неизвестное соседу не отдаются", program(
+            "share-rules.py", "--db", stand.db, *INVITED[:2], "--keys", "gone-rule,replaced-rule,no-such-rule", *INVITED[4:]), [], code=1,
+             words="⛔ gone-rule: снято у нас — отдавать нельзя\n⛔ replaced-rule: снято у нас — отдавать нельзя\n⛔ no-such-rule: у нас такого нет\n",
+             db=stand.near)
         stand.calls.write_text("", encoding="utf-8")
         same("⑱", "правила и строки журнала правок у соседа — как у эталона", program("share-rules.py", "--db", stand.db, *INVITED),
              lambda: lent(stand.near), words=f"✅ Перенесено правил: 2 → {stand.near}", db=stand.near)
@@ -668,6 +690,10 @@ BREAKS = (
     ("причина отказа у черновой папки — одно число", "scratch-folders.py", "said = e.text if isinstance(e, mezo_read.NoService) else e.code", "said = e.code", "⑬"),
     ("совет обновить контур потерян", "mezo_read.py", 'if any(words in error["internal"] for words in _UNKNOWN):', "if False:", "⑫"),
     ("базу соседа читает своя служба", "share-rules.py", "mezo_read.connect(their_db, their_client(their_db), quiet=True)", "mezo_read.connect(their_db, __file__, quiet=True)", "⑭"),
+    ("старой службе соседа советуют обновить наш контур", "share-rules.py", '.removesuffix(" Обновите контур: update-tools.py --apply")', "", "⑭"),
+    ("снятое правило отдаётся соседу", "share-rules.py", 'in ours.named("rule-list") if rule_status.in_force(body, live)}', 'in ours.named("rule-list")}', "⑭"),
+    ("отметка пересоздания роли вне реестра", "rebirth-mark.py", 'conn.named("role-list", role=role)', 'conn.named("role-list", role=None)', "⑤"),
+    ("холостой прогон называет не тот номер строки журнала", "md-phase.py", 'conn.named("meta-audit-next").fetchone()[0]', "1", "⑥"),
     ("правила соседу пишет своя служба", "share-rules.py", 'mezo_wall.call_body(their_client(their_db), "rules-transfer"', 'mezo_wall.call_body(__file__, "rules-transfer"', "⑱"),
     ("старая служба соседа не названа", "share-rules.py", "    if code == 64:", "    if code == 640:", "㉑"),
     ("потерянный ответ о правилах сошёл за успех", "share-rules.py", 'if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\\n":', "if code == 0:", "㉒"),

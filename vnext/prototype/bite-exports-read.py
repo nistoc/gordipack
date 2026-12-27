@@ -9,7 +9,8 @@
 ЧЕМ СУДИТСЯ. Счётчик открытий: sitecustomize.py в PYTHONPATH ставит в каждый процесс Python обработчик событий аудита и пишет
 в файл, КАКОЙ модуль позвал sqlite3.connect. Поимённый перечень NEIGHBOURS — программы и общие модули, которые ещё открывают
 базу сами: перевели такой — случай ② велит убрать его отсюда. Прямое чтение для сличения — та же программа, у которой одна
-строка import заменена: вместо службы строки отдаёт sqlite3.
+строка import заменена: вместо службы строки отдаёт sqlite3. Тексты именованных запросов для него — из исходников службы; нет
+их рядом (установленный контур) — программу, которая зовёт запросы по именам, случай ④ не судит и говорит об этом.
 
 ЧТО СУДИТСЯ — на стенде, живая база не нужна:
   ① каждая программа отвечает по делу и пишет свои файлы, а базу сама не открывает
@@ -20,6 +21,8 @@
      Первые вопросы может задавать общий модуль (пути контура), а он без ответа обходится: тогда выгрузка вся и новая
   ⑥ файла базы нет: отказ (замер ритма говорит, что имена ролей взял образцом), пустая база на месте опечатки не
      появляется, прежние файлы целы
+  ⑦ у правил нет столбца состояния (шаг схемы не сведён): сборка навыков отказывает и называет шаг, а не правило снятым; прежние
+     файлы целы
 
 ЗОВУТ ТАК:
     python bite-exports-read.py             случаи
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib
 import json
 import os
 import re
@@ -43,6 +47,7 @@ sys.path.insert(0, str(HERE))
 import mezo_paths    # noqa: E402
 import mezo_stand    # noqa: E402
 import mezo_target   # noqa: E402
+named_queries = importlib.import_module("bite-read-session").named_queries    # тексты именованных запросов службы
 
 # В дереве пакета испытуются его же программы, а база строится из его схемы: контура рядом может не быть (задание Windows в CI).
 # В контуре — установленные программы и схема его базы.
@@ -105,12 +110,19 @@ sys.addaudithook(note)
 
 # Вместо службы строки отдаёт sqlite3: с этим сличается ответ и выгрузка
 DIRECT = '''# -*- coding: utf-8 -*-
+import json
 import sqlite3
+from pathlib import Path
 from mezo_read import *
 
 
+class Direct(sqlite3.Connection):
+    def named(self, name, /, **values):
+        return self.execute(json.loads((Path(__file__).parent / "named.json").read_text(encoding="utf-8"))[name], values)
+
+
 def connect(db, script_file, *, timeout=5.0, quiet=False):
-    return sqlite3.connect("file:" + str(db).replace(chr(92), "/") + "?mode=ro", uri=True, timeout=timeout)
+    return sqlite3.connect("file:" + str(db).replace(chr(92), "/") + "?mode=ro", uri=True, timeout=timeout, factory=Direct)
 '''
 
 # Служба умирает перед вопросом с номером PROBE_DIES_AT (0 — приветствие, 1 — открытие базы, дальше запросы и порции)
@@ -338,7 +350,12 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: t
     if wanted("④"):
         # обе копии базы свежие, имена каталогов одной длины: отметки показанных подсказок и длина путей у обоих одинаковы
         served, direct, signs = Bench(root / "single", seeded, edits), Bench(root / "direct", seeded, edits, "direct"), 0
+        texts = {name: sql for name, sql, _values in named_queries()}
+        (direct.tools / "named.json").write_text(json.dumps(texts), encoding="utf-8", newline="\n")
         for tool, args, _words in calls:
+            if not texts and ".named(" in (direct.tools / tool).read_text(encoding="utf-8"):
+                print(f"⚪ ④ НЕ ПРОВЕРЕНО: {tool} — исходников службы рядом нет, текстов именованных запросов взять негде")
+                continue
             for _attempt in range(2):          # часы могли перевалить за минуту между двумя прогонами — тогда ещё раз оба
                 mine, my_files = served.call(tool, args)
                 theirs, their_files = direct.call(tool, args)
@@ -390,6 +407,20 @@ def judge(root: Path, seeded: Path, edits: dict[str, str] | None = None, only: t
                  refused and not missing.exists() and kept,
                  f"файл базы {'ПОЯВИЛСЯ' if missing.exists() else 'не появился'}, прежние {'целы' if kept else 'ИСПОРЧЕНЫ'} · {told(done)}")
             missing.unlink(missing_ok=True)
+    if wanted("⑦"):
+        older = bench.db.with_name("older.db")
+        shutil.copyfile(bench.db, older)
+        con = sqlite3.connect(older)
+        con.executescript("CREATE TABLE kept AS SELECT rule_key, body, locked_by, version, updated_at FROM rules; DROP TABLE rules; "
+                          "CREATE TABLE rules AS SELECT * FROM kept; DROP TABLE kept")
+        con.close()
+        for (tool, args, _words), files in zip(calls, good):
+            if tool != "rules-to-skills.py":
+                continue
+            done, left = bench.call(tool, args, before=files, db=older)
+            case("⑦", f"{title(tool, args)}: у правил нет столбца состояния — назван шаг схемы, прежних файлов цело {len(files)}",
+                 done.returncode not in (0, NO_SERVICE) and "20260810-rule-status-field.py" in done.stderr and "СНЯТО" not in done.stderr
+                 and "Traceback" not in done.stderr and left == dict.fromkeys(files, PREVIOUS), told(done))
     return failed
 
 
@@ -412,6 +443,7 @@ BREAKS = (
      '    if args.out:\n        Path(args.out).write_text("\\n".join(lines), encoding="utf-8")\n    rows = conn.execute(\n', "⑤", "export-markdown.py"),
     ("опечатка пути заводит пустую базу", "rules-to-skills.py", "    con = mezo_read.connect(db, __file__)\n    found, missing = [], []",
      '    con = __import__("sqlite3").connect(db)\n    found, missing = [], []', "⑥", "rules-to-skills.py"),
+    ("база без состояния правил названа базой со снятым правилом", "rules-to-skills.py", "if live is None:", "if False:", "⑦", "rules-to-skills.py"),
 )
 
 
