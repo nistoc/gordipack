@@ -583,6 +583,19 @@ def refusals(w: World) -> None:
     with open(c.scripts / "set-rule.py", "a", encoding="utf-8", newline="") as f:
         f.write("\r\n\r\ndef straight(path):\r\n    import sqlite3\r\n    return sqlite3.connect(path)\r\n")
     w.case("включение отказано: рабочая программа открывает базу сама", **refused(c, unmet, "/set-rule.py (строки "))
+    c, old = w.copy(), "hook-unread-digest.py"      # остался у контура от прежней версии: файлов обновление не удаляет
+    (c.scripts / old).write_text("import sqlite3\nprint(sqlite3.connect('mezosync.db'))\n", encoding="utf-8")
+    put = json.loads(c.sql("SELECT value FROM meta WHERE key = 'template_files_sha'")[0][0])
+    c.sql("UPDATE meta SET value = ? WHERE key = 'template_files_sha'", json.dumps({**put, f"vnext/prototype/{old}": "0"}))
+    place = c.mez.parent / ".claude" / "settings.local.json"
+    place.parent.mkdir(exist_ok=True)
+    line = {"type": "command", "command": f'python "$CLAUDE_PROJECT_DIR/.mezosync/scripts/{old}"'}
+    place.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [line]}]}}), encoding="utf-8")
+    w.case("включение отказано: прежний файл hook ещё зовёт строка настроек", **refused(c, unmet, f"/{old} (строки ", "второй запуск"))
+    place.unlink()
+    code, out = c.guard()
+    w.case("прежний файл hook, которого никто не зовёт, назван и включению не мешает", код=(code == 0, out),
+           строка=(any(ln.startswith("ℹ️") and old in ln for ln in out.splitlines()), out))
     c = w.copy()
     before = sha(c.db)                  # до соседа: на Linux прочесть файл в этом же процессе — снять с него и замок соседа
     neighbour = sqlite3.connect(c.db)   # прочёл и простаивает: переезд прошёл бы у него из-под рук
@@ -1009,7 +1022,16 @@ BREAKS = {
     "рабочие программы не проверяются": (
         [("read-guard.py", "f\"{path.as_posix()} (строки {', '.join(map(str, lines))})\")\n",
           "path.name)\n    others, working = others + working, []\n")], refusals,
-        {"включение отказано: рабочая программа открывает базу сама"}),
+        {"включение отказано: рабочая программа открывает базу сама",
+         "включение отказано: прежний файл hook ещё зовёт строка настроек",
+         "прежний файл hook, которого никто не зовёт, назван и включению не мешает"}),
+    "прежний файл hook мешает всегда": (
+        [("read-guard.py", " or path.name in unused", "")], refusals,
+        {"прежний файл hook, которого никто не зовёт, назван и включению не мешает"}),
+    "настройки контура не прочитаны": (
+        [("mezo_hooks.py", "if not any(old in line for line in said)}", "}")], refusals,
+        {"включение отказано: прежний файл hook ещё зовёт строка настроек",
+         "прежний файл hook, которого никто не зовёт, назван и включению не мешает"}),
     "занятую базу копируют": (
         [("read-guard.py", '        conn.execute("BEGIN EXCLUSIVE")\n        conn.execute("COMMIT")\n', ""),
          ("read-guard.py", "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA locking_mode = NORMAL"),
