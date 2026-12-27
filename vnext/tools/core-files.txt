@@ -46,6 +46,7 @@ scripts/hooks/helper_lines.py
 scripts/hooks/owner_answer.py
 scripts/hooks/pipe_output.py
 scripts/hooks/shared_repo.py
+scripts/hooks/unread_digest.py
 scripts/improve.py
 scripts/init-group.py
 scripts/lease.py
