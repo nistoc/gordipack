@@ -26,7 +26,7 @@ internal static partial class FeedWriteBody
         if (chat is not null)
         {
             var (foreign, mineToo) = ForeignOwners(conn, chat, role);
-            if (foreign.Count > 0 && role.Length == 0)
+            if (foreign.Count > 0)
                 return !mineToo
                     ? []
                     : [$"⚠️ снимок отметки прочитанного не записан: номер чата {PyText.Head(chat, 8)}… записан в реестре "
