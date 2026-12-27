@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import functools
 import hashlib
 import importlib.util
@@ -162,7 +163,7 @@ for _ in sys.stdin:
             said = con.execute("SELECT count(*) FROM rules").fetchone()[0]
         finally:
             con.close()
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         said = str(e)
     try:
         feed.poll_feed(pathlib.Path(db), "CORE", {}, {})
@@ -181,7 +182,7 @@ def run(args, env, cwd) -> tuple[int, str]:
     done = subprocess.run([sys.executable, "-X", "utf8", *map(str, args)], capture_output=True, env=env, cwd=str(cwd), timeout=600,
                           stdin=subprocess.DEVNULL)
     out = (done.stdout + done.stderr).decode("utf-8", "replace").replace("\r\n", "\n")
-    for trace in out.split("Traceback (most recent call last):\n  File ")[1:]:
+    for trace in re.split(r"Traceback \(most recent call last\):\n(?=  File )", out)[1:]:
         last = next((ln for ln in trace.splitlines() if ln and not ln.startswith(" ")), "")
         if REASON not in last:
             CRASHED.append((Path(cwd), f"{Path(str(args[0])).name}: {last}"))
@@ -519,6 +520,8 @@ def update_and_back(w: World) -> None:
     w.case("версия, не знающая указателя: отказ с готовой командой, контур не тронут", код=(code == 1, out),
            слова="отказ чтения мимо службы включён" in out, файлы={p.name: sha(p) for p in c.scripts.glob("*.py")} == files,
            база=c.moved.is_file() and sha(c.moved) == before)
+    if code == 0:
+        return                          # та версия встала, и дальше отвечала бы уже она
     code, out = c.run("update-tools.py", *pack, following, "--apply")
     commit = c.sql("SELECT value FROM meta WHERE key = 'template_commit'")
     back, said = c.run("update-tools.py", "--db", c.db, "--source", w.pack, "--back", "--apply")
@@ -806,14 +809,18 @@ def living_program(w: World) -> None:
         text=True, encoding="utf-8")
 
     def ask() -> list:
-        alive.stdin.write("\n")
-        alive.stdin.flush()
+        with contextlib.suppress(OSError):              # программа умерла: об этом скажет пустой ответ
+            alive.stdin.write("\n")
+            alive.stdin.flush()
         return json.loads(alive.stdout.readline() or '["не ответила"]')
 
     try:
         off, on, behind, gone, back = ask(), c.guard(), ask(), c.guard("--remove"), ask()
     finally:
-        said = alive.communicate()[1]
+        with contextlib.suppress(OSError):
+            alive.stdin.close()
+        said = alive.stderr.read()
+        alive.wait()
     was, now = c.db.resolve().as_posix(), c.moved.resolve().as_posix()
     w.case("отказ включили и сняли при работающей программе: следующее её обращение отвечает верно", включение=(on[0] == 0, on[1]),
            снятие=(gone[0] == 0, gone[1]), ответы=(off[0] == behind[0] == back[0] and off[0] > 20, (off, behind, back, said)),
@@ -835,6 +842,7 @@ def after_abort(w: World) -> None:
     silent = [(name, code, out[-300:]) for name, code, out in got if not code or "read-guard.py" not in out]
     w.case("включение оборвалось: каждый шаг схемы называет причину и команду, пустого файла не заводит", шагов=(len(steps) > 40, len(steps)),
            слова=(not silent, silent[:3]), база=sha(c.moved) == data, прежнее_место=(not c.db.exists(), c.layout()))
+    c.db.unlink(missing_ok=True)        # шаг без проверки завёл бы здесь пустой файл, а установщика спрашивают о прерванном включении
     init = [w.program("scripts/init-group.py"), "--name", "ci", "--path", c.mez, "--domain", "data-platform", "--roles", "coord"]
     code, out = run(init, c.env, c.root)
     w.case("включение оборвалось: новый контур на этом месте не заводится", код=(code == 2 and "read-guard.py" in out, out),
@@ -917,9 +925,7 @@ BREAKS = {
                                        "указатель отстал от схемы: названо с командой, команда его обновляет"}),
     "установщик ставит версию, не знающую указателя": (
         [("update-tools.py", "        if mezo_paths.is_pointer(db) and not knows_pointer(src_dir):\n", "        if False:\n")], update_and_back,
-        {"версия, не знающая указателя: отказ с готовой командой, контур не тронут",
-         "обновление и возврат к версии, знающей указатель, идут при включённом отказе",
-         "отказ снят — прежняя версия ставится, база на прежнем месте"}),
+        {"версия, не знающая указателя: отказ с готовой командой, контур не тронут"}),
     "служба на указателе не пробуется": (
         [("read-guard.py", "(service_trouble(db), moving_trouble(db))", "(moving_trouble(db),)")], refusals,
         {"включение отказано: службы нет", "включение отказано: служба указателя не знает"}),
@@ -932,7 +938,8 @@ BREAKS = {
          ("read-guard.py", "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA locking_mode = NORMAL"),
          ("read-guard.py", ASKED, "    if True:\n        yield lambda: True\n"),
          ("read-guard.py", "        os.replace(source, target)\n", "        shutil.copyfile(source, target)\n")], refusals,
-        {"включение отказано: базу держит другая программа", "включение отказано: программа открыла базу и простаивает"}),
+        {"включение отказано: базу держит другая программа", "включение отказано: программа открыла базу и простаивает",
+         "свои программы контура, и из local, названы строкой, включению не мешают"}),    # копия оставляет две базы и без соседа
     "оборванное включение не узнано": (
         [("mezo_paths.py", "    if not behind:\n", "    if not behind or not has_bytes(here):\n")], interrupted,
         {"обрыв включения: повтор доводит до конца, данные целы", "обрыв снятия: повтор доводит до конца, данные целы"}),
@@ -968,8 +975,10 @@ BREAKS = {
     "опрос ленты при ошибке не закрывает соединение": (
         [("vnext/prototype/watch-feed.py", "    with contextlib.closing(", "    with contextlib.nullcontext(")], living_program,
         {"отказ включили и сняли при работающей программе: следующее её обращение отвечает верно"}),
+    # без этой проверки шаги заводят пустой файл и падают на нём: падение здесь — сама беда, а не помеха
     "шаг схемы об обрыве молчит": ([("schema_journal.py", "        if trouble:\n", "        if False:\n")], after_abort,
-                                   {"включение оборвалось: каждый шаг схемы называет причину и команду, пустого файла не заводит"}),
+                                   {"включение оборвалось: каждый шаг схемы называет причину и команду, пустого файла не заводит",
+                                    "программа упала с трассировкой"}),
     "шаг отказа записи об обрыве молчит": (
         [("migrations/20261203-wall-write-guard.py", "    if trouble:\n        print(f\"⛔ не запустился: {trouble[1]}", "    if False:\n        print(f\"⛔ не запустился: {trouble[1]}")],
         after_abort, {"включение оборвалось: каждый шаг схемы называет причину и команду, пустого файла не заводит"}),
