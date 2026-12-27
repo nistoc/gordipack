@@ -360,6 +360,7 @@ ci	bite-improve-close.py	поломки службы вкладываются ц
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-memory-exam.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки программ — замена в копии memory-exam.py, role-brief.py, role-prompts.py или mezo_memory.py; broken_text и anchored сверяют образцы всех поломок до первого случая, без ключа идут все
 ci	bite-memory-facts.py	поломки — замена в копии guard-memory-facts.py или scripts/read-phoenix.py; broken_text сверяет образцы всех поломок до первого случая, без ключа идут все
 ci	bite-memory-keep.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая
 ci	bite-memory-lost.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая

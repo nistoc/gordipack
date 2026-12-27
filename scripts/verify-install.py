@@ -246,7 +246,7 @@ def main(argv: list[str]) -> int:
         if not failed:
             words = f"на чтение не ответила: {refusal}"
             print("⛔ служба: " + words)
-        print(f"ИТОГ: РАСХОДИТСЯ — служба: {words} · тела файлов не сверены, о hook не узнать: запись установки читает служба")
+        print(f"ИТОГ: РАСХОДИТСЯ — служба: {words} · тела файлов не сверены: запись установки читает служба")
         return EXIT_DIVERGES
     if why:
         return nothing_to_check(why)
