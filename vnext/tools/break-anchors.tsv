@@ -346,6 +346,7 @@ ci	bite-improve-close.py	поломки службы вкладываются ц
 ci	bite-improve-guard.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-measure.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
 ci	bite-improve-pack.py	поломки службы вкладываются цепочкой в одну копию; anchored_service и anchored_scripts сверяют образцы всех поломок до сборки
+ci	bite-memory-lost.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2

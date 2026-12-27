@@ -370,7 +370,7 @@ def seed_memory(con: sqlite3.Connection) -> None:
                        "saved_at": hour, "actor": "СТЕНД", "reason": "save", **extra}
             con.execute(f"INSERT INTO {table} ({', '.join(version)}) VALUES ({', '.join('?' * len(version))})", tuple(version.values()))
     con.executemany("INSERT INTO phoenix_archive (role, section, topic, body, body_chars, moved_at, moved_by) VALUES (?, ?, ?, ?, 6, ?, 'СТЕНД')",
-                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour)])
+                    [(*place, "Прошлое", "мишура", hour), (*place, "Давнее", "хлопок", hour), (*place, "⟨без адреса⟩ шишки", "шишки\n", hour)])
     con.executemany("INSERT INTO phoenix_records (role, section, subject, body, body_chars, ord, origin_chars, created_by) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, 'СТЕНД')",
                     [(*place, subject, text, len(text), i, len(body)) for i, (subject, text) in enumerate(

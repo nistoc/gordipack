@@ -14,6 +14,7 @@ save-phoenix.py — CLI для агента: сохранить phoenix-памя
 import argparse
 import atexit
 import difflib         # #616: похожесть «исчезнувшей» строки на строки нового тела
+import functools
 import importlib.util
 import os
 import re
@@ -354,6 +355,16 @@ def classify_gone_lines(old_l, new_l_list, gone_l):
     return changed, truly_gone, classified
 
 
+@functools.lru_cache(maxsize=1)      # отчёт о пропавшем и архив исчезнувшего судят одну пару текстов: похожесть дорога
+def compare_lines(prev_body, body):
+    """→ (содержательные строки прежнего текста; из них без дословного совпадения в новом; изменённые; пропавшие;
+    считалась ли похожесть)."""
+    old_l, new_l_list = lines_of(prev_body), lines_of(body)
+    new_l = set(new_l_list)
+    gone_l = [l for l in old_l if l not in new_l]
+    return (old_l, gone_l, *classify_gone_lines(old_l, new_l_list, gone_l))
+
+
 def loss_report(prev_body, body, limit=6):
     """→ (доля исчезнувших СТРОК, [строки отчёта]).
 
@@ -378,20 +389,16 @@ def loss_report(prev_body, body, limit=6):
             new_keys[k] -= 1
         else:
             gone_b.append(b)
-    old_l = lines_of(prev_body)
-    new_l_list = lines_of(body)
-    new_l = set(new_l_list)
-    gone_l = [l for l in old_l if l not in new_l]
+    old_l, gone_l, changed_l, truly_gone_l, classified = compare_lines(prev_body, body)
     # ⚖️ `share` ОСТАЁТСЯ прежней меркой — долей строк без ДОСЛОВНОГО совпадения:
     # она кормит порог 0.25 ниже («блоки целы, но...») и возвращается вызывающему
     # БЕЗ изменения смысла. Деление на «изменена»/«пропала» (карточка #616) — это
     # ДОБАВКА к отчёту, не замена этой мерки: правку текста порог 0.25 обязан видеть
     # так же, как видел раньше, иначе граница карточки #389 (смена одной даты в
     # шапке) сдвинулась бы непреднамеренно, вторым, непрошеным ходом.
-    share = len(gone_l) / len(old_l) if old_l else 0.0
-    # ✂ печатает ТОЛЬКО настоящую пропажу; строки, для которых нашлась близкая
+    # ✂ печатает ТОЛЬКО настоящую пропажу (truly_gone_l); строки, для которых нашлась близкая
     # замена в НОВОМ содержимом, — переписаны, а не потеряны (карточка #616, ②).
-    changed_l, truly_gone_l, classified = classify_gone_lines(old_l, new_l_list, gone_l)
+    share = len(gone_l) / len(old_l) if old_l else 0.0
 
     rep = []
     if kind:
@@ -465,6 +472,72 @@ def loss_report(prev_body, body, limit=6):
     return share, rep
 
 
+# ── ИСЧЕЗНУВШЕЕ ЛОЖИТСЯ В АРХИВ САМО ──────────────────────────────────────────────
+# Роль переписывает раздел, и строка с незакрытым делом выпадает. Отчёт выше печатается один раз и нигде не
+# хранится, а новый чат роли читает только раздел. Поэтому строки, которых в памяти роли больше нет, служба той же
+# записью кладёт в архив памяти одним куском без адреса; куда ушло дело, роль называет потом (memory-archive.py --address).
+NO_ADDRESS = "⟨без адреса⟩ "        # этими словами начинается тема куска: по ним его узнают служба и её запросы
+
+
+def heading_name(line):
+    """(уровень, первое слово) заголовка. None — это не заголовок или первым в нём стои́т не слово, а час или номер."""
+    m = re.match(r"\s*(#+)\s\W*(\w+)", line)
+    return (m[1], m[2].casefold()) if m and m[2].isalpha() else None
+
+
+def gone_lines(conn, role, section, prev_body, body, has_archive):
+    """Строки прежнего текста, которых в памяти роли больше нет: ни в новом тексте, ни в других разделах, ни в архиве.
+    Переписанные (нашлась похожая новая) сюда не входят, ограды и черты — тоже. → строки целиком, в прежнем порядке.
+    ⚖️ Заголовок переписан и тогда, когда похожего нет, а новый заголовок того же уровня начат тем же словом: роль меняет
+    «## СЕЙЧАС — <дело>» при каждом сохранении, и такие куски заслонили бы в архиве выпавшие дела."""
+    *_, gone, classified = compare_lines(prev_body, body)
+    fresh = {heading_name(l) for l in set(body.splitlines()) - set(prev_body.splitlines())} - {None}
+    gone = {l for l in gone if not l.startswith("```") and any(c.isalnum() for c in l) and heading_name(l) not in fresh}
+    if not gone:
+        return []
+    for _role, name, *_, text in conn.named("memory-sections", role=role, texts=True):
+        if name != section:
+            gone.difference_update(l.strip() for l in text.splitlines())
+    if has_archive:
+        for *_, text in conn.named("memory-archive", role=role, texts=True):
+            gone.difference_update(l.strip() for l in text.splitlines())
+    if gone and not classified:      # оставшихся меньше — похожесть, не считанная сверх потолка, могла стать по силам
+        gone = set(classify_gone_lines(lines_of(prev_body), lines_of(body), sorted(gone))[1])
+    found = []
+    for line in prev_body.splitlines():
+        if line.strip() in gone:
+            found.append(line)
+            gone.discard(line.strip())      # одинаковые строки — один раз
+    return found
+
+
+def gone_report(gone, lost, role, section, actor, db_option, dry):
+    """Строки для роли об исчезнувшем: сколько, где оно теперь и какой командой назвать, куда ушло дело. lost — ответ
+    службы; None — служба старше этой программы и строк в архив не положила."""
+    if not gone:
+        return []
+    tool = f"python {vnext_tool('memory-archive.py').as_posix()} --role {role}{db_option}"
+    state = lost["state"] if lost else "old"
+    head = f"📦 ИСЧЕЗЛО ИЗ ПАМЯТИ строк: {len(gone)}"
+    here = Path(__file__).resolve().parent.as_posix()
+    if state == "done":
+        head += (" — запись положила бы их в архив одним куском:" if dry else
+                 f" — они в архиве, кусок #{lost['id']}, куда ушло дело, не названо:")
+    else:
+        why = {"no-table": f"архива памяти в этой базе нет, заведи его: python {here}/migrations/20260904-phoenix-archive.py",
+               "old": f"служба контура старше этой программы, обнови контур: python {here}/update-tools.py --apply"}
+        head = (f"⚠️ {head[2:]}, и в архив они НЕ ЛЕГЛИ: {why.get(state) or mezo_memory.one_line(lost['reason'])}. "
+                f"Прежний текст целиком: python {here}/save-phoenix.py --role {role} --section {section}"
+                f"{db_option} --history")
+    lines = [head] + [f"      · {l.strip()[:100]}" for l in gone[:3]]
+    if len(gone) > 3:
+        lines.append(f"      · … и ещё {len(gone) - 3}")
+    if state == "done" and not dry:
+        lines.append(f"   👉 {'назови адрес' if actor == role else f'адрес называет сама {role}'}: {tool} --actor {role} "
+                     f"--address {lost['id']} --to \"карточка #…\" (или «право #…», «сделано <дата>», «не нужно: <почему>»); "
+                     f"весь текст: {tool} --without-address")
+    return lines
+
 
 # ── 🩸 СЛУЖЕБНЫЕ БЛОКИ ЧИТАЛКИ ПАМЯТИ (карточка #519) ─────────────────────────────
 # Читалка памяти печатает рядом с телом раздела СВОИ блоки: открытые карточки, машинный
@@ -478,7 +551,7 @@ def loss_report(prev_body, body, limit=6):
 # ДЕЙСТВИЙ САМО. Оно есть в памяти У ВСЕХ РОЛЕЙ РЕЕСТРА — и не сработало ни у кого, потому
 # что лежит СПРАВКОЙ, а роль действует порядком «выгрузил → поправил → сохранил».
 # ⇒ лечится не памятью, а этим отказом.
-SERVICE_MARKS = ("§4½", "§4¾", "§4⅞")
+SERVICE_MARKS = ("§4½", "§4⅝", "§4¾", "§4⅞")
 
 
 def service_block(text):
@@ -1330,11 +1403,17 @@ def main():
 
     # 🎯 КАРТОЧКА #702: второй раздел (state или plan) читается ДО вызова службы — пока соединение открыто.
     shift_lines = shift_end_lines(conn, role, args.section, body)
+    # Исчезнувшее ищется тоже сейчас. ⚖️ Сбой поиска сохранения не роняет: он назван строкой.
+    try:
+        gone, gone_trouble = gone_lines(conn, role, args.section, prev_body or "", body, "archive" in parts), []
+    except Exception as e:                    # noqa: BLE001 — причина важнее вида беды
+        gone, gone_trouble = [], [f"⚠️ исчезнувшие строки НЕ СОСЧИТАНЫ и в архив не легли: {e}"]
     reader = reader_keys("save")
     restored = restore_mark_line(args.restore, reader)
     answer, record_lines = ask_service(
         "save", body, reader, body=body, reason=reason, audit_diff=diff_note, keep_versions=KEEP_VERSIONS,
-        archive_rule=f"save-phoenix: сверх {KEEP_VERSIONS} последних и самой длинной")
+        archive_rule=f"save-phoenix: сверх {KEEP_VERSIONS} последних и самой длинной",
+        lost={"topic": NO_ADDRESS + gone[0].strip()[:70], "body": "\n".join(gone)} if gone else None)
 
     if answer["version"] is None:
         print("⚠️ ИСТОРИИ НЕТ: таблицы phoenix_history в этой базе нет — прежнее тело "
@@ -1383,6 +1462,9 @@ def main():
     # 🎯 КАРТОЧКА #525, ЧАСТЬ А, ПУНКТ 2: записи раздела — выборка того же текста — служба свела с ним той же
     # транзакцией. Их сбой сохранения не отменяет: он назван строкой, а пересобрать записи можно и рукой.
     for line in record_lines:
+        print(line)
+    for line in gone_trouble + gone_report(gone, answer.get("lost"), role, args.section, actor, reader["db_option"] or "",
+                                           args.dry_run):
         print(line)
     # ⚖️ Строка о пороге стои́т ПОСЛЕ «OK», а не вместо него: запись прошла, и об этом
     # сказано первым словом. И она САМА говорит, что не является отказом, — иначе роль
