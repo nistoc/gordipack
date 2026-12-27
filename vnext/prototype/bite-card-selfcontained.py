@@ -115,8 +115,8 @@ def broken_copy(tmp: str, sub: str, anchor: str, replacement: str):
         return None, f"поломка не легла: якорь найден {text.count(anchor)} раз"
     with open(os.path.join(d, os.path.basename(MEASURE)), "w", encoding="utf-8") as f:
         f.write(text.replace(anchor, replacement))
-    # замер подключает соседей: разбор ссылок, пути машины и подсказки — копия без них не встанет
-    for name in ("check-dangling-refs.py", "mezo_paths.py", "mezo_hints.py"):
+    # замер подключает соседей: разбор ссылок, пути машины, подсказки и чтение через службу — копия без них не встанет
+    for name in ("check-dangling-refs.py", "mezo_paths.py", "mezo_hints.py", "mezo_read.py", "mezo_wall.py"):
         with open(os.path.join(HERE, name), encoding="utf-8") as src, \
                 open(os.path.join(d, name), "w", encoding="utf-8") as dst:
             dst.write(src.read())

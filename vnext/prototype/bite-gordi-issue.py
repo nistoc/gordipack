@@ -24,6 +24,8 @@ r"""bite-gordi-issue.py — приёмка гейта писателя кана�
   ⑤ ⑤-бис РЕГИСТР КИРИЛЛИЦЫ: причина роли написана с заглавной и прописными —
      слово всё равно найдено (возврат COORD 2026-09-15: запрос LIKE сворачивает
      регистр только у латиницы и такую причину не видел вовсе)                   РАЗЛИЧАЮЩИЙ
+  ⑥ служба контура не ответила → отказ называет ЭТО и не советует вписывать слово «координатор»:
+     роли не прочитаны, а не «не названы»                                        РАЗЛИЧАЮЩИЙ
 
 НАРОЧНАЯ ПОЛОМКА (--porcha revert-to-literal): при не ровно одной роли-координаторе снова
 подставляется литерал «COORD» без отказа — ждём красным РОВНО ③ и ③-бис; остальные целы.
@@ -43,6 +45,8 @@ gordi-issue.py: поломка, оставшаяся в старом месте,
 назван»; «Atlas» цела. ①–⑤ на копии живого Atlas целы (там слово стоит у COORD — прежний
 посев его и не трогал); на копии контура, где слово у другой роли (у dominal — 3P), под
 этой поломкой краснеют и они — это и была беда issue #40.
+ШЕСТАЯ (--porcha advice-always): непрочитанная таблица ролей снова считается «найдено 0» с советом
+вписать слово. Ждём провала РОВНО ⑥.
 
 ⛔ Живой базы не касается: работает на КОПИИ (backup API) в своём временном контейнере
 (структура `<конт>/.mezosync/mezosync.db`, опознаётся `MEZO_CONTAINER`). Сеть (`gh`) не
@@ -50,7 +54,6 @@ gordi-issue.py: поломка, оставшаяся в старом месте,
 """
 from __future__ import annotations
 
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -187,13 +190,14 @@ def call_tool(tool: Path, container: Path, *args):
 def main() -> int:
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--porcha", choices=["revert-to-literal", *COMMON_BREAKS, "seed-without-clear"],
+    ap.add_argument("--porcha", choices=["revert-to-literal", *COMMON_BREAKS, "seed-without-clear", "advice-always"],
                     help="нарочная поломка: revert-to-literal — вернуть проверку писателя "
                          "к литералу «COORD»; revert-to-like — общая функция поиска координатора "
                          "ищет слово запросом LIKE, слепым к заглавной кириллице; common-first — "
                          "при двух ролях берёт первую; common-literal — отвечает литералом «COORD»; "
                          "seed-without-clear — стенд сеет роли, не сняв слово «координатор» "
-                         "у ролей копии")
+                         "у ролей копии; advice-always — непрочитанная таблица ролей даёт совет "
+                         "вписать слово «координатор»")
     a = ap.parse_args()
 
     # было: live_tool = Path(__file__).resolve().parent.parent / ".mezosync" / "scripts" / "gordi-issue.py"
@@ -236,12 +240,10 @@ def main() -> int:
         src.close()
         seed_roles(db, clear=a.porcha != "seed-without-clear")
 
-        # копия скриптов рядом — gordi-issue.py лениво импортирует mezo_paths из своего
-        # каталога через sys.path.insert(parent); кладём инструмент и mezo_paths РЯДОМ
+        # копия инструмента с соседями и адресом службы: gordi-issue.py лениво импортирует mezo_paths из своего
+        # каталога, а роли тот читает через службу — без её клиента рядом отказ был бы «координатор не определён»
         scripts_dir = stand
-        tool = scripts_dir / "gordi-issue.py"
-        shutil.copy2(live_tool, tool)
-        shutil.copy2(mezo_paths.__file__, scripts_dir / "mezo_paths.py")
+        tool = mezo_stand.copy_tool(live_tool, scripts_dir)
 
         body_file = stand / "issue.md"
         body_file.write_text(BODY, encoding="utf-8")
@@ -263,6 +265,15 @@ def main() -> int:
                   "снова подставляется литерал «COORD» БЕЗ отказа. Ждём провала РОВНО ③ и "
                   "③-бис; ①②④ целы (там всегда ровно одна роль, путь через литерал не "
                   "задействован)\n")
+
+        if a.porcha == "advice-always":
+            text = tool.read_text(encoding="utf-8")
+            old = 'return None, f"таблица ролей не прочитана ({lookup.error}) — кто координатор, неизвестно"'
+            new = 'return None, f"база координатора недоступна — найдено 0 ролей. {how_to_name}"'
+            assert text.count(old) == 1, f"поломка НЕ ЛЕГЛА: найдено {text.count(old)}"
+            tool.write_text(text.replace(old, new), encoding="utf-8")
+            print("🧪 НАРОЧНАЯ ПОЛОМКА «advice-always»: непрочитанная таблица ролей даёт совет вписать слово. "
+                  "Ждём провала РОВНО ⑥\n")
 
         if a.porcha in COMMON_BREAKS:
             # 🎯 Порча кладётся в КОПИЮ ОБЩЕЙ ФУНКЦИИ (mezo_paths.py рядом с копией инструмента:
@@ -392,6 +403,15 @@ def main() -> int:
                  code5 == 0 and "⟨ВХОЛОСТУЮ⟩" in out5,
                  f"код {code5} · отказ: {'нет' if code5 == 0 else out5.strip()[:120]}",
                  differ=True)
+
+        # ⑥ службы нет: адрес рядом с копией ведёт в никуда; координатор в базе назван — последним случаем выше
+        (scripts_dir / "wall-origin.txt").write_text(
+            f"{(stand / 'нет' / 'gordi-wall').as_posix()}\n{scripts_dir.as_posix()}\n", encoding="utf-8")
+        code6, out6 = call_tool(tool, container, "--role", "COORD", "--title", "t",
+                                "--body-file", str(body_file), "--dry-run")
+        case("⑥ служба контура не ответила → отказ называет это и не советует вписать слово «координатор»",
+             code6 != 0 and "служба контура не ответила" in out6 and "вписать слово" not in out6,
+             f"код {code6} · вывод: {out6.strip()[:250]}", differ=True)
 
         print("")
         print(f"ИТОГ: {PASSED} из {CASES} · различающих {DIFFER}")
