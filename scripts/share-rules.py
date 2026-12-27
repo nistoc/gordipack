@@ -59,7 +59,7 @@ def neighbour(conn, name: str) -> pathlib.Path:
         sys.exit(f"⛔ соседа «{name}» нет в записях о связи. Известны: {known or 'никого'}. "
                  f"Связь заводится bridge-groups.py, а не этим инструментом")
     p = pathlib.Path(row[0])
-    if not mezo_paths.has_db(p):
+    if not p.exists():
         sys.exit(f"⛔ база соседа не найдена: {p}. Запись о связи есть, а базы нет — "
                  f"это НЕ «нечего переносить», это разошедшаяся запись")
     return p

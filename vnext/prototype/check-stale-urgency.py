@@ -89,7 +89,7 @@ def main() -> int:
     args = ap.parse_args()
 
     db = Path(args.db)
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         print(f"⛔ не нашёл базу: {db}")
         return 2
     con = connect(db)

@@ -222,22 +222,6 @@ def write_record(rec: dict) -> None:
     db_exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('template_files_sha', ?)", (json.dumps(rec),))
 
 
-def lay_out_hooks() -> str:
-    """Строки hook в настройках контура стенда и запись о них — как их оставляет сборка. Без них сверка честно ответила бы
-    «hook не ставились», и состояния «совпало» (Г1), «код 0 при переименовании» (Г5) в стенде не было бы."""
-    if not (SCRIPTS / "mezo_hooks.py").is_file():
-        return "выпуск без установки hook"
-    spec = importlib.util.spec_from_file_location("mezo_hooks_tested", SCRIPTS / "mezo_hooks.py")
-    mezo_hooks = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mezo_hooks)
-    planned = mezo_hooks.plan(SCRIPTS, SCRIPTS / "hooks", None)
-    if planned.changed:
-        mezo_hooks.write(planned, c_root / ".mezosync" / "released" / "settings.json")
-    db_exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (mezo_hooks.RECORD_KEY, json.dumps(planned.record)))
-    return f"строк {len(planned.record['put'])}"
-
-
-print(f"ℹ️ hook в контуре стенда: {lay_out_hooks()}")
 write_record(record_of_disk())
 PAIRS = len(record_of_disk())
 C_GUARD = SCRIPTS / "guard-all.py"
@@ -266,7 +250,7 @@ def full_run(skip_check: bool, guard_bytes: bytes | None = None) -> tuple[int, l
         skip = COMMON_SKIP + ([CHECK_NAME] if skip_check else [])
         r = subprocess.run([sys.executable, str(C_GUARD), "--skip", ",".join(skip)], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=900, cwd=str(c_root),
-                           env=mezo_stand.stand_env(c_root, PYTHONIOENCODING="utf-8", CLAUDE_CONFIG_DIR=str(c_root / "home")))
+                           env=mezo_stand.stand_env(c_root, PYTHONIOENCODING="utf-8"))
     finally:
         if guard_bytes is not None:
             C_GUARD.write_bytes(C_GUARD_BYTES)

@@ -63,11 +63,14 @@ WORDS = (("нельзя курить у бочек с краской", "крас
          ("без слова не заходить в котельную", "котельную", "прачечную"),
          ("без слова владельца не вскрывать конверты", "конверты", "коробки"),
          ("без его разрешения не менять замок на воротах", "воротах", "калитке"), ("обещал принести лестницу к обеду", "обеду", "ужину"),
-         ("смена должна сдать ведомость до десяти", "десяти", "девяти"), ("жду ключи от подвала", "подвала", "чердака"))
+         ("смена должна сдать ведомость до десяти", "десяти", "девяти"), ("жду ключи от подвала", "подвала", "чердака"),
+         ("Нельзя оставлять окно открытым на ночь", "ночь", "выходные"), ("НЕ УДАЛЯТЬ опись ящиков", "ящиков", "полок"),
+         ("без слова прощания он не ушёл со двора", "двора", "склада"))
 ALLOWED = "ходить по двору не запрещено никому, и сторожу тоже"
 NOT_SOUGHT = "— похожую строку не искали, правок слишком много: посмотри, что с ней стало"
 
-# Прежняя служба: ключей kept, chat и other_chat не знает, о чате прошлой версии не отвечает
+# Прежняя служба: ключей kept, chat и other_chat не знает, о чате прошлой версии не отвечает; запроса memory-work-since-save
+# не знает тоже — вопрос о нём уходит настоящей под именем, которого нет
 OLD_BODY = '''# -*- coding: utf-8 -*-
 import json, os, subprocess, sys
 real = json.loads(os.environ["MEMORY_REAL_SERVICE"])
@@ -80,11 +83,23 @@ with open(path, "w", encoding="utf-8") as f:
     json.dump(request, f, ensure_ascii=False)
 done = subprocess.run([*real, *sys.argv[1:]], capture_output=True)
 sys.stderr.buffer.write(done.stderr)
-if done.returncode == 0:
+if done.returncode == 0 and sys.argv[1] == "memory-write":
     answer = json.loads(done.stdout)
     answer.pop("last_chat", None)
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8"))
+else:
+    sys.stdout.buffer.write(done.stdout)
 sys.exit(done.returncode)
+'''
+OLD_READ = '''import json, os, subprocess, sys
+real = subprocess.Popen([json.loads(os.environ["MEMORY_REAL_SERVICE"])[0], "read"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+for line in sys.stdin.buffer:
+    real.stdin.write(line.replace(b'"memory-work-since-save"', b'"memory-work-of-tomorrow"'))
+    real.stdin.flush()
+    sys.stdout.buffer.write(real.stdout.readline())
+    sys.stdout.buffer.flush()
+real.stdin.close()
+real.wait()
 '''
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случай) ════════════════════════════════════════════════
@@ -114,6 +129,15 @@ SERVICE_BREAKS = {
                               "FROM messages WHERE {(MemoryWriteBody.BiteBroken(\"foreign-notes-counted\") ? \" \" : \"writer_role = :role AND \")}"
                               "timestamp > s.seen", "⑫"),
     "last-chat-unnamed": (CHATS, "[\"chat\"] = Chat,", "[\"chat\"] = BiteBroken(\"last-chat-unnamed\") ? null : Chat,", "⑪"),
+    "move-as-reading": (CHATS, "conn.Execute(InsertAudit, who.Actor, action, ",
+                        "conn.Execute(InsertAudit, who.Actor, BiteBroken(\"move-as-reading\") ? BySave : action, ", "⑧"),
+    "own-save-not-enough": (CHATS, "written?[1] is not ByMove)", "(written?[1] is not ByMove && !BiteBroken(\"own-save-not-enough\")))", "⑧"),
+    "other-move-passes": (CHATS, "if (state != \"same\" || ",
+                          "if ((state != \"same\" && !(BiteBroken(\"other-move-passes\") && written?[1] is ByMove)) || ", "⑧"),
+    "old-number-named": (CHATS, "--expect-version {last.Latest}: ",
+                         "--expect-version {(BiteBroken(\"old-number-named\") ? last.Version : last.Latest)}: ", "⑧"),
+    "last-move-blamed": (CHATS, "версия {last.Version} \"",
+                         "версия {(BiteBroken(\"last-move-blamed\") ? last.Latest : last.Version)} \"", "⑧"),
     "look-asks-chat": (w.SAVE, "нет — смотреть нечего\");\n",
                        "нет — смотреть нечего\");\n            if (BiteBroken(\"look-asks-chat\"))\n"
                        "                OnlySeenChat(io, who, a.Section, ChatOfLast(conn, who, a.Section, a.Chat.Chat), \"\", lost);\n", "⑧"),
@@ -126,14 +150,18 @@ CLIENT_BREAKS = {
     "pair-not-archived": (SAVER, " | {l.strip() for l, _ in marked})", ")", "①"),
     "any-line-shown": (SHARED, "    return \"запрет\" if BAN.search(line) else", "    return \"запрет\" if line else", "①"),
     "pairs-of-few": (SAVER, "    if len(changed) * len(fresh) > CLASSIFY_PAIR_CEILING:", "    if len(changed) * len(fresh) > 4:", "①"),
+    "pairs-of-hundreds": (SAVER, "> CLASSIFY_PAIR_CEILING:      # переписан", "> CLASSIFY_PAIR_CEILING // 10:      # переписан", "①"),
     "not-sought-as-gone": (SAVER, "return [(l, NOT_SOUGHT) for l in changed]", "return [(l, None) for l in changed]", "①"),
     "word-forbidden": (SHARED, "|(?<!не )запрещ(?:ено|ён|ена|ены|аю)", "", "①"),
     "word-delete": (SHARED, "удаля|", "", "①"),
     "word-only-by-word": (SHARED, "|только по (?:[а-яё]+ ){0,2}(?:слову|разрешению)", "", "①"),
     "word-without-word": (SHARED, "|без (?:[а-яё]+ ){0,2}(?:слова|разрешения) (?:[а-яё]+ ){0,2}не", "", "①"),
     "word-without-owner": (SHARED, "(?:слова|разрешения) (?:[а-яё]+ ){0,2}не", "(?:слова|разрешения) не", "①"),
+    "word-without-two-between": (SHARED, "(?:слова|разрешения) (?:[а-яё]+ ){0,2}не)", "(?:слова|разрешения) (?:[а-яё]+ )?не)", "①"),
+    "word-ban-capital": (SHARED, "(?:[а-яё]+ ){0,2}не)(?![а-яё])\", re.I)", "(?:[а-яё]+ ){0,2}не)(?![а-яё])\")", "①"),
     "word-promised": (SHARED, "обеща(?:л|ла|ли|ю|ем)|", "", "①"),
     "word-must": (SHARED, "должна|", "", "①"),
+    "label-only-in-list": (SHARED, "\\d+[.)])\\s+)?)\\[(запрет", "\\d+[.)])\\s+))\\[(запрет", "②"),
     "ban-label-not-shown": (SHARED, *ONE_LABEL, "②"),
     "ban-label-not-kept": (SHARED, *ONE_LABEL, "④"),
     "usual-label-dropped": (MOVER, "            mark = mezo_memory.mark_of(line)\n",
@@ -162,25 +190,40 @@ CLIENT_BREAKS = {
     "ban-leaves": (MOVER, "    layout, kept, gone, whole = keep_bans(conn, role, section, layout)\n",
                    "    kept, gone, whole = [], [], []\n", "④"),
     "ban-without-heading": (MOVER, "[line] if heading in (None, line) else [heading, line]", "[line]", "④"),
+    "ban-without-ruled-heading": (MOVER, "            heads = is_heading(line)\n",
+                                  "            heads = HEADING_RE.match(line.rstrip(\"\\n\"))\n", "④"),
+    "return-doubles-ruled-heading": (MOVER, "(below and is_heading(line))", "(below and HEADING_RE.match(line))", "④"),
+    "bare-rule-as-heading": (MOVER, " and not RULE_LINE_RE.match(line))\n", ")\n", "④"),
     "kept-not-named": (MOVER, "    say_kept(kept, gone, whole)\n", "", "④"),
     "repeat-stays": (MOVER, "        return similar and f\"", "        return None and f\"", "⑤"),
     "story-stays": (MOVER, "        if len(line.strip()) > BAN_KEEP_CHARS:\n", "        if False:\n", "⑤"),
     "bans-alone-moved": (MOVER, "        if stay and not any(", "        if False and not any(", "⑥"),
     "return-doubles": (MOVER, "if line not in stays), encoding", "), encoding", "⑥"),
-    "return-doubles-heading": (MOVER, " or (below and HEADING_RE.match(line)))", ")", "⑥"),
+    "return-doubles-heading": (MOVER, " or (below and is_heading(line)))", ")", "⑥"),
+    "return-knows-one-ban": (MOVER, "            found[line] = n\n",
+                             "            found = {**found, line: n} if is_heading(line) else {line: n}\n", "⑥"),
     "return-silent": (MOVER, "    if stays:\n", "    if False:\n", "⑥"),
     "old-service-unnamed": (SHARED, " or (request.get(\"kept\") and \"Знаки не сошлись\" in err)", "", "⑦"),
     "service-not-asked": (SAVER, "        other_chat=read_again if unseen else None,\n", "        other_chat=None,\n", "⑧"),
     "number-not-enough": (SAVER, "    unseen = actor == role and args.expect_version is None and not args.restore\n",
                           "    unseen = actor == role and not args.restore\n", "⑧"),
+    "note-hides-chat": (NOTES, "            capture_output=True, text=True, encoding=\"utf-8\")\n",
+                        "            capture_output=True, text=True, encoding=\"utf-8\",\n"
+                        "            env={k: v for k, v in os.environ.items() if k != \"CLAUDE_CODE_SESSION_ID\"})\n", "⑧"),
+    "first-save-doubted": (SAVER, " if unseen and prev_body is not None else None\n", " if unseen else None\n", "⑧"),
     "return-refused": (SAVER, "    unseen = actor == role and args.expect_version is None and not args.restore\n",
                        "    unseen = actor == role and args.expect_version is None\n", "⑪"),
     "unknown-chat-silent": (SAVER, "    if chats:\n", "    if False:\n", "⑩"),
+    "no-versions-silent": (SAVER, ", \"none\": \"версий раздела в этой базе нет\"", "", "⑩"),
     "reminder-any-time": (SHARED, "    if seconds <= SAVE_HOURS * 3600 or not records or", "    if not records or", "⑫"),
     "reminder-every-record": (SHARED, " or not records or records % SAVE_EVERY:\n", " or records < SAVE_EVERY:\n", "⑫"),
     "card-does-not-remind": (CARDS, "    if code == 0 and hand and", "    if False and hand and", "⑫"),
+    "turn-does-not-remind": (CARDS, "    if code == 0 and hand and not getattr(a, \"dry_run\", False):\n",
+                             "    if code == 0 and hand and not getattr(a, \"dry_run\", False) and getattr(a, \"turn\", None) is None:\n", "⑫"),
     "missing-module-breaks-card": (CARDS, "        except ImportError as e:\n            print(f\"  (давно ли",
                                    "        except ZeroDivisionError as e:\n            print(f\"  (давно ли", "⑫"),
+    "old-service-breaks-card": (SHARED, "    except (sqlite3.Error, mezo_read.NoService) as e:\n        print(f\"  (давно ли",
+                                "    except sqlite3.Error as e:\n        print(f\"  (давно ли", "⑫"),
     "reminder-breaks-card": (SHARED, "    except (sqlite3.Error, mezo_read.NoService) as e:\n        print(f\"  (давно ли",
                              "    except ZeroDivisionError as e:\n        print(f\"  (давно ли", "⑫"),
 }
@@ -189,29 +232,31 @@ BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 CASE_NAMES = {
     "①": "«нельзя» → «можно» и выпавшее «кроме»: роль видит обе строки целиком парой «было → стало», прежний текст в архиве одним "
          "куском; пропавшая — «такой строки нет»; та же правка в обычной строке — ни пары, ни куска; каждое слово, по которому запрет "
-         "узнаётся без метки, даёт свою пару; правок больше, чем программа сравнивает, — сказано, что похожую не искали",
-    "②": "метки: [запрет] и [обязательство] в строке без слов-признаков — как запрет; [обычная] при «нельзя» — как обычная строка; "
-         "поставить или снять метку — не правка",
+         "узнаётся без метки, даёт свою пару — и с большой буквы; 4900 сравнений — пары есть, больше 5000 — сказано, что похожую не искали",
+    "②": "метки: [запрет] и [обязательство] в строке без слов-признаков — как запрет, и в самом начале строки, без «- »; [обычная] при "
+         "«нельзя» — как обычная строка; поставить или снять метку — не правка",
     "③": "пары нет: строка дословно переехала в другой раздел, строки переставлены, снятое («⚰️», «~~») переписано, сменён "
          "заголовок «## Сейчас — жду …»",
     "④": "унесён кусок с запретом внутри: кусок в архиве целиком, запрет в разделе дословно, на его месте и под своим заголовком, "
          "роль меток не ставила; [запрет] и [обязательство] остаются, обязательство без метки уходит и названо, [обычная] уходит молча; "
-         "запрет, убранный потом, показан",
+         "запрет, убранный потом, показан; заголовок — и черта с текстом, а чистая черта — нет",
     "⑤": "строки номерами (--move-lines): запрет остаётся под ближайшим заголовком; повтор похожего — и из другого раздела — и запрет "
          "длиннее 600 знаков уходят, и почему — сказано; строка с меткой остаётся и длинная, и при похожей",
     "⑥": "в куске одни запреты — отказ, база та же; кусок достают обратно файлом — без строк, что остались в разделе, и они названы: "
-         "вставлен под ними, раздел прежний, и ничто не стоит дважды; на экран кусок печатается дословно",
+         "запретов три под двумя заголовками; кусок вставлен под ними, и ничто не стоит дважды; на экран он печатается дословно",
     "⑦": "служба сверяет оставленное: строка не из обоих текстов, лишняя, не строка — отказ, база та же; прежняя служба — отказ "
          "словами «обнови», запрос прежней программы принят",
     "⑧": "второй чат роли: без номера версии — отказ (чей чат, час, команда), и команда читает раздел; с номером — запись; со "
-         "старым номером — отказ; после своей записи, своего переноса и при отметке взгляда вопроса нет",
+         "старым номером — отказ; после своей записи, своего переноса и при отметке взгляда вопроса нет; перенёс кусок, раздела не "
+         "прочитав, — отказ остаётся, перенос другого чата — чужая правка; память вместе с запиской — записка записана, раздел прежний",
     "⑨": "два чата сохраняют разом: записан ровно один, и текст в базе — его",
-    "⑩": "чат неизвестен — запись проходит, и об этом строка; у раздела state чат прежних версий известен по отметке прочитанного",
+    "⑩": "чат неизвестен или версий в базе нет — запись проходит, и об этом строка; у раздела state чат прежних версий известен по "
+         "отметке прочитанного",
     "⑪": "возврат версии другим чатом проходит; прежняя служба — запись и строка «не проверено»; прежняя программа — запись, а в ответе "
          "службы — чат и номер прошлой версии",
     "⑫": "напоминание: больше часа и пятая, десятая, пятнадцатая запись — одна строка с числами и командой, команда работает; звучит "
-         "после любой записи карточки, у add без --actor — роли из --role; чужие записи не в счёт; одного условия мало, шестая запись "
-         "молчит, холостой прогон молчит; сбой напоминания записи не отменяет",
+         "после любой записи карточки, и с передачей хода, у add без --actor — роли из --role; чужие записи не в счёт; одного условия мало, шестая запись "
+         "молчит, холостой прогон молчит; сбой напоминания записи не отменяет, прежняя служба — тоже",
 }
 
 
@@ -253,6 +298,7 @@ def pair(old: str, new: str = "— такой строки в новом тек�
 
 def old_service(run, where: Path) -> dict:
     (where / "body").write_text(OLD_BODY, encoding="utf-8")
+    (where / "read").write_text(OLD_READ, encoding="utf-8")
     return {"kind": "fake", "MEMORY_REAL_SERVICE": json.dumps(w.service_command(run))}
 
 
@@ -273,8 +319,11 @@ def case_changed(run) -> tuple:
     boxes = [f"ящик {n} нельзя вскрывать до пятницы" for n in range(100, 172)]        # 72 × 72 сравнений — больше потолка в 5000
     _where, many = w.seat(run, "many", HEAD + "\n".join(boxes) + "\n")
     over = save(run, _where, many, text_of(many).replace("нельзя", "можно"))
+    fewer = boxes[:70]                                                                # 70 × 70 = 4900 — ещё сравнивает
+    _where, less = w.seat(run, "less", HEAD + "\n".join(fewer) + "\n")
+    under = save(run, _where, less, text_of(less).replace("нельзя", "можно"))
     return w.told([
-        (f"коды {[x.code for x in (r, gone, plain, dry, each, over)]}", all(x.code == 0 for x in (r, gone, plain, dry, each, over))),
+        (f"коды {[x.code for x in (r, gone, plain, dry, each, over, under)]}", all(x.code == 0 for x in (r, gone, plain, dry, each, over, under))),
         ("обе пары целиком", pair(BAN, may) in r.out and pair(EXCEPT, all_of_it) in r.out and "дословно больше нет в памяти: 2" in r.out),
         (f"в архиве один кусок с прежним текстом: {len(kept)}", [body for _t, body in kept] == [f"{BAN}\n{EXCEPT}"]),
         ("номер куска и команда адреса", "кусок #1" in r.out and "--address 1" in r.out),
@@ -285,22 +334,25 @@ def case_changed(run) -> tuple:
          f"дословно больше нет в памяти: {len(WORDS)}\n" + "".join(map(pair, lines, changed)) + "   Задумано" in each.out),
         ("правок слишком много — похожую не искали, так и сказано",
          f"в памяти: {len(boxes)}\n" + "".join(pair(line, NOT_SOUGHT) for line in boxes) + "   Задумано" in over.out),
-    ], r, gone, plain, dry, each, over)
+        ("сравнений 4900 — пары найдены", f"в памяти: {len(fewer)}\n"
+         + "".join(pair(line, line.replace("нельзя", "можно")) for line in fewer) + "   Задумано" in under.out),
+    ], r, gone, plain, dry, each, over, under)
 
 
 def case_labels(run) -> tuple:
-    duty = "- [обязательство] образцы держим закрытыми до пятницы"
-    later = [line.replace("до пятницы", "до среды") for line in (duty, HELD)]
-    where, db = w.seat(run, "labels", HEAD + f"{duty}\n{HELD}\n{USUAL}\n1. {EXCEPT}\n" + STAYS)
+    duty, alone = "- [обязательство] образцы держим закрытыми до пятницы", "[запрет] запасной ключ у вахтёра до пятницы"
+    later = [line.replace("до пятницы", "до среды") for line in (duty, HELD, alone)]
+    where, db = w.seat(run, "labels", HEAD + f"{duty}\n{HELD}\n{alone}\n{USUAL}\n1. {EXCEPT}\n" + STAYS)
     r = save(run, where, db, HEAD + "\n".join(later) + f"\n{USUAL.replace('семи', 'восьми')}\n1. {EXCEPT}\n" + STAYS)
     marked = text_of(db).replace(f"1. {EXCEPT}", f"1. [запрет] {EXCEPT}").replace("- [обязательство] ", "- ").replace("- [запрет] ", "- ")
     relabelled = save(run, where, db, marked)
     return w.told([
         (f"коды {r.code}, {relabelled.code}", r.code == relabelled.code == 0),
-        ("строки с метками — парами", "больше нет в памяти: 2\n" + pair(duty, later[0]) + pair(HELD, later[1]) in r.out),
+        ("строки с метками — парами, метка в самом начале строки — тоже",
+         "больше нет в памяти: 3\n" + "".join(map(pair, (duty, HELD, alone), later)) in r.out),
         ("[обычная] — молча", "столовую" not in r.out),
         ("метка поставлена и снята — не правка", "дословно больше нет" not in relabelled.out),
-        (f"кусков {len(pieces(db))}", [body for _t, body in pieces(db)] == [f"{duty}\n{HELD}"])], r, relabelled)
+        (f"кусков {len(pieces(db))}", [body for _t, body in pieces(db)] == [f"{duty}\n{HELD}\n{alone}"])], r, relabelled)
 
 
 def case_silent(run) -> tuple:
@@ -318,7 +370,7 @@ def case_silent(run) -> tuple:
 
 def case_move(run) -> tuple:
     promise = "- [обязательство] вернуть ключ сменщику в понедельник"
-    past = f"## Прошлое\n\nв октябре мыли лестницу\n\n### Склад\n\nполки разобраны\n{BAN}\n{DUTY}\n{promise}\n{HELD}\n{USUAL}\nвесы проверены\n\n"
+    past = f"## Прошлое\n\nв октябре мыли лестницу\n\n### Склад\n\nполки разобраны\n──────────\n{BAN}\n{DUTY}\n{promise}\n{HELD}\n{USUAL}\nвесы проверены\n\n"
     where, db = w.seat(run, "move", HEAD + STAYS + "\n" + past + "## Дальше\n\nпочинить забор\n")
     before = text_of(db)
     shown = move(run, where, db, "--preview").out
@@ -328,6 +380,11 @@ def case_move(run) -> tuple:
     after = text_of(db)
     stays = f"### Склад\n{BAN}\n{promise}\n{HELD}\n"
     dropped = save(run, where, db, after.replace(BAN + "\n", ""), "--allow-shrink", chat=CHAT)
+    today, ruled, ahead = f"═══ ДЕЛА ═══\n\n{STAYS}\n", "═══ §ПРОШЛОЕ — что было ═══\n", "═══ ДАЛЬШЕ ═══\n\nпочинить забор\n"
+    _where, lined = w.seat(run, "move-ruled", f"{today}{ruled}\nполки разобраны\n{BAN}\n\n{ahead}")
+    by_rule = move(run, _where, lined, "--move", "2")
+    out = _where / "piece.md"
+    back = kit.run_py(run.scripts("real") / MOVER, ["--db", lined, "--role", OWNER, "--show", "1", "--out", out], env=run.env(_where), cwd=_where)
     return w.told([
         (f"код {r.code}", r.code == 0),
         ("раздел: запрет и строки с метками на месте куска, под своим заголовком",
@@ -337,9 +394,12 @@ def case_move(run) -> tuple:
         ("оставленное напечатано целиком", f"       {BAN}\n" in r.out and f"       {promise}\n" in r.out),
         ("ушедшее обязательство названо, [обычная] ушла молча", "похожи на запрет или обязательство: 1\n" in r.out and USUAL not in r.out
          and f"       {DUTY}\n         └ обязательство остаётся только с меткой" in r.out),
-        ("чат переноса записан", kit.read_rows(db, "SELECT diff_md FROM audit_log WHERE action='memory_chat' ORDER BY id")[:1] == [(CHAT,)]),
+        ("чат переноса записан, и как перенос", kit.read_rows(db, "SELECT diff_md FROM audit_log WHERE action='memory_move'") == [(CHAT,)]),
+        (f"раздел размечен чертами: коды {by_rule.code}, {back.code}, запрет остался под своей чертой",
+         by_rule.code == back.code == 0 and text_of(lined) == f"{today}{ruled}{BAN}\n{ahead}"),
+        ("в файле с куском этой черты нет", back.code == 0 and out.read_text(encoding="utf-8") == "\nполки разобраны\n\n"),
         (f"убран потом: код {dropped.code}, показан и лежит без адреса",
-         dropped.code == 0 and pair(BAN) in dropped.out and pieces(db)[-1][1] == BAN)], r, dropped)
+         dropped.code == 0 and pair(BAN) in dropped.out and pieces(db)[-1][1] == BAN)], r, dropped, by_rule, back)
 
 
 def case_move_lines(run) -> tuple:
@@ -374,24 +434,29 @@ def case_move_lines(run) -> tuple:
 
 
 def case_only_bans(run) -> tuple:
-    where, db = w.seat(run, "bans", HEAD + STAYS + f"## Запреты\n\n{BAN}\n\n## Склад\n\nполки разобраны\n{EXCEPT}\n")
+    gate, shed = "калитку нельзя открывать ночью", "на крыше сарая ничего не трогать до приезда мастера"
+    held = ["## Склад", EXCEPT, gate, "### Сарай", shed]
+    piece_text = f"## Склад\n\nполки разобраны\n{EXCEPT}\n{gate}\n### Сарай\nпетли смазаны\n{shed}\n"
+    where, db = w.seat(run, "bans", HEAD + STAYS + f"## Запреты\n\n{BAN}\n\n{piece_text}")
     before, first = kit.fingerprint(db), text_of(db)
     refused = move(run, where, db, "--move", "2")
     same = kit.fingerprint(db) == before
-    r = move(run, where, db, "--move", "3")
+    lines = first.splitlines()
+    r = move(run, where, db, "--move-lines", f"{lines.index('## Склад') + 1}-{len(lines)}", "--expect-version", version_of(db))
     out = where / "piece.md"
     back = kit.run_py(run.scripts("real") / MOVER, ["--db", db, "--role", OWNER, "--show", "1", "--out", out], env=run.env(where), cwd=where)
     printed = kit.run_py(run.scripts("real") / MOVER, ["--db", db, "--role", OWNER, "--show", "1"], env=run.env(where), cwd=where)
     whole_piece = pieces(db)[0][1]
     text, piece = text_of(db), out.read_text(encoding="utf-8")
-    number = text.split("\n").index(EXCEPT) + 1
-    whole = text.replace(EXCEPT + "\n", EXCEPT + "\n" + piece)
+    number = text.split("\n").index(held[0]) + 1
+    whole = text.replace(shed + "\n", shed + "\n" + piece)
     returned = save(run, where, db, whole)
     return w.told([(f"коды {refused.code}, {r.code}, {back.code}, {printed.code}", (refused.code, r.code, back.code, printed.code) == (1, 0, 0, 0)),
                    ("одни запреты: отказ, база та же", same and "НЕ ПЕРЕНЕСЕНО НИЧЕГО: кроме запретов" in refused.err),
-                   ("в файле нет оставшегося в разделе", piece == "\nполки разобраны\n"),
-                   ("на экран кусок печатается дословно", printed.out == whole_piece == f"## Склад\n\nполки разобраны\n{EXCEPT}\n"),
-                   ("названы и заголовок, и запрет", f"      {number - 1}: ## Склад\n      {number}: {EXCEPT[:60]}" in back.out),
+                   ("в файле нет оставшегося в разделе", piece == "\nполки разобраны\nпетли смазаны\n"),
+                   ("на экран кусок печатается дословно", printed.out == whole_piece == piece_text),
+                   ("названы все запреты и оба заголовка",
+                    "Строки раздела:\n" + "".join(f"      {n}: {line}\n" for n, line in enumerate(held, number)) in back.out),
                    (f"возврат: код {returned.code}, каждая строка один раз", returned.code == 0 and text_of(db) == whole
                     and sorted(whole.split("\n")) == sorted(first.split("\n")))], refused, r, back, printed, returned)
 
@@ -442,7 +507,7 @@ def case_second_chat(run) -> tuple:
         own = save(run, where, db, HEAD + "третий текст второго чата\n", "--allow-shrink", section=section, chat=SECOND)
         seen += [first, again, refused, glance, read, passed, stale, late, own]
         checks += [
-            (f"{section}: свои записи {first.code}, {again.code}", first.code == again.code == 0 and "НЕ ПРОВЕРЕНО" not in again.out),
+            (f"{section}: свои записи {first.code}, {again.code}", first.code == again.code == 0 and "НЕ ПРОВЕРЕНО" not in first.out + again.out),
             (f"{section}: второй чат — код {refused.code}, база та же", refused.code == 1 and same),
             (f"{section}: отметка взгляда второго чата — код {glance.code}", glance.code == 0 and "ВЗГЛЯД ОТМЕЧЕН" in glance.out),
             (f"{section}: названы чат, час и номер", CHAT in refused.err and f"--expect-version {number}" in refused.err
@@ -453,7 +518,31 @@ def case_second_chat(run) -> tuple:
             (f"{section}: и первому без номера — код {late.code}", late.code == 1 and SECOND in late.err),
             (f"{section}: после своей записи вопроса нет — код {own.code}", own.code == 0 and (moved is None or moved.code == 0)),
         ]
-    return w.told(checks, *seen)
+    # Второй чат переносит куски, раздела не прочитав: строки первого под его переносами остаются чужими
+    where, db = run.base("chat-moved")
+    first = save(run, where, db, FULL + "первый чат дописал\n\n## Склад\n\nполки разобраны\n\n## Двор\n\nснег убран\n", chat=CHAT)
+    number = version_of(db)
+    moves = [move(run, where, db, "--move", "2", CLAUDE_CODE_SESSION_ID=SECOND) for _ in range(2)]
+    before, text = kit.fingerprint(db), text_of(db)
+    blind = save(run, where, db, FULL + "второй чат дописал\n", chat=SECOND)
+    same = kit.fingerprint(db) == before
+    back = save(run, where, db, text + "первый снова\n", chat=CHAT)
+    state = where / "state.md"
+    state.write_text(FULL + "второй чат дописал\n", encoding="utf-8", newline="\n")
+    note = kit.run_py(run.scripts("real") / NOTES, ["--db", db, "--role", OWNER, "--to", OTHER, "--body", "записка второго чата", "--save-state", state],
+                      env=run.env(where, MEZO_ROLE=OWNER, CLAUDE_CODE_SESSION_ID=SECOND), cwd=where)
+    notes = kit.read_rows(db, "SELECT count(*) FROM messages WHERE writer_role=?", OWNER)[0][0]
+    checks += [
+        (f"переносы второго чата: коды {[r.code for r in moves]}", first.code == 0 and [r.code for r in moves] == [0, 0]),
+        (f"перенёс, не прочитав, — код {blind.code}, база та же", blind.code == 1 and same),
+        ("названы чат и версия того, чьи строки пропали бы", f"{CHAT}, версия {number} от " in blind.err),
+        ("а в команде — номер последней версии", f"--expect-version {version_of(db)}: python " in blind.err),
+        (f"перенос другого чата — чужая правка: код {back.code}", back.code == 1 and SECOND in back.err),
+        (f"память вместе с запиской: код {note.code}, записок {notes}, раздел прежний, команда чтения названа",
+         note.code == 4 and notes == 1 and text_of(db) == text and "ЗАПИСКА ЗАПИСАНА" in note.err and "ПАМЯТЬ НЕ СОХРАНЕНА: §state" in note.err
+         and bool(re.search(r": python .+ --read --out <файл>", note.out))),
+    ]
+    return w.told(checks, *seen, first, *moves, blind, back, note)
 
 
 def case_two_at_once(run) -> tuple:
@@ -485,13 +574,18 @@ def case_unknown_chat(run) -> tuple:
     after = save(run, where, db, FULL + "чужая рука\nсвоя\n", chat=SECOND)
     w.write_all(db, [["DELETE FROM audit_log WHERE action='memory_chat'", []]])      # версии, записанные до этого выпуска
     by_mark = save(run, where, db, FULL + "другой чат\n", chat=CHAT)
+    w.write_all(db, [["DROP TABLE phoenix_history", []]])
+    bare = save(run, where, db, FULL + "чужая рука\nсвоя без версий\n", chat=CHAT)
     said = "другой чат этой роли, НЕ ПРОВЕРЕНО: "
     return w.told([
+        (f"версий в базе нет: код {bare.code}, сказано и это", bare.code == 0 and "ИСТОРИИ НЕТ" in bare.err
+         and said + "версий раздела в этой базе нет" in bare.out),
         (f"коды {old.code}, {nameless.code}, {foreign.code}, {after.code}", old.code == nameless.code == foreign.code == after.code == 0),
         ("прежняя версия без чата", said + "номер её чата или этого не записан" in old.out),
         ("этот чат без номера", said + "номер её чата или этого не записан" in nameless.out),
         ("чужая рука", said + "её записала другая роль" in after.out and said not in foreign.out),
-        (f"по отметке прочитанного: код {by_mark.code}", by_mark.code == 1 and SECOND in by_mark.err)], old, nameless, foreign, after, by_mark)
+        (f"по отметке прочитанного: код {by_mark.code}", by_mark.code == 1 and SECOND in by_mark.err)],
+        old, nameless, foreign, after, by_mark, bare)
 
 
 def case_passes(run) -> tuple:
@@ -514,9 +608,9 @@ def case_passes(run) -> tuple:
 def case_reminder(run) -> tuple:
     said = f"⏳ память роли {OWNER} (раздел state) сохранена "
 
-    def work(where: Path, db: Path, n: int, *extra, tool: str = CARDS, kind: str = "real"):
+    def work(where: Path, db: Path, n: int, *extra, tool: str = CARDS, kind: str = "real", **env):
         args = ("comment", card, "--actor", OWNER, "--body", f"шаг {n}") if tool == CARDS else ("--role", OWNER, "--body", f"записка {n}")
-        return kit.run_py(run.scripts(kind) / tool, ["--db", db, *args, *extra], env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
+        return kit.run_py(run.scripts(kind) / tool, ["--db", db, *args, *extra], env=run.env(where, MEZO_ROLE=OWNER, **env), cwd=where)
 
     def cards(where: Path, db: Path, *args):
         return kit.run_py(run.scripts("real") / CARDS, ["--db", db, *args], env=run.env(where, MEZO_ROLE=OWNER), cwd=where)
@@ -562,11 +656,15 @@ def case_reminder(run) -> tuple:
     added, by_other = cards(_where, adding, *new), cards(_where, adding, *new, "--actor", OTHER)
     _where, moving = stand("status", "-3 hours", 4)
     moved = cards(_where, moving, "status", card, "in_progress", "--actor", OWNER)
+    _where, handing = stand("turn", "-3 hours", 4)
+    turned = work(_where, handing, 5, "--turn", OTHER)
     _where, noted = stand("note", "-3 hours", 4)
     note = work(_where, noted, 5, tool=NOTES)
     _where, broken = stand("broken", "-3 hours", 4)
     w.write_all(broken, [["ALTER TABLE phoenix RENAME TO phoenix_away", []]])
     trouble = work(_where, broken, 5)
+    _where, behind = stand("old-service", "-3 hours", 4)
+    old_card, old_note = (work(_where, behind, 5, tool=tool, **old_service(run, _where)) for tool in (CARDS, NOTES))
     module = run.scripts("real") / SHARED
     module.rename(module.with_suffix(".away"))
     alone = work(_where, fresh, 6)
@@ -582,12 +680,18 @@ def case_reminder(run) -> tuple:
         ("add без --actor напоминает роли из --role", reminded(added, 3, 5)),
         ("add чужой рукой хозяину карточки не напоминает", by_other.code == 0 and "⏳" not in by_other.out),
         ("status напоминает", reminded(moved, 3, 5)),
+        ("запись с передачей хода напоминает", reminded(turned, 3, 5) and "\n   ход: " in turned.out),
         ("меньше часа — молчит", said not in young.out), ("четвёртая запись — молчит", said not in fourth.out),
         ("записка напоминает той же строкой, одной", reminded(note, 3, 5)),
         (f"модуля рядом нет: код {alone.code}, сказано", alone.code == 0 and "узнать не удалось: No module" in alone.out),
+        (f"прежняя служба: коды {old_card.code} и {old_note.code}, у карточки и у записки строка с командой, обе записи целы", all(
+            r.code == 0 and "⏳" not in r.out and re.search(r"узнать не удалось: .*служба не знает.*update-tools\.py --apply", r.out)
+            for r in (old_card, old_note)) and kit.read_rows(
+                behind, "SELECT (SELECT count(*) FROM backlog_events WHERE actor_role = ?1), (SELECT count(*) FROM messages WHERE "
+                        "writer_role = ?1)", OWNER) == [(5, 1)]),
         ("сбой назван, запись цела", "узнать не удалось" in trouble.out
          and kit.read_rows(broken, "SELECT count(*) FROM backlog_events WHERE actor_role=?", OWNER)[0][0] == 5),
-    ], fifth, sixth, done, young, fourth, tenth, fifteenth, over_hour, added, by_other, moved, note, alone, trouble)
+    ], fifth, sixth, done, young, fourth, tenth, fifteenth, over_hour, added, by_other, moved, turned, note, alone, trouble, old_card, old_note)
 
 
 CASES = dict(zip(CASE_NAMES, (

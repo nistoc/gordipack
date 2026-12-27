@@ -181,7 +181,7 @@ def main() -> int:
     # ⚠️ НЕ resolve_db: он ищет базу РЯДОМ со скриптом, а этот инструмент лежит этажом выше
     # каталога группы (vnext-tools рядом с .mezosync, а не внутри). Живая база — от контура.
     db = Path(a.db) if a.db else mezo_paths.live_db(__file__)
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         sys.exit(f"⛔ НЕ ЗАПУСТИЛАСЬ: базы нет — {db}")
     root = Path(a.bridges) if a.bridges else bridges_root(container)
 

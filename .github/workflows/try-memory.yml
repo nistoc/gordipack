@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break;vnext/prototype/bite-periscope-read.py --break;vnext/prototype/bite-hooks-install.py"}, {"n": 2, "calls": "vnext/prototype/bite-core-fixture.py;vnext/prototype/bite-hooks-update.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-memory-keep.py;vnext/prototype/bite-memory-archive-lines.py --break;vnext/prototype/bite-memory-reminder.py"}, {"n": 2, "calls": "vnext/prototype/bite-memory-write.py;vnext/prototype/bite-checks-read.py --break;vnext/prototype/bite-memory-lost.py"}, {"n": 3, "calls": "vnext/prototype/bite-memory-facts.py;vnext/prototype/bite-save-alongside.py;vnext/tools/guard-pack-pairs.py"}]
     defaults:
       run:
         shell: bash
