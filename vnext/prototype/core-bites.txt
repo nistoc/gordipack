@@ -282,7 +282,7 @@
 #                источника, сеет её посевом bite-read-session.py). «Было» 0 7 0 — 6 случаев и строка итога; 21 нарочная
 #                поломка — только с ключом --break, он стоит в шаге CI. Тем же выпуском bite-feed-commands-read.py
 #                0 24 0 → 0 29 0 — случаи ㉔–㉘: отставание памяти без представления ленты, числа контура и ошибки двойной
-#                записи, просроченное взятие, границы повтора записки, служба прежнего выпуска; нарочных поломок стало 57.
+#                записи, просроченное взятие, границы повтора записки, служба прежнего выпуска; нарочных поломок стало 62.
 #                выпуск 26.12, перенос памяти вместо вырезания: добавлена bite-memory-archive-lines.py (своя: базу строит из
 #                схемы источника и сеет сама). «Было» 0 14 0 — 8 случаев, у ③–⑦ по строке на отказ; 8 нарочных поломок —
 #                только с ключом --break, он стоит в шаге CI. bite-feed-commands-read.py 0 21 0 → 0 24 0 — случаи ㉑ (право
@@ -292,9 +292,14 @@
 #                bite-memory-write.py). «Было» 0 45 0 — 15 случаев, 29 нарочных поломок (7 службы, 22 клиентов) и строка
 #                итога; строка «контроль» знака не несёт, без службы — отказ, код 2.
 #                выпуск именованных запросов к правилам, правам и ролям: добавлена bite-rules-named.py (своя: базу строит из
-#                схемы источника, сеет её посевом bite-read-session.py). «Было» 0 5 0 — 4 случая и строка итога; десять
-#                нарочных поломок — только с ключом --break, он стоит в шаге CI. bite-house-marks.py 0 81 0 → 0 82 0 —
-#                ⑭: служба соседа запроса не знает, обновить сказано его контур.
+#                схемы источника, сеет её посевом bite-read-session.py). «Было» 0 7 0 — 6 случаев и строка итога; 15
+#                нарочных поломок — только с ключом --break, он стоит в шаге CI. bite-house-marks.py 0 81 0 → 0 86 0 —
+#                ⑭: служба соседа запроса не знает, обновить сказано его контур, снятое и заменённое в счёт не идут; ⑱: их и
+#                соседу не отдают; ⑤: роль вне реестра; ⑥: номер строки журнала правок; нарочных поломок стало 35.
+#                bite-feed-commands-read.py 0 29 0 → 0 30 0 — случай ㉙ (заменённое правило не действует), в ㉘ программы,
+#                которым нужны правила, права и роли; нарочных поломок стало 75. bite-exports-read.py 0 74 0 → 0 75 0 —
+#                случай ⑦ (сборка навыков на базе без состояния правил). bite-rules-from-pack.py 0 139 0 → 0 143 0 —
+#                случаи №56а и №56б (замок владельца только у контура; поля письма «снять в пакете»), у каждого поломка.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -325,9 +330,9 @@ bite-dryrun-commit-paths.py              Г1     own  0 11 0
 bite-dryrun-tool-boundary.py             Г1     done  0 9 0
 bite-duplicate-note.py                   Г3     done  0 8 1
 bite-empty-data-reasons.py               Г3     done  0 10 0
-bite-exports-read.py                     Г1     own  0 74 0
+bite-exports-read.py                     Г1     own  0 75 0
 bite-feed-broadcast.py                   Г1     own  0 46 0
-bite-feed-commands-read.py               Г1     own  0 29 0
+bite-feed-commands-read.py               Г1     own  0 30 0
 bite-feed-named.py                       Г1     own  0 7 0
 bite-feed-narrow-view.py                 Г1     own  0 60 0
 bite-feed-note.py                        Г1     own  0 36 0
@@ -340,7 +345,7 @@ bite-fresh-circuit.py                    Г2     own   0 45 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
-bite-house-marks.py                      Г1     own  0 82 0
+bite-house-marks.py                      Г1     own  0 86 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0
@@ -387,8 +392,8 @@ bite-review-queue.py                     Г1     own  0 7 0
 bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
-bite-rules-from-pack.py                  Г1     done  0 139 0
-bite-rules-named.py                      Г1     own  0 5 0
+bite-rules-from-pack.py                  Г1     done  0 143 0
+bite-rules-named.py                      Г1     own  0 7 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0

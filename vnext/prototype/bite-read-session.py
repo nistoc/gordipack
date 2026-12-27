@@ -451,7 +451,8 @@ def seed_rules(con: sqlite3.Connection) -> None:
                     "VALUES (?, ?, ?, ?, ?, 'owner', ?, 'чат', ?, ?, ?)", [
         (1, "ALL", "общее", "всем", "standing", d1, None, None, None), (2, me, "своё", "стенд", "once", d2, "до вечера", None, None),
         (3, me, "отозванное", None, "standing", d1, None, None, d3), (4, me, "потраченное", None, "once", d1, None, d3, None),
-        (5, other, "чужое", None, "standing", d1, None, None, None)])
+        (5, other, "чужое", None, "standing", d1, None, None, None), (6, me, "отзыв пуст", None, "standing", d1, None, None, ""),
+        (7, me, "трата пуста", None, "once", d1, None, "", None)])
     con.execute("INSERT INTO meta (key, value) VALUES ('проба', 'значение')")
     con.execute("INSERT INTO audit_log (id, actor_role, action, target) VALUES (41, ?, 'проба', 'посев')", (me,))
     con.execute("CREATE TABLE pack_rules (rule_set TEXT, rule_key TEXT, body TEXT, locked_by TEXT, text_sha TEXT, pack_updated_at TEXT, "
