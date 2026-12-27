@@ -102,8 +102,6 @@ def build(home: Path, tool: str) -> tuple[Contour, list]:
         commits.append(back.git(pack, "rev-parse", "HEAD")[:12])
     c = Contour(home / "contour", commits)
     c.scripts.mkdir(parents=True)
-    (c.root / "vnext-tools").mkdir()
-    (c.root / "vnext-tools" / "hook-pipe-tool-output.py").write_text("print()\n", encoding="utf-8")     # его зовёт OLD_LINE
     c.path.parent.mkdir()
     c.write(START)
     c.sql("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
