@@ -99,6 +99,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 
 spec = importlib.util.spec_from_file_location("read_guard", sys.argv[1])
 guard = importlib.util.module_from_spec(spec)
@@ -136,11 +137,42 @@ elif place == "перед переносом":                        # база
 elif place == "после переноса":                         # на запись базу открывают дважды: занять её и пересчитать таблицы на новом месте
     opened = []
     around(guard.mezo_paths, "file_uri", before=lambda path, mode="ro": mode == "rw" and (opened.append(path) or len(opened) == 2) and second())
+elif place == "пока файл наш":                          # Linux: вторая встаёт в очередь к файлу, пока право на него у первой, и ждёт её конца
+    alone, move, asked = guard.nobody_else, guard._replace, []
+
+    @contextlib.contextmanager
+    def remembered(path):
+        with alone(path) as still_nobody:
+            asked.append(still_nobody)
+            yield still_nobody
+
+    def move_while_waited(source, to):
+        if not came:
+            came.append(subprocess.Popen(other, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
+            until = time.monotonic() + 30
+            while asked[-1]() and time.monotonic() < until:
+                time.sleep(0.01)
+        move(source, to)
+
+    guard.nobody_else, guard._replace = remembered, move_while_waited
+elif place == "система не отвечает":                    # Linux: так отвечает диск другой системы
+    real = guard.fcntl.fcntl
+
+    def silent(fd, what, *rest):
+        if what == guard.fcntl.F_SETLEASE:
+            raise OSError(22, "Invalid argument")
+        return real(fd, what, *rest)
+
+    guard.fcntl.fcntl = silent
 else:
     when, name = place.split()
     around(guard, name, **{"before" if when == "до" else "after": second})
 sys.stdout.reconfigure(encoding="utf-8")
-sys.exit(guard.main(sys.argv[3:]))
+code = guard.main(sys.argv[3:])
+for waited in came if place == "пока файл наш" else ():
+    said = waited.communicate()[0].decode("utf-8", "replace").strip()
+    print("ВТОРАЯ:", waited.returncode, said)
+sys.exit(code)
 '''
 # Программа, которая живёт дольше одной команды: на каждую строку — ответ службы и место базы; опрос ленты у неё обрывается ошибкой
 LIVE = '''import importlib.util
@@ -491,7 +523,7 @@ def same_answers(w: World) -> None:
 
 
 def schema_step(w: World) -> None:
-    c = w.copy(enabled=True)
+    c = w.copy(enabled=True, called=" с пробелом")      # готовая команда шага обязана пережить пробел в пути
     (c.scripts / "migrations" / STEP).write_text(STEP_TEXT, encoding="utf-8", newline="\n")
     before = sha(c.moved)
     code, out = c.run(f"migrations/{STEP}")
@@ -776,6 +808,9 @@ MEANWHILE = {
         False, "после переноса", [], FOREIGN_BASE, ON, "Сейчас: баз две"),
     "таблиц после переноса меньше, чем до него: база возвращена": (
         False, "после переноса", [], FOREIGN_TABLE.format("DROP TABLE by_hand"), OFF, "таблиц до переноса было"),
+    "таблиц после снятия меньше, чем до него: база снова за указателем": (
+        True, "после переноса", ["--remove"], FOREIGN_TABLE.format("DROP TABLE by_hand").replace("argv[2]", "argv[1]"), [*ON, KEPT[-1]],
+        "таблиц до переноса было"),
     "указатель не встал на прежнее место: база возвращена": (False, "после переноса", [], NO_POINTER, OFF, "Ничего не изменено"),
     "служба прочла за указателем не всё: база возвращена": (
         False, "после move_in", [], FOREIGN_TABLE.format("CREATE TABLE newcomer (x)"), OFF, "база возвращена на прежнее место"),
@@ -802,6 +837,29 @@ def meanwhile(w: World, name: str) -> None:
         whole = str(e)
     w.case(name, код=(code == 1, out), слова=(words in out.partition("КОНЕЦ ВТОРОЙ")[2], out), вторая=("ВТОРАЯ: 0" in out, out), файлы=(c.layout() == files, c.layout()),
            база=(same and whole is True, (same, whole)))
+
+
+def came_meanwhile(w: World) -> None:
+    """Linux: программа открывает базу в ту минуту, когда та переезжает. Windows такой перенос не даёт сделать вовсе."""
+    write = FOREIGN_TABLE.format("INSERT INTO by_hand VALUES (7)")
+    for what, enabled, keys, other, files in (("включения", False, [], write.replace("argv[2]", "argv[1]"), OFF), ("снятия", True, ["--remove"], write, ON)):
+        c = w.copy()
+        c.sql("CREATE TABLE by_hand (x)")
+        c.sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        if enabled:
+            c.guard()
+        code, out = c.paused("пока файл наш", other, *keys)
+        w.case(f"Linux: программа открыла базу посреди {what}: перенос отменён, её запись цела", код=(code == 1, out),
+               слова=("начавшая работу в минуту переноса" in out, out), вторая=("ВТОРАЯ: 0" in out, out), файлы=(c.layout() == files, c.layout()),
+               запись=(c.sql("SELECT x FROM by_hand") == [(7,)], c.sql("SELECT x FROM by_hand")))
+
+
+def no_answer(w: World) -> None:
+    c = w.copy(enabled=True)
+    code, out = c.paused("система не отвечает", "", "--remove")
+    w.case("Linux: система не отвечает, открыт ли файл: снятие называет причину и что делать", код=(code == 1, out),
+           слова=("система не отвечает" in out and "там, где контур работает" in out and "Ничего не изменено" in out, out),
+           файлы=(c.layout() == ON, c.layout()))
 
 
 def living_program(w: World) -> None:
@@ -882,26 +940,40 @@ def same_words(w: World) -> None:
     ask.write_text("import json, sys\nimport mezo_paths, mezo_read\ndb, near = sys.argv[1:]\nsaid = mezo_paths.astray(db)\n"
                    "try:\n    mezo_read.connect(db, near, quiet=True).execute('SELECT 1')\n    answer = 'открыла'\n"
                    "except Exception as e:\n    answer = str(e)\nprint(json.dumps([said and said[1], answer]))\n", encoding="utf-8")
-    pointer, checks = c.db.read_bytes(), {}
+    pointer, checks, commands = c.db.read_bytes(), {}, {}
 
-    def put(what, at_old, behind):
+    def put(what, at_old, behind, words):
         for path, data in ((c.db, at_old), (c.moved, behind)):
             path.write_bytes(data) if data else path.unlink(missing_ok=True)
         # каталог — полным именем: короткое имя Windows служба разворачивает, а Python оставляет
         code, out = run([ask, c.mez.resolve() / c.db.name, c.scripts / "set-rule.py"], dict(c.env, PYTHONPATH=str(c.scripts)), c.root)
         client, service = json.loads(out.strip().splitlines()[-1]) if code == 0 else (None, out)
-        checks[what] = (bool(client) and client in service, (client, service))
+        checks[what] = (bool(client) and client in service and words in client, (client, service))
+        for name, *args in (("role-rights.py", "list"), ("read-phoenix.py", "--role", "CORE"),
+                            ("save-phoenix.py", "--role", "CORE", "--section", "state", "--file", ask, "--actor", "CORE"),
+                            ("bridge-groups.py", "--source-db", c.db, "--target-db", c.db, "--target-group", "сосед")):
+            code, out = c.run(name, *args)
+            commands[f"{what}, {name}"] = (code != 0 and words in out, (code, out))
 
     base = c.moved.read_bytes()
-    put("включение оборвалось", None, base)
-    put("баз две", base, base)
-    put("базы нет", pointer, None)
+    put("включение оборвалось", None, base, "включение отказа чтения ещё идёт или оборвалось")
+    put("баз две", base, base, "баз две: на прежнем месте")
+    put("базы нет", pointer, None, "Вернуть её из копии")
     w.case("служба и клиенты называют беду с местом базы одними словами", **checks)
+    w.case("команды роли называют беду с местом базы, а не говорят «базы нет»", **commands)
+
+
+def between_moves(w: World) -> None:
+    c = w.copy(enabled=True)
+    c.db.replace(c.root / "pointer")    # база уже уехала, указателя ещё нет; встанет он, пока программа ждёт перед вторым вопросом
+    code, out = run(["-c", "import os, sys, mezo_paths\nmezo_paths.time.sleep = lambda _: os.replace(sys.argv[2], sys.argv[1])\n"
+                           "print(mezo_paths.astray(sys.argv[1]))", c.db, c.root / "pointer"], dict(c.env, PYTHONPATH=str(c.scripts)), c.root)
+    w.case("вопрос застал включение между двумя переносами: беды не названо", код=(code == 0, out), ответ=(out.strip() == "None", out))
 
 
 SECTIONS = (new_contour, foreign_programs, same_answers, schema_step, update_and_back, refusals, interrupted, removed, unreadable, two_bases,
             whole_tree, crowd, two_commands, *(functools.partial(meanwhile, name=name) for name in MEANWHILE), living_program, after_abort,
-            stand_cleanup, odd_path, same_words)
+            stand_cleanup, odd_path, same_words, between_moves, *((came_meanwhile, no_answer) if sys.platform == "linux" else ()))
 
 ASKED = '    if os.name == "nt":\n        yield lambda: True\n'
 # поломка: (замены «программа контура · было · стало», раздел, случаи, которые обязаны провалиться)
@@ -995,6 +1067,13 @@ BREAKS = {
     "путь в адресе базы не экранирован": ([("mezo_paths.py", "quote(path, safe='/:')", "path")], odd_path, {"в пути к контуру «#», «%» и пробел"}),
     "слова клиента разошлись со службой": ([("mezo_paths.py", "баз две: на прежнем месте", "две базы: на прежнем месте")], same_words,
                                            {"служба и клиенты называют беду с местом базы одними словами"}),
+    "готовая команда шага без кавычек": ([("schema_journal.py", """ else f'"{x}"' for x in""", " else x for x in")], schema_step,
+                                         {"шаг схемы прошёл: указатель знает новую таблицу"}),
+    "о беде с местом базы второй раз не спрошено": ([("mezo_paths.py", "    time.sleep(0.2) ", "    pass            ")], between_moves,
+                                                    {"вопрос застал включение между двумя переносами: беды не названо"}),
+    "память роли вместо причины говорит «базы нет»": (
+        [("read-phoenix.py", 'f"ERR: {e}" if Path(args.db).exists() else ', "")], same_words,
+        {"команды роли называют беду с местом базы, а не говорят «базы нет»"}),
 }
 # поломка одной проверки → вид из MEANWHILE, который её держит
 for _broken, _was, _now, _held in (
@@ -1012,15 +1091,25 @@ for _broken, _was, _now, _held in (
          "таблиц после переноса меньше, чем до него: база возвращена"),
         ("указатель не встал, а база не возвращена", "        except (OSError, Refused):                     # указатель не встал\n            _take_back(moved, db)\n",
          "        except (OSError, Refused):\n", "указатель не встал на прежнее место: база возвращена"),
+        ("после неудачного снятия указателя нет", "        if not mezo_paths.has_bytes(db) and mezo_paths.has_bytes(moved):\n", "        if False:\n",
+         "таблиц после снятия меньше, чем до него: база снова за указателем"),
         ("служба после переноса не спрошена", "    trouble = reads_through_service(db, move_in(db))\n", "    trouble = move_in(db) and None\n",
          "служба прочла за указателем не всё: база возвращена")):
     BREAKS[_broken] = ([("read-guard.py", _was, _now)], functools.partial(meanwhile, name=_held), {_held})
 # открыт ли файл у другой программы, каждая система отвечает по-своему
 BREAKS |= {"занятый файл не отличён от прочих бед": (
-    [("read-guard.py", "                if held.winerror == 32:", "                if False:")], refusals,
+    [("read-guard.py", '        if held or getattr(e, "winerror", None) == SHARING_VIOLATION:', "        if False:")], refusals,
     {"включение отказано: программа открыла базу и простаивает"})} if os.name == "nt" else {"открыт ли файл, система не спрошена": (
         [("read-guard.py", ASKED, "    if True:\n        yield lambda: True\n")], refusals,
         {"включение отказано: программа открыла базу и простаивает"})}
+if sys.platform == "linux":
+    BREAKS |= {
+        "не спрошено, не пришла ли программа посреди переноса": (
+            [("read-guard.py", "        if not still_nobody():\n", "        if False:\n")], came_meanwhile,
+            {f"Linux: программа открыла базу посреди {what}: перенос отменён, её запись цела" for what in ("включения", "снятия")}),
+        "ответ системы передан как есть": (
+            [("read-guard.py", "            raise _no_answer(e.strerror) from e\n", "            raise\n")], no_answer,
+            {"Linux: система не отвечает, открыт ли файл: снятие называет причину и что делать"})}
 
 
 def main() -> int:
