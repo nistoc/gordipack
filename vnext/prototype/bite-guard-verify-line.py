@@ -222,6 +222,22 @@ def write_record(rec: dict) -> None:
     db_exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('template_files_sha', ?)", (json.dumps(rec),))
 
 
+def lay_out_hooks() -> str:
+    """Строки hook в настройках контура стенда и запись о них — как их оставляет сборка. Без них сверка честно ответила бы
+    «hook не ставились», и состояния «совпало» (Г1), «код 0 при переименовании» (Г5) в стенде не было бы."""
+    if not (SCRIPTS / "mezo_hooks.py").is_file():
+        return "выпуск без установки hook"
+    spec = importlib.util.spec_from_file_location("mezo_hooks_tested", SCRIPTS / "mezo_hooks.py")
+    mezo_hooks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mezo_hooks)
+    planned = mezo_hooks.plan(SCRIPTS, SCRIPTS / "hooks", None)
+    if planned.changed:
+        mezo_hooks.write(planned, c_root / ".mezosync" / "released" / "settings.json")
+    db_exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (mezo_hooks.RECORD_KEY, json.dumps(planned.record)))
+    return f"строк {len(planned.record['put'])}"
+
+
+print(f"ℹ️ hook в контуре стенда: {lay_out_hooks()}")
 write_record(record_of_disk())
 PAIRS = len(record_of_disk())
 C_GUARD = SCRIPTS / "guard-all.py"
@@ -250,7 +266,7 @@ def full_run(skip_check: bool, guard_bytes: bytes | None = None) -> tuple[int, l
         skip = COMMON_SKIP + ([CHECK_NAME] if skip_check else [])
         r = subprocess.run([sys.executable, str(C_GUARD), "--skip", ",".join(skip)], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=900, cwd=str(c_root),
-                           env=mezo_stand.stand_env(c_root, PYTHONIOENCODING="utf-8"))
+                           env=mezo_stand.stand_env(c_root, PYTHONIOENCODING="utf-8", CLAUDE_CONFIG_DIR=str(c_root / "home")))
     finally:
         if guard_bytes is not None:
             C_GUARD.write_bytes(C_GUARD_BYTES)
@@ -260,6 +276,7 @@ def full_run(skip_check: bool, guard_bytes: bytes | None = None) -> tuple[int, l
     return r.returncode, out.splitlines(), out
 
 
+HOOK_WARNING = "   о hook контура сказанное выше не успокаивает: пока это не исправлено, часть проверок в чатах не работает"
 SUMMARY = re.compile(r"^(.*)\((\d+) проверок\)\s*$")
 
 
@@ -277,6 +294,7 @@ def pair_compare(off: tuple, on: tuple) -> tuple[list[str], list[str]]:
     if rc_on != rc_off:
         notes.append(f"код выхода общего прогона разный: со снятой проверкой {rc_off}, с включённой {rc_on}")
     mine = [l for l in lines_on if "сверка тел" in l]
+    lines_on = [l for l in lines_on if l != HOOK_WARNING]       # вторая строка о том же, судит её Г2
     if len(mine) != 1:
         notes.append(f"в прогоне с включённой проверкой строк о сверке тел {len(mine)}, ждали одну")
     skip_line = f"⏭️ {CHECK_NAME} — пропущен по --skip"
@@ -330,6 +348,10 @@ def judge(name: str, off: tuple, on: tuple, state_notes=()) -> tuple[bool, str]:
                 notes.append(f"ждали «тело изменено: {G2_SPOILED}» — по числу файлов, испорченных состоянием: {line[:160]}")
             if "разбор:" not in line or COMMAND.name not in line.split("разбор:", 1)[-1]:
                 notes.append(f"ждали слово «разбор:» и после него команду {COMMAND.name}: …{line[-140:]}")
+            want = (f"hook контура: строки не ставились или прежней версии ({G2_EVENTS}); поставить: "
+                    f'python "{(SCRIPTS.resolve() / "update-tools.py").as_posix()}" --apply')
+            if want not in line or on[1][on[1].index(line) + 1:][:1] != [HOOK_WARNING]:
+                notes.append(f"ждали «{want}» и следующей строкой — что проверки в чатах не работают: …{line[-300:]}")
             notes += [f"в строке {w}" for w in no_pass_words(line)]
         elif name == "Г3":
             if not line.lstrip().startswith("⚠️") or "нечем сверять" not in line or "записи установки нет" not in line:
@@ -379,13 +401,19 @@ G2_SPOILED = 1          # состояние Г2 портит ровно оди�
 
 
 class StateG2(State):
+    """Испорчен файл, а строк hook нет — как после обновления прежним установщиком."""
     def apply(self):
+        self.record = HOOKS_RECORD
+        SETTINGS.rename(SETTINGS.with_name("settings.off"))
+        db_exec("DELETE FROM meta WHERE key = 'template_hooks'")
         data = FIXTURE_A.read_bytes()
         assert data.count(b"A = 1") == 1
         FIXTURE_A.write_bytes(data.replace(b"A = 1", b"A = 2"))
 
     def undo(self):
         FIXTURE_A.write_bytes(b"# fixture a\nA = 1\n")
+        SETTINGS.with_name("settings.off").rename(SETTINGS)
+        db_exec("INSERT INTO meta (key, value) VALUES ('template_hooks', ?)", (HOOKS_RECORD,))
 
 
 class StateG3(State):

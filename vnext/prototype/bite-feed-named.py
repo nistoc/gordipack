@@ -227,7 +227,8 @@ def turn_over(db: Path) -> None:
 def sources(edits: dict[str, str]) -> dict[str, str]:
     """Программы пакета, примеры к plugins и исходники службы: имя файла → текст, с правками поломки."""
     service = mezo_wall.tree_service_dir(HERE)
-    files = [path for folder in (HERE, mezo_target.scripts_root()) for path in sorted(folder.glob("*.py"))]
+    scripts = mezo_target.scripts_root()
+    files = [path for folder in (HERE, scripts, scripts / "hooks") for path in sorted(folder.glob("*.py"))]
     if service:
         files += [*sorted((service.parents[1] / "plugins").rglob("*.py")), *sorted((service / "GordiWall").glob("*.cs"))]
     return {path.name: edits.get(path.name) or path.read_text(encoding="utf-8-sig") for path in files}

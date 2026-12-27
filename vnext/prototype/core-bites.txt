@@ -305,8 +305,8 @@
 #                строка итога; строка «контроль» знака не несёт, без службы — отказ, код 2. bite-improve-guard.py 0 35 0 →
 #                0 36 0 — ⑦ судит и строки «отказы записи» общего прогона, поломка guard-all-no-refusals.
 #                выпуск 26.12, сверка памяти с базой: добавлены две свои — bite-memory-facts.py, «было» 0 35 0: 9 случаев,
-#                25 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 76 0: 12 случаев, 63 поломки (11 службы,
-#                52 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
+#                25 нарочных поломок и строка итога; bite-memory-keep.py, «было» 0 75 0: 12 случаев, 62 поломки (11 службы,
+#                51 клиентов) и строка итога; строка «контроль» знака не несёт. bite-checks-read.py 0 76 0 → 0 78 0: новая
 #                проверка guard-memory-facts.py в случаях ① и ②.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
@@ -349,10 +349,14 @@ bite-feed-read-broadcasts.py             Г1     own  0 56 0
 bite-feed-read-nokey.py                  Г1     own  0 91 0
 bite-find-owner-word.py                  Г1     own  0 49 0
 bite-find-phoenix-layouts.py             Г1     own  0 6 0
-bite-fresh-circuit.py                    Г2     own   0 45 1
+bite-fresh-circuit.py                    Г2     own   0 46 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
 bite-guard-verify-line.py                Г2     own  0 17 0
+bite-helper-lines.py                     Г1     own  0 6 0
+bite-hooks-entry.py                      Г1     own  0 40 0
+bite-hooks-install.py                    Г1     own  0 47 0
+bite-hooks-update.py                     Г1     own  0 18 0
 bite-house-marks.py                      Г1     own  0 86 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
@@ -372,7 +376,7 @@ bite-measure-rhythm.py                   Г1     own  0 17 1
 bite-memory-archive-lines.py             Г1     own  0 14 0
 bite-memory-layers.py                    Г2+Г3  done  0 59 0
 bite-memory-facts.py                     Г1     own  0 35 0
-bite-memory-keep.py                      Г1     own  0 76 0
+bite-memory-keep.py                      Г1     own  0 75 0
 bite-memory-lost.py                      Г1     own  0 45 0
 bite-memory-read.py                      Г1     own  0 40 0
 bite-memory-records.py                   Г3     done  0 24 0
@@ -383,6 +387,7 @@ bite-messages-archive.py                 Г1     done  0 8 0
 bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0
 bite-overdue-claim.py                    Г1     done  0 15 0
+bite-owner-answer.py                     Г1     own  0 57 0
 bite-owner-word-hour.py                  Г1     own  0 104 0
 bite-pass-by-index.py                    Г1     done  0 8 0
 bite-periscope-read.py                   Г1     own  0 7 0
@@ -391,6 +396,7 @@ bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
+bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
@@ -410,6 +416,7 @@ bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
 bite-session-store-choice.py             Г1     done  0 30 0
 bite-set-rule-revoke.py                  Г1     done  0 28 0
 bite-shared-read.py                      Г1     own  0 15 0
+bite-shared-repo-guard.py                Г1     own  0 26 0
 bite-shown-count.py                      Г1     done  0 9 1
 bite-sleeping-addressee.py               Г1     done  0 11 0
 bite-stand-cleanup.py                    Г1     own  0 0 0

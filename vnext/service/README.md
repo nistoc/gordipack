@@ -90,7 +90,7 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 в поток ошибок, что идёт мимо службы, и **всегда** отказывает пишущим вызовам: иначе обход
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
-Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
+Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py` (команду `window` того же тела зовёт `scripts/hooks/owner_answer.py`), `backlog.py`, `track.py`,
 `set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py`, `check-errors.py`, `share-rules.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, news и внутренняя quenched, которую зовёт
 `write-message.py`, и `backlog-write` — add, claim, status, comment, criterion, edit, accept (ключ `--turn` у comment и status
 передаёт ход другой роли: событие `turn` той же транзакцией; status при закрытии done и failed требует ответа `--events yes|none` о событиях по
