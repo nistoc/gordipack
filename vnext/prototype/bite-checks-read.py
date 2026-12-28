@@ -197,9 +197,7 @@ class Stand:
         for n, (role, body, priority) in enumerate((
                 (ME, "записка стенда, смотри #7", "normal"), (OTHER, "срочно", "high"), (ME, "ответ: commit 1a2b3c4 готов", "normal"),
                 (ME, "записка без находок", "normal")), 1):
-            # минуту назад: check-stale-urgency.py ищет записки старше текущей секунды, а восемь проверок до неё в эту секунду укладываются
-            run("INSERT INTO messages (id, writer_role, body_md, priority, timestamp) VALUES (?, ?, ?, ?, datetime('now', '-1 minute'))",
-                (n, role, body, priority))
+            run("INSERT INTO messages (id, writer_role, body_md, priority) VALUES (?, ?, ?, ?)", (n, role, body, priority))
         run("INSERT INTO message_thread (message_id, reply_to) VALUES (3, 2)")
         # память роли с находкой почти для каждой проверки: пересказ чисел, цель без файла, относительный вызов, час не по UTC.
         # Второй путь — с буквой диска: guard-command-targets.py ищет цели только такого вида, и на Linux путь стенда ей не виден
