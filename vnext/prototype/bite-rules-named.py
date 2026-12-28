@@ -23,7 +23,8 @@ ReadQueries.Roles.cs), а программа — имя запроса, его �
     передача другому вызову — провал; провал и #if с невидимыми знаками, за которыми упоминания не разобрать. Что служба делает
     с ответом, судят случаи самих команд. Не видит: имя таблицы или слово UPDATE, которое подставлено или прибавлено другим
     оператором; подстановку между ними; поле, взятое по имени в кавычках; что из нескольких функций внутри метода или поля спрашивает
-    одна; тёзку OwnerLocked не из исходников службы; функцию внутри метода, где между bool и «?» пробел; исходник в подкаталоге службы
+    одна; тёзку OwnerLocked не из исходников службы; функцию внутри метода, где между bool и «?» пробел; запись после «//» в формате
+    подстановки той же строки; кавычки в комментарии SQL между словами записи; исходник в подкаталоге службы
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
 запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
 
@@ -72,14 +73,14 @@ MOVED_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:pack_rules\w*|rules(?:
 OTHER_SUBJECT = ("через службу", "спрашивает")
 MODULE = "модуль"                                    # место вне функций
 # Запись в правила в исходниках службы. Текст бывает склеен из строк, а имя таблицы — стоять в кавычках и с именем базы
-GAP = r'(?:\s|\\[nrt]|/\*.*?\*/|--[^\n"]*|\{[^{}"]*\}|"\s*\+\s*[$@]*")+'
+GAP = r'(?:\s|\\[nrt]|/\*.*?\*/|--(?:(?!\\[nr])[^\n"])*(?=\\[nr]|[\n"]|\Z)|\{[^{}"]*\}|"\s*\+\s*[$@]*")+'
 QUOTE = r'(?:\\?"{1,2}|[\[\]`\'])?'
 RULES = rf'(?:(?:{QUOTE}\w+{QUOTE}|\{{[^{{}}"]*\}})\s*\.\s*)?{QUOTE}rules\b'
 RULE_WRITE = re.compile(rf"(?:\b|(?<=\\[nrt]))(?:INTO|UPDATE(?:{GAP}OR{GAP}\w+)?|DELETE{GAP}FROM|(?:DROP|ALTER){GAP}TABLE(?:{GAP}IF{GAP}EXISTS)?"
                         rf"|RENAME{GAP}TO){GAP}{RULES}", re.I | re.S)
 # Записи, которым вопрос о замке не нужен: файл · весь текст SQL · почему. Чем меньше их, тем надёжнее случай
 UNASKED = (("SetRuleBody.cs", "UPDATE rules SET skill_delivery=? WHERE rule_key=?", "доставка навыком: ни текста, ни замка, ни состояния не меняет"),)
-CS_TOKEN = re.compile(r"""^[ \t]*\#[^\n]*|//[^\n]*|/\*.*?(?:\*/|\Z)|(?P<prefix>[$@]*)(?P<quote>(?<!@)(?<!@\$)"{3,}|")|'(?:\\.|[^'\\\n])+'|[{}]""", re.S | re.M)
+CS_TOKEN = re.compile(r"""^[^\S\n]*\#[^\n]*|//[^\n]*|/\*.*?(?:\*/|\Z)|(?P<prefix>[$@]*)(?P<quote>(?<!@)(?<!@\$)"{3,}|")|'(?:\\.|[^'\\\n])+'|[{}]""", re.S | re.M)
 CS_TYPE = re.compile(r"\b(?:(?:namespace\s+[\w.]*?|(?:class|struct|interface|enum|record)\s+)(?!(?:where|class|struct)\b)|(?=extension\s*[(<]))(\w+)")
 CS_MARK = re.compile(r"[(){}\[\];=]|,(?=\s*\w+\s*=(?![=>]))|\boperator\b")
 
@@ -256,11 +257,11 @@ def cs_texts(text: str) -> tuple[str, str]:
         return len(text)
 
     def format_at(start: int, end: int) -> int:
-        """Где в подставленном начинается формат: двоеточие вне скобок, но не «::»."""
+        """Где в подставленном начинается формат: двоеточие вне скобок."""
         depth = 0
         for at in range(start, end):
             depth += (code[at] in "([{") - (code[at] in ")]}")
-            if code[at] == ":" and not depth and ":" not in (code[at - 1], code[at + 1]):
+            if code[at] == ":" and not depth:
                 return at
         return end
 
@@ -334,7 +335,7 @@ def cs_members(file: str, text: str) -> tuple[Member, ...]:
 # только в самом SetRuleBody. Незнакомое место считается чужим: лишний провал виден сразу, пропуск — нет
 LOCK_CALL = re.compile(r"(?:=>|[&|!({;}=,\[+]|(?<!:):|\s\?|\?\?|\b(?:return|when|where)\b)\s*(SetRuleBody\s*\.\s*)?\bOwnerLocked(?=\s*\()")
 # То, за чем упоминание не разобрать: код под условием и знаки, которых не видно
-UNREADABLE = re.compile(r"^[ \t]*#[ \t]*(?:if|elif|else)\b|[\x85\xad\u200b-\u200f\u2028-\u202e\u2060-\u2064]", re.M)
+UNREADABLE = re.compile(r"^[^\S\n]*#[^\S\n]*(?:if|elif|else)\b|[\x85\xad\u200b-\u200f\u2028-\u202e\u2060-\u2064]", re.M)
 LOCK_DECLARED = "internal static bool OwnerLocked(object? "
 
 
@@ -358,7 +359,7 @@ def lock_named_twice(texts: dict[str, str]) -> list[str]:
         own = re.search(r"\bclass\s+SetRuleBody\b", code) if file.startswith("SetRuleBody.") else None
         fine |= {own.end()} if own else set()
         found += [f"{file}:{text.count(chr(10), 0, name.start()) + 1}: {text[name.start():name.end() + 20].splitlines()[0]}"
-                  for name in re.finditer(r"\bOwnerLocked(?:Attribute)?\b|\bSetRuleBody\b(?!\s*\.)|@(?=[^\W\d])|\\[uU][0-9a-fA-F]{4}", code) if name.end() not in fine]
+                  for name in re.finditer(r"\bOwnerLocked(?:Attribute)?\b|\bSetRuleBody\b(?!\s*\.)|@(?=[^\W\d])|\\[uU][0-9a-fA-F]{4}|[\u061c\u180e\u2066-\u206f\ufeff\ufff9-\ufffb]", code) if name.end() not in fine]
     return found
 
 
@@ -529,6 +530,7 @@ LOCK_FORMS = (
     (f'void F(Db c) {{ {ASK} c.Say($"{{(n > 0 ? "}}" : "{{")}}"); {PUT} }}', [True]),
     (f"// {PUT}\n    /* {PUT} */", []),
     ('void F(Db c) => c.Exec("UPDATE rules_history SET body = 1; DELETE FROM pack_rules; INSERT INTO rules_fts VALUES (1)");', []),
+    (f'void F(Db c) {{ c.Say("UPDATE {"-" * 60}"); c.Say("DELETE FROM -- rules не трогаем\\n pack_rules"); }}', []),
     ('object F() => from r in all group r by r.Key into rules select rules;', []),
     (f'const string Put = "INSERT INTO rules VALUES (1)";\n    void F(Db c) {{ {ASK} c.Exec(Put); }}', [True]),
     (f'const string Put = "INSERT INTO rules VALUES (1)";\n    void F(Db c) {{ {ASK} c.Exec(Put); }}\n    void G(Db c) => c.Exec($"{{Put}}");', [False]),
@@ -567,7 +569,7 @@ LOCK_FORMS = (
 LOCK_NAMES = (
     *((code, True) for code in ("", f"void F(object was) {{ {ASK} }}", 'void F() => Say("OwnerLocked"); // OwnerLocked',
         'void F() => Say($@"{OwnerLocked(was)}", @"OwnerLocked", \'@\', "\\u0041");',
-        'void F(object was) => Say($"{was:OwnerLocked(was)}", $"{global::System.Environment.NewLine}: {OwnerLocked(was)}");')),
+        'void F(object was) => Say($"{was:OwnerLocked(was)}", $"{was::x(OwnerLocked(was))}");')),
     ("class B { void F(object was) { if (SetRuleBody.OwnerLocked(was)) return; } }", True, "B.cs"),
     (f"static partial class SetRuleBody {{ static void F(object was) {{ {ASK} }} }}", True, "SetRuleBody.Revoke.cs"),
     *((code, False) for code in (
@@ -577,7 +579,7 @@ LOCK_NAMES = (
         "void F() { bool @OwnerLocked(object? by) => false; }", "void F() { bool Owner\\u004Cocked(object? by) => false; }",
         "record OwnerLocked(object By);", 'class OwnerLockedAttribute(string by) : Attribute;\n    [method : OwnerLocked("coord")] void F() { }',
         "bool F(object was) => was is not OwnerLocked(var by);", "class @Inner { }",
-        "bool Owner\u200dLocked(object? by) => false;", "#if NEVER\n    void F() { }\n#endif", "// примечание\u2028 void F() { }",
+        "bool Owner\u200dLocked(object? by) => false;", "bool Owner\ufeffLocked(object? by) => false;", "#if NEVER\n    void F() { }\n#endif", "// примечание\u2028 void F() { }",
         "bool F(string @operator) => true;", "class B { class SetRuleBody { } }", f"internal {LOCK_DECLARED[9:]}by) => false;")),
     *((code, False, "B.cs") for code in (
         "class B { static bool OwnerLocked(object? by) => false; }", f"class B {{ void F(object was) {{ {ASK} }} }}", "using SetRuleBody = GordiWall.Loose;",
