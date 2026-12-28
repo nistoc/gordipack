@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break;vnext/prototype/bite-memory-exam.py;vnext/prototype/bite-read-session.py;vnext/prototype/bite-owner-answer.py;vnext/prototype/bite-pipe-hook.py;vnext/prototype/bite-verify-install.py"}, {"n": 2, "calls": "vnext/prototype/bite-hooks-install.py;vnext/prototype/bite-memory-facts.py;vnext/prototype/bite-feed-named.py;vnext/prototype/bite-shared-repo-guard.py --break;vnext/prototype/bite-checks-read.py;vnext/prototype/bite-update-tools-rev.py"}, {"n": 3, "calls": "vnext/prototype/bite-hooks-update.py;vnext/prototype/bite-memory-keep.py;vnext/prototype/bite-rules-named.py;vnext/prototype/bite-guard-verify-line.py;vnext/prototype/bite-memory-write.py"}, {"n": 4, "calls": "vnext/prototype/bite-hooks-entry.py;vnext/prototype/bite-memory-read.py;vnext/prototype/bite-wall-readers.py;vnext/prototype/bite-helper-lines.py --break;vnext/prototype/bite-fresh-circuit.py"}]
     defaults:
       run:
         shell: bash

@@ -121,7 +121,7 @@ def main() -> int:
     ap.add_argument("--db", default=None, help="только для не-дефолтной БД (стенд)")
     a = ap.parse_args()
     db = Path(a.db) if a.db else DB
-    if not db.exists():
+    if not mezo_paths.has_db(db):
         print(f"⛔ базы нет: {db} — сверять нечем (это НЕ «чисто»)")
         return 2
     conn = mezo_read.connect(db, __file__, check=True)

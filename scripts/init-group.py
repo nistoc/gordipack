@@ -140,6 +140,14 @@ def main():
     # него, а список — для человека, читающего вывод.
     soft_failures: list[str] = []
 
+    # Отказ чтения мимо службы (read-guard.py): сама база тогда лежит не здесь, и новая рядом с ней стала бы второй
+    import mezo_paths
+    astray = mezo_paths.astray(db_path)
+    if astray or mezo_paths.is_pointer(db_path):
+        print("⛔ НЕ ЗАВЕДЁН: здесь уже живёт контур, " + (astray[1] if astray else f"и отказ чтения мимо службы в нём включён. Сначала "
+              f"снять его: python \"{(mezosync_dir / 'scripts' / 'read-guard.py').as_posix()}\" --remove"))
+        sys.exit(2)
+
     if db_path.exists():
         print(f"⚠️  БД уже существует: {db_path}")
         # Без терминала (stdin закрыт: CI, вызов из другого скрипта или агента) input() бросает

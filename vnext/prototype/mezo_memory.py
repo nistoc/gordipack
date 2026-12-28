@@ -38,6 +38,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import mezo_paths
 import mezo_read         # чтение памяти — через службу контура
 import mezo_wall         # запись — телом службы memory-write
 
@@ -74,8 +75,8 @@ def open_to_read(db):
     """Соединение чтения через службу. Файла базы нет — отказ словами; службы нет — код 69 и причина (mezo_read.NoService)."""
     try:
         return mezo_read.connect(db, __file__)
-    except sqlite3.OperationalError:
-        sys.exit(f"ERR: БД не найдена: {db}")
+    except sqlite3.OperationalError as e:
+        sys.exit(f"ERR: {e}" if mezo_paths.has_db(db) else f"ERR: БД не найдена: {db}")
 
 
 def text_sha(text):

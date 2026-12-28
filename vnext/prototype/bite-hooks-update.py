@@ -102,6 +102,8 @@ def build(home: Path, tool: str) -> tuple[Contour, list]:
         commits.append(back.git(pack, "rev-parse", "HEAD")[:12])
     c = Contour(home / "contour", commits)
     c.scripts.mkdir(parents=True)
+    (c.root / "vnext-tools").mkdir()
+    (c.root / "vnext-tools" / "hook-pipe-tool-output.py").write_text("print()\n", encoding="utf-8")     # его зовёт OLD_LINE
     c.path.parent.mkdir()
     c.write(START)
     c.sql("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -177,6 +179,15 @@ def version_without_hooks(w: Contour, said: list, home: Path):
                "чужая цела": FOREIGN in left and now["model"] == "opus", "запись пуста": not c.record().get("put")}
         checks |= {f"{way[0]}: {what}": ok for what, ok in got.items()}
         told += out if not all(got.values()) else ""
+        c = w.copy(f"to-first-lost{way[0]}")                # файл прежней строки из контура убрали: вернуть её значило бы запереть команды
+        c.run("--rev", c.commits[1], "--apply")
+        lost = c.root / "vnext-tools" / "hook-pipe-tool-output.py"
+        lost.rename(lost.with_suffix(".gone"))
+        code, out = c.run(*way, "--apply")
+        got = {"код": code == 0, "строки нет": OLD_LINE not in c.settings()["hooks"].get("PreToolUse", []),
+               "файл назван": "НЕ возвращена" in out and "/vnext-tools/hook-pipe-tool-output.py" in out}
+        checks |= {f"{way[0]}, файла нет: {what}": ok for what, ok in got.items()}
+        told += out if not all(got.values()) else ""
     return checks, told
 
 
@@ -199,6 +210,38 @@ def switched_off(w: Contour, said: list, home: Path):
             "включён один из двух": (c.record()["off"], c.ours("Stop"), c.ours("PreToolUse")) == (["pipe_output"], [None], [])}, out
 
 
+def switched_by_name_over_an_edited_line(w: Contour, said: list, home: Path):
+    """У события два обработчика: выключенный называется в самой строке. Правленая руками остаётся, и «выключен» было бы неправдой."""
+    c = w.copy("edited")
+    c.run("--rev", c.commits[1], "--apply")
+    (c.scripts / "hooks" / "second.py").write_text(handler({"Stop": ""}), encoding="utf-8")
+    settings = c.settings()
+    for group in settings["hooks"]["Stop"]:
+        for hook in group["hooks"]:
+            hook["timeout"] = 90
+    c.write(settings)
+    before = c.path.read_bytes()
+    checks, told = {}, ""
+    for key, name, start in (("--hook-off", "ending", []), ("--hook-on", "second", ["second"])):
+        c.set_meta("template_hooks", json.dumps({**c.record(), "off": start}))
+        code, out = c.run(key, name, "--apply")
+        way = f"--restore-hooks {key} {name} --apply"
+        checks[f"{key}: код 1, событие и команда названы"] = (code == 1 and "меняли руками (Stop)" in out and out.rstrip().endswith(way)
+                                                             and "✅" not in out)
+        checks[f"{key}: файл и запись прежние"] = c.path.read_bytes() == before and c.record()["off"] == start
+        told += out
+    settings["hooks"].pop("Stop")
+    c.write(settings)
+    c.set_meta("template_hooks", json.dumps({**c.record(), "off": ["second"]}))
+    on_removed, out = c.run("--hook-on", "second", "--apply")
+    off_removed, _ = c.run("--hook-off", "ending", "--apply")
+    checks["строка снята: включить — отказ, выключить — можно"] = (on_removed, off_removed) == (1, 0) and "(Stop)" in out
+    restored, out = c.run("--restore-hooks", "--hook-off", "ending", "--hook-on", "second", "--apply")
+    line = c.settings()["hooks"]["Stop"][0]["hooks"][0]["args"]
+    checks["напечатанная команда выключает и включает"] = restored == 0 and line[-1] == "ending" and c.record()["off"] == ["ending"]
+    return checks, told + out
+
+
 def unreadable_settings(w: Contour, said: list, home: Path):
     c = w.copy("unreadable")
     c.path.write_text('{"model": "opus",', encoding="utf-8")
@@ -213,9 +256,12 @@ CASES = {
     "②": ("новая версия меняет строку за одно обновление; копия прежних настроек — на каждое изменение, в каталоге с часом UTC",
           new_version_updates),
     "③": ("снятая руками названа и не возвращена; --restore-hooks возвращает её без источника", removed_by_hand),
-    "④": ("версия без hook, названная или взятая --back: строки пакета сняты, прежняя возвращена, чужая цела", version_without_hooks),
+    "④": ("версия без hook, названная или взятая --back: строки пакета сняты, прежняя возвращена, чужая цела; файла прежней нет — строка не "
+          "ставится, а файл назван", version_without_hooks),
     "⑤": ("выключенный обработчик обновлением не включается; включают один — другой остаётся выключен", switched_off),
     "⑥": ("негодный файл настроек обновления не останавливает и остаётся как был", unreadable_settings),
+    "⑦": ("строку меняли руками: выключить или включить по имени — отказ с готовой командой, а не «записано»",
+          switched_by_name_over_an_edited_line),
 }
 # имя → (что заменить в установщике, на что, случай, который обязан это заметить)
 BREAKS = {
@@ -229,7 +275,10 @@ BREAKS = {
     "негодный файл роняет обновление": ("        except hooks.SettingsRefused as e:", "        except KeyError as e:", "⑥"),
     "при --back строки не снимаются": ("if hooks_plan and write_hooks(hooks, hooks_plan, db):",
                                        "if hooks_plan and not a.back and write_hooks(hooks, hooks_plan, db):", "④"),
+    "при --back о пропавшем файле молчит": (".join(hooks_plan.words)", ".join([] if a.back else hooks_plan.words)", "④"),
     "включение одного включает всех": ("- set(a.hook_on))", '- set(record.get("off", []) if a.hook_on else []))', "⑤"),
+    "выключение поверх правленой строки «записано»": ("    if held:\n", "    if False:\n", "⑦"),
+    "о правленой строке сказано без ключей": ("--restore-hooks {keys} --apply", "--restore-hooks --apply", "⑦"),
     "копии ложатся в один каталог": ('RELEASED_DIR_NAME / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime())',
                                      'RELEASED_DIR_NAME / "hooks"', "②"),
     "час копии местный": ('RELEASED_DIR_NAME / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime())',

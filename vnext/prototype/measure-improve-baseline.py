@@ -115,6 +115,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import mezo_paths
 import mezo_read         # чтение копии — через службу
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -1013,7 +1014,7 @@ def main(argv=None) -> int:
             raise Refusal("не задан ключ --db: программа считает только названную копию базы, "
                           "живую базу она не ищет")
         db = Path(a.db)
-        if not db.is_file():
+        if not mezo_paths.has_db(db):
             raise Refusal(f"файла копии нет: {db}")
         if a.days < 1:
             raise Refusal(f"--days {a.days}: окно должно быть не меньше суток")
