@@ -84,6 +84,8 @@ def handle(event: dict, contour: pathlib.Path) -> dict | None:
     delay_heard = event["hook_event_name"] == "UserPromptSubmit"
     if code != 0:
         why = " ".join((err or out).split())
+        if "«window» неизвестна" in why:        # по словам, а не по коду 64: им служба отвечает и на негодный запрос
+            why += ". Служба старше этой программы. Обновите контур: update-tools.py --apply"
         return {"context": f"Ответы владельца в окне вопроса пока не записаны в базу ({len(answers)}): {why}. "
                            "Программа повторит на следующем ходе."} if delay_heard else None
     words = []
