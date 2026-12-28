@@ -63,6 +63,9 @@ rules-from-pack.py КОДОМ на шаге опоры (7б″) раньше ш�
 копия пакета — export-rules.py в ней цел, портится только rules-from-pack.py. Поломка ⑮ —
 soft_failures.append у отказа опоры снят обратно.
 
+Каталог контура случая ⑬ зовётся не .mezosync, а строки hook ведут только туда: ⑬б ждёт, что сборка назвала это причиной и
+настроек рядом с контуром не завела. Поломка — копия init-group.py, где эта строка не печатается; она последняя в прогоне.
+
 ⑳ (карточка #661, 26.09) — свежий контур рождается в режиме WAL: судим по PRAGMA journal_mode
 самой базы и по строке сборки «Режим журнала: wal». Поломка ⑳ — копия init-group.py, которая
 спрашивает режим, но не просит WAL (сборка до карточки): база в журнале отката, сборка говорит
@@ -426,6 +429,12 @@ def missing_schema_objects(db: pathlib.Path, reference: dict) -> set:
     return {key for key in reference if key not in present}
 
 
+def told_hooks_not_placed(out: str, mez: pathlib.Path) -> bool:
+    """Каталог контура зовётся не .mezosync: названа причина, почему hook не поставлены, и настроек рядом с ним нет."""
+    return (f"hook контура не поставлены: каталог зовётся «{mez.name}»" in out
+            and not (mez.parent / ".claude" / "settings.json").exists())
+
+
 def describe_objects(objects) -> str:
     """Перечень объектов для строки случая: «table hint_seen, index idx_…» либо «ничего»."""
     return ", ".join(f"{kind} {name}" for kind, name in sorted(objects)) if objects else "ничего"
@@ -735,12 +744,12 @@ def main() -> int:
             # потому что она заканчивается return). Здесь ⛔ нет ни одного — значит, голос
             # «🎉» обязан прозвучать, а «⚠️ … с отказами» — нет.
             ok &= case("⑬б при относительном --path и без ⛔ голос про исход — «🎉», а не "
-                      "«⚠️ … с отказами» поверх непойманного отказа",
+                      "«⚠️ … с отказами» поверх непойманного отказа; о непоставленных hook сказано",
                       "⛔" not in out14 and "🎉 Группа" in out14
-                      and "собрана с отказами" not in out14,
+                      and "собрана с отказами" not in out14 and told_hooks_not_placed(out14, mez4),
                       f"⛔ в выводе: {'⛔' in out14}; «🎉 Группа» в выводе: "
                       f"{'🎉 Группа' in out14}; «с отказами» в выводе: "
-                      f"{'собрана с отказами' in out14}", differ=True)
+                      f"{'собрана с отказами' in out14}; о hook сказано: {told_hooks_not_placed(out14, mez4)}", differ=True)
 
             # ═══ НОВЫЙ СЛУЧАЙ ⑭ (карточка #608, повторная приёмка Н1, п.2 возврата PROTO):
             # если за прогон был хоть один ⛔ (сейчас единственный НЕ fatal такой источник —
@@ -1528,6 +1537,22 @@ def main() -> int:
                       f"{describe_objects(miss23p) if miss23p is not None else 'базы нет'} "
                       f"(ждём ровно {kind23} {name23})", differ=True)
         base23_path.write_text(base23_src, encoding="utf-8")
+
+        # ── КОНТРОЛЬ ⑬б нарочной поломкой: копия init-group.py молчит о том, что hook не поставлены
+        quiet_src = (pack_m23 / "scripts" / "init-group.py").read_text(encoding="utf-8")
+        quiet_anchor = '        print(f"  ℹ️ hook контура не поставлены: каталог зовётся '
+        if quiet_src.count(quiet_anchor) != 1:
+            stop_unrunnable("⛔ НЕ ЗАПУСТИЛАСЬ: строка о непоставленных hook не найдена дословно в "
+                     "init-group.py — испытуемое изменилось, поломка ⑬б бьёт мимо")
+        quiet = pack_m23 / "scripts" / "init-group-quiet-hooks.py"
+        quiet.write_text(quiet_src.replace(quiet_anchor, '        str(f"'), encoding="utf-8")
+        mez_q = tmp / ".mezosync-quiet-hooks"
+        r_q = subprocess.run([sys.executable, str(quiet), "--name", "bitequiet", "--path", str(mez_q), "--roles", "coord"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
+        out_q = (r_q.stdout or "") + (r_q.stderr or "")
+        ok &= case("⑬б ПОЛОМКА (сборка молчит о непоставленных hook) ПРОВАЛИВАЕТ случай ⑬б — причина не названа",
+                  r_q.returncode == 0 and "🎉 Группа" in out_q and not told_hooks_not_placed(out_q, mez_q),
+                  f"код {r_q.returncode}; о hook сказано: {told_hooks_not_placed(out_q, mez_q)} (ждём False)", differ=True)
 
     finally:
         mezo_stand.release(tmp)  # уборка отложена до исхода прогона

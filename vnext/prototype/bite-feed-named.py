@@ -227,7 +227,8 @@ def turn_over(db: Path) -> None:
 def sources(edits: dict[str, str]) -> dict[str, str]:
     """Программы пакета, примеры к plugins и исходники службы: имя файла → текст, с правками поломки."""
     service = mezo_wall.tree_service_dir(HERE)
-    files = [path for folder in (HERE, mezo_target.scripts_root()) for path in sorted(folder.glob("*.py"))]
+    scripts = mezo_target.scripts_root()
+    files = [path for folder in (HERE, scripts, scripts / "hooks") for path in sorted(folder.glob("*.py"))]
     if service:
         files += [*sorted((service.parents[1] / "plugins").rglob("*.py")), *sorted((service / "GordiWall").glob("*.cs"))]
     return {path.name: edits.get(path.name) or path.read_text(encoding="utf-8-sig") for path in files}
@@ -266,7 +267,7 @@ def differences(tool: Path, db: Path, answers: tuple, unordered: tuple = UNORDER
 
 def judge(root: Path, bases: tuple[Path, Path, Path], edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
           exe: Path | None = None, unordered: tuple = UNORDERED) -> list[str]:
-    """Прогнать случаи; вернуть номера не прошедших, а у ② — и имена запросов: «② card-list»."""
+    """Прогнать случаи (only — знаки нужных); вернуть номера не прошедших, а у ② и ⑥ — и имена запросов: «② card-list»."""
     failed: list[str] = []
     texts = sources(edits or {})
     in_pack = any(name.startswith("ReadQueries.") for name in texts)
@@ -278,7 +279,7 @@ def judge(root: Path, bases: tuple[Path, Path, Path], edits: dict[str, str] | No
             print(f"{'🔴' if bad else '✅'} {number} {name}" + "".join(f"\n     {line}" for line in bad))
 
     def wanted(number: str) -> bool:
-        return only is None or only == number
+        return only is None or number in only
 
     if wanted("①") and in_pack:
         places = neighbour("bite-memory-read").sql_places
@@ -327,7 +328,9 @@ def judge(root: Path, bases: tuple[Path, Path, Path], edits: dict[str, str] | No
         print("⚪ ⑤ НЕ ПРОВЕРЕНО: исходников службы рядом нет — порядок строк виден только в них")
     if wanted("⑥"):
         every = (*ANSWERS, *MEMORY_ANSWERS)
-        case("⑥", f"таблицы заведены в обратном порядке — ответы те же: вопросов {len(every)}", differences(tool, bases[2], every, unordered))
+        bad = differences(tool, bases[2], every, unordered)
+        failed += [f"⑥ {line.split()[0]}" for line in bad]
+        case("⑥", f"таблицы заведены в обратном порядке — ответы те же: вопросов {len(every)}", bad)
     return failed
 
 
@@ -368,7 +371,7 @@ SERVICE_BREAKS = (
 
 def breaks(root: Path, bases: tuple[Path, ...], judge=judge, edits: tuple = BREAKS, service_edits: tuple = SERVICE_BREAKS, strict: tuple = ()) -> int:
     """Поставить каждую поломку и убедиться, что её случай не прошёл; таблицы и судья — свои или соседней приёмки. strict — имена
-    из UNORDERED: у каждого приёмка на время ждёт порядка строк, и случай ⑥ обязан не пройти."""
+    из UNORDERED: у каждого приёмка на время ждёт порядка строк, и случай ② или ⑥ обязан не пройти."""
     texts, survived, unchecked = sources({}), [], []
 
     def misplaced(name: str, file: str, old: str) -> bool:
@@ -379,18 +382,23 @@ def breaks(root: Path, bases: tuple[Path, ...], judge=judge, edits: tuple = BREA
         return found != 1
 
     def caught(name: str, expected: str, failed: list[str]) -> None:
-        if expected not in failed:
+        found = any(one in failed for one in expected.split(" или "))
+        if not found:
             survived.append(name)
-        print(f"{'✅ поймана' if expected in failed else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
+        print(f"{'✅ поймана' if found else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
 
     for number, (name, file, old, new, expected) in enumerate(edits, 1):
         print(f"═══ {file}: {name} ═══")
         if misplaced(name, file, old):
             continue
         caught(name, expected, judge(root / f"b{number}", bases, {file: texts[file].replace(old, new)}, only=expected, show=False))
+    # Строки такого запроса идут в том порядке, в каком заведены таблицы, и от записанного он отличается ровно на одной из двух
+    # баз. На какой — решает схема, а она у пакета и у контура разная: судят обе, и ещё раз — поменяв их местами
     for name in strict:
         print(f"═══ приёмка ждёт от {name} порядка строк, которого он не обещает ═══")
-        caught(f"порядок строк {name}", "⑥", judge(root / "order", bases, only="⑥", show=False, unordered=tuple(n for n in UNORDERED if n != name)))
+        for place, (made, order) in {"order": ("как в схеме", bases), "turned": ("наоборот", bases[::-1])}.items():
+            caught(f"порядок строк {name}, таблицы заведены {made}", f"② {name} или ⑥ {name}",
+                   judge(root / f"{place}-{name}", order, only="②⑥", show=False, unordered=tuple(n for n in UNORDERED if n != name)))
     copies: list[list[tuple]] = []
     for edit in service_edits:
         copy = next((c for c in copies if " " in edit[4] and all(" " in other[4] and other[4] != edit[4] for other in c)), None)
@@ -406,10 +414,11 @@ def breaks(root: Path, bases: tuple[Path, ...], judge=judge, edits: tuple = BREA
             print(f"⚪ НЕ ПРОВЕРЕНО: {e}")
             unchecked += [edit[0] for edit in copy]
             continue
-        failed = judge(root / f"s{number}" / "stand", bases, only=copy[0][4][0], show=False, exe=exe) if copy else []
+        cases = "".join(re.findall("[①-⑳]", " ".join(edit[4] for edit in copy)))
+        failed = judge(root / f"s{number}" / "stand", bases, only=cases, show=False, exe=exe) if copy else []
         for name, _file, _old, _new, expected in copy:
             caught(name, expected, failed)
-    total = len(edits) + len(strict) + len(service_edits)
+    total = len(edits) + 2 * len(strict) + len(service_edits)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚪' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - len(unchecked)} из {total}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else "")

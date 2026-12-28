@@ -90,7 +90,7 @@ gordi-wall run <вызов> --help      # справка по вызову; те
 в поток ошибок, что идёт мимо службы, и **всегда** отказывает пишущим вызовам: иначе обход
 стены стал бы обычной дорогой и стена перестала бы что-либо значить.
 
-Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py`, `backlog.py`, `track.py`,
+Режим `body <имя> --request <файл.json>` (его зовут тонкие клиенты `set-rule.py`, `owner-word.py` (команду `window` того же тела зовёт `scripts/hooks/owner_answer.py`), `backlog.py`, `track.py`,
 `set-registry.py`, `role-rights.py`, `improve.py`, `broadcast.py`, `read-broadcasts.py`, `check-errors.py`, `share-rules.py` и `bridge-groups.py`; у `backlog.py` два тела: `backlog-read` — list, show, queue, news и внутренняя quenched, которую зовёт
 `write-message.py`, и `backlog-write` — add, claim, status, comment, criterion, edit, accept (ключ `--turn` у comment и status
 передаёт ход другой роли: событие `turn` той же транзакцией; status при закрытии done и failed требует ответа `--events yes|none` о событиях по
@@ -280,6 +280,7 @@ dotnet build vnext/service/GordiWall
 ```
 <контур>/wall/<отпечаток>/     файлы сборки и wall-build.json (отпечаток — первые 16 знаков sha256 исходников GordiWall/*.cs, *.csproj и *.manifest)
 <контур>/wall/current.txt      имя действующего каталога; пишется временным файлом и os.replace
+<контур>/wall/base/mezosync.db   сама база, когда включён отказ чтения мимо службы; на её прежнем месте — указатель
 <каталог скриптов>/wall-origin.txt   у копии инструмента на стенде и в контуре: две строки — полный путь к исполняемому файлу и каталог скрипта
 ```
 
@@ -304,6 +305,11 @@ python scripts/mezo_wall.py check  [--wall-dir <каталог сборок>]   
 
 Отказ записи мимо службы включает отдельный шаг `scripts/migrations/20261203-wall-write-guard.py`; состояние судит `scripts/guard-wall.py`
 (подробнее — `UPGRADE-2026-12-04-e4-part1-service-bodies.md`).
+
+Отказ чтения мимо службы включает и снимает `scripts/read-guard.py`, по умолчанию он выключен. База переезжает в `wall/base/`, а по прежнему
+адресу стоит указатель — база из представлений, которые отвечают отказом с причиной. Адрес в вызовах прежний: указатель узнаёт
+`SqliteDb.Open` по `application_id` (`PointerId`; то же число — `READ_GUARD_ID` в `scripts/mezo_paths.py`) и открывает саму базу. Спрашивает он
+это при каждом открытии: отказ включают и снимают при работающей службе. Баз две, или она есть только на новом месте — отказ словами.
 
 ## Договор
 

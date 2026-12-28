@@ -51,8 +51,8 @@ internal static partial class MemoryWriteBody
     /// <summary>
     /// Ответ save: saved_at · version (номер новой версии или null — истории нет) · archived (сколько версий унесено или
     /// null — нет архивной таблицы) · looked (есть ли колонка взгляда) · touch и mark (строки для печати) · records
-    /// (см. SyncRecords) · lost (см. ArchiveGone; null — исчезнувших строк клиент не называл) · last_chat (чья запись была в разделе
-    /// последней, см. LastChat) · stored (что лежит в базе после записи).
+    /// (см. SyncRecords) · lost (см. ArchiveGone; null — исчезнувших строк клиент не называл) · last_chat (какой чат записал
+    /// прежнюю версию, см. LastChat) · stored (что лежит в базе после записи).
     /// </summary>
     private static int RunSave(BodyOutput io, Caller who, JsonElement r)
     {
@@ -99,7 +99,7 @@ internal static partial class MemoryWriteBody
 
             p.Step = "журнал";
             conn.Execute(InsertAudit, who.Actor, "save_phoenix", $"phoenix.{who.Role}.{a.Section}", a.AuditDiff);
-            RememberChat(conn, p, who, version, a.Chat.Chat, BySave);
+            RememberChat(conn, p, who, version, a.Chat.Chat);
             var gone = ArchiveGone(conn, p, who, a.Section, a.Gone, savedAt, at);
             var mark = Snapshot(conn, p, a.Chat, who.Actor, a.Snapshot, at);
             var records = SyncRecords(conn, p, who, a.Section, a.Body, a.Records);
