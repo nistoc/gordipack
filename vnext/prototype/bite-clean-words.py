@@ -780,7 +780,7 @@ def case_no_claude(p: Pass) -> tuple:
 
 def case_rules(p: Pass) -> tuple:
     same = "Каждый сторож обязан отвечать"
-    at = p.base("rules", rule("own-rule", f"{same} за свой участок."), rule("locked-rule", f"{same} владельцу.", "owner"),
+    at = p.base("rules", rule("own-rule", f"{same} за свой участок."), rule("locked-rule", f"{same} владельцу.", "owner-2026-07-29"),
                 rule("pack-rule", f"{same} в каждом контуре."), rule("plain-words", f"{same} — так писать нельзя."),
                 rule("old-rule", f"{same} по старому порядку.", status="revoked", revoked_at="2026-06-01", revoked_by="KEEL",
                      revoked_reason="приёмка"),

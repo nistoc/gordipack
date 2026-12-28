@@ -78,6 +78,12 @@ def in_force(body, answer):
     return bool(answer) if answer is not None else not is_revoked_body(body)
 
 
+def owner_locked(locked_by):
+    """Заперто ли правило владельцем. Замок бывает и датированным («owner-2026-07-29»). Тот же вопрос у службы —
+    SetRuleBody.OwnerLocked."""
+    return bool(re.match(r"\s*owner\b", locked_by or '', re.IGNORECASE))
+
+
 def rule_in_force(conn, key):
     """Действует ли правило `key` в своде ЭТОЙ базы; conn — чтение через службу. Нет правила или таблицы — не действует."""
     try:
