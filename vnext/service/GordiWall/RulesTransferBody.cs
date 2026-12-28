@@ -6,9 +6,11 @@ namespace GordiWall;
 /// Тело «rules-transfer»: правила соседнего контура ложатся в базу этого — запись, которую прежде делал сам
 /// scripts/share-rules.py (--apply --invited). Клиент зовёт службу ПОЛУЧАТЕЛЯ: его базу пишет его служба.
 /// Правила ложатся одной транзакцией, целиком или никак: новое появляется, у прежнего меняются текст, основание и источник, версия
-/// растёт на единицу; замок, срок и статус прежнего правила остаются, и запертое владельцем правило тоже меняется — так было и у
-/// программы, а позволение дал тот, кто попросил. На каждое правило — строка журнала правок того же вида, что у set-rule
+/// растёт на единицу; замок, срок и статус прежнего правила остаются. Чем получатель попросил (invited) — часть основания, поэтому
+/// слова эти видны и в правиле, и в журнале. На каждое правило — строка журнала правок того же вида, что у set-rule
 /// (SetRuleBody.LogEdit), с именем контура-донора вместо роли.
+/// ⛔ Правило, которое у получателя заперто его владельцем, перенос не меняет: просьба роли — не слово её владельца. Есть хоть одно
+/// такое — не ложится ничего, код 1 и их имена; сосед применяет такое правило у себя сам, своим set-rule.py.
 /// Любой сбой — «тело rules-transfer: причина» и код 70, в базе не изменено ничего.
 /// </summary>
 internal static class RulesTransferBody
@@ -23,6 +25,7 @@ internal static class RulesTransferBody
     {
         if (request.ValueKind != JsonValueKind.Object) throw new BodyRequestException("запрос должен быть объектом JSON");
         var (db, donor, when) = (FeedWriteBody.Req(request, "db"), FeedWriteBody.Req(request, "donor"), FeedWriteBody.Req(request, "when"));
+        var invited = FeedWriteBody.Req(request, "invited");
         if (!request.TryGetProperty("rules", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0)
             throw new BodyRequestException("в запросе нужен ключ «rules» (непустой список правил)");
         var rules = list.EnumerateArray()
@@ -33,10 +36,17 @@ internal static class RulesTransferBody
             // writes: соединение несёт функцию, по которой триггеры таблиц узнают запись службы (так у всех пишущих тел)
             using var conn = CardsCommon.Conn(io, db, dry: false, writes: true);
             conn.Db.Exec("BEGIN IMMEDIATE");
+            var ownerLocked = rules.Where(r => SetRuleBody.RuleRow(conn, r.Key) is { } row && row[1] as string == "owner").Select(r => r.Key).ToList();
+            if (ownerLocked.Count > 0)
+            {
+                io.PrintErr($"заперто владельцем получателя: {string.Join(", ", ownerLocked)}");
+                return 1;                 // транзакция не закреплена: с закрытием соединения её нет
+            }
             foreach (var (key, body, lockedBy) in rules)
             {
                 var old = SetRuleBody.RuleRow(conn, key);
-                conn.Execute(PutRule, key, body, lockedBy, $"перенос из контура-донора {donor}", "owner", $"запрос соседа, перенос {when}");
+                conn.Execute(PutRule, key, body, lockedBy, $"перенос из контура-донора {donor}; чем попросили: {invited}", "просьба получателя",
+                    $"запрос соседа, перенос {when}");
                 SetRuleBody.LogEdit(conn, $"контур {donor}", key, old);
             }
             conn.Commit();
