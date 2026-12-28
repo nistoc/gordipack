@@ -695,11 +695,17 @@ jobs:
           npm run build
 
   windows:
-    name: Windows (pytest, hooks, turn-status)
+    name: Windows, часть ${{ matrix.part }} из 2
     runs-on: windows-latest
-    # Тесты ставят службу GordiWall в свои контуры. Предел поднят с 35 до 45 минут 25.12: задание шло 11–12 минут,
-    # приёмка записи памяти на Windows — ещё 13 (замер 24.12: 779 с).
+    # Шаги поделены на две части, части идут одновременно: одним заданием они 28.12 заняли 44 минуты из 45 разрешённых,
+    # а два прогона подряд не уложились. В первой части — тесты контрактов и приёмки, которым не нужен свежий контур, во второй —
+    # запись памяти, отказ чтения и всё, что идёт на свежем контуре. По шагам 28.12 это 19 и 25 минут.
+    # Шаг без «if: matrix.part» идёт в обеих частях. Что номер части настоящий, судит tests/test_ci_parts.py.
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     env:
       # Вывод pytest и скриптов — по-русски; без этого лог Windows-раннера печатает \uXXXX.
       PYTHONUTF8: "1"
@@ -725,114 +731,137 @@ jobs:
           python scripts/mezo_wall.py check
 
       - name: Тесты контрактов (pytest; hooks — в pwsh и Windows PowerShell 5.1)
+        if: matrix.part == 1
         run: |
           python -m pip install -r tests/requirements.txt
           python -m pytest tests
 
       # Та же приёмка, что в задании python: там дочерний процесс случая (30) идёт через /bin/sh, здесь — через cmd.
       - name: Приёмка уборки временных каталогов проверок (bite-stand-cleanup.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-stand-cleanup.py
 
       # Та же приёмка, что в задании python: выделенную память и свободное место Windows отдаёт иначе.
       - name: Приёмка уборки стендов при нехватке ресурсов (bite-stand-pressure.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-stand-pressure.py
 
       # Та же приёмка, что в задании python: жив ли процесс из метки стенда, на Windows спрашивается иначе.
       - name: Приёмка признаков «каталог нужен» и правил уборки в своде (bite-stand-needed-signs.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-stand-needed-signs.py
 
       # Исходный случай был на Windows: посторонний файл базы лежал в корне временной папки системы.
       - name: Приёмка выбора базы у каталога-предка (bite-db-ancestor.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-db-ancestor.py
 
       # Та же приёмка, что в задании python: настоящую память Windows отдаёт вызовом GlobalMemoryStatusEx, а
       # подставной dotnet здесь — файл .cmd; на Linux ни то, ни другое не проверяется.
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-wall-memory-check.py
 
       # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
+        if: matrix.part == 2
         run: python vnext/prototype/bite-memory-write.py
 
       # Та же приёмка, что в задании python: SQLite службы здесь — winsqlite3, а у Python своя, слова отказов обязаны совпасть.
       - name: Приёмка чтения базы через службу (bite-read-session.py)
+        if: matrix.part == 2
         run: python vnext/prototype/bite-read-session.py
 
       # Та же приёмка, что в задании python: занятый файл базы Windows переносить не даёт, на Linux её держит только замок SQLite.
       - name: Приёмка отказа чтения мимо службы (bite-read-guard.py)
+        if: matrix.part == 2
         run: python vnext/prototype/bite-read-guard.py
 
       # Та же приёмка, что в задании python: процессы, файлы и сборка Перископа на Windows устроены иначе.
       - name: Приёмка Перископа через службу (bite-periscope-read.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-periscope-read.py
 
       # Приёмкам ниже нужен контур: из него они берут испытуемые программы и схему базы. Стоит он вне клона, чтобы
       # приёмки выше остались без контура — на голом клоне они и проверяются.
       - name: Свежий контур из пакета (init-group.py)
+        if: matrix.part == 2
         run: >-
           python scripts/init-group.py --name ci --path "${{ runner.temp }}/contour/.mezosync"
           --domain data-platform --roles coord core stud taxo
 
       # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
       - name: Приёмка чтения памяти через службу (bite-memory-read.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-memory-read.py
 
       # Та же приёмка, что в задании python: ответы на те же вопросы даёт winsqlite3.
       - name: Приёмка именованных запросов к ленте и карточкам (bite-feed-named.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-feed-named.py
 
       # Та же приёмка, что в задании python: ответы на те же вопросы даёт winsqlite3.
       - name: Приёмка именованных запросов к правилам, правам и ролям (bite-rules-named.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-rules-named.py
 
       # Та же приёмка, что в задании python: концы строк в файлах выгрузок и смерть процесса службы здесь — по-виндоусовски.
       - name: Приёмка чтения базы выгрузками и замерами через службу (bite-exports-read.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-exports-read.py
 
       # Та же приёмка, что в задании python: пути, запуск и остановка процесса службы в Windows другие.
       - name: Приёмка чтения базы общими модулями (bite-shared-read.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-shared-read.py
 
       # Та же приёмка, что в задании python: запуск проверок и их дочерних программ в Windows другой.
       - name: Приёмка чтения базы проверками контура (bite-checks-read.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-checks-read.py
 
       # Та же приёмка, что в задании python: запуск, гибель и зависание процесса службы в Windows устроены иначе.
       - name: Приёмка чтения базы командами ленты и напоминаниями (bite-feed-commands-read.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-feed-commands-read.py
 
       # Та же приёмка, что в задании python: шесть одновременных взятий и запись здесь идут через winsqlite3.
       - name: Приёмка служебных отметок через службу (bite-house-marks.py)
+        if: matrix.part == 2
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-house-marks.py
 
       # Та же приёмка, что в задании python: процессы, каналы вывода и потоки на Windows устроены иначе.
       - name: Приёмка входной программы hook (bite-hooks-entry.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-hooks-entry.py
 
       # Та же приёмка, что в задании python: на Windows один каталог пишется по-разному (буква диска, короткое имя, /c/… из Git Bash),
       # а журнал чата блокируется другим средством.
       - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-shared-repo-guard.py
 
       # Та же приёмка, что в задании python: короткое имя каталога бывает только в Windows, и его поломка есть только здесь.
       - name: Приёмка записи ответа владельца из окна вопроса (bite-owner-answer.py)
+        if: matrix.part == 1
         run: python vnext/prototype/bite-owner-answer.py
 
       - name: Проверки расширения turn-status
+        if: matrix.part == 1
         run: node plugins/turn-status/test/run.js
