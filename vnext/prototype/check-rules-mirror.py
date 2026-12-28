@@ -142,7 +142,7 @@ def stale_mirror_note(candidates: list, chosen: Path):
 
 
 def from_db(db: Path):
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         return None
     con = mezo_read.connect(db, __file__, check=True)
     try:

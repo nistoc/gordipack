@@ -59,7 +59,7 @@ MUST_RE = re.compile(r"обязател|обязан|нельзя без|require
 def db_identifiers() -> set:
     """Имена таблиц и колонок живой базы. ТОЛЬКО ЧТЕНИЕ: базу открывает служба."""
     names = set()
-    if not mezo_paths.has_db(LIVE_DB):
+    if not LIVE_DB.exists():
         return names
     con = mezo_read.connect(LIVE_DB, __file__, check=True)
     for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')"):

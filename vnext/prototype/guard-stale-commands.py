@@ -113,7 +113,7 @@ def collect(con, role=None):
 
 
 def run(role=None, db_path=DB):
-    if not mezo_paths.has_db(db_path):
+    if not Path(db_path).exists():
         print(f"⛔ ОТКАЗ: базы нет — {db_path}")
         return 2
     con = mezo_read.connect(db_path, __file__, check=True)

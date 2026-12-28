@@ -503,8 +503,8 @@ def main():
 
     try:  # опечатка пути — отказ, а не пустая новая база (П1 16.07)
         conn = mezo_read.connect(args.db, __file__)
-    except sqlite3.OperationalError as e:
-        sys.exit(f"ERR: {e}" if Path(args.db).exists() else f"ERR: БД не найдена: {args.db}")
+    except sqlite3.OperationalError:
+        sys.exit(f"ERR: БД не найдена: {args.db}")
 
     if args.list:
         print("Сохранённые памяти ролей в базе:")

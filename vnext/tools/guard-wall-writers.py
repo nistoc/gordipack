@@ -71,7 +71,6 @@ FN_ALLOWED = (
     "scripts/migrations/20261203-wall-write-guard.py", "scripts/guard-wall.py",
     "scripts/mezo_stand.py", "vnext/prototype/mezo_stand.py",
     "vnext/prototype/bite-wall-guard.py", "vnext/prototype/bite-wall-install.py", "vnext/prototype/bite-wall-writers.py",
-    "vnext/prototype/bite-read-guard.py",
     "vnext/tools/guard-wall-writers.py",
     "vnext/service/GordiWall/*.cs",
 )

@@ -16,8 +16,6 @@
   ⑤ службы нет, служба старше Перископа, --wall называет не то — статус «error», ответ 503 и причина словами; команда
     periscope-alive.py такой Перископ живым не называет
   ⑥ после обхода и оборванного запроса нет ни одного процесса службы, файлы базы те же
-  ⑦ контур отклоняет чтение мимо службы (read-guard.py): Перископ открывает базу по прежнему адресу, показывает её одну, с её
-    размером и временем, и видит новую запись
 
 ЗОВУТ ТАК (нужен .NET SDK 10; нет его или мало памяти на сборку — код 2 с причиной):
     python bite-periscope-read.py             случаи
@@ -27,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -52,7 +49,6 @@ PROJECT = Path(os.environ.get("PERISCOPE_PROJECT") or mezo_paths.template_root()
 ALIVE = PROJECT.parents[1] / "periscope-alive.py"
 # База строится из схемы того же пакета, откуда взят Перископ: контура рядом может не быть (задание Windows в CI)
 SCHEMA = max((PROJECT.parents[1] / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]), default=None)
-READ_GUARD = PROJECT.parents[1] / "scripts" / "read-guard.py"
 CARDS, MOVED = 700, 610          # больше порции службы (500 строк): и карточек, и событий
 LONG_NOTE = 1_200_000            # знаков в одной записке — больше порции по знакам (1 000 000)
 HANG = "stand-hang"              # на запросе с этим словом подставная служба молчит
@@ -109,22 +105,6 @@ def seed(db: Path) -> None:
     con.execute("INSERT INTO role_status (role, status) VALUES ('STAND', 'занята проверкой «ё»')")
     con.commit()
     con.close()
-
-
-def seed_guarded(db: Path) -> Path:
-    """База, чтение которой мимо службы отклоняется: на прежнем месте указатель. Вернуть, где лежит сам файл."""
-    moved = mezo_paths.moved_db(db)
-    if moved.exists():
-        return moved
-    moved.parent.mkdir(parents=True)
-    seed(moved)
-    spec = importlib.util.spec_from_file_location("read_guard", READ_GUARD)
-    guard = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(guard)
-    con = sqlite3.connect(moved)
-    os.replace(guard.build_pointer(con, db), db)
-    con.close()
-    return moved
 
 
 def seed_loose(db: Path) -> None:
@@ -449,31 +429,6 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
         if stand.writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
             bad.append("журнал WAL не свернуть: кто-то держит базу")
         case("⑥", "после обхода и оборванного запроса процессов службы нет, файлы базы те же", bad)
-
-    if wanted("⑦"):
-        db = stand.contour.parent.resolve() / "guarded" / ".mezosync" / "mezosync.db"   # полный путь: указатель называет его, а не короткое имя Windows
-        moved = seed_guarded(db)
-        for file, when in ((db, 1_600_000_000), (moved, 1_700_000_000)):       # показано должно быть время самой базы, а не указателя
-            os.utime(file, (when, when))
-        with run(db, "--dir", db.parent, "--wall", stand.exe) as periscope:
-            bad = mismatches(periscope, "/sources", {"#": 1, "0.path": str(db), "0.isActive": True, "0.sizeBytes": moved.stat().st_size,
-                                                     "0.modifiedUtc": "2023-11-14T22:13:20+00:00"})
-            before = periscope.ask("/overview")[1]["messages"]["value"]
-            con = sqlite3.connect(moved)
-            con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority) VALUES ('STAND', '2026-12-26 10:00:00', 'новая', '[]', 'normal')")
-            con.commit()
-            con.close()
-            until = time.monotonic() + 30
-            while (still := mismatches(periscope, "/overview", {"messages.value": before + 1})) and time.monotonic() < until:
-                time.sleep(0.5)       # опрос базы — раз в две секунды
-            bad += still
-        beside = db.parent.parent / "beside"          # обходят чужую папку: открытая база показана и тогда, тоже своими размером и временем
-        beside.mkdir(exist_ok=True)
-        os.utime(moved, (1_700_000_000, 1_700_000_000))
-        with run(db, "--dir", beside, "--wall", stand.exe) as periscope:
-            bad += mismatches(periscope, "/sources", {"#": 1, "0.path": str(db), "0.isActive": True, "0.sizeBytes": moved.stat().st_size,
-                                                      "0.modifiedUtc": "2023-11-14T22:13:20+00:00"})
-        case("⑦", "чтение мимо службы отклоняется: база открывается по прежнему адресу, показана одна, новая запись видна; вне папки обхода — тоже", bad)
     return failed
 
 
@@ -490,27 +445,17 @@ BREAKS = (
     ("отказ службы не попадает в статус", "Endpoints/ApiEndpoints.cs", "lastError = e.Message;", "if (!@@) lastError = e.Message;", "⑤"),
     ("закрытое соединение не кончает процесс службы", "Data/WallSession.cs", "        _stopOnCancel.Dispose();\n",
      "        if (@@) { AppDomain.CurrentDomain.SetData(Guid.NewGuid().ToString(), _process); return; }\n        _stopOnCancel.Dispose();\n", "⑥"),
-    ("записи в базе за указателем не замечаются", "Data/ReadOnlyDb.cs", "return File.Exists(moved) ? moved : path;",
-     "return !@@ && File.Exists(moved) ? moved : path;", "⑦"),
     ("отказ прежней базы достаётся новой", "Services/SnapshotRefreshService.cs", "catch when (sources.ActivePath != path)", "catch when (!@@ && sources.ActivePath != path)", "④"),
     ("отказ службы не мешает назвать Перископ живым", "periscope-alive.py", ' and j.get("status") != "ok":', ' and j.get("status") is None:', "⑤"),
-    ("вместо времени базы показано время указателя", "Services/SourceRegistry.cs", "                            new DateTimeOffset(real.LastWriteTimeUtc",
-     "                            new DateTimeOffset((@@ ? fi : real).LastWriteTimeUtc", "⑦"),
-)
-# файл назван в самой записи: в перечне образцов (vnext/tools/break-anchors.tsv) пути расписаны по номерам BREAKS
-BREAKS_ASIDE = (
-    ("вне папки обхода показан размер указателя", "Services/SourceRegistry.cs", "            var real = new FileInfo(ReadOnlyDb.RealFile(active));\n",
-     "            var real = new FileInfo(@@ ? active : ReadOnlyDb.RealFile(active));\n", "⑦"),
 )
 
 
 def breaks(root: Path, stand: Stand, fake: Path, log: Path) -> int:
     print("═══ нарочные поломки в копии исходников Перископа ═══")
-    every = BREAKS + BREAKS_ASIDE
     dll = build(root / "broken", [(file, old, new.replace("@@", f'(Environment.GetEnvironmentVariable("STAND_BREAK") == "{number}")'))
-                                  for number, (_name, file, old, new, _case) in enumerate(every, 1) if file != ALIVE.name])
+                                  for number, (_name, file, old, new, _case) in enumerate(BREAKS, 1) if file != ALIVE.name])
     survived = []
-    for number, (name, file, old, new, expected) in enumerate(every, 1):
+    for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
         if file == ALIVE.name:
             stand.alive.write_bytes(altered(ALIVE, old, new))
         caught = expected in judge(dll, stand, fake, log, only=expected, broken=str(number))
@@ -518,7 +463,7 @@ def breaks(root: Path, stand: Stand, fake: Path, log: Path) -> int:
             survived.append(name)
         print(f"{'✅ поймана' if caught else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
     print("-" * 76)
-    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(every) - len(survived)} из {len(every)}"
+    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(BREAKS) - len(survived)} из {len(BREAKS)}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
     return 1 if survived else 0
 

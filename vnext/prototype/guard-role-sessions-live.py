@@ -40,6 +40,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -86,7 +87,7 @@ def main() -> int:
         a.db = str(mezo_paths.live_db(__file__))
     prefix = "⚠️ " if a.soft else "🔴 "
 
-    if not mezo_paths.has_db(a.db):
+    if not os.path.isfile(a.db):
         print(f"⛔ БАЗА НЕ НАЙДЕНА: {a.db}")
         return 0 if a.soft else 1
 

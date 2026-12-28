@@ -42,7 +42,7 @@ def main() -> int:
             sys.exit("⛔ ОТКАЗ: это ЖИВАЯ mezosync.db. Накат только с --live-by-owner-word "
                      "«дословное слово владельца с датой и часом UTC» (и дампом-точкой отката до).")
         print(f"⚠️ НАКАТ НА ЖИВУЮ. Основание: {a.live_by_owner_word.strip()}")
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         sys.exit(f"⛔ ОТКАЗ: базы нет — {db}. Это не «мигрировать нечего», это неверный путь.")
 
     con = sqlite3.connect(db)
