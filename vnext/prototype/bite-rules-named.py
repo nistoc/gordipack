@@ -19,8 +19,10 @@ ReadQueries.Roles.cs), а программа — имя запроса, его �
   ⑥ перечень --left: каждое место названо один раз и под своей причиной, числа сходятся
   ⑦ каждая запись службы в таблицу правил спрашивает о замке владельца — SetRuleBody.OwnerLocked — в том же методе или свойстве,
     где пишет; текст записи лежит в поле — спрашивает каждый, кто называет это поле. Не спрашивают только записи из перечня UNASKED,
-    у каждой причина. Что служба делает с ответом, судят случаи самих команд. Не видит: имя таблицы или слово UPDATE, которое
-    подставлено или прибавлено другим оператором; вопрос под #if; что из нескольких функций внутри метода или поля спрашивает одна
+    у каждой причина. Вопрос — это вызов; имя OwnerLocked без вызова (nameof, передача другому вызову) вопросом не считается и лишает
+    метод зачёта. Что служба делает с ответом, судят случаи самих команд. Не видит: имя таблицы или слово UPDATE, которое подставлено
+    или прибавлено другим оператором; подстановку между ними; вопрос под #if; что из нескольких функций внутри метода или поля
+    спрашивает одна
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
 запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
 
@@ -314,13 +316,21 @@ def cs_members(file: str, text: str) -> tuple[Member, ...]:
     return tuple(found)
 
 
+# Вызов SetRuleBody.OwnerLocked: без имени класса — только в самом SetRuleBody.cs. Слово или «?» перед именем — это объявление, точка —
+# одноимённый метод другого класса
+LOCK_CALL = re.compile(r"(?:=>|\b(?:return|not|when)\b|[^\w\s.>\]?])\s*(SetRuleBody\s*\.\s*)?OwnerLocked(?=\s*\()")
+
+
 def rule_writes(texts: dict[str, str]) -> list[tuple[str, int, bool]]:
     """Записи службы в таблицу правил, кроме названных в UNASKED: файл, строка, спрошен ли замок владельца. Текст SQL в поле или
     свойстве судится там, где его берут; берёт всякий, кто называет такое имя: лишний провал виден сразу, пропуск — нет."""
     sources = {name: text for name, text in texts.items() if name.endswith(".cs")}
 
     def asks(member: Member, seen: tuple[Member, ...] = ()) -> bool:
-        if re.search(r"(?<!\bbool )\bOwnerLocked\s*[(),]", member.code):        # вызов или `locks.Any(OwnerLocked)`, а не объявление
+        calls = [call for call in LOCK_CALL.finditer(member.code) if call[1] or member.file == "SetRuleBody.cs"]
+        if len(calls) != len(re.findall(r"\bOwnerLocked\b", member.code)):
+            return False                      # назван без вызова либо объявлен заново: проще отказать, чем разбирать, где настоящий
+        if calls:
             return True
         if not member.name or member in seen:
             return False
@@ -344,8 +354,8 @@ def lock_forms_judged(texts: dict[str, str]) -> list[str]:
     """Верно ли сам разбор судит записи: каждое исключение из UNASKED на месте, ответ о коротких классах известен, а новая запись
     поймана в каждом месте между членами SetRuleBody.cs, как бы её метод ни начинался."""
     bad = [f"{file}: в UNASKED названа запись, которой там нет: {sql}" for file, sql, _why in UNASKED if texts.get(file, "").count(f'"{sql}",') != 1]
-    for number, (code, expected) in enumerate(LOCK_FORMS, 1):
-        said = [asked for _name, _line, asked in rule_writes({"A.cs": f"class A\n{{\n    {ASKED_BY}\n    {code}\n}}\n"})]
+    for number, (code, expected, *file) in enumerate(LOCK_FORMS, 1):
+        said = [asked for _name, _line, asked in rule_writes({file[0] if file else "SetRuleBody.cs": f"class A\n{{\n    {ASKED_BY}\n    {code}\n}}\n"})]
         if said != expected:
             bad.append(f"образец {number}: спрошено {said}, а верно {expected}: {code[:90]}")
     text = texts["SetRuleBody.cs"]
@@ -487,8 +497,15 @@ LOCK_FORMS = (
     ('void F(Db c, bool soft) => c.Exec(soft ? "UPDATE rules SET status = 1" : "DELETE FROM rules");', [False, False]),
     ('void F(Db c) { sets.Add("body = 1"); c.Exec($"UPDATE rules SET {string.Join(", ", sets)}"); }', [False]),
     (f"extension(Db c)\n    {{\n        void F() {{ {ASK} {PUT} }}\n        void G() => {PUT}\n    }}", [True, False]),
-    (f"void F(Db c) {{ bool OwnerLocked(object? by) => false; {PUT} }}", [False]),
-    (f"void F(Db c) {{ if (locks.Any(OwnerLocked)) return; {PUT} }}", [True]),
+    *((f"void F(Db c) {{ {named} {PUT} }}", [False]) for named in (
+        "_ = nameof(OwnerLocked);", 'c.Say($"без {nameof(OwnerLocked)}");', "hooks.Add(OwnerLocked);", "Func<object?, bool> ask = OwnerLocked;",
+        "if (locks.Any(OwnerLocked)) return;", "bool OwnerLocked(object? by) => false;", f"bool OwnerLocked(object? by) => false; {ASK}",
+        f"Func<object?, bool> OwnerLocked = _ => false; {ASK}", "if (Other.OwnerLocked(was)) return;")),
+    *((f"void F(Db c) {{ {asked} {PUT} }}", [True]) for asked in (
+        "if (was is not null && !OwnerLocked(was[1])) return;", "var no = OwnerLocked\n        (was);", "bool No() => OwnerLocked(was);",
+        "if (OwnerLocked(was) || SetRuleBody.OwnerLocked(now)) return;", "bool No() { return OwnerLocked(was); }")),
+    (f"void F(Db c) {{ if (SetRuleBody.OwnerLocked(was)) return; {PUT} }}", [True], "A.cs"),
+    (f"void F(Db c) {{ {ASK} {PUT} }}", [False], "A.cs"),
     (f'#region ==== ширина 5" (без скобки ====\n    void F(Db c) {{ {ASK} c.Say(@"""", $@"""{{was}}"""); }}\n    void G(Db c) => {PUT}', [False]),
     *((f"void F(Db c) => c.Exec({sql});", [False]) for sql in (
         r'"UPDATE \"rules\" SET body = 1"', '"UPDATE main.rules SET locked_by = 1"', '"UPDATE OR IGNORE [rules] SET body = 1"',
@@ -523,6 +540,8 @@ BREAKS = (
      'internal static class RuleStatus\n{\n    internal static void Drop(SqliteDb conn) => conn.Exec("DELETE FROM \\"rules\\"");\n\n', "⑦"),
     ("вопрос о замке остался только в комментарии", "SetRuleBody.cs", "if (OwnerLocked(lockedBy) && NamedActor(a)",
      "if (/* OwnerLocked(lockedBy) && */ NamedActor(a)", "⑦"),
+    ("вопрос о замке назван только в nameof", "SetRuleBody.cs", "if (OwnerLocked(lockedBy) && NamedActor(a)",
+     "if (nameof(OwnerLocked) != null && NamedActor(a)", "⑦"),
     ("к записи из перечня исключений добавлен текст правила", "SetRuleBody.cs", "UPDATE rules SET skill_delivery=? WHERE",
      "UPDATE rules SET skill_delivery=?, body='' WHERE", "⑦"),
     ("в поле две записи, а спрашивает о замке только тот, кто берёт первую", "RulesTransferBody.cs", "updated_at=datetime('now')\";\n",
