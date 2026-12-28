@@ -326,10 +326,13 @@ class Contour:
             conn.close()
 
     def layout(self, tails=False) -> list[str]:
-        """Файлы базы и указателя; tails — и служебные файлы SQLite (-wal, -shm): чтение законно оставляет их рядом с базой."""
+        """Файлы базы и указателя; tails — и служебные файлы SQLite (-wal, -shm): чтение законно оставляет их рядом с базой.
+
+        Временный файл чужой программы (28.12.2026 на Windows рядом с базой на миг появился «MEZOSYNC.DB-SHM.tmp») не судим:
+        программы пакета таких имён не создают."""
         found = [p.relative_to(self.mez).as_posix() for p in (
             *self.mez.glob("mezosync.db*"), *self.wall.glob("*.pointer*"), *self.wall.glob("pointer-check-*"), *self.wall.glob("base"),
-            *self.wall.glob("base/*"))]
+            *self.wall.glob("base/*")) if not p.name.lower().endswith(("-wal.tmp", "-shm.tmp"))]
         return sorted(p for p in found if tails or not p.endswith(("-wal", "-shm")))
 
     def lies(self, expected, tails=False) -> tuple[bool, list[str]]:

@@ -33,12 +33,15 @@
   ⑮ ни одна программа за весь прогон файла базы не открыла — судится последним
   ⑯ пометка «исправлено» легла на записку с тегом DWERR и только на неё, повтор ничего не меняет; столбца пометки нет — заведён
   ⑰ сбой посреди номеров: не помечено ничего, столбец не заведён, строк «помечено» на экране нет
-  ⑱ правила легли в базу соседа: новое появилось, у прежнего — запертого владельцем соседа — сменились текст и основание, замок и
+  ⑱ правила легли в базу соседа: новое появилось, у прежнего сменились текст и основание, замок и
     срок прежние; на каждое — строка журнала правок с прежним и новым текстом; писала служба соседа
   ⑲ сбой посреди правил: у соседа не осталось ничего
   ⑳ обе записи проходят при включённом отказе записи мимо службы
   ㉑ служба старше программы и такой записи не знает: код 64, слова, что делать, база не тронута
   ㉒ ответ службы потерян: код 6 и «исход неизвестен», а не «сделано»
+  ㉓ правило, запертое владельцем соседа, по приглашению не меняется: отказывают и программа, и служба соседа, и не ложится ничего;
+    каталог его отдаёт, и команда в нём замка не трогает; без слов, чем попросили, ничего не пишется
+  ㉔ чем попросили — в основании перенесённых правил
 
 Открытия считает ловушка sys.addaudithook на sqlite3.connect: она подключается к каждому запуску через sitecustomize.
 
@@ -53,10 +56,12 @@ import contextlib
 import datetime
 import json
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -208,7 +213,7 @@ class Stand:
         mezo_wall.write_origin(self.neighbour / "scripts", self.neighbour / "service" / exe.name)
         self.near, self.near_clean = self.neighbour / "mezosync.db", root / "near-clean.db"
         shutil.copyfile(self.clean, self.near_clean)
-        self.write(self.near_clean, ["UPDATE rules SET body = 'текст соседа', locked_by = 'owner', basis = 'слово соседа', authorized = "
+        self.write(self.near_clean, ["UPDATE rules SET body = 'текст соседа', locked_by = 'coord', basis = 'слово соседа', authorized = "
                                      "'владелец соседа', source_ref = 'письмо', expiry_kind = 'until_event', expiry_cond = 'до переезда' "
                                      "WHERE rule_key = 'stand-rule'"])
         shutil.copyfile(self.near_clean, self.near)
@@ -235,6 +240,26 @@ class Stand:
         shutil.copyfile(self.near_clean, self.near)
         self.write(self.near, statements)
         shutil.copyfile(self.near, self.copy)
+
+    def packed(self) -> tuple:
+        """Перенос каталогом: ответ программы, текст APPLY.txt и команды из него по ключам правил."""
+        folder = Path(tempfile.mkdtemp(prefix="out-", dir=self.root)) / "rules"
+        done = self.run("share-rules.py", "--db", self.db, *INVITED[:5], "--out", folder)
+        said = (folder / "APPLY.txt").read_text(encoding="utf-8") if (folder / "APPLY.txt").is_file() else ""
+        return done, said, {line.split("--key ")[1].split()[0]: line for line in said.splitlines() if line.startswith("python ")}
+
+    def accept(self, line: str) -> subprocess.CompletedProcess:
+        """Команда из APPLY.txt, исполненная у соседа: вместо меток — роль и кто разрешил."""
+        words = [w.strip('"') for w in shlex.split(line.replace("<РОЛЬ>", ME).replace("<КТО_РАЗРЕШИЛ>", "coord"), posix=False)]
+        return subprocess.run([sys.executable, "-X", "utf8", *words[1:]], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=180, env=mezo_stand.stand_env(self.neighbour.parent, MEZO_ROLE=ME, PYTHONDONTWRITEBYTECODE="1"))
+
+    def near_rule(self) -> tuple:
+        """Текст и замок правила stand-rule у соседа."""
+        con = sqlite3.connect(self.near)
+        row = con.execute("SELECT body, locked_by FROM rules WHERE rule_key = 'stand-rule'").fetchone()
+        con.close()
+        return row
 
     def without_mark(self) -> list:
         """Запросы, которыми лента теряет столбец пометки: представления на него ссылаются и мешают его снять."""
@@ -308,6 +333,7 @@ GONE = ("INSERT INTO rules (rule_key, body, status, revoked_at, revoked_by, revo
         "INSERT INTO rules (rule_key, body, status, superseded_by) SELECT 'replaced-rule', 'прежнее правило', 'superseded', id FROM rules "
         "WHERE rule_key = 'stand-rule'")
 INVITED = ("--to", "near", "--keys", "lent-rule,stand-rule", "--apply", "--invited", "письмо соседа")
+SHUT = ("--to", "near", "--keys", f"lent-rule,stand-rule,{PHASE_RULE}")          # последние два случай запирает у соседа
 # Запрос, которым правила соседу клала прежняя программа
 PUT_RULE = ("INSERT INTO rules (rule_key, body, locked_by, version, basis, authorized, source_ref, expiry_kind, status) "
             "VALUES (?,?,?,1,?,?,?,'forever','active') ON CONFLICT(rule_key) DO UPDATE SET body=excluded.body, basis=excluded.basis, "
@@ -325,15 +351,15 @@ def lent(near: Path) -> list:
             "правило заведено, а не адреса, куда идти (в его ленту вы не ходите). Пути инструментов приведены к вашему контуру "
             "замером, а не переписаны на глаз.\n⚖️ Если текст расходится с тем, как устроено У ВАС, — верьте своему устройству и "
             "перепишите правило: перенос даёт опыт, а не власть.\n\n")
-    basis, source = "перенос из контура-донора stand", f"запрос соседа, перенос {when}"
+    basis, source = "перенос из контура-донора stand; чем попросили: письмо соседа", f"запрос соседа, перенос {when}"
 
     def put(key, body, lock, action, versions, was, was_ground, now_ground) -> list:
-        return [(PUT_RULE, (key, head + body, lock, basis, "owner", source)),
+        return [(PUT_RULE, (key, head + body, lock, basis, "просьба получателя", source)),
                 ("INSERT INTO audit_log (actor_role, action, target, diff_md) VALUES ('контур stand', ?, ?, ?)",
                  (action, key, f"{versions}\n\n--- БЫЛО ---\n{was}\n\n[основание было]\n{was_ground}"
                                f"\n\n--- СТАЛО ---\n{head + body}\n\n[основание стало]\n{now_ground}"))]
-    return [*put("lent-rule", "новое правило", "owner", "create_rule", "v0 → v1", "(нет)", "(нет)",
-                 f"основание: {basis}\nразрешил: owner\nсказано: {source}\nотмена: forever"),
+    return [*put("lent-rule", "новое правило", "coord", "create_rule", "v0 → v1", "(нет)", "(нет)",
+                 f"основание: {basis}\nразрешил: просьба получателя\nсказано: {source}\nотмена: forever"),
             *put("stand-rule", "правило стенда", "coord", "update_rule", "v1 → v2", "текст соседа",
                  "основание: слово соседа\nразрешил: владелец соседа\nсказано: письмо\nотмена: until_event — до переезда",
                  f"основание: {basis}\nразрешил: владелец соседа\nсказано: {source}\nотмена: until_event — до переезда")]
@@ -582,7 +608,11 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
              "правил 2 · у нас живых 3" in done.stdout and "нет вовсе: 1\n" in done.stdout and "gone-rule" not in done.stdout
              and "replaced-rule" not in done.stdout, tail(done))
         with swapped(stand.scripts / "share-rules.py", 'conn.named("rule-list")', 'conn.named("rule-list-of-tomorrow")'):
-            done = stand.run("share-rules.py", *ask)
+            done, wrote = stand.run("share-rules.py", *ask), stand.run("share-rules.py", "--db", stand.db, *INVITED)
+            packed, _said, commands = stand.packed()
+        case("⑭", "та же старая служба: каталог собирается, а по приглашению — код 69 и не записано ничего", packed.returncode == 0
+             and "и что заперто его владельцем, не знаю" in packed.stdout and sorted(commands) == ["lent-rule", "stand-rule"]
+             and wrote.returncode == NO_SERVICE and rows(stand.near) == rows(stand.copy), f"{tail(packed)} · {tail(wrote)}")
         case("⑭", "служба соседа запроса не знает: код 69, обновить сказано ЕГО контур, а не наш",
              done.returncode == NO_SERVICE and "контур СОСЕДА" in done.stderr and "Обновите контур" not in done.stderr
              and "Traceback" not in done.stderr and not done.stdout.strip(), tail(done))
@@ -590,7 +620,11 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             if stand.neighbour in path.parents:
                 path.write_text(f"{(stand.root / 'нет' / 'gordi-wall').as_posix()}\n{path.parent.as_posix()}\n", encoding="utf-8", newline="\n")
         done, wrote = stand.run("share-rules.py", *ask), stand.run("share-rules.py", "--db", stand.db, *INVITED)
+        packed, said, commands = stand.packed()
         stand.service(True)
+        case("⑭", "каталог собирается и без ответа соседа: незнание названо, про слово его владельца сказано, замка в командах нет",
+             packed.returncode == 0 and "Такое — по его слову" in said and "Что из названного у него уже есть" in packed.stdout and "появится" not in packed.stdout
+             and sorted(commands) == ["lent-rule", "stand-rule"] and not any("--locked-by" in line for line in commands.values()), tail(packed))
         case("⑭", "у соседа нет службы: отказ словами, код 69, своей службой его базу не читают",
              done.returncode == NO_SERVICE and "служба контура «near»" in done.stderr and not done.stdout.strip(), tail(done))
         case("⑭", "и не пишут", wrote.returncode == NO_SERVICE and "служба контура «near»" in wrote.stderr and not wrote.stdout.strip()
@@ -664,6 +698,51 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             case("㉒", f"{script}: исход назван неизвестным", done.returncode == 6 and "исход неизвестен" in done.stderr
                  and "✅" not in done.stdout, tail(done))
         stand.lost = False
+    if wanted("㉓"):
+        stand.fresh(LENT)
+        ask = program("share-rules.py", "--db", stand.db, *SHUT, *INVITED[4:])
+        for lock in ("owner", "owner-2026-07-29", " Owner"):
+            stand.fresh_near(f"UPDATE rules SET locked_by = '{lock}' WHERE rule_key IN ('stand-rule', '{PHASE_RULE}')")
+            same("㉓", f"замок соседа «{lock}»: по приглашению не легло ничего, оба запертых названы", ask, [], code=1,
+                 words=f"НЕ ПЕРЕНЕСЕНО НИЧЕГО: у «near» заперто его владельцем: stand-rule, {PHASE_RULE}.", db=stand.near)
+            with swapped(stand.scripts / "share-rules.py", "    if a.invited and closed:", "    if False:"):
+                same("㉓", f"замок соседа «{lock}», а программа его не заметила: отказывает служба соседа, и новое правило тоже не легло", ask, [],
+                     code=1, words=f"не удалась (заперто владельцем получателя: stand-rule, {PHASE_RULE})", db=stand.near)
+        plan, asked = (stand.run("share-rules.py", "--db", stand.db, *SHUT, *more) for more in ((), INVITED[5:]))
+        marked = [line.split()[1] for line in plan.stdout.splitlines() if "только каталогом" in line]
+        case("㉓", "план помечает запертые правила, и только их", plan.returncode == 0 and marked == ["stand-rule", PHASE_RULE], tail(plan))
+        case("㉓", "план с --invited об отказе говорит сразу", asked.returncode == 1 and "НЕ ПЕРЕНЕСЁТСЯ НИЧЕГО" in asked.stdout
+             and "Готово к переносу" not in asked.stdout, tail(asked))
+        packed, said, commands = stand.packed()
+        case("㉓", "каталогом отдаётся: замка в командах нет ни у нового правила, ни у запертого, про слово владельца сказано",
+             packed.returncode == 0 and sorted(commands) == ["lent-rule", "stand-rule"] and "Правило stand-rule заперто вашим владельцем" in said
+             and "Правило lent-rule заперто" not in said and not any("--locked-by" in line for line in commands.values())
+             and all('--authorized-by <КТО_РАЗРЕШИЛ> ' in line for line in commands.values()), tail(packed) + said)
+        look, put = stand.accept(commands.get("stand-rule", "")[:-len("--apply")]), stand.accept(commands.get("stand-rule", ""))
+        body, lock = stand.near_rule()
+        eased = stand.accept(commands.get("stand-rule", "").replace("--apply", "--locked-by coord --apply"))
+        case("㉓", "сосед применяет запертое сам: о слове владельца предупреждён, текст новый, замок прежний", look.returncode == put.returncode == 0
+             and "ПРАВИЛО ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ" in look.stdout and body.startswith("📦 ПЕРЕНЕСЕНО") and lock == " Owner", f"{tail(look)} · {tail(put)}")
+        case("㉓", "тем же текстом с --locked-by coord замок снимается", eased.returncode == 0 and stand.near_rule() == (body, "coord"), tail(eased))
+        stand.fresh_near()
+        for empty in ("", " "):
+            same("㉓", f"--invited «{empty}»: отказ, к соседу не ходили", program("share-rules.py", "--db", stand.db, *INVITED[:-1], empty), [], code=1,
+                 words="--invited пуст", db=stand.near)
+        with swapped(stand.scripts / "share-rules.py", "    if a.invited is not None and not a.invited.strip():", "    if False:"):
+            same("㉓", "просьбу без слов не примет и служба соседа: код 64", program("share-rules.py", "--db", stand.db, *INVITED[:-1], " "), [], code=64,
+                 words="В базе соседа не изменено ничего", db=stand.near)
+        with swapped(stand.scripts / "share-rules.py", '"invited": invited, ', ""):
+            same("㉓", "прежняя программа не назвала, чем попросили: служба соседа не пишет, код 64", ask, [], code=64,
+                 words="В базе соседа не изменено ничего", db=stand.near)
+    if wanted("㉔"):
+        stand.fresh(LENT)
+        stand.fresh_near()
+        done = stand.run("share-rules.py", "--db", stand.db, *INVITED)
+        con = sqlite3.connect(stand.near)
+        grounds = [row[0] for row in con.execute("SELECT basis FROM rules WHERE body LIKE '%ПЕРЕНЕСЕНО%'")]
+        con.close()
+        case("㉔", "чем попросили, видно в основании обоих правил", done.returncode == 0 and len(grounds) == 2
+             and all(ground.endswith("чем попросили: письмо соседа") for ground in grounds), f"{tail(done)} · {grounds}")
     if wanted("⑮"):
         stand.fresh(LENT)
         stand.fresh_near()
@@ -697,6 +776,18 @@ BREAKS = (
     ("правила соседу пишет своя служба", "share-rules.py", 'mezo_wall.call_body(their_client(their_db), "rules-transfer"', 'mezo_wall.call_body(__file__, "rules-transfer"', "⑱"),
     ("старая служба соседа не названа", "share-rules.py", "    if code == 64:", "    if code == 640:", "㉑"),
     ("потерянный ответ о правилах сошёл за успех", "share-rules.py", 'if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\\n":', "if code == 0:", "㉒"),
+    ("замок владельца соседа программа не видит", "share-rules.py", "rule_status.owner_locked(hers[k][1])]", "False]", "㉓"),
+    ("замок с датой программа не узнаёт", "rule_status.py", r"\s*owner\b", r"\s*owner$", "㉓"),
+    ("замок другим регистром программа не узнаёт", "rule_status.py", "locked_by or '', re.IGNORECASE)", "locked_by or '')", "㉓"),
+    ("названо одно запертое правило из двух", "share-rules.py", "заперто его владельцем: {', '.join(closed)}. Просьба", "заперто его владельцем: {closed[0]}. Просьба", "㉓"),
+    ("план запертого не помечает", "share-rules.py", 'if k in closed else "")', 'if False else "")', "㉓"),
+    ("план с --invited обещает перенос", "share-rules.py", "        return 1\n    if not a.apply:", "        if a.apply:\n            return 1\n    if not a.apply:", "㉓"),
+    ("команда каталога снимает замок владельца соседа", "share-rules.py", "f'--actor <РОЛЬ> --basis", "f'--locked-by coord --actor <РОЛЬ> --basis", "㉓"),
+    ("каталог не говорит о слове владельца", "share-rules.py", " Такое — по его слову.", "", "⑭"),
+    ("со старой службой соседа каталога нет", "share-rules.py", "        if not needed:", '        if not needed and "не знает" not in reason:', "⑭"),
+    ("пустая просьба принята", "share-rules.py", 'sys.exit("⛔ --invited пуст', 'print("⛔ --invited пуст', "㉓"),
+    ("чем попросили, соседу не сказано", "share-rules.py", "donor, when, a.invited, plan)", 'donor, when, "без слов", plan)', "㉔"),
+    ("без ответа соседа каталога нет", "share-rules.py", "        if not needed:", "        if False:", "⑭"),
     ("старая служба, не знающая пометки, не названа", "check-errors.py", "        if code in (64, 70):", "        if code == 70:", "㉑"),
     ("на экране «помечено», а вызов откачен", "check-errors.py", "        if code == 0:                 # у откаченного вызова строки «помечено» уже неправда", "        if True:", "⑰"),
     ("потерянный ответ о пометке сошёл за успех", "check-errors.py", "code == 0 and _answers_all(out, ids)", "code == 0", "㉒"),
@@ -712,11 +803,20 @@ SERVICE_BREAKS = (
     ("прежний адрес в историю не уходит", "ReadSession.cs", "note, transcript_id, :actor FROM role_sessions WHERE role = :role", "note, transcript_id, :actor FROM role_sessions WHERE 0 AND role = :role", "⑦"),
     ("таблица снимков не заводится", "ReadSession.cs", "CREATE TABLE IF NOT EXISTS stats_log", "CREATE TEMP TABLE IF NOT EXISTS stats_log", "⑧"),
     ("отметка ложится по частям", "ReadSession.cs", '            db.Exec("BEGIN IMMEDIATE");\n            foreach (var step in steps)', '            db.Exec("BEGIN IMMEDIATE"); db.Exec("COMMIT");\n            foreach (var step in steps)', "⑪"),
-    ("отметка ложится по частям: конец", "ReadSession.cs", 'total_changes()")[0][0]!;\n            db.Exec("COMMIT");', 'total_changes()")[0][0]!;', "⑪"),
+    ("отметка до базы не доходит", "ReadSession.cs", 'total_changes()")[0][0]!;\n            db.Exec("COMMIT");', 'total_changes()")[0][0]!;', "①"),
     ("помечена и чужая записка", "FeedWriteBody.Resolve.cs", r"WHERE id = ? AND tags LIKE '%\"DWERR\"%'", "WHERE id = ?", "⑯"),
     ("пометки ложатся по одной", "FeedWriteBody.Resolve.cs", "            conn.Execute(MarkResolved, id);", "            conn.Commit(); conn.Execute(MarkResolved, id);", "⑰"),
     ("правило соседу без строки журнала правок", "RulesTransferBody.cs", '                SetRuleBody.LogEdit(conn, $"контур {donor}", key, old);', "                _ = old;", "⑱"),
     ("правила соседу ложатся по одному", "RulesTransferBody.cs", "                var old = SetRuleBody.RuleRow(conn, key);", "                conn.Commit(); var old = SetRuleBody.RuleRow(conn, key);", "⑲"),
+    ("запертое владельцем получателя служба меняет", "RulesTransferBody.cs", "if (ownerLocked.Count > 0)", "if (ownerLocked.Count > 2)", "㉓"),
+    ("служба называет одно запертое правило из двух", "RulesTransferBody.cs", '{string.Join(", ", ownerLocked)}', "{ownerLocked[0]}", "㉓"),
+    ("замок с датой служба не узнаёт", "SetRuleBody.cs", r"\A\s*owner\b", r"\A\s*owner\z", "㉓"),
+    ("замок другим регистром служба не узнаёт", "SetRuleBody.cs", r'owner\b", RegexOptions.IgnoreCase | ', r'owner\b", ', "㉓"),
+    ("set-rule.py о замке владельца молчит", "SetRuleBody.cs", "if (old is not null && OwnerLocked(old[1])", "if (old is not null && OwnerLocked(null)", "㉓"),
+    ("set-rule.py замок из команды не берёт", "SetRuleBody.cs", "!string.IsNullOrEmpty(a.LockedBy) ? a.LockedBy : old", "old", "㉓"),
+    ("просьбу без слов служба принимает", "RulesTransferBody.cs", "if (string.IsNullOrWhiteSpace(invited))", "if (invited.Length == 0)", "㉓"),
+    ("новое правило приехало запертым", "RulesTransferBody.cs", "VALUES (?,?,'coord',1", "VALUES (?,?,'owner',1", "⑱"),
+    ("чем попросили, в правило не легло", "RulesTransferBody.cs", "; чем попросили: {invited}", "", "㉔"),
     ("запись правил соседу база не узнаёт как запись службы", "RulesTransferBody.cs", "dry: false, writes: true)", "dry: false, writes: false)", "⑳"),
 )
 
@@ -745,19 +845,19 @@ def breaks(stand: Stand, root: Path) -> int:
         finally:
             for path, before in zip(paths, whole):
                 path.write_bytes(before)
-    try:
-        exe = mezo_stand.build_broken_service(mezo_target.script("lease.py"), [edit for _, *edit, _ in SERVICE_BREAKS], root)
-        mezo_stand.point_client_to(stand.scripts, exe)
-        mezo_stand.point_client_to(stand.tools, exe)
-        shutil.copytree(exe.parent, stand.neighbour / "service", dirs_exist_ok=True)
-        stand.origins = {p: p.read_bytes() for p in stand.origins}
-    except mezo_stand.BrokenServiceRefused as e:
-        unchecked = len(SERVICE_BREAKS)
-        print(f"⚠️ НЕ ПРОВЕРЕНЫ {unchecked} поломок в копии службы: {e}")
-    else:
-        failed = judge(stand, only={expected for *_, expected in SERVICE_BREAKS}, show=False)
-        for name, *_, expected in SERVICE_BREAKS:
-            verdict(name, expected, expected in failed)
+    for number, (name, *edit, expected) in enumerate(SERVICE_BREAKS):
+        # Каждой поломке — своя сборка: в общей две поломки одного случая прикрывали бы друг друга
+        try:
+            exe = mezo_stand.build_broken_service(mezo_target.script("lease.py"), [edit], root / str(number))
+            mezo_stand.point_client_to(stand.scripts, exe)
+            mezo_stand.point_client_to(stand.tools, exe)
+            shutil.copytree(exe.parent, stand.neighbour / "service", dirs_exist_ok=True)
+            stand.origins = {p: p.read_bytes() for p in stand.origins}
+        except mezo_stand.BrokenServiceRefused as e:
+            unchecked += 1
+            print(f"⚠️ НЕ ПРОВЕРЕНА поломка в копии службы «{name}»: {e}")
+        else:
+            verdict(name, expected, expected in judge(stand, only={expected}, show=False))
     total = len(BREAKS) + len(SERVICE_BREAKS)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚠️' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - unchecked} из {total}"

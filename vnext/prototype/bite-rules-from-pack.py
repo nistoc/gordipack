@@ -917,7 +917,7 @@ def circuit_lock_observe(mod, root: Path) -> tuple:
     circuit_db, pack_dir, _, _ = build_state_fixture(root, mod.text_sha)
     locked, free = PREFIX + "pack-changed", PREFIX + "both-changed"
     con = sqlite3.connect(str(circuit_db))
-    con.execute("UPDATE rules SET locked_by='owner' WHERE rule_key=?", (locked,))
+    con.execute("UPDATE rules SET locked_by='owner-2026-07-29' WHERE rule_key=?", (locked,))        # замок бывает и с датой
     con.commit()
     con.close()
     before = snapshot(circuit_db)
