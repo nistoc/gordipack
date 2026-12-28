@@ -75,13 +75,13 @@ UNSEEN = (
     "(cd x && python -)", "x=$( python - )", "x=`cd y; python -`", "for x in a b\ndo\n  cd $x\n  python -\ndone",
     "for x in a b; do if ls; then ls; fi; python -; done", "f() { cd x; python -; }", "f(){ cd x; python -; }",
     "case $x in\n  a) if ls; then ls; fi; python -;;\nesac", "case $x in a) if ls; then ls; fi; python -;; esac",
-    "command python -", "uv run python -", "! python -", "python - <a.py </dev/null", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
+    "command python -", "uv run python -", "! python -", "python - <a.py </dev/null", "python - {fd}<a.py", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
 )
 FORMS = "Повтори одной из этих форм:\n"
 # ⑧: вызов × знак × с пробелом и без. Список команд автора полон ровно настолько, насколько он догадлив; что сделает команда, знает bash
 CALLS = ("python", "python -", "python -u", "python -u -", "python -X utf8 -", "python3.12 -", "py -3 -", "python a.py", "python -c 1")
 SIGNS = ("<a.py", "<'a.py'", '<"$F"', "<<<1", "<<EOF", "<<'EOF'", "<<-EOF", "</dev/null", ">o.txt", ">>o.txt", ">|o.txt", "2>&1", ">&2", "&>o.txt",
-         "0<a.py", "3<a.py", "3<a.py <a.py", "<>a.py", "<a.py>o.txt", ">o.txt<a.py", "2>&1<a.py", ">&2<a.py", "2>o.txt<a.py", "</dev/null>o.txt")
+         "0<a.py", "00<a.py", "3<a.py", "3<a.py <a.py", "<>a.py", "<a.py>o.txt", ">o.txt<a.py", "2>&1<a.py", ">&2<a.py", "2>o.txt<a.py", "</dev/null>o.txt")
 SHELL = r"""
 F=a.py
 python() {
@@ -213,8 +213,9 @@ BREAKS = (
     ("аргументы после «-» приняты за программу", "        elif named:         # после «-» идут аргументы программы\n            continue\n", "", "①"),
     ("ключи без значения приняты за программу", "elif OWN_FLAGS.fullmatch(word):", "elif False:", "①"),
     ("знак ввода вплотную к ключу принят за ключ", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "②"),
-    ("ввод в другой поток принят за программу", 'redirect[1] in ("", "0") and ', "", "⑧"),
-    ("ввод в поток 0 не узнан", 'in ("", "0") and', 'in ("",) and', "⑧"),
+    ("ввод в другой поток принят за программу", 'redirect[1].strip("0") == "" and ', "", "⑧"),
+    ("ввод в поток 0 не узнан", 'redirect[1].strip("0") == ""', 'redirect[1] == ""', "⑧"),
+    ("поток 0, записанный двумя нулями, принят за другой", 'redirect[1].strip("0") == ""', 'redirect[1] in ("", "0")', "⑧"),
     ("команда делится на слова только по пробелам", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "⑧"),
     ("пустое устройство вплотную к ключу принято за программу", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "①"),
     ("номер потока отделён от знака и принят за программу", r"[^\s<>&;|()\d])\d*)", r"[^\s<>&;|()])\d*)", "①"),
