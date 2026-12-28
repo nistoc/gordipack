@@ -47,9 +47,8 @@ check	bite-hooks-update.py	файл=scripts/update-tools.py	мимо=main	пол
 check	bite-acceptance-env.py	файл=vnext/prototype/check-acceptance-env.py
 # мимо: check_synonyms — правит вывод испытуемого перед сравнением («#<номер>» → «#N»), не копию файла
 check	bite-actor-role-hint.py	файл=scripts/backlog.py	мимо=check_synonyms
-check	bite-addressee-dictionary.py	файл=main#1@vnext/prototype/migrate-addressee-vnext.py,main#2@scripts/write-message.py
+check	bite-addressee-dictionary.py	файл=scripts/write-message.py
 check	bite-addressee-repeat.py	файл=scripts/write-message.py
-check	bite-addressee.py	файл=vnext/prototype/schema_vnext.sql,M3-флаг-протёк-в-index@vnext/prototype/feed.py
 check	bite-aia-e3-findings.py	файл=weakened#1@scripts/set-rule.py,weakened#2@vnext/prototype/guard-printed-forms.py,weakened#3@scripts/export-rules.py,weakened#4@scripts/update-tools.py
 check	bite-all-verdict.py	файл=vnext/prototype/bite-all.py
 check	bite-archive-move-look.py	файл=scripts/read-phoenix.py
@@ -77,7 +76,6 @@ check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main
 check	bite-copy-tool-origin.py	файл=vnext/prototype/mezo_stand.py,vnext/prototype/bite-update-tools-rev.py	поля=BREAKS:4,5,3
 check	bite-coordination-scope.py	файл=scripts/guard-all.py
 check	bite-cursor-segments-step.py	файл=scripts/migrations/20260812-cursor-segments-truth.py
-check	bite-cursor.py	файл=vnext/prototype/schema_vnext.sql,vnext/prototype/cursor-advance.py
 check	bite-db-q.py	файл=scripts/db-q.py
 check	bite-drift-no-mirror.py	файл=scripts/guard-scripts-drift.py
 check	bite-drift-sanitize.py	файл=scripts/guard-scripts-drift.py
@@ -288,8 +286,8 @@ check	bite-update-tools-merge.py	файл=scripts/update-tools.py	мимо=BREAK
 # мимо: make_contour — подставляет корень в шаблон файла стенда (входные данные)
 # мимо: plan_rows — re.sub срезает приставку ключа в строке плана (вывод)
 # не-прочитано: broken_copy#1–#3, patched_pack#1 — аргументы из BREAKS.get(BREAK) под условным выражением (образцы — записи BREAKS, они читаются по «поля=»)
-# раз: helper-shadowed — «show_name(» стоит в update-tools.py тринадцать раз (определение помощника плана и двенадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 13 живёт в двух местах — count=13 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
-check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:13
+# раз: helper-shadowed — «show_name(» стоит в update-tools.py четырнадцать раз (определение помощника плана и тринадцать вызовов): поломка переименовывает его везде, и одноимённая переменная в main() его затирает; число 13 живёт в двух местах — count=13 в записи приёмки и «раз=» здесь; разойтись молча они не могут: правку одного без другого ловит эта проверка или сама приёмка (её broken_copy отказывает, если образец встречен не count раз)
+check	bite-update-tools-neighbours.py	файл=scripts/update-tools.py,no-discriminator@scripts/guard-all.py,closure-ignored@scripts/guard-all.py,command-inline@scripts/guard-all.py,expiry-silent@scripts/guard-all.py,guard-prefix-confused@scripts/guard-all.py,init-schema-step@scripts/init-group.py,init-no-migr-fp@scripts/init-group.py,mezo-paths-doc@scripts/mezo_paths.py	мимо=BREAK,make_contour,plan_rows	не-прочитано=4	поля=BREAKS:anchor,broken	раз=helper-shadowed:14
 # не-прочитано: модуль#6 — замена по шаблону (re.sub)
 check	bite-update-tools-rev.py	файл=scripts/update-tools.py	не-прочитано=1
 # мимо: mutate — правит файлы-подделки установленного стенда («A = 1» и т. п.), не копию испытуемого
@@ -308,7 +306,6 @@ check	bite-wall-writers.py	файл=main#1@scripts/remove-rows.py,main#2@scripts
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 # мимо: MUTANTS — реестр поломок стоит ниже sys.exit снятой приёмки и не исполняется; файл оставлен как след
 none	bite-breaks-in-copies.py	своих поломок нет: запускает приёмки, которые ставят поломки сами; сверку судит на файлах стенда, а правка приёмки перед запуском (случай ⑤) сверяет образец сама
-none	bite-closure.py	мимо=MUTANTS	приёмка снята 2026-09-26: печатает «СНЯТА» и выходит кодом 2 до первой поломки; реестр поломок ниже sys.exit — прежний текст, образцы в нём не сверяются
 none	bite-correction-target.py	поломки под ключом --break меняют поведение самой приёмки (выбор ветки суда), текст испытуемого не правится
 # мимо: make_mutant_analyzer — правит копию текста самой приёмки, образец приходит параметром
 none	bite-db-snapshot.py	мимо=make_mutant_analyzer	замена правит копию текста самой приёмки — выключает переключатель её разбора; испытуемый файл не правится, а пропажу переключателя приёмка ловит сама

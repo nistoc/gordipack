@@ -763,6 +763,10 @@ def update_and_back(w: World) -> None:
            файлы=(c.layout() == OFF, c.layout()), чтение=foreign(c.db, "SELECT count(*) FROM rules").startswith("прошло"))
 
 
+OLD_DRAFTS = ("feed.py", "feed-index.py", "phoenix-vnext.py", "write-message-vnext.py", "phoenix-machine-layer.py", "cursor-advance.py",
+              "migrate-addressee.py", "migrate-addressee-vnext.py", "fix-phoenix-slashes.py")
+
+
 def refusals(w: World) -> None:
     def refused(c: Contour, *words, where="") -> dict:
         before, checks = sha(c.db), {}
@@ -771,6 +775,13 @@ def refusals(w: World) -> None:
             checks |= {f"{where}{how}: код": (code == 1, out), f"{where}{how}: слова": (all(x in out for x in words), out),
                        f"{where}{how}: база": sha(c.db) == before, f"{where}{how}: файлы": (c.layout() == OFF, c.layout())}
         return checks
+
+    def installed(c: Contour, name, second=None) -> None:      # остался от прежней версии: файлов обновление не удаляет
+        ((second or c.scripts) / name).write_text("import sqlite3\nprint(sqlite3.connect('mezosync.db'))\n", encoding="utf-8")
+        put = json.loads(c.sql("SELECT value FROM meta WHERE key = 'template_files_sha'")[0][0])
+        key = f"prototype-dir::/{name}" if second else name
+        c.sql("UPDATE meta SET value = ? WHERE key = 'template_files_sha'", json.dumps({**put, key: "0"}))
+
     unmet = "⛔ условие включения не выполнено: "
     c = w.copy()
     (c.wall / "current.txt").rename(c.wall / "current-off.txt")
@@ -793,10 +804,8 @@ def refusals(w: World) -> None:
         f.write("\r\n\r\ndef straight(path):\r\n    import sqlite3\r\n    return sqlite3.connect(path)\r\n")
     w.case("включение отказано: рабочая программа открывает базу сама", **checks,
            **refused(c, unmet, "/scripts/hooks/entry.py (строки ", "update-tools.py --apply", where="обработчик пакета, "))
-    c, old = w.copy(), "hook-unread-digest.py"      # остался у контура от прежней версии: файлов обновление не удаляет
-    (c.scripts / old).write_text("import sqlite3\nprint(sqlite3.connect('mezosync.db'))\n", encoding="utf-8")
-    put = json.loads(c.sql("SELECT value FROM meta WHERE key = 'template_files_sha'")[0][0])
-    c.sql("UPDATE meta SET value = ? WHERE key = 'template_files_sha'", json.dumps({**put, f"vnext/prototype/{old}": "0"}))
+    c, old = w.copy(), "hook-unread-digest.py"
+    installed(c, old)
     line, checks = {"type": "command", "command": f'python "$CLAUDE_PROJECT_DIR/.mezosync/scripts/{old}"'}, {}
     c.env["CLAUDE_CONFIG_DIR"] = str(c.root.resolve() / "home" / ".claude")
     for name, advice in ((".claude/settings.json", "второй запуск"), (".claude/settings.local.json", "убрать самому: "),
@@ -813,6 +822,22 @@ def refusals(w: World) -> None:
     code, out = c.guard()
     w.case("прежний файл hook, которого никто не зовёт, назван и включению не мешает", код=(code == 0, out),
            строка=(any(ln.startswith("ℹ️") and old in ln for ln in out.splitlines()), out))
+    c = w.copy()                        # черновики прежней версии в обоих каталогах: пакет их поставил, а теперь не присылает
+    (c.root / "tools").mkdir()
+    c.declare(prototype_install_dir="tools")
+    for number, name in enumerate(OLD_DRAFTS):
+        installed(c, name, c.root / "tools" if number % 2 else None)
+    before = sha(c.db)
+    dry, planned = c.guard("--dry-run")
+    kept = c.layout() == OFF and sha(c.db) == before
+    code, out = c.guard()
+
+    def named(text) -> bool:
+        lines = [ln for ln in text.splitlines() if ln.startswith("ℹ️ сами открывают файл базы")]
+        return len(lines) == 1 and set(OLD_DRAFTS) <= set(lines[0].partition("отказ: ")[2].split(", "))
+
+    w.case("старые черновики прежней версии, все девять, названы и включению не мешают", код=(code == 0, out),
+           строка=(named(out), out), холостой_прогон=(dry == 0 and kept and named(planned), planned))
     c = w.copy()
     before = sha(c.db)                  # до соседа: на Linux прочесть файл в этом же процессе — снять с него и замок соседа
     neighbour = sqlite3.connect(c.db)   # прочёл и простаивает: переезд прошёл бы у него из-под рук
@@ -1034,7 +1059,7 @@ def whole_tree(w: World) -> None:
     asked = "import mezo_paths, pathlib; print(hex(mezo_paths.READ_GUARD_ID), mezo_paths.moved_db(pathlib.Path('x/a.db')).as_posix())"
     said = run(["-c", asked], dict(c.env, PYTHONPATH=str(c.scripts)), c.root)[1].split()
     straight = [f"{p.relative_to(PACK).as_posix()}: {lines}" for top in ("scripts", "vnext/prototype", "vnext/tools", "vnext/sandbox")
-                for p in sorted((PACK / top).glob("*.py")) if not p.name.startswith("bite-") and p.stem not in opens.DRAFTS
+                for p in sorted((PACK / top).glob("*.py")) if not p.name.startswith("bite-")
                 if (lines := opens.keeps_old_address(p.name, p.read_text(encoding="utf-8-sig")))]
     gone = [n for n in opens.OTHER_FILES if not any((PACK / top / f"{n}.py").is_file() for top in ("scripts", "vnext/prototype", "vnext/tools"))]
     w.case("служба и клиенты узнают указатель по одному числу и одному месту",
@@ -1044,11 +1069,6 @@ def whole_tree(w: World) -> None:
               "def straight(path):\n    return sqlite3.connect(path)\n")
     lines = opens.keeps_old_address("sample.py", sample)
     w.case("судится каждое место открытия, а не слово real_db в тексте программы", строки=(lines == [10], lines))
-    asked = ("import importlib, pathlib, sys; f = importlib.import_module('update-tools').closure_of_prototype_links; "
-             "print('связано', *sorted(f(*map(pathlib.Path, sys.argv[1:]))))")
-    _, linked = run(["-c", asked, c.scripts, PACK / "vnext/prototype"], dict(c.env, PYTHONPATH=str(c.scripts)), c.root)
-    drafts = [n for n in linked.split() if Path(n).stem in opens.DRAFTS]
-    w.case("старых черновиков установщик контуру не кладёт", черновики=(linked.startswith("связано ") and not drafts, drafts or linked[-300:]))
 
 
 def crowd(w: World) -> None:
@@ -1248,7 +1268,7 @@ def after_abort(w: World) -> None:
 # ключи, без которых программа до базы не доходит; {base} — «--db <путь>» или ничего
 KEYS = {
     "backlog.py": "{base} list --role CORE", "bridge-groups.py": "--source-db {db} --target-db {db} --target-group сосед", "broadcast.py": "{base} --role CORE --body проба",
-    "check-dangling-refs.py": "--scan-cards", "clean-words.py": "check {base}", "cursor-advance.py": "{base} --role CORE --show", "db-q.py": "{base} SELECT(1)",
+    "check-dangling-refs.py": "--scan-cards", "clean-words.py": "check {base}", "db-q.py": "{base} SELECT(1)",
     "find-phoenix.py": "{base} --role CORE слово", "gordi-issue.py": "poll {base} --role CORE --fixture {json}", "improve.py": "{base} list",
     "guard-printed-names.py": "", "lease.py": "status {base}", "measure-improve-baseline.py": "--db {db}",
     "measure-improve-pilot.py": "--db {db} --since {second}", "measure-memory-search.py": "{base} --actor CORE --set {set}",
@@ -1257,7 +1277,7 @@ KEYS = {
     "memory-exam.py": "prepare {base} --role CORE", "memory-history-fold.py": "{base} --role CORE --dry-run",
     "memory-records.py": "{base} --role CORE --show", "messages-fold.py": "{base} --role COORD",
     "new-bridge-letter.py": "{base} --role CORE --to сосед --kind ask --topic тема --file {json}", "owner-word.py": "{base} list",
-    "phoenix-machine-layer.py": "{base} --role CORE", "read-messages.py": "{base} --role CORE", "rebirth-mark.py": "{base} --role CORE",
+    "read-messages.py": "{base} --role CORE", "rebirth-mark.py": "{base} --role CORE",
     "remove-rows.py": "{base} --table messages --where id=? --param 1 --actor CORE --basis проба", "role-brief.py": "{base} --role CORE",
     "role-card.py": "{base} --role CORE", "role-prompts.py": "{base} --role CORE", "role-rights.py": "{base} list",
     "save-phoenix.py": "{base} --role CORE --section state --file {json} --actor CORE", "set-registry.py": "{base} list all",
@@ -1292,11 +1312,10 @@ def every_command(w: World) -> None:
     temp = c.root / "temp"
     temp.mkdir()
     env = c.env | dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(temp))
-    drafts = opens_of(c).DRAFTS
     calls = []
     for p in (*sorted(c.scripts.glob("*.py")), *sorted(p for p in tools.glob("*.py") if not (c.scripts / p.name).is_file())):
         text = p.read_text(encoding="utf-8-sig")
-        if p.stem in drafts or p.name in NO_BASE or p.name in ("read-guard.py", "init-group.py") or p.name.startswith("bite-") or not re.search(
+        if p.name in NO_BASE or p.name in ("read-guard.py", "init-group.py") or p.name.startswith("bite-") or not re.search(
                 r"""^if __name__ == ["']__main__["']""", text, re.M) or not re.search(r"""["']--db["']|\b(?:live|default|resolve|real)_db\(""", text):
             continue
         keys = KEYS.get(p.name, "{base}" if '"--db"' in text else "").split()
@@ -1557,7 +1576,7 @@ BREAKS = {
          "включение отказано: рядом с новым местом базы лежит непустой журнал"}),
     "второй каталог установки не просмотрен": (
         [("read-guard.py", "    return [HERE] + ([Path(second)] if second and Path(second).is_dir() else [])\n", "    return [HERE]\n")], refusals,
-        {"включение отказано: рабочая программа открывает базу сама"}),
+        {"включение отказано: рабочая программа открывает базу сама", "старые черновики прежней версии, все девять, названы и включению не мешают"}),
     "рабочие программы не проверяются": (
         [("read-guard.py", "    return working, others\n", "    return [], others + working\n")], refusals,
         {"включение отказано: рабочая программа открывает базу сама",
@@ -1591,7 +1610,7 @@ BREAKS = {
         {"включение отказано: рабочая программа открывает базу сама"}),
     "свои программы названы только после включения": (
         [("read-guard.py", "    if others:\n", "    if others and not dry:\n")], refusals,
-        {"свои программы контура, и из local, названы строкой, включению не мешают"}),
+        {"свои программы контура, и из local, названы строкой, включению не мешают", "старые черновики прежней версии, все девять, названы и включению не мешают"}),
     "занятую базу копируют": (
         [("read-guard.py", '        conn.execute("BEGIN EXCLUSIVE")\n        conn.execute("COMMIT")\n', ""),
          ("read-guard.py", "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA locking_mode = NORMAL"),
@@ -1599,7 +1618,8 @@ BREAKS = {
          ("read-guard.py", "        os.replace(source, target)\n", "        shutil.copyfile(source, target)\n")], refusals,
         {"включение отказано: базу держит другая программа", "включение отказано: программа открыла базу и простаивает",
          "прежний файл hook, которого никто не зовёт, назван и включению не мешает",      # копия оставляет две базы и без соседа
-         "свои программы контура, и из local, названы строкой, включению не мешают"}),
+         "свои программы контура, и из local, названы строкой, включению не мешают",
+         "старые черновики прежней версии, все девять, названы и включению не мешают"}),
     "оборванное включение не узнано": (
         [("mezo_paths.py", "    if not behind:\n", "    if not behind or not has_bytes(here):\n")], interrupted,
         {"обрыв включения: повтор доводит до конца, данные целы", "обрыв снятия: повтор доводит до конца, данные целы"}),
@@ -1654,8 +1674,13 @@ BREAKS = {
                                           {"служба и клиенты узнают указатель по одному числу и одному месту"}),
     "программа не названа": ([("db_opens.py", '    "scratch-folders": ', '    "scratch-gone": ')], whole_tree,
                              {"каждая программа, открывающая файл сама, берёт путь у real_db или названа"}),
-    "черновик назван именем файла": ([("db_opens.py", "SCHEMA_STEP = re.compile(", '_ = "feed.py"\nSCHEMA_STEP = re.compile(')], whole_tree,
-                                     {"старых черновиков установщик контуру не кладёт"}),
+    "старый черновик сочтён рабочей программой": ([("read-guard.py", "path.stem in db_opens.DRAFTS or ", "")], refusals,
+                                                  {"старые черновики прежней версии, все девять, названы и включению не мешают"}),
+    "один черновик выпал из перечня": ([("db_opens.py", '          "migrate-addressee", ', "          ")], refusals,
+                                       {"старые черновики прежней версии, все девять, названы и включению не мешают"}),
+    "черновики второго каталога сочтены рабочими": (
+        [("read-guard.py", "path.stem in db_opens.DRAFTS or ", "(folder == HERE and path.stem in db_opens.DRAFTS) or ")], refusals,
+        {"старые черновики прежней версии, все девять, названы и включению не мешают"}),
     "довольно слова real_db в тексте программы": (
         [("db_opens.py", "        comes_from_real_db(path, line)\n", '        "real_db" in text\n')], whole_tree,
         {"судится каждое место открытия, а не слово real_db в тексте программы"}),

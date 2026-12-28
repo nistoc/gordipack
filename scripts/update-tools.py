@@ -1782,7 +1782,11 @@ def main() -> int:
         # ⇒ Обещание сохранности держалось бы ровно один заход. Поймано приёмкой (⑧),
         # а не рассуждением: контроль без отпечатков проходил, потому что отпечатки
         # тут же появлялись заново.
-        updated_fingerprints = dict(fingerprints)
+        # Файла нет ни в ставимой версии, ни у контура: он ушёл из пакета, и контур его убрал. Строка снимается —
+        # иначе verify-install.py вечно отвечал бы о нём «тела нет на диске».
+        removed = [rel for rel in map(pathlib.Path, sorted(set(fingerprints) - shipped))
+                   if (second_dir is not None or not is_second_rel(rel)) and not dest_of(rel).exists()]
+        updated_fingerprints = {key: value for key, value in fingerprints.items() if pathlib.Path(key) not in removed}
         for rel in taking:
             mine = dest_of(rel)
             if mine.exists():
@@ -1830,6 +1834,9 @@ def main() -> int:
                                      else f"оставлен {recorded_source}"))
         if stale_fp:
             print(f"≈ отпечаток переписан у совпадающих с пакетом: {len(stale_fp)}")
+        if removed:
+            print(f"➖ сняты с учёта: {len(removed)} — в этой версии их нет, и у контура тоже: "
+                  + " · ".join(show_name(rel) + (" (второй каталог)" if is_second_rel(rel) else "") for rel in removed))
         if released:
             print(f"⇄ отдано пакету по --release: {len(released)} — "
                   + " · ".join(show_name(x) for x in released))
