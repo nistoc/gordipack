@@ -209,7 +209,7 @@ def main() -> int:
         return refuse("не хватает флагов " + ", ".join(missing))
 
     db = Path(args.db) if args.db else mezo_paths.default_db(__file__)
-    ours = own_group(db) if mezo_paths.has_db(db) else ""
+    ours = own_group(db)
     if not ours:
         return refuse(f"имя контура не прочитано из базы {db} (meta.group_name) — без него поле from не заполнить")
     role = args.role.upper()

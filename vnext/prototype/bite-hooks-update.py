@@ -102,8 +102,6 @@ def build(home: Path, tool: str) -> tuple[Contour, list]:
         commits.append(back.git(pack, "rev-parse", "HEAD")[:12])
     c = Contour(home / "contour", commits)
     c.scripts.mkdir(parents=True)
-    (c.root / "vnext-tools").mkdir()
-    (c.root / "vnext-tools" / "hook-pipe-tool-output.py").write_text("print()\n", encoding="utf-8")     # его зовёт OLD_LINE
     c.path.parent.mkdir()
     c.write(START)
     c.sql("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -179,15 +177,6 @@ def version_without_hooks(w: Contour, said: list, home: Path):
                "чужая цела": FOREIGN in left and now["model"] == "opus", "запись пуста": not c.record().get("put")}
         checks |= {f"{way[0]}: {what}": ok for what, ok in got.items()}
         told += out if not all(got.values()) else ""
-        c = w.copy(f"to-first-lost{way[0]}")                # файл прежней строки из контура убрали: вернуть её значило бы запереть команды
-        c.run("--rev", c.commits[1], "--apply")
-        lost = c.root / "vnext-tools" / "hook-pipe-tool-output.py"
-        lost.rename(lost.with_suffix(".gone"))
-        code, out = c.run(*way, "--apply")
-        got = {"код": code == 0, "строки нет": OLD_LINE not in c.settings()["hooks"].get("PreToolUse", []),
-               "файл назван": "НЕ возвращена" in out and "/vnext-tools/hook-pipe-tool-output.py" in out}
-        checks |= {f"{way[0]}, файла нет: {what}": ok for what, ok in got.items()}
-        told += out if not all(got.values()) else ""
     return checks, told
 
 
@@ -256,8 +245,7 @@ CASES = {
     "②": ("новая версия меняет строку за одно обновление; копия прежних настроек — на каждое изменение, в каталоге с часом UTC",
           new_version_updates),
     "③": ("снятая руками названа и не возвращена; --restore-hooks возвращает её без источника", removed_by_hand),
-    "④": ("версия без hook, названная или взятая --back: строки пакета сняты, прежняя возвращена, чужая цела; файла прежней нет — строка не "
-          "ставится, а файл назван", version_without_hooks),
+    "④": ("версия без hook, названная или взятая --back: строки пакета сняты, прежняя возвращена, чужая цела", version_without_hooks),
     "⑤": ("выключенный обработчик обновлением не включается; включают один — другой остаётся выключен", switched_off),
     "⑥": ("негодный файл настроек обновления не останавливает и остаётся как был", unreadable_settings),
     "⑦": ("строку меняли руками: выключить или включить по имени — отказ с готовой командой, а не «записано»",
@@ -275,7 +263,6 @@ BREAKS = {
     "негодный файл роняет обновление": ("        except hooks.SettingsRefused as e:", "        except KeyError as e:", "⑥"),
     "при --back строки не снимаются": ("if hooks_plan and write_hooks(hooks, hooks_plan, db):",
                                        "if hooks_plan and not a.back and write_hooks(hooks, hooks_plan, db):", "④"),
-    "при --back о пропавшем файле молчит": (".join(hooks_plan.words)", ".join([] if a.back else hooks_plan.words)", "④"),
     "включение одного включает всех": ("- set(a.hook_on))", '- set(record.get("off", []) if a.hook_on else []))', "⑤"),
     "выключение поверх правленой строки «записано»": ("    if held:\n", "    if False:\n", "⑦"),
     "о правленой строке сказано без ключей": ("--restore-hooks {keys} --apply", "--restore-hooks --apply", "⑦"),

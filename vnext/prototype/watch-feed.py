@@ -44,13 +44,11 @@ r"""Наблюдатель ленты (ПИЛОТ, слово владельца
     python <КОНТУР>/vnext-tools/watch-feed.py --role PROTO --db <копия>    # стенд, не живая
 """
 import argparse
-import contextlib
 import json
 import pathlib
 import sys
 import time
 
-import mezo_paths
 import mezo_read       # чтение базы — через службу
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -81,17 +79,14 @@ def save_state(role: str, st: dict, stand: bool = False) -> None:
 def poll_feed(db: pathlib.Path, role: str, st: dict, service: dict) -> list[str]:
     """→ строки-события. Двигает last_seen по ВСЕМ просмотренным, не только подходящим.
     service — номер процесса службы с прошлого опроса: сменился — прежняя умерла, и об этом строка."""
-    with contextlib.closing(mezo_read.connect(db, __file__, timeout=2.0, quiet=True)) as con:   # и при ошибке: иначе файл базы остался бы открыт
-        return _poll(con, role, st, service)
-
-
-def _poll(con, role: str, st: dict, service: dict) -> list[str]:
+    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)
     events = []
     if service.get("pid", con.service_pid) != con.service_pid:
         events.append(f"⚠️ наблюдатель {role}: служба чтения умерла после прошлого опроса — заведена новая")
     service["pid"] = con.service_pid
     if "last_seen" not in st:
         st["last_seen"] = con.named("feed-last-live", not_by=None).fetchone()[0] or 0
+        con.close()
         return events + [f"👁 наблюдатель {role} взведён (пилот): опрос ленты, точка отсчёта — "
                 f"записка #{st['last_seen']}. Событие = указатель; читать штатно: "
                 f"read-messages + ack"]
@@ -100,6 +95,7 @@ def _poll(con, role: str, st: dict, service: dict) -> list[str]:
     if rows and ("addressee",) in con.named("feed-parts").fetchall():
         to_me = {mid for mid, name, kind, _upper in con.named("feed-addressees", first=rows[0][0], last=rows[-1][0])
                  if (name, kind) == (role, "to")}
+    con.close()
     for mid, writer, ts, prio, _tags, _broadcast, header, _body in rows:
         st["last_seen"] = mid
         if writer == role:
@@ -129,7 +125,7 @@ def main() -> int:
     a = ap.parse_args()
     role = a.role.upper()
     db = pathlib.Path(a.db) if a.db else HERE.parent / ".mezosync" / "mezosync.db"
-    if not mezo_paths.has_db(db):
+    if not db.exists():
         print(f"⛔ наблюдатель {role}: базы нет — {db}. Это отказ, а не «новостей нет»",
               flush=True)
         return 2
