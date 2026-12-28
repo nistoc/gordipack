@@ -331,6 +331,7 @@
 #                перенос не меняет) и ㉔ (чем попросили), в ⑭ — каталог без ответа соседа и с его старой службой; нарочных поломок прибавилось двадцать одна.
 #                bite-feed-commands-read.py 0 30 0 → 0 31 0 — ⑩: пример узнаёт чат по записи разговора; поломок прибавилось две.
 #                bite-rules-named.py 0 7 0 → 0 8 0 — ⑦: каждая запись службы в правила спрашивает о замке владельца; поломок четыре.
+#                bite-python-stdin.py 0 8 0 → 0 9 0 — ⑧: 392 формы со знаком ввода и вывода сличены с настоящим bash; поломка одна.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 9 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -422,7 +423,7 @@ bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
-bite-python-stdin.py                     Г1     own  0 8 0
+bite-python-stdin.py                     Г1     own  0 9 0
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-guard.py                       Г1     own  0 79 0
