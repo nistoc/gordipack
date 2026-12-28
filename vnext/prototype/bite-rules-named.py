@@ -73,7 +73,7 @@ MOVED_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:pack_rules\w*|rules(?:
 OTHER_SUBJECT = ("через службу", "спрашивает")
 MODULE = "модуль"                                    # место вне функций
 # Запись в правила в исходниках службы. Текст бывает склеен из строк, а имя таблицы — стоять в кавычках и с именем базы
-GAP = r'(?:\s|\\[nrt]|/\*.*?\*/|--(?:(?!\\[nr])[^\n"])*(?=\\[nr]|[\n"]|\Z)|\{[^{}"]*\}|"\s*\+\s*[$@]*")+'
+GAP = r'(?:\s|\\[nrt]|/\*(?:(?!\*/).)*\*/|--(?:(?!\\[nr])[^\n"])*(?=\\[nr]|[\n"]|\Z)|\{[^{}"]*\}|"\s*\+\s*[$@]*")+'
 QUOTE = r'(?:\\?"{1,2}|[\[\]`\'])?'
 RULES = rf'(?:(?:{QUOTE}\w+{QUOTE}|\{{[^{{}}"]*\}})\s*\.\s*)?{QUOTE}rules\b'
 RULE_WRITE = re.compile(rf"(?:\b|(?<=\\[nrt]))(?:INTO|UPDATE(?:{GAP}OR{GAP}\w+)?|DELETE{GAP}FROM|(?:DROP|ALTER){GAP}TABLE(?:{GAP}IF{GAP}EXISTS)?"
@@ -530,7 +530,7 @@ LOCK_FORMS = (
     (f'void F(Db c) {{ {ASK} c.Say($"{{(n > 0 ? "}}" : "{{")}}"); {PUT} }}', [True]),
     (f"// {PUT}\n    /* {PUT} */", []),
     ('void F(Db c) => c.Exec("UPDATE rules_history SET body = 1; DELETE FROM pack_rules; INSERT INTO rules_fts VALUES (1)");', []),
-    (f'void F(Db c) {{ c.Say("UPDATE {"-" * 60}"); c.Say("DELETE FROM -- rules не трогаем\\n pack_rules"); }}', []),
+    (f'void F(Db c) {{ c.Say("UPDATE {"-" * 60}"); c.Say("UPDATE {"/**/" * 60}"); c.Say("DELETE FROM -- rules не трогаем\\n pack_rules"); }}', []),
     ('object F() => from r in all group r by r.Key into rules select rules;', []),
     (f'const string Put = "INSERT INTO rules VALUES (1)";\n    void F(Db c) {{ {ASK} c.Exec(Put); }}', [True]),
     (f'const string Put = "INSERT INTO rules VALUES (1)";\n    void F(Db c) {{ {ASK} c.Exec(Put); }}\n    void G(Db c) => c.Exec($"{{Put}}");', [False]),
