@@ -67,12 +67,12 @@ MODULE = "модуль"                                    # место вне �
 LEFT = (
     ("открывает базу сам, соединением sqlite3: пишет, переносит или копирует её", dict.fromkeys((
         "20260907-phoenix-records-fts.py", "backup-db.py", "clean-words.py", "fix-phoenix-slashes.py", "fix-relative-invocations.py",
-        "init-group-vnext.py", "memory-history-fold.py", "messages-fold.py", "read-guard.py", "remove-rows.py", "sandbox-bootstrap.py",
-        "schema_journal.py", "update-tools.py"))),
+        "init-group-vnext.py", "memory-history-fold.py", "messages-fold.py", "remove-rows.py", "sandbox-bootstrap.py", "schema_journal.py",
+        "update-tools.py"))),
     ("опытный образец: ходит в базу своим соединением sqlite3, из рабочих программ его не зовут", dict.fromkeys((
         "cursor-advance.py", "feed-index.py", "feed.py", "phoenix-machine-layer.py", "phoenix-vnext.py", "write-message-vnext.py"))),
     ("работает и на соединении sqlite3: его зовут пишущие программы, шаги схемы, выгрузки, проверки и приёмки", {
-        "mezo_paths.py": ("is_pointer", "is_zero_day", MODULE), "mezo_refs.py": None, "mezo_wall.py": None, "plain_words.py": None,
+        "mezo_paths.py": ("is_zero_day", MODULE), "mezo_refs.py": None, "mezo_wall.py": None, "plain_words.py": None,
         "read_mark.py": ("_cursor", "_seen", "_tables", "_window_lines", "first_touch", "latest_mark", "window"),
         "rule_status.py": ("has_status_field", "read_rules"), "urgency.py": ("urgency_state",)}),
     ("база в памяти: её строит и читает сама программа, службе её не видно", {"rules-from-pack.py": ("load_pack_expiry", MODULE)}),
@@ -213,7 +213,7 @@ def left_report(found: dict[tuple[str, str], str]) -> str:
 
 def judge(root: Path, bases: tuple[Path, ...], edits: dict[str, str] | None = None, only: str | None = None, show: bool = True,
           exe: Path | None = None) -> list[str]:
-    """Прогнать случаи (only — знаки нужных); вернуть номера не прошедших, а у ② и ⑤ — и имена запросов: «② right-live»."""
+    """Прогнать случаи; вернуть номера не прошедших, а у ② — и имена запросов: «② right-live»."""
     failed: list[str] = []
     texts = FEED.sources(edits or {})
     in_pack = any(name.startswith("ReadQueries.") for name in texts)
@@ -225,7 +225,7 @@ def judge(root: Path, bases: tuple[Path, ...], edits: dict[str, str] | None = No
             print(f"{'🔴' if bad else '✅'} {number} {name}" + "".join(f"\n     {line}" for line in bad))
 
     def wanted(number: str) -> bool:
-        return only is None or number in only
+        return only is None or only == number
 
     if wanted("①") and in_pack:
         found = left_places(texts)
@@ -261,7 +261,6 @@ def judge(root: Path, bases: tuple[Path, ...], edits: dict[str, str] | None = No
         case("④", "действует ли правило — решает одно место, с полем состояния и без него", bad)
     if wanted("⑤"):
         bad = FEED.differences(tool, bases[2], ANSWERS)
-        failed += [f"⑤ {line.split()[0]}" for line in bad]
         bad += [f"{name}: порядок строк не назван, а строк в ответе {len(rows)}" for name, _values, _columns, rows in ANSWERS
                 if name in FEED.SINGLE and len(rows) > 1]
         case("⑤", f"таблицы заведены в обратном порядке — ответы те же: вопросов {len(ANSWERS)}", bad)
@@ -309,8 +308,7 @@ SERVICE_BREAKS = (
     ("недостающее состояние правила отдано пустым", "ReadQueries.Rules.cs", '"SELECT status FROM rules WHERE rule_key = :key"',
      '$"SELECT {Status} AS status FROM rules x WHERE rule_key = :key"', "③"),
     ("порядок строк зависит от того, какая таблица заведена раньше", "ReadQueries.Roles.cs", "ORDER BY cid",
-     "ORDER BY cid * ((SELECT rowid FROM sqlite_master WHERE name = 'rules') - (SELECT rowid FROM sqlite_master WHERE name = 'meta'))",
-     "② meta-columns или ⑤ meta-columns"),      # какая из двух баз ответит иначе, решает схема: у пакета и у контура она разная
+     "ORDER BY cid * ((SELECT rowid FROM sqlite_master WHERE name = 'rules') - (SELECT rowid FROM sqlite_master WHERE name = 'meta'))", "⑤"),
 )
 
 
@@ -328,7 +326,7 @@ def main() -> int:
     failed = judge(root / "main", bases)
     print("-" * 76)
     if failed:
-        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(dict.fromkeys(number[0] for number in failed))}")
+        print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(dict.fromkeys(failed))}")
         return 1
     print("✅ ПРИНЯТО: таблицы правил, прав и ролей знает служба, программы зовут её запросы по именам")
     return FEED.breaks(root / "breaks", bases, judge, BREAKS, SERVICE_BREAKS) if args.broken else 0

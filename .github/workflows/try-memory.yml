@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-hooks-update.py;vnext/prototype/bite-hooks-entry.py;vnext/prototype/bite-python-stdin.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-update-tools-back.py;vnext/prototype/bite-local-dir.py;vnext/prototype/bite-pipe-hook.py --break"}]
+        os: ["windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-shared-repo-guard.py --break"}]
     defaults:
       run:
         shell: bash

@@ -44,8 +44,6 @@ CREATE VIRTUAL TABLE из sqlite_master и команда перестройки
 
 ВОССТАНОВЛЕНИЕ (два шага — база и файл путей):
     sqlite3 mezosync-restored.db < <зеркало>/mezosync.dump.sql
-    и положить её как <контейнер>/.mezosync/mezosync.db; включён отказ чтения мимо службы (говорит guard-wall.py) — как
-    <контейнер>/.mezosync/wall/base/mezosync.db: там тогда лежит сама база;
     и положить <зеркало>/local-paths.json как <контейнер>/.mezosync/local/paths.json —
     без этого файла восстановленный контур не знает, где его зеркало, образец и каталоги
     раскладки (карточка #677, Э3-Р5: файл путей едет в копию вместе с базой).
@@ -75,7 +73,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import mezo_paths
-from mezo_paths import file_uri, real_db, resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
+from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
 # 🪤 ПУТЬ В ЗЕРКАЛО БЕРЁТСЯ ИЗ ФАЙЛА ПУТЕЙ, А НЕ ВПЕЧАТАН (карточка #677, Э3-Р5). Здесь стоял
 # путь в наш репозиторий-зеркало (его имя — литералом), прежде найденный пробной сборкой нового
@@ -973,7 +971,7 @@ def open_snapshot(db_path: str) -> sqlite3.Connection:
     Источник открывается mode=ro и ОДИН РАЗ, закрывается сразу после среза; вся
     дальнейшая работа этого файла — по копии в памяти (snap), не по источнику.
     """
-    src = sqlite3.connect(file_uri(real_db(db_path)), uri=True)
+    src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     snap = sqlite3.connect(":memory:")
     try:
         src.backup(snap)

@@ -24,7 +24,6 @@ scripts/check-retired-mechanism.py
 scripts/clean-words.py
 scripts/check-rules-mirror.py
 scripts/dashboard.py
-scripts/db_opens.py
 scripts/db-q.py
 scripts/dryrun.py
 scripts/export-channels.py
@@ -46,7 +45,6 @@ scripts/hooks/entry.py
 scripts/hooks/helper_lines.py
 scripts/hooks/owner_answer.py
 scripts/hooks/pipe_output.py
-scripts/hooks/python_stdin.py
 scripts/hooks/shared_repo.py
 scripts/hooks/unread_digest.py
 scripts/improve.py
@@ -58,7 +56,6 @@ scripts/md-phase.py
 scripts/messages-fold.py
 scripts/mezo_hints.py
 scripts/mezo_improve.py
-scripts/memory-exam.py
 scripts/mezo_memory.py
 scripts/mezo_paths.py
 scripts/mezo_hooks.py
@@ -72,7 +69,6 @@ scripts/new-bridge-letter.py
 scripts/phoenix_lag.py
 scripts/plain_words.py
 scripts/read-broadcasts.py
-scripts/read-guard.py
 scripts/read-messages.py
 scripts/read-phoenix.py
 scripts/read_mark.py

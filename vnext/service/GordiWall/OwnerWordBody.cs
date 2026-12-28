@@ -52,7 +52,7 @@ internal static partial class OwnerWordBody
         }
 
         // Тексты отказов — как у sys.exit в скрипте: строка в поток ошибок, код 1
-        if (!File.Exists(db) && !SqliteDb.MovedAway(db))
+        if (!File.Exists(db))
             return Exit(io, $"⛔ базы нет: {db}");
 
         using var conn = SqliteDb.OpenExisting(db);
