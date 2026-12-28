@@ -47,9 +47,8 @@ check	bite-hooks-update.py	файл=scripts/update-tools.py	мимо=main	пол
 check	bite-acceptance-env.py	файл=vnext/prototype/check-acceptance-env.py
 # мимо: check_synonyms — правит вывод испытуемого перед сравнением («#<номер>» → «#N»), не копию файла
 check	bite-actor-role-hint.py	файл=scripts/backlog.py	мимо=check_synonyms
-check	bite-addressee-dictionary.py	файл=main#1@vnext/prototype/migrate-addressee-vnext.py,main#2@scripts/write-message.py
+check	bite-addressee-dictionary.py	файл=scripts/write-message.py
 check	bite-addressee-repeat.py	файл=scripts/write-message.py
-check	bite-addressee.py	файл=vnext/prototype/schema_vnext.sql,M3-флаг-протёк-в-index@vnext/prototype/feed.py
 check	bite-aia-e3-findings.py	файл=weakened#1@scripts/set-rule.py,weakened#2@vnext/prototype/guard-printed-forms.py,weakened#3@scripts/export-rules.py,weakened#4@scripts/update-tools.py
 check	bite-all-verdict.py	файл=vnext/prototype/bite-all.py
 check	bite-archive-move-look.py	файл=scripts/read-phoenix.py
@@ -77,7 +76,6 @@ check	bite-common-helpers.py	файл=scripts/guard-scripts-drift.py	раз=main
 check	bite-copy-tool-origin.py	файл=vnext/prototype/mezo_stand.py,vnext/prototype/bite-update-tools-rev.py	поля=BREAKS:4,5,3
 check	bite-coordination-scope.py	файл=scripts/guard-all.py
 check	bite-cursor-segments-step.py	файл=scripts/migrations/20260812-cursor-segments-truth.py
-check	bite-cursor.py	файл=vnext/prototype/schema_vnext.sql,vnext/prototype/cursor-advance.py
 check	bite-db-q.py	файл=scripts/db-q.py
 check	bite-drift-no-mirror.py	файл=scripts/guard-scripts-drift.py
 check	bite-drift-sanitize.py	файл=scripts/guard-scripts-drift.py
@@ -180,7 +178,7 @@ check	bite-pack-copy-paths.py	файл=vnext/prototype/mezo_paths.py	поля=BR
 check	bite-pack-rule-expiry.py	файл=rules/universal.sql,scripts/rules-from-pack.py	мимо=strip_expiry	не-прочитано=2	поля=BREAKS:2	без-образца=insert-drops-expiry	поломок=BREAKS
 # мимо: breaks — вставляет в замену условие «действует эта поломка» вместо знака «@@», не копия файла
 # мимо: build — помощник сборки: образцы и замены ему передают из BREAKS, там они и сверены
-check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[8]@periscope-alive.py	мимо=breaks,build	поля=BREAKS:3,4
+check	bite-periscope-read.py	файл=BREAKS[1]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[2]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[3]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[4]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs,BREAKS[5]@src/Gordi.Periscope.Api/Endpoints/ApiEndpoints.cs,BREAKS[6]@src/Gordi.Periscope.Api/Data/WallSession.cs,BREAKS[7]@src/Gordi.Periscope.Api/Data/ReadOnlyDb.cs,BREAKS[8]@src/Gordi.Periscope.Api/Services/SnapshotRefreshService.cs,BREAKS[9]@periscope-alive.py,BREAKS[10]@src/Gordi.Periscope.Api/Services/SourceRegistry.cs	мимо=breaks,build	поля=BREAKS:3,4
 check	bite-phoenix-body-equal.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-changed-vs-gone.py	файл=scripts/save-phoenix.py
 check	bite-phoenix-dry-run.py	файл=scripts/save-phoenix.py
@@ -308,7 +306,6 @@ check	bite-wall-writers.py	файл=main#1@scripts/remove-rows.py,main#2@scripts
 # ── none: поломок заменой текста нет ────────────────────────────────────────────────────────────────────────────
 # мимо: MUTANTS — реестр поломок стоит ниже sys.exit снятой приёмки и не исполняется; файл оставлен как след
 none	bite-breaks-in-copies.py	своих поломок нет: запускает приёмки, которые ставят поломки сами; сверку судит на файлах стенда, а правка приёмки перед запуском (случай ⑤) сверяет образец сама
-none	bite-closure.py	мимо=MUTANTS	приёмка снята 2026-09-26: печатает «СНЯТА» и выходит кодом 2 до первой поломки; реестр поломок ниже sys.exit — прежний текст, образцы в нём не сверяются
 none	bite-correction-target.py	поломки под ключом --break меняют поведение самой приёмки (выбор ветки суда), текст испытуемого не правится
 # мимо: make_mutant_analyzer — правит копию текста самой приёмки, образец приходит параметром
 none	bite-db-snapshot.py	мимо=make_mutant_analyzer	замена правит копию текста самой приёмки — выключает переключатель её разбора; испытуемый файл не правится, а пропажу переключателя приёмка ловит сама
@@ -367,6 +364,7 @@ ci	bite-memory-lost.py	поломки службы вкладываются в �
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-answer.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки обработчика — замена в копии scripts; anchored сверяет образцы всех поломок до первого случая
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
+ci	bite-read-guard.py	поломки — замены в копиях программ контура, двух программ пакета и двух файлов службы; main() сверяет образцы всех поломок до первого случая, прогон без ключа тоже; образец не ровно один — отказ, код 2
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
 ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
 ci	bite-write-checks.py	поломки службы вкладываются в одну копию и включаются переменной среды; service_edits и broken_script сверяют образцы всех поломок до прогона

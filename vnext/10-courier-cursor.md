@@ -1,5 +1,8 @@
 # Э-З — Курьерский курсор: чем пройден каждый участок ленты
 
+> ⚠️ Черновые программы и их приёмки, названные в этом документе, убраны из пакета 28.12.2026. Их текст — в истории:
+> `git show ef83ec2:vnext/prototype/<имя файла>`.
+
 > **Автор:** PROTO · **Сдано:** 2026-08-05 UTC по слову владельца («курьерский курсор — приступай»).
 > Артефакты: `prototype/schema_vnext.sql` (⑨ `cursor_segments` + VIEW `cursor_truth`/`cursor_gaps`,
 > миграция `007_cursor_segments`) · `prototype/cursor-advance.py` · `prototype/bite-cursor.py`
