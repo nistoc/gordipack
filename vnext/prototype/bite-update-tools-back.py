@@ -8,7 +8,8 @@ r"""bite-update-tools-back.py — приёмка возврата к прежн�
 СТЕНД. Учебный пакет — репозиторий git из трёх версий, лежит во временном каталоге:
   первая   установщик, который --back ещё не знает и о прежней версии не пишет (так устроены выпуски до этой приёмки);
   вторая   испытуемый установщик;
-  третья   испытуемый установщик, новый файл, новый шаг схемы, новый файл второго каталога и другая служба.
+  третья   испытуемый установщик, новый файл, новый шаг схемы, новый файл второго каталога и другая служба; двух
+           прежних файлов, по одному в каждом каталоге, в ней нет.
 Контур собирается из первой версии и обновляется до третьей; каждый случай получает свою копию этого контура. Настоящая
 служба и dotnet не нужны: модуль mezo_wall.py у учебного пакета свой, «сборка» в нём — каталог с одним файлом.
 Настоящую установку службы судит bite-wall-install.py.
@@ -113,11 +114,13 @@ def versions(tool: str) -> list[dict]:
         "scripts/update-tools.py": old_installer(tool),
         "scripts/alpha.py": "A = 1\n",
         "scripts/own.py": "OWN = 1\n",
+        "scripts/draft.py": "D = 1\n",
         "scripts/set-rule.py": "VERSION = 1\n" + SET_RULE,
         "scripts/save-phoenix.py": 'SAVE = "UPDATE phoenix SET body = ?"\n',
         "scripts/mezo_wall.py": FAKE_WALL % (("rules",),),
         "scripts/migrations/20260101-first.py": "# первый шаг\n",
         "vnext/prototype/beta.py": "B = 1\n",
+        "vnext/prototype/old-draft.py": "O = 1\n",
         "vnext/service/GordiWall/GordiWall.csproj": "<служба первая/>\n",
     }
     second = {
@@ -129,6 +132,7 @@ def versions(tool: str) -> list[dict]:
     third = {
         "scripts/alpha.py": "A = 3\n",
         "scripts/own.py": "OWN = 3\n",
+        "scripts/draft.py": None,
         "scripts/newcomer.py": "N = 3\n",
         "scripts/clean-words.py": "print('учебный счёт слов')\n",
         "scripts/set-rule.py": "VERSION = 3\n" + SET_RULE,
@@ -137,6 +141,7 @@ def versions(tool: str) -> list[dict]:
         "scripts/migrations/20260303-third.py": "# третий шаг\n",
         "vnext/prototype/beta.py": "import gamma\nB = 3\n",
         "vnext/prototype/gamma.py": "G = 3\n",
+        "vnext/prototype/old-draft.py": None,
         "vnext/service/GordiWall/GordiWall.csproj": "<служба третья/>\n",
     }
     return [first, second, third]
@@ -205,6 +210,9 @@ def build_world(home: pathlib.Path, tool: str) -> tuple[Contour, list, dict]:
     commits = []
     for number, files in enumerate(versions(tool), 1):
         for rel, text in files.items():
+            if text is None:
+                (pack / rel).unlink()
+                continue
             (pack / rel).parent.mkdir(parents=True, exist_ok=True)
             (pack / rel).write_bytes(text.encode("utf-8"))
         git(pack, "add", "-A")
@@ -215,6 +223,7 @@ def build_world(home: pathlib.Path, tool: str) -> tuple[Contour, list, dict]:
     c.scripts.mkdir(parents=True)
     (c.root / "second").mkdir()
     (c.root / "second" / "beta.py").write_bytes(b"B = 1\n")
+    (c.root / "second" / "old-draft.py").write_bytes(b"O = 1\n")
     (c.mez / "local").mkdir()
     (c.mez / "local" / "paths.json").write_text(json.dumps({"prototype_install_dir": "second", "mirror_repo": "mirror"}))
     conn = sqlite3.connect(str(c.db))
@@ -401,6 +410,26 @@ def record_of_another_version(w: World) -> None:
     w.case("запись не об этой версии", код=code == 2 and "НЕ ВОЗВРАЩАЮ" in out)
 
 
+def gone_from_the_pack(w: World) -> None:
+    c, said = w.ready.copy("gone"), w.said[2][1]
+    here, there = c.scripts / "draft.py", c.root / "second" / "old-draft.py"
+
+    def recorded() -> list:
+        return sorted(key for key in json.loads(c.meta("template_files_sha")) if key.endswith("draft.py"))
+
+    w.case("ушедший из пакета файл остаётся у контура", на_месте=here.is_file() and there.is_file(), в_записи=len(recorded()) == 2,
+           назван=bool(lines_with(said, "draft.py", "остаётся как есть")),
+           второй_каталог=bool(lines_with(said, "old-draft.py", "остаётся как есть", "второй каталог")),
+           о_снятии_ни_слова=not lines_with(said, "сняты с учёта"))
+    here.unlink(missing_ok=True)
+    there.unlink(missing_ok=True)
+    code, out = c.run("--rev", w.third, "--apply")
+    again, repeat = c.run("--rev", w.third, "--apply")
+    w.case("убранный руками снят с учёта", код=code == 0 and again == 0, запись=not recorded(),
+           назван=bool(lines_with(out, "сняты с учёта: 2", "draft.py", "old-draft.py (второй каталог)")),
+           второй_раз_ни_слова=not lines_with(repeat, "сняты с учёта"), сами_не_вернулись=not here.exists() and not there.exists())
+
+
 def with_rev(w: World) -> None:
     code, out = w.ready.run("--back", "--rev", w.first)
     w.case("вместе с --rev", код=code == 1 and "--back" in out)
@@ -421,6 +450,7 @@ SECTIONS = {
     installer_without_the_key: {"прежний установщик не знает --back"},
     record_of_another_version: {"запись не об этой версии"},
     with_rev: {"вместе с --rev"},
+    gone_from_the_pack: {"ушедший из пакета файл остаётся у контура", "убранный руками снят с учёта"},
 }
 
 
@@ -449,6 +479,14 @@ BREAKS = {
     "план без --back ставит": ([("        if not a.apply:", "        if a.back and not a.apply:")],
                                {"план без --back ничего не пишет"}),
     "оставшиеся файлы не названы": ([("        for rel in left_behind:", "        for rel in []:")], {"что остаётся"}),
+    "ушедший файл обновление удаляет": ([("            shutil.copy2(src_index[rel], dest_of(rel))\n",
+                                          "            shutil.copy2(src_index[rel], dest_of(rel))\n"
+                                          "        for rel in [] if a.back else left_behind:\n            dest_of(rel).unlink()\n")],
+                                        {"ушедший из пакета файл остаётся у контура", "убранный руками снят с учёта"}),
+    "второй каталог при снятии забыт": ([("if rel not in leaving and (second_dir is not None or not is_second_rel(rel)) and",
+                                          "if rel not in leaving and not is_second_rel(rel) and")],
+                                        {"убранный руками снят с учёта"}),
+    "строка убранного файла остаётся": ([(" and pathlib.Path(key) not in removed}", "}")], {"убранный руками снят с учёта"}),
     "шаги схемы не названы": ([("        if steps_ahead:", "        if False:")], {"шаг схемы назван"}),
     "отказ записи не замечен": ([("        if refusing:", "        if False:")],
                                 {"отказ записи на новой таблице", "прежняя служба не поймёт отказа"}),

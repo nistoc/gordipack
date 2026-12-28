@@ -157,7 +157,7 @@ def measure(con, lag, role=None):
 
 def run(role=None, db_path=DB, places=None):
     p = Path(db_path)
-    if not p.exists():
+    if not mezo_paths.has_db(p):
         print(f"⛔ ОТКАЗ: базы нет — {p}")
         return 2
     lag, where, seen = _load_lag(places)

@@ -90,7 +90,7 @@ def compare(live, smp, verbose=True):
 
 def selftest(live_path):
     src = open(SAMPLE, encoding='utf-8').read()
-    live = sqlite3.connect(f'file:{live_path}?mode=ro', uri=True)
+    live = sqlite3.connect(mezo_paths.file_uri(live_path), uri=True)
     base = compare(live, load_sample(src), verbose=False)
     print(f'исходное расхождение: нет в живой {base[0]} · нет в образце {base[1]} · '
           f'разошлись типом {base[2]} · таблиц не сошлось {base[3]}')
@@ -129,9 +129,10 @@ def main():
     ap.add_argument('--live', default=LIVE_DEFAULT)
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
+    a.live = str(mezo_paths.real_db(a.live))
     if a.selftest:
         sys.exit(selftest(a.live))
-    live = sqlite3.connect(f'file:{a.live}?mode=ro', uri=True)
+    live = sqlite3.connect(mezo_paths.file_uri(a.live), uri=True)
     smp = load_sample(open(SAMPLE, encoding='utf-8').read())
     print('=' * 78)
     print('РАСХОЖДЕНИЕ ОБРАЗЦА С ЖИВОЙ БАЗОЙ · предмет: ' + ' · '.join(SUBJECT))

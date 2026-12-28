@@ -485,7 +485,8 @@ def named_queries() -> list[tuple[str, str, dict]]:
         queries.append((name, sql, {key: SAMPLES[key] for key in dict.fromkeys(re.findall(r":([a-z_]+)", sql))}))
     unread = set(re.findall(r'^ +\["([^"]+)"\] = ', source, re.M)) - {name for name, _sql, _values in queries}
     if unread:
-        raise SystemExit(f"🔴 текст запроса не стоит строкой у имени, сличить его не с чем: {', '.join(sorted(unread))}")
+        print(f"🔴 текст запроса не стоит строкой у имени, сличить его не с чем: {', '.join(sorted(unread))}")
+        raise SystemExit(mezo_stand.finish(1))      # исход объявлен: иначе стенд остаётся с меткой «падение или прерывание»
     return queries
 
 

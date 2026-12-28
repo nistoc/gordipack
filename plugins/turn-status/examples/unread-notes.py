@@ -107,13 +107,19 @@ def reading_client(db):
 
 
 def role_by_session(con, session_id):
+    """Роль чата. От hook приходит имя записи разговора — в реестре это transcript_id; в session_id там лежит адрес для
+    сообщений, и у настольного приложения это другой номер. Столбец transcript_id завёл шаг схемы 20260924."""
     want = normalize(session_id)
     if not want:
         return None
-    found = [r[0] for r in con.execute(
-        'SELECT role, session_id FROM role_sessions WHERE session_id IS NOT NULL')
-        if normalize(r[1]) == want]
-    return found[0] if len(found) == 1 else None
+    try:
+        rows = con.execute('SELECT role, session_id, transcript_id FROM role_sessions').fetchall()
+    except sqlite3.OperationalError as err:
+        if 'no such column' not in str(err):
+            raise
+        rows = con.execute('SELECT role, session_id, NULL FROM role_sessions').fetchall()
+    found = {r[0] for r in rows if want in (normalize(r[1]), normalize(r[2]))}
+    return found.pop() if len(found) == 1 else None
 
 
 def measure(con, role):

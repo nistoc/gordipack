@@ -38,7 +38,7 @@
   ㉘ служба прежнего выпуска имени запроса не знает: команды отвечают кодом 69, кто падать не вправе — говорит об этом строкой;
     перечень программ и их слов — OLD_SERVICE
   ㉙ правило, заменённое другим, не действует: ритм, форма ответа и просмотр базы в сводке — «снято» или «не активно», будильник не
-    заводится, шапки о переходе нет, строки сна нет; действующих в сводке одно, снятых после сохранения памяти шесть, всего семь
+    заводится, шапки о переходе нет, строки сна нет, фаза не пишется; действующих в сводке одно, снятых после сохранения памяти шесть, всего семь
 
 Открытия и запуски службы считает ловушка sys.addaudithook: она подключается к каждому запуску через sitecustomize.
 
@@ -56,6 +56,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -189,6 +190,7 @@ SLEEP_LINE = "import sys, sync_backoff\nprint(sync_backoff.reader_line(*sys.argv
 OLD_SERVICE["rule|role|right|meta"] = (
     ("rules-from-pack.py", NO_SERVICE, ()),
     ("rules-from-pack.py --summary", 2, ()),
+    ("rules-from-pack.py --summary --source pack", 2, ()),       # так её зовёт обновление контура
     ("share-rules.py --to near --diff", NO_SERVICE, ()),
     (f"role-brief.py --role {ME}", NO_SERVICE, ()),
     (f"role-card.py --role {ME}", NO_SERVICE, ()),
@@ -249,6 +251,9 @@ class Stand:
             [{"number": n, "title": f"заявка {n}", "createdAt": "2026-01-02T03:04:05Z", "comments": []} for n in (1, 2)]),
             encoding="utf-8")
         (root / "letter.md").write_text("Текст письма стенда.\n", encoding="utf-8")
+        (root / "pack" / "rules").mkdir(parents=True)
+        with closing(sqlite3.connect(root / "pack" / "rules" / "pack-rules.db")) as pack:
+            pack.execute("CREATE TABLE pack_rules (rule_key TEXT)")
         self.exe = str(mezo_wall.locate(SCRIPTS / "mezo_wall.py"))
         self.service(self.exe)
         self.build_base()
@@ -726,7 +731,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
                 bad = [word for word in words or ("",) if not re.search(re.escape(word) + r"служба не ответила на запрос: (\w+: )?запроса «", said)]
                 checks[f"{call}: код {code}, причина и команда обновления"] = (
                     r.returncode == code and not bad and "-of-tomorrow» служба не знает" in said and "Traceback" not in said
-                    and "Обновите контур: update-tools.py --apply" in said
+                    # из отказа сводки правил (код 2) обновление показывает только последнюю строку
+                    and "Обновите контур: update-tools.py --apply" in ("".join(said.splitlines()[-1:]) if code == 2 else said)
                     and not (code and len(r.stdout.splitlines()) > (name == "read-phoenix.py")))
                 runs += [] if checks[f"{call}: код {code}, причина и команда обновления"] else [r]
             cards = stand.command("backlog.py", "list", "--role", ME, FEED_SERVICE=stand.exe, FEED_OLD=unknown)
@@ -757,6 +763,8 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         brief, prompts, woke, counted, phase, sleep = (stand.command(*call) for call in (
             ("role-brief.py", "--role", OTHER), commands["②"], ("read-phoenix.py", "--role", ME), ("stats.py", "--json"), ("md-phase.py",),
             ("sleep_line.py", str(stand.db), ME)))
+        kept = "SELECT (SELECT count(*) FROM audit_log), (SELECT count(*) FROM meta WHERE key = 'md_phase')"
+        before, written = stand.rows(kept), stand.command("md-phase.py", "--set", "3", "--actor", OTHER)
         changed = woke.stdout.partition("САМОГО СТАРОГО РАЗДЕЛА ПАМЯТИ: ")[2].splitlines()[:3]
         replaced = " · ".join(f"⚰️{key} v1 (superseded)" for key in reversed(ASKED_RULES))
         case("㉙", "заменённое правило не действует ни в одной программе", {
@@ -771,8 +779,10 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
             and changed[1:2] == [f"   {replaced} · ⚰️revoked-rule v1 (revoked) · live-rule v1"] and "из них СНЯТЫХ: 6 " in changed[2],
             "числа контура — все правила": counted.returncode == 0 and json.loads(counted.stdout)["totals"]["rules"] == 7,
             "фаза перехода: правило снято": "правило перехода снято (status = superseded)" in phase.stdout,
+            "запись фазы: отказ": written.returncode == 2 and "снято (status = superseded)" in written.stderr and not written.stdout,
+            "запись фазы: база не тронута": stand.rows(kept) == before and before[0][1] == 0,
             "сон: строки нет, счёт нового есть": sleep.stdout.startswith("📬 с прошлого чтения: ") and "СЛЕДУЮЩАЯ СВЕРКА" not in sleep.stdout},
-             brief, prompts, woke, counted, phase, sleep)
+             brief, prompts, woke, counted, phase, written, sleep)
     return failed
 
 
@@ -809,8 +819,8 @@ BREAKS = (
     ("без службы напоминание не называет причины", "unread_digest.py", "    except mezo_read.NoService as e:", "    except ZeroDivisionError as e:", "⑫"),
     ("без службы напоминание печатает и в поток ошибок", "unread_digest.py", "timeout=1.0, quiet=True)", "timeout=1.0)", "⑫"),
     ("зависшую службу ждут без срока", "unread_digest.py", "reader.join(LIMIT_S)", "reader.join()", "⑲"),
-    ("наблюдение открывает базу само", "watch-feed.py", "    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n",
-     "    import sqlite3\n    sqlite3.connect(db).close()\n    con = mezo_read.connect(db, __file__, timeout=2.0, quiet=True)\n", "⑨"),
+    ("наблюдение открывает базу само", "watch-feed.py", "    with contextlib.closing(mezo_read.connect(db, __file__, timeout=2.0, quiet=True)) as con:",
+     "    import sqlite3\n    sqlite3.connect(db).close()\n    with contextlib.closing(mezo_read.connect(db, __file__, timeout=2.0, quiet=True)) as con:", "⑨"),
     ("без службы наблюдение падает", "watch-feed.py", "        except mezo_read.NoService as exc:", "        except ZeroDivisionError as exc:", "⑬"),
     ("замена службы не названа", "watch-feed.py", '    service["pid"] = con.service_pid\n', "    service.clear()\n", "⑱"),
     ("пример открывает базу сам", "unread-notes.py", "con = mezo_read.connect(args.db, mezo_read.__file__, timeout=0.5, quiet=True)",
@@ -882,6 +892,11 @@ BREAKS = (
     ("снятые после сохранения памяти не сосчитаны", "machine_layer.py", 'dead_count = sum(1 for _, _, st in fresh if st != "active")',
      "dead_count = 0", "㉙"),
     ("число правил потеряно", "stats.py", 'rules = len(_rows(lambda: conn.named("rule-list")))', "rules = 0", "㉙"),
+    ("сводка правил отвечает кодом службы", "rules-from-pack.py", "    except mezo_read.NoService:\n        return 2 ",
+     "    except mezo_read.NoService:\n        raise ", "㉘"),
+    ("последняя строка отказа сводки правил — без причины", "rules-from-pack.py", "    except mezo_read.NoService:\n        return 2 ",
+     "    except ZeroDivisionError:\n        return 2 ", "㉘"),
+    ("фаза записана по заменённому правилу", "md-phase.py", 'if state != "active":', 'if state in ("нет", "revoked"):', "㉙"),
     ("сон по заменённому правилу", "sync_backoff.py", 'return bool(row) and row[0] == "active"', 'return bool(row) and row[0] != "revoked"', "㉙"),
 )
 

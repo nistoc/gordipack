@@ -154,7 +154,7 @@ def open_db(path: str | None):
     """Соединение и ПУТЬ к базе. Путь возвращается не для красоты: от него ищется контейнер
     контура, а в нём — каталоги обмена с соседями (см. exchange_dirs ниже)."""
     db = path or str(mezo_paths.live_db(__file__))
-    if not os.path.isfile(db):
+    if not mezo_paths.has_db(db):
         sys.exit(f"⛔ НЕ ЗАПУСТИЛСЯ: базы нет: {db}")
     return mezo_read.connect(db, __file__), db
 

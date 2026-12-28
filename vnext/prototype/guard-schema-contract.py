@@ -207,7 +207,7 @@ def main():
     ap.add_argument("--strict", action="store_true", help="🟡 тоже считать провалом")
     a = ap.parse_args()
     db = Path(a.db)
-    if not db.exists():
+    if not mezo_paths.has_db(db):
         print(f"⛔ ГАРД НЕ ПОСТАВЛЕН: БД не найдена: {db}")
         return 2
     con = mezo_read.connect(db, __file__, check=True)

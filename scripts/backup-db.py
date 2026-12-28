@@ -44,6 +44,8 @@ CREATE VIRTUAL TABLE из sqlite_master и команда перестройки
 
 ВОССТАНОВЛЕНИЕ (два шага — база и файл путей):
     sqlite3 mezosync-restored.db < <зеркало>/mezosync.dump.sql
+    и положить её как <контейнер>/.mezosync/mezosync.db; включён отказ чтения мимо службы (говорит guard-wall.py) — как
+    <контейнер>/.mezosync/wall/base/mezosync.db: там тогда лежит сама база;
     и положить <зеркало>/local-paths.json как <контейнер>/.mezosync/local/paths.json —
     без этого файла восстановленный контур не знает, где его зеркало, образец и каталоги
     раскладки (карточка #677, Э3-Р5: файл путей едет в копию вместе с базой).
@@ -73,7 +75,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import mezo_paths
-from mezo_paths import resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
+from mezo_paths import file_uri, real_db, resolve_db   # R15a: путь к БД — от расположения скрипта, не от CWD
 
 # 🪤 ПУТЬ В ЗЕРКАЛО БЕРЁТСЯ ИЗ ФАЙЛА ПУТЕЙ, А НЕ ВПЕЧАТАН (карточка #677, Э3-Р5). Здесь стоял
 # путь в наш репозиторий-зеркало (его имя — литералом), прежде найденный пробной сборкой нового
@@ -247,7 +249,7 @@ RECORDS_SHOWN = 6   # сколько разделов назвать поимё�
 #                                          отметки чужих ролей (находка AIA ④-7, карточка #685)
 # Тревога у остальных найденных мест верна: hint_seen худеет только от mezo_hints.забыть(),
 # который зовут лишь приёмки на своих стендах; message_addressee — разовый шаг
-# migrate-addressee-vnext.py (август); DROP TABLE в шагах схемы — пересборка таблицы с тем же
+# августа, его программы в пакете больше нет; DROP TABLE в шагах схемы — пересборка таблицы с тем же
 # числом строк; INSERT OR REPLACE числа строк не меняет.
 # Объявление отметки версии в migrate-live.py (стр. 586 на 12.10): DELETE строки
 # schema_migrations и её повторный INSERT идут до ОДНОГО commit — в выгрузку попадает
@@ -971,7 +973,7 @@ def open_snapshot(db_path: str) -> sqlite3.Connection:
     Источник открывается mode=ro и ОДИН РАЗ, закрывается сразу после среза; вся
     дальнейшая работа этого файла — по копии в памяти (snap), не по источнику.
     """
-    src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    src = sqlite3.connect(file_uri(real_db(db_path)), uri=True)
     snap = sqlite3.connect(":memory:")
     try:
         src.backup(snap)
