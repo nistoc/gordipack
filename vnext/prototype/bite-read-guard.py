@@ -763,6 +763,10 @@ def update_and_back(w: World) -> None:
            файлы=(c.layout() == OFF, c.layout()), чтение=foreign(c.db, "SELECT count(*) FROM rules").startswith("прошло"))
 
 
+OLD_DRAFTS = ("feed.py", "feed-index.py", "phoenix-vnext.py", "write-message-vnext.py", "phoenix-machine-layer.py", "cursor-advance.py",
+              "migrate-addressee.py", "migrate-addressee-vnext.py", "fix-phoenix-slashes.py")
+
+
 def refusals(w: World) -> None:
     def refused(c: Contour, *words, where="") -> dict:
         before, checks = sha(c.db), {}
@@ -772,10 +776,11 @@ def refusals(w: World) -> None:
                        f"{where}{how}: база": sha(c.db) == before, f"{where}{how}: файлы": (c.layout() == OFF, c.layout())}
         return checks
 
-    def installed(c: Contour, name) -> None:      # остался у контура от прежней версии: файлов обновление не удаляет
-        (c.scripts / name).write_text("import sqlite3\nprint(sqlite3.connect('mezosync.db'))\n", encoding="utf-8")
+    def installed(c: Contour, name, second=None) -> None:      # остался от прежней версии: файлов обновление не удаляет
+        ((second or c.scripts) / name).write_text("import sqlite3\nprint(sqlite3.connect('mezosync.db'))\n", encoding="utf-8")
         put = json.loads(c.sql("SELECT value FROM meta WHERE key = 'template_files_sha'")[0][0])
-        c.sql("UPDATE meta SET value = ? WHERE key = 'template_files_sha'", json.dumps({**put, f"vnext/prototype/{name}": "0"}))
+        key = f"prototype-dir::/{name}" if second else name
+        c.sql("UPDATE meta SET value = ? WHERE key = 'template_files_sha'", json.dumps({**put, key: "0"}))
 
     unmet = "⛔ условие включения не выполнено: "
     c = w.copy()
@@ -817,11 +822,22 @@ def refusals(w: World) -> None:
     code, out = c.guard()
     w.case("прежний файл hook, которого никто не зовёт, назван и включению не мешает", код=(code == 0, out),
            строка=(any(ln.startswith("ℹ️") and old in ln for ln in out.splitlines()), out))
-    c = w.copy()                        # черновик прежней версии: пакет его поставил, а теперь не присылает
-    installed(c, "feed.py")
+    c = w.copy()                        # черновики прежней версии в обоих каталогах: пакет их поставил, а теперь не присылает
+    (c.root / "tools").mkdir()
+    c.declare(prototype_install_dir="tools")
+    for number, name in enumerate(OLD_DRAFTS):
+        installed(c, name, c.root / "tools" if number % 2 else None)
+    before = sha(c.db)
+    dry, planned = c.guard("--dry-run")
+    kept = c.layout() == OFF and sha(c.db) == before
     code, out = c.guard()
-    w.case("старый черновик прежней версии назван и включению не мешает", код=(code == 0, out),
-           строка=(any(ln.startswith("ℹ️") and "feed.py" in ln for ln in out.splitlines()), out))
+
+    def named(text) -> bool:
+        lines = [ln for ln in text.splitlines() if ln.startswith("ℹ️ сами открывают файл базы")]
+        return len(lines) == 1 and set(OLD_DRAFTS) <= set(lines[0].partition("отказ: ")[2].split(", "))
+
+    w.case("старые черновики прежней версии, все девять, названы и включению не мешают", код=(code == 0, out),
+           строка=(named(out), out), холостой_прогон=(dry == 0 and kept and named(planned), planned))
     c = w.copy()
     before = sha(c.db)                  # до соседа: на Linux прочесть файл в этом же процессе — снять с него и замок соседа
     neighbour = sqlite3.connect(c.db)   # прочёл и простаивает: переезд прошёл бы у него из-под рук
@@ -1658,7 +1674,12 @@ BREAKS = {
     "программа не названа": ([("db_opens.py", '    "scratch-folders": ', '    "scratch-gone": ')], whole_tree,
                              {"каждая программа, открывающая файл сама, берёт путь у real_db или названа"}),
     "старый черновик сочтён рабочей программой": ([("read-guard.py", "path.stem in db_opens.DRAFTS or ", "")], refusals,
-                                                  {"старый черновик прежней версии назван и включению не мешает"}),
+                                                  {"старые черновики прежней версии, все девять, названы и включению не мешают"}),
+    "один черновик выпал из перечня": ([("db_opens.py", '          "migrate-addressee", ', "          ")], refusals,
+                                       {"старые черновики прежней версии, все девять, названы и включению не мешают"}),
+    "черновики второго каталога сочтены рабочими": (
+        [("read-guard.py", "path.stem in db_opens.DRAFTS or ", "(folder == HERE and path.stem in db_opens.DRAFTS) or ")], refusals,
+        {"старые черновики прежней версии, все девять, названы и включению не мешают"}),
     "довольно слова real_db в тексте программы": (
         [("db_opens.py", "        comes_from_real_db(path, line)\n", '        "real_db" in text\n')], whole_tree,
         {"судится каждое место открытия, а не слово real_db в тексте программы"}),
