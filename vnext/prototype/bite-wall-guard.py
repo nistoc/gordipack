@@ -1285,7 +1285,7 @@ def case24(w, rec, tmp):
               and "INSERT INTO rules" not in apply_txt.read_text(encoding="utf-8"))
     applied = []
     for line in cmds:
-        parts = [t.strip('"') for t in shlex.split(line.replace("<РОЛЬ>", "COORD").replace("<КТО РАЗРЕШИЛ У ВАС>", "owner"), posix=False)]
+        parts = [t.strip('"') for t in shlex.split(line.replace("<РОЛЬ>", "COORD").replace("<КТО_РАЗРЕШИЛ>", "owner"), posix=False)]
         parts[0] = sys.executable
         rc_c, out_c = run(parts[1:], neighbours["guard"].env, neighbours["guard"].mez)
         applied.append((rc_c, out_c))

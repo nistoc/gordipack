@@ -49,7 +49,7 @@
 2. Правило: `rules-from-pack.py` покажет `memory-hot-and-archive` как изменённое — возьмите новую редакцию, как обычно.
 3. Проверка: `guard-phoenix-volume.py` отвечает кодом 0 и называет большие разделы, `memory-archive.py --role <РОЛЬ> --section state
    --preview` печатает строки блоков и версию раздела.
-4. Откат — `update-tools.py --back`.
+4. Откат — `update-tools.py --back --apply`.
 
 | Пара | Что будет |
 |---|---|
