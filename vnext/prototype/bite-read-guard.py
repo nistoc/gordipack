@@ -332,6 +332,11 @@ class Contour:
             *self.wall.glob("base/*"))]
         return sorted(p for p in found if tails or not p.endswith(("-wal", "-shm")))
 
+    def lies(self, expected, tails=False) -> tuple[bool, list[str]]:
+        """Те ли файлы лежат, и какие лежат. Снимок один: при провале печатается то, что судили."""
+        got = self.layout(tails)
+        return got == expected, got
+
 
 OFF = ["mezosync.db"]
 ON = ["mezosync.db", "wall/base", "wall/base/mezosync.db"]
@@ -466,7 +471,7 @@ class World:
 def new_contour(w: World) -> None:
     c = w.copy()
     code, out = c.run("guard-wall.py", "--db", c.db)
-    w.case("новый контур: отказ выключен, чужое чтение проходит", код=(code == 0, out), файлы=(c.layout() == OFF, c.layout()),
+    w.case("новый контур: отказ выключен, чужое чтение проходит", код=(code == 0, out), файлы=c.lies(OFF),
            строка=("ℹ️ отказ чтения мимо службы выключен\n" in out, out), чтение=foreign(c.db, "SELECT count(*) FROM rules").startswith("прошло"))
 
 
@@ -507,7 +512,7 @@ def foreign_programs(w: World) -> None:
            столбцы=(all(known.get(n, base[n]) == base[n] for n in base), [n for n in base if known.get(n, base[n]) != base[n]]))
     made = foreign(c.db, "CREATE TABLE own (x)")
     w.case("чужая программа: в указатель ничего не записать", таблица=("readonly" in made, made), указатель=sha(c.db) == pointer,
-           файлы=(c.layout() == ON, c.layout()))
+           файлы=c.lies(ON))
 
 
 ROLE = (
@@ -595,7 +600,7 @@ def same_answers(w: World) -> None:
         was, now = pool.map(lambda c: answers_of(c, w, ROLE), (off, on))
     failed = [f"{name}: код {code} «{text.strip()[-200:]}»" for name, code, text in was if code and not name.startswith("guard-all")]
     w.case("команды роли отвечают знак в знак как до включения", включение=(on.enabled[0] == 0, on.enabled[1]), ответы=unlike(was, now),
-           команды_без_отказа=(not failed, failed), файлы=(on.layout() == ON, on.layout()))
+           команды_без_отказа=(not failed, failed), файлы=on.lies(ON))
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         was, now = pool.map(lambda c: answers_of(c, w, SERVICE), (off, on))
     failed = [f"{name}: код {code} «{text.strip()[-300:]}»" for name, code, text in was if code]
@@ -756,11 +761,11 @@ def update_and_back(w: World) -> None:
     back, said = c.run("update-tools.py", "--db", c.db, "--source", w.pack, "--back", "--apply")
     w.case("обновление и возврат к версии, знающей указатель, идут при включённом отказе", обновление=(code == 0, out),
            версия=(commit == [(following,)], commit), новый_файл=(c.scripts / "newcomer.py").is_file(), возврат=(back == 0, said),
-           файлы=(c.layout() == ON, c.layout()), чужое_чтение=REASON in foreign(c.db, "SELECT * FROM meta"))
+           файлы=c.lies(ON), чужое_чтение=REASON in foreign(c.db, "SELECT * FROM meta"))
     code, out = c.printed(refused[1])
     again, said = c.run("update-tools.py", *pack, old, "--apply")
     w.case("отказ снят — прежняя версия ставится, база на прежнем месте", снятие=(code == 0, out), установка=(again == 0, said),
-           файлы=(c.layout() == OFF, c.layout()), чтение=foreign(c.db, "SELECT count(*) FROM rules").startswith("прошло"))
+           файлы=c.lies(OFF), чтение=foreign(c.db, "SELECT count(*) FROM rules").startswith("прошло"))
 
 
 OLD_DRAFTS = ("feed.py", "feed-index.py", "phoenix-vnext.py", "write-message-vnext.py", "phoenix-machine-layer.py", "cursor-advance.py",
@@ -773,7 +778,7 @@ def refusals(w: World) -> None:
         for how, *keys in (("холостой прогон", "--dry-run"), ("включение",)):
             code, out = c.guard(*keys)
             checks |= {f"{where}{how}: код": (code == 1, out), f"{where}{how}: слова": (all(x in out for x in words), out),
-                       f"{where}{how}: база": sha(c.db) == before, f"{where}{how}: файлы": (c.layout() == OFF, c.layout())}
+                       f"{where}{how}: база": sha(c.db) == before, f"{where}{how}: файлы": c.lies(OFF)}
         return checks
 
     def installed(c: Contour, name, second=None) -> None:      # остался от прежней версии: файлов обновление не удаляет
@@ -846,7 +851,7 @@ def refusals(w: World) -> None:
     neighbour.close()
     w.case("включение отказано: базу держит другая программа", код=(code == 1, out), слова="держит другая программа" in out,
            холостой_прогон=(dry == 1 and unmet + "файл базы держит другая программа" in planned, planned),
-           база=sha(c.db) == before, файлы=(c.layout() == OFF, c.layout()))
+           база=sha(c.db) == before, файлы=c.lies(OFF))
     c = w.copy()
     before = sha(c.db)
     neighbour = sqlite3.connect(c.db)   # открыл и ни о чём не спросил: замка SQLite на файле нет
@@ -855,7 +860,7 @@ def refusals(w: World) -> None:
     number = re.compile(rf"процесс (?:\d+, )*{os.getpid()}\b")         # Windows его не говорит
     w.case("включение отказано: программа открыла базу и простаивает", код=(code == 1, out), слова="держит другая программа" in out,
            холостой_прогон=(dry == 1 and unmet + "файл базы держит другая программа" in planned, planned),
-           база=sha(c.db) == before, файлы=(c.layout() == OFF, c.layout()),
+           база=sha(c.db) == before, файлы=c.lies(OFF),
            номер_процесса=(sys.platform != "linux" or bool(number.search(out) and number.search(planned)), (out, planned)))
     c = w.copy()
     c.moved.parent.write_text("не каталог", encoding="utf-8")
@@ -872,7 +877,7 @@ def refusals(w: World) -> None:
         checks |= {f"{tail}: код": (code == 1, out), f"{tail}: слова": ("не пуст" in out, out), f"{tail}: база": sha(c.db) == before,
                    f"{tail}: холостой прогон": (dry == 1 and "не пуст" in planned, planned),
                    f"{tail}: журнал": log.is_file() and log.read_bytes() == b"x" * 100,
-                   f"{tail}: файлы": (c.layout()[:1] == OFF and not c.moved.exists(), c.layout())}
+                   f"{tail}: файлы": ((got := c.layout())[:1] == OFF and not c.moved.exists(), got)}
     w.case("включение отказано: рядом с новым местом базы лежит непустой журнал", **checks)
     c = w.copy()
     own = "import sqlite3\nprint(sqlite3.connect('mezosync.db'))\n"
@@ -909,7 +914,8 @@ def interrupted(w: World) -> None:
             dry, planned = c.guard("--dry-run")
             checks[f"{point}: холостой прогон ничего не меняет"] = (dry == 0 and not c.db.exists() and sha(c.moved) == data, (planned, c.layout()))
         code, out = c.guard()
-        checks[point] = (code == 0 and c.layout() == ON and sha(c.moved) == data, (code, out, c.layout()))
+        got = c.layout()
+        checks[point] = (code == 0 and got == ON and sha(c.moved) == data, (code, out, got))
         checks[f"{point}: команды называют read-guard.py"] = (all(rc and "read-guard.py" in text for rc, text in told), told)
         checks[f"{point}: место обрыва"] = half == ((when, target) in (("после", "moved"), ("до", "db")))
     w.case("обрыв включения: повтор доводит до конца, данные целы", **checks)
@@ -919,13 +925,27 @@ def interrupted(w: World) -> None:
         data = sha(c.moved)
         aborted(c, when, c.db, "--remove")
         code, out = c.guard("--remove")
-        checks[when] = (code == 0 and c.layout() == OFF and sha(c.db) == data, (code, out, c.layout()))
+        got = c.layout()
+        checks[when] = (code == 0 and got == OFF and sha(c.db) == data, (code, out, got))
     c = w.copy()
     data = sha(c.db)
     aborted(c, "после", c.moved)
     code, out = c.guard("--remove")
-    checks["оборванное включение снимается"] = (code == 0 and c.layout() == OFF and sha(c.db) == data, (code, out, c.layout()))
+    got = c.layout()
+    checks["оборванное включение снимается"] = (code == 0 and got == OFF and sha(c.db) == data, (code, out, got))
     w.case("обрыв снятия: повтор доводит до конца, данные целы", **checks)
+
+
+LET_GO = "каталог базы на миг занят другой программой: снятие дожидается и убирает его"
+# Стоит в каталоге базы, пока её не унесут, и ещё 0,4 с: в Windows такой каталог не удалить
+INSIDE = """import os, sys, time
+os.chdir(sys.argv[1])
+print("вошла", flush=True)
+while os.path.exists("mezosync.db"):
+    time.sleep(0.02)
+time.sleep(0.4)
+os.chdir(sys.prefix)
+"""
 
 
 def removed(w: World) -> None:
@@ -934,11 +954,12 @@ def removed(w: World) -> None:
     on, off, again = c.guard(), c.guard("--remove"), c.guard("--remove")
     w.case("снятие: файл тот же, хвостов нет, повтор — «уже снят»", включение=(on[0] == 0, on[1]), снятие=(off[0] == 0, off[1]),
            повтор=(again[0] == 0 and "уже снят" in again[1], again[1]), файл=sha(c.db) == data,
-           файлы=(c.layout(tails=True) == OFF, c.layout(tails=True)))
+           файлы=c.lies(OFF, tails=True))
     c, checks = w.copy(), {}
     for keys, lies in ((["--dry-run"], OFF), ([], ON), (["--remove"], OFF)):       # так команду и набирает человек
         code, out = c.run("read-guard.py", *keys)
-        checks[" ".join(["без --db", *keys])] = (code == 0 and c.layout() == lies, (code, out, c.layout()))
+        got = c.layout()
+        checks[" ".join(["без --db", *keys])] = (code == 0 and got == lies, (code, out, got))
     w.case("команда без --db берёт базу своего контура", **checks)
     c = w.copy(enabled=True)
     neighbour = sqlite3.connect(c.moved)
@@ -947,13 +968,20 @@ def removed(w: World) -> None:
     neighbour.close()
     w.case("снятие отказано, пока базу держит другая программа", код=(code == 1, out), слова="держит другая программа" in out,
            указатель=REASON in foreign(c.db, "SELECT * FROM meta"), база=c.moved.is_file())
+    c = w.copy(enabled=True)
+    inside = subprocess.Popen([sys.executable, "-c", INSIDE, str(c.moved.parent)], stdout=subprocess.PIPE, text=True)
+    inside.stdout.readline()                           # вошла в каталог
+    code, out = c.guard("--remove")
+    w.case(LET_GO, код=(code == 0, out), файлы=c.lies(OFF))
+    inside.communicate()
+    c = w.copy(enabled=True)
     twice = c.guard()
     inside = c.run("read-guard.py", "--db", c.moved)
     w.case("повтор включения — «уже включён», и по адресу самой базы тоже", повтор=(twice[0] == 0 and "уже включён" in twice[1], twice[1]),
-           сама_база=(inside[0] == 0 and "уже включён" in inside[1], inside[1]), файлы=(c.layout() == ON, c.layout()))
+           сама_база=(inside[0] == 0 and "уже включён" in inside[1], inside[1]), файлы=c.lies(ON))
     (c.wall / "current.txt").rename(c.wall / "current-off.txt")
     code, out = c.guard("--remove")
-    w.case("служба не найдена — отказ всё равно снимается", код=(code == 0, out), файлы=(c.layout(tails=True) == OFF, c.layout(tails=True)))
+    w.case("служба не найдена — отказ всё равно снимается", код=(code == 0, out), файлы=c.lies(OFF, tails=True))
 
 
 def unreadable(w: World) -> None:
@@ -966,7 +994,8 @@ def unreadable(w: World) -> None:
         told = [c.guard("--dry-run"), c.guard()] if when == "включённый отказ" else []
         judged, named = c.run("guard-wall.py", "--db", c.db)
         code, out = c.guard("--remove")
-        checks[when] = (code == 0 and c.layout() == OFF and c.db.read_bytes() == b"\xff" * 5000, (code, out, c.layout()))
+        got = c.layout()
+        checks[when] = (code == 0 and got == OFF and c.db.read_bytes() == b"\xff" * 5000, (code, out, got))
         checks[f"{when}: слова снятия"] = ("не читается" in out and "Вернуть базу из копии" in out and "откроет любая программа" not in out, out)
         if told:
             checks["слова о нечитаемой базе"] = (all(rc == 2 and "не читается" in words and "--remove" in words for rc, words in told), told)
@@ -1029,7 +1058,7 @@ def moved_by_hand(w: World) -> None:
     w.case("файлы базы переложены на прежнее место руками: отказ снят, записи целы, включить можно снова", включение=(on[0] == 0, on[1]),
            журнал_был=("-wal" in tails, tails), проверка=(check[0] == 0 and "ℹ️ отказ чтения мимо службы выключен" in check[1], check[1]),
            снятие=(off[0] == 0 and "уже снят" in off[1], off[1]), файлы=(files == OFF, files), запись=(kept == [(7,)], kept),
-           снова=(again[0] == 0 and c.layout() == ON, (again[1], c.layout())))
+           снова=((got := c.layout()) == ON and again[0] == 0, (again[1], got)))
 
 
 def whole_check(w: World) -> None:
@@ -1094,8 +1123,9 @@ def two_commands(w: World) -> None:
             c.sql("CREATE TABLE by_hand (x)")
         data = sha(c.base)
         code, out = c.paused(place, other, *keys)
+        got = c.layout()
         checks[what] = (code == 0 and "ВТОРАЯ: 1" in out and "другая такая же команда" in out and "прождала 5.1 с" in out     # спит по 0,1 с
-                        and c.layout() == files and sha(c.base) == data, (code, out, c.layout()))
+                        and got == files and sha(c.base) == data, (code, out, got))
     w.case("две команды разом: вторая отказывает словами, первая доходит до конца", **checks)
     c = w.copy(enabled=True)
     step = c.scripts / "migrations" / STEP
@@ -1174,7 +1204,7 @@ def meanwhile(w: World, name: str) -> None:
     said = out.partition("КОНЕЦ ВТОРОЙ")[2]
     now = [ln for ln in said.splitlines() if "Сейчас: " in ln]
     w.case(name, код=(code == 1, out), слова=(all(x in said for x in ([words] if isinstance(words, str) else words)), out),
-           что_делать=(not now or "решает человек" in now[0] or "read-guard.py" in now[0], now), вторая=("ВТОРАЯ: 0" in out, out), файлы=(c.layout() == files, c.layout()),
+           что_делать=(not now or "решает человек" in now[0] or "read-guard.py" in now[0], now), вторая=("ВТОРАЯ: 0" in out, out), файлы=c.lies(files),
            база=(same and whole is True, (same, whole)))
 
 
@@ -1189,7 +1219,7 @@ def came_meanwhile(w: World) -> None:
             c.guard()
         code, out = c.paused("пока файл наш", other, *keys)
         w.case(f"Linux: программа открыла базу посреди {what}: перенос отменён, её запись цела", код=(code == 1, out),
-               слова=("начавшая работу в минуту переноса" in out, out), вторая=("ВТОРАЯ: 0" in out, out), файлы=(c.layout() == files, c.layout()),
+               слова=("начавшая работу в минуту переноса" in out, out), вторая=("ВТОРАЯ: 0" in out, out), файлы=c.lies(files),
                запись=(c.sql("SELECT x FROM by_hand") == [(7,)], c.sql("SELECT x FROM by_hand")))
 
 
@@ -1204,13 +1234,15 @@ def no_answer(w: World) -> None:
         c = w.copy(enabled=True)
         code, out = c.paused(place, "", "--remove")
         words = "система не отвечает", why, "там, где контур работает", "Ничего не изменено"
-        removal[place] = (code == 1 and all(x in out for x in words) and c.layout() == ON, (code, out, c.layout()))
+        got = c.layout()
+        removal[place] = (code == 1 and all(x in out for x in words) and got == ON, (code, out, got))
         c = w.copy()
         data = sha(c.db)
         for keys in (["--dry-run"], []):
             code, out = c.paused(place, "", *keys)
             words = "⛔ условие включения не выполнено: система не отвечает", why
-            enabling[f"{place} {keys}"] = (code == 1 and all(x in out for x in words) and c.layout() == OFF and sha(c.db) == data, (code, out, c.layout()))
+            got = c.layout()
+            enabling[f"{place} {keys}"] = (code == 1 and all(x in out for x in words) and got == OFF and sha(c.db) == data, (code, out, got))
     w.case(SILENT_REMOVAL, **removal)
     w.case(SILENT_ENABLING, **enabling)
 
@@ -1349,7 +1381,7 @@ def odd_path(w: World) -> None:
     asked, after, off = c.run("db-q.py", "SELECT count(*) FROM rules"), c.run("guard-wall.py", "--db", c.db), c.guard("--remove")
     w.case("в пути к контуру «#», «%» и пробел", проверка=(before[0] == 0, before[1]), включение=(on[0] == 0, on[1]), чтение=(asked[0] == 0, asked[1]),
            проверка_при_включённом=(after[0] == 0 and "указатель знает все" in after[1], after[1]), снятие=(off[0] == 0, off[1]),
-           файлы=(c.layout() == OFF, c.layout()))
+           файлы=c.lies(OFF))
 
 
 def same_words(w: World) -> None:
@@ -1625,8 +1657,8 @@ BREAKS = {
         {"обрыв включения: повтор доводит до конца, данные целы", "обрыв снятия: повтор доводит до конца, данные целы"}),
     "холостой прогон доводит оборванное включение до конца": ([("read-guard.py", "        if dry:\n", "        if False:\n")], interrupted,
                                                              {"обрыв включения: повтор доводит до конца, данные целы"}),
-    "снятие оставляет каталог": ([("read-guard.py", "        moved.parent.rmdir()\n", "        pass\n")], removed,
-                                 {"снятие: файл тот же, хвостов нет, повтор — «уже снят»", "служба не найдена — отказ всё равно снимается",
+    "снятие оставляет каталог": ([("read-guard.py", "    drop_empty(moved.parent)\n", "    pass\n")], removed,
+                                 {LET_GO, "снятие: файл тот же, хвостов нет, повтор — «уже снят»", "служба не найдена — отказ всё равно снимается",
                                   "команда без --db берёт базу своего контура"}),
     "без --db база ищется рядом с программой": (
         [("read-guard.py", "Path(a.db or HERE.parent / mezo_paths.DB_NAME)", "Path(a.db or HERE / mezo_paths.DB_NAME)")], removed,
@@ -1797,7 +1829,9 @@ for _broken, _was, _now, _held in (
 # открыт ли файл у другой программы, каждая система отвечает по-своему
 BREAKS |= {"занятый файл не отличён от прочих бед": (
     [("read-guard.py", '        if held or getattr(e, "winerror", None) == SHARING_VIOLATION:', "        if False:")], refusals,
-    {"включение отказано: программа открыла базу и простаивает"})} if os.name == "nt" else {"открыт ли файл, система не спрошена": (
+    {"включение отказано: программа открыла базу и простаивает"}),
+    "занятый каталог убирают с одной попытки": ([("read-guard.py", "or time.monotonic() > until:\n            return\n        with", "or True:\n            return\n        with")],
+                                                removed, {LET_GO})} if os.name == "nt" else {"открыт ли файл, система не спрошена": (
         [("read-guard.py", ASKED, "    if True:\n        yield lambda: True\n")], refusals,
         {"включение отказано: программа открыла базу и простаивает", "включение отказано: базу держит другая программа"})}
 if sys.platform == "linux":
