@@ -526,12 +526,6 @@ BAN_KEEP_CHARS = 600           # запрет длиннее — уже расс
 SIMILAR = 0.60                 # та же мера похожести, что у отчёта о сохранении (save-phoenix.py)
 
 
-def is_heading(line) -> bool:
-    """«## …» или черта с текстом. Чистая черта подходит и под второй образец, но заголовком не бывает."""
-    line = line.rstrip("\n")
-    return bool(HEADING_RE.match(line) or RULE_LINE_TEXT_RE.match(line) and not RULE_LINE_RE.match(line))
-
-
 def keep_bans(conn, role, section, layout):
     """Запреты уносимых кусков остаются в разделе: на месте куска, дословно, под своим заголовком.
 
@@ -563,12 +557,12 @@ def keep_bans(conn, role, section, layout):
             continue
         heading, stay, rest = None, [], []
         for line in text.splitlines(keepends=True):
-            heads = is_heading(line)
+            is_heading = HEADING_RE.match(line.rstrip("\n"))
             mark = mezo_memory.mark_of(line)
-            if heads:
+            if is_heading:
                 heading = line
             if not mark or mezo_memory.bare(line) in here:
-                if not heads:
+                if not is_heading:
                     rest.append(line)
                 continue
             why = goes(line, mark)
@@ -813,7 +807,7 @@ def still_standing(conn, role, section, piece):
     lines, inside, found, below = row[0].splitlines() if row else [], set(piece.splitlines()), {}, False
     for n in range(len(lines), 0, -1):
         line = lines[n - 1]
-        below = line in inside and bool(mezo_memory.mark_of(line) or (below and is_heading(line)))
+        below = line in inside and bool(mezo_memory.mark_of(line) or (below and HEADING_RE.match(line)))
         if below:
             found[line] = n
     return found

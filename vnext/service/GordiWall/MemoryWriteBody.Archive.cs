@@ -81,7 +81,7 @@ internal static partial class MemoryWriteBody
                 conn.Execute(InsertVersion, who.Role, section, rest, (long)PyText.Length(rest), at, who.Actor, reason,
                              (long)PyText.Length(before));
                 version = conn.LastRowId;
-                RememberChat(conn, p, who, version, chat, ByMove);
+                RememberChat(conn, p, who, version, chat);
             }
             var synced = SyncRecords(conn, p, who, section, rest, records);
             Commit(conn, p);
