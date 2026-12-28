@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""ПРИЁМКА словаря адресатов Э-Б: живые write-message.py и read-messages.py — карточка #258.
+r"""ПРИЁМКА словаря адресатов Э-Б (писатель-прототип + миграция) — карточка #258.
 
 🩸 ЧЕМ ОПЛАЧЕНО (замер живого поля 26.08): писатель делит имена только по запятой —
 8 склеек «CHROME CORE STUD» одной строкой лежат в живом поле, и отбор «только моё»
@@ -7,16 +7,21 @@ r"""ПРИЁМКА словаря адресатов Э-Б: живые write-mes
 отсутствующего «всем», невидимый для --to-me. Молчащий отказ читался как успех.
 
 Песочница = ПОДСТАВНАЯ база: схема живой без строк (этап Э6, карточка #680). Форма, в которой
-дефект существует (см. 08-addressee-dictionary.md Р4½), — это СХЕМА; роли приёмка сажает сама (mezo_stand.seed_roles).
+дефект существует (см. 08-addressee-dictionary.md Р4½), — это СХЕМА; склейки и обе формы «всем»
+приёмка сеет сама (seed_rows), роли сажает сама (mezo_stand.seed_roles).
 
 Случаи (различающий = обязан ответить ИНАЧЕ, а не одинаково):
   ① «A B C» через ПРОБЕЛ → три строки поля, склейки нет                 РАЗЛИЧАЮЩИЙ
   ② «A,B» через запятую → две строки                                    КОНТРОЛЬ
   ③ неизвестное имя → ОТКАЗ ДО записи, словарь назван, записки НЕТ      РАЗЛИЧАЮЩИЙ
   ④ «все» → свойство записки (broadcast=1), строки-адресата нет         РАЗЛИЧАЮЩИЙ
-  ⑤ живой ЧИТАТЕЛЬ на той же базе: --to-me широковещательную
-    НЕ показывает и НЕ падает                                           РАЗЛИЧАЮЩИЙ
+  ⑤ живой ЧИТАТЕЛЬ на мигрированной песочнице: --to-me широковещательную
+    НЕ показывает и НЕ падает от новой колонки                          РАЗЛИЧАЮЩИЙ
   ⑥ ОБРАТНЫЙ ХОД: словарь отключён → случай ③ зеленеет у сломанной      РАЗЛИЧАЮЩИЙ
+  ⑦а МИГРАЦИЯ на копии живой С ПОСЕВОМ: склейки разведены поимённо,
+    «всем» ПРИРОСЛО ровно на число нот ALL, чужие строки не убыли       РАЗЛИЧАЮЩИЙ
+  ⑦б повторный прогон миграции идемпотентен                             РАЗЛИЧАЮЩИЙ
+  ⑦в ОБРАТНЫЙ ХОД: пометка «всем» выключена → ⑦а краснеет               РАЗЛИЧАЮЩИЙ
   ⑧ Э-Г (карточка #260): critical БЕЗ основания → отказ, записки НЕТ    РАЗЛИЧАЮЩИЙ
   ⑨ Э-Г: critical С основанием → записан, основание ПЕРВОЙ строкой      КОНТРОЛЬ
 
@@ -39,9 +44,10 @@ import mezo_stand  # временный каталог убирается при
 HERE = pathlib.Path(__file__).resolve().parent
 # ⚡ ПЕРЕНАЦЕЛЕНО НА ЖИВОГО ПИСАТЕЛЯ 2026-08-27 (карточка #258, вторая половина сдана):
 # словарь адресатов перенесён из прототипа в живой инструмент, и приёмка обязана
-# испытывать ТО, ЧТО РАБОТАЕТ, а не то, что было черновиком. Черновики писателя и разового переноса
-# адресатов из пакета убраны вместе со случаями ⑦а–⑦в; номера остальных случаев прежние.
+# испытывать ТО, ЧТО РАБОТАЕТ, а не то, что было черновиком. Прототип остаётся в дереве
+# как история решения; гонять его дальше значило бы проверять копию вместо продукта.
 WRITER = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "write-message.py"
+MIGRATION = HERE / "migrate-addressee-vnext.py"
 READER = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "read-messages.py"
 LIVE_DB = mezo_paths.live_db()
 CASES = DIFFER = 0
@@ -57,6 +63,10 @@ def case(title, verdict, detail, differ=False):
 
 
 def run_tool(script, *args):
+    # PYTHONPATH на каталог инструментов: ослабленная копия миграции (случай ⑦в)
+    # живёт во временной папке и без этого умерла бы на импорте mezo_paths —
+    # а «упало на импорте» выглядит как «обратный ход показал красное», хотя
+    # ослабления никто не проверял.
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         [p for p in (str(HERE), env.get("PYTHONPATH", "")) if p])
@@ -72,6 +82,77 @@ def addressees(db, mid):
                        " ORDER BY role", (mid,)).fetchall()
     con.close()
     return rows
+
+
+def _has_broadcast(con):
+    return any(r[1] == "broadcast" for r in con.execute("PRAGMA table_info(messages)"))
+
+
+def seed_rows(db):
+    """Досеять в КОПИЮ то, что случай проверяет: склейку и обе формы «всем».
+
+    ⚠️ Без посева случай зависел от того, мигрирована ли живая база СЕГОДНЯ, —
+    то есть проверял не миграцию, а погоду. Сеем в копию: живой не касаемся.
+    Ноты берём с broadcast=0 — пометив уже помеченную, прироста не получишь
+    и проверка соврёт в зелёную сторону.
+
+    🩹 ДОГОН (пустой свежий контур пакета, карточка #667): на нём записок вовсе нет —
+    «меньше трёх пригодных, сеять не на чем» было бы ОТКАЗОМ там, где признак (миграция
+    склеек в раздельные строки) можно поставить и на СВОИХ записках. Не хватает —
+    заводим сами НАПРЯМУЮ INSERT (а не через write-message.py: он уже пишет через новые
+    поля --to/--cc, а здесь нужны легаси-строки ДО миграции, которые --to/--cc не оставляют).
+    """
+    con = sqlite3.connect(db)
+    condition = " WHERE COALESCE(broadcast,0)=0" if _has_broadcast(con) else ""
+    notes = [r[0] for r in con.execute(
+        f"SELECT id FROM messages{condition} ORDER BY id DESC LIMIT 3")]
+    while len(notes) < 3:
+        con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority)"
+                    " VALUES ('PROTO', datetime('now'), ?, '[]', 'normal')",
+                    ("посев приёмки #258: своя легаси-нота для миграции (копия пуста)",))
+        notes.append(con.execute("SELECT last_insert_rowid()").fetchone()[0])
+    glued_note, all_, vse_note = notes
+    for mid, role in ((glued_note, "CORE STUD"), (all_, "ALL"), (vse_note, "ВСЕ")):
+        con.execute("INSERT OR REPLACE INTO message_addressee(message_id, role, kind,"
+                    " linked_by) VALUES(?,?,?,'field')", (mid, role, "to"))
+    # Подставная база (Э6, карточка #680): чужих строк адресата на ней нет вовсе, и «чужие строки
+    # не убыли» в ⑦а сравнивало бы 0 с 0. Сеем одну обычную строку на отдельной записке.
+    foreign = con.execute("SELECT COUNT(*) FROM message_addressee WHERE role NOT LIKE '% %'"
+                          " AND role NOT IN ('ALL','ВСЕ')").fetchone()[0]
+    if not foreign:
+        con.execute("INSERT INTO messages (writer_role, timestamp, body_md, tags, priority)"
+                    " VALUES ('PROTO', datetime('now'), ?, '[]', 'normal')",
+                    ("посев приёмки #258: чужая строка адресата (копия пуста)",))
+        con.execute("INSERT INTO message_addressee(message_id, role, kind, linked_by)"
+                    " VALUES(last_insert_rowid(), 'COORD', 'to', 'field')")
+    con.commit()
+    con.close()
+    return {"glued": glued_note, "all": all_, "vse": vse_note}
+
+
+def measure(db):
+    """Величины ДО/ПОСЛЕ одной меркой — чтобы разность имела смысл."""
+    con = sqlite3.connect(f"file:{pathlib.Path(db).as_posix()}?mode=ro", uri=True)
+    values = {}
+    values["склеек"] = con.execute("SELECT COUNT(*) FROM message_addressee"
+                              " WHERE role LIKE '% %' OR role IN ('ALL','ВСЕ')").fetchone()[0]
+    if _has_broadcast(con):
+        values["всем"] = con.execute("SELECT COUNT(*) FROM messages"
+                                " WHERE COALESCE(broadcast,0)=1").fetchone()[0]
+        values["all_ноты"] = con.execute(
+            "SELECT COUNT(DISTINCT message_id) FROM message_addressee"
+            " WHERE role IN ('ALL','ВСЕ') AND message_id IN"
+            " (SELECT id FROM messages WHERE COALESCE(broadcast,0)=0)").fetchone()[0]
+    else:
+        values["всем"] = 0
+        values["all_ноты"] = con.execute(
+            "SELECT COUNT(DISTINCT message_id) FROM message_addressee"
+            " WHERE role IN ('ALL','ВСЕ')").fetchone()[0]
+    values["чужие"] = con.execute("SELECT COUNT(*) FROM message_addressee"
+                             " WHERE role NOT LIKE '% %'"
+                             " AND role NOT IN ('ALL','ВСЕ')").fetchone()[0]
+    con.close()
+    return values
 
 
 def refuse_without_service() -> None:
@@ -109,6 +190,73 @@ def main() -> int:
         # Подставная база (Э6, карточка #680): реестр ролей пуст вовсе — сажаем и пишущую роль
         # PROTO, и адресата COORD; отметка прочитанного с нуля нужна читателю случая ⑤ (CORE).
         mezo_stand.seed_roles(db, ["PROTO", "COORD", "CORE", "STUD"])
+        # 🩸 ПОЧИНЕНО 2026-08-27 09:02 UTC (замер @COORD, записка #3926 §③⑥). Прежняя
+        # редакция ⑦а НАДЕЯЛАСЬ на состояние живой базы: ждала «склеек до > 0» и
+        # «всем ПОСЛЕ = числу нот ALL ДО». Оба ожидания были верны ровно до того часа,
+        # когда живую МИГРИРОВАЛИ моей же рукой (26.08 21:22 UTC): в копии склеек стало 0,
+        # а «всем» пришло уже равным 28 — и случай покраснел НАВСЕГДА, при исправной
+        # миграции. Сторож, кричащий на исправном, учит не слышать крик.
+        # Починка тройная, и третье нашлось попутно:
+        #   ① случай СЕЕТ сам то, что проверяет, вместо надежды на чужое состояние;
+        #   ② «всем» меряется ПРИРОСТОМ, а не абсолютом — прирост не зависит от того,
+        #      мигрирована живая или нет, и потому переживает собственную починку;
+        #   ③ подпись обещала «чужого не убыло», а величины чужие_до/чужие_после
+        #      СНИМАЛИСЬ И НЕ СРАВНИВАЛИСЬ НИ РАЗУ — обещание без проверки читается
+        #      как проверка, причём снятая величина рядом делает вид, что она сверена.
+        seed = seed_rows(db)
+        before = measure(db)
+
+        # ⑦а МИГРАЦИЯ — сперва: писатель требует колонку broadcast.
+        code, output = run_tool(MIGRATION, "--db", str(db))
+        after = measure(db)
+        growth = after["всем"] - before["всем"]
+        by_name = {role for role, _ in addressees(db, seed["glued"])}
+        ok &= case("⑦а миграция: склейки разведены поимённо, «всем» приросло ровно на число"
+                   " нот ALL, чужие строки не убыли",
+                   code == 0 and before["склеек"] > 0 and after["склеек"] == 0
+                   and growth == before["all_ноты"] and before["all_ноты"] > 0
+                   and {"CORE", "STUD"} <= by_name
+                   and after["чужие"] >= before["чужие"],
+                   f"код {code}; склеек {before['склеек']}→{after['склеек']} ·"
+                   f" нот ALL было {before['all_ноты']}, «всем» {before['всем']}→{after['всем']}"
+                   f" (прирост {growth}) · чужих {before['чужие']}→{after['чужие']} ·"
+                   f" из склейки легли: {sorted(by_name)}", differ=True)
+
+        # ⑦б идемпотентность: второй прогон ничего не меняет и не падает.
+        code2, output2 = run_tool(MIGRATION, "--db", str(db))
+        ok &= case("⑦б повторная миграция — идемпотентна",
+                   code2 == 0 and "уже есть" in output2 and "склеек нет" in output2,
+                   f"код {code2}; миграция, падающая на втором прогоне, учит бояться прогонов",
+                   differ=True)
+
+        # ⑦в ОБРАТНЫЙ ХОД: ослабляем РОВНО ту ветку, которую стережёт ⑦а, — пометку
+        # «всем». Без него ⑦а доказывает лишь, что числа сошлись, а не что их что-то
+        # держит: прежняя редакция ⑦а сошлась бы и с выключенной пометкой, потому что
+        # сравнивала абсолют с абсолютом.
+        db2 = d / "sand-reverse.db"
+        mezo_stand.empty_db(LIVE_DB, db2)
+        seed_rows(db2)
+        before2 = measure(db2)
+        migration_text = MIGRATION.read_text(encoding="utf-8")
+        CHUNK = 'con.execute("UPDATE messages SET broadcast=1 WHERE id=?", (mid,))'
+        if migration_text.count(CHUNK) != 1:
+            ok &= case("⑦в ОБРАТНЫЙ ХОД: ослабить пометку «всем»", False,
+                       f"⛔ строка пометки найдена {migration_text.count(CHUNK)} раз —"
+                       " ослабление НЕ состоялось. Молчание тут читалось бы как успех:"
+                       " обратный ход, который нельзя заставить сработать, — украшение",
+                       differ=True)
+        else:
+            weak_copy = d / "migrate-weak.py"
+            weak_copy.write_text(migration_text.replace(CHUNK, "pass  # ОСЛАБЛЕНО приёмкой ⑦в"),
+                              encoding="utf-8")
+            code3, _ = run_tool(weak_copy, "--db", str(db2))
+            after2 = measure(db2)
+            growth2 = after2["всем"] - before2["всем"]
+            ok &= case("⑦в ОБРАТНЫЙ ХОД: пометка «всем» выключена → ⑦а обязана провалиться",
+                       code3 == 0 and before2["all_ноты"] > 0 and growth2 != before2["all_ноты"],
+                       f"код {code3}; ждали прирост {before2['all_ноты']}, получили {growth2}"
+                       " — эта разница и есть то, что стережёт ⑦а", differ=True)
+
         # ① пробелы — разделитель.
         code, output = run_tool(WRITER, "--db", str(db), "--role", "PROTO",
                             "--body", "проба Р1", "--to", "COORD CORE STUD")
@@ -157,7 +305,7 @@ def main() -> int:
                    f"код {code}; «всем» — свойство ноты; ВЛАДЕЛЕЦ лёг строкой: {addressees(db, mid)}",
                    differ=True)
 
-        # ⑤ живой читатель на той же базе.
+        # ⑤ живой читатель на мигрированной песочнице.
         # 🩹 ДОГОН (пустой свежий контур пакета, карточка #667): CORE там не значится
         # читателем (read_cursors пуст кроме COORD) — ридер честно отказывает незнакомой
         # роли без --register. На уже знакомой роли (живой контур) --register не делает
@@ -166,7 +314,7 @@ def main() -> int:
                                   "--register")
         ok &= case("⑤ живой read-messages --to-me на песочнице: не падает, «всем»-ноту не выдаёт",
                    code5 == 0 and "проба Р4" not in output5,
-                   f"код {code5}; свойство «всем» не ломает читателя, широковещательное"
+                   f"код {code5}; новая колонка не ломает читателя, широковещательное"
                    " не выдаётся за личное", differ=True)
 
         # ⑥ ОБРАТНЫЙ ХОД: словарь отключён → случай ③ зеленеет у сломанной.

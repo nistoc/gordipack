@@ -70,8 +70,9 @@
   · --back СТАВИТ ВЕРСИЮ, КОТОРАЯ СТОЯЛА ДО ПОСЛЕДНЕГО ОБНОВЛЕНИЯ. Её commit берётся из meta.template_previous — туда
     его пишет --apply, когда меняет версию; дальше всё как у --rev. Служба берётся только та самая, что стояла: её сборка
     лежит в <каталог базы>/wall; сборки нет или она не та — отказ, а не новая сборка. Назад НЕ идут: шаги схемы, правила
-    свода и навыки, а также файлы, которых в прежней версии не было. В конце прежний set-rule.py читает свод правил:
-    не прочитал — код 1 и команда, возвращающая новую версию.
+    свода и навыки, а также файлы, которых в прежней версии не было. Кроме обработчиков hook: файл в scripts/hooks работает,
+    пока лежит там, поэтому он переносится в <каталог базы>/released/<дата-время UTC>/hooks/. В конце прежний set-rule.py
+    читает свод правил: не прочитал — код 1 и команда, возвращающая новую версию.
   · ⛔ без --apply не пишется ничего.
 """
 from __future__ import annotations
@@ -1162,7 +1163,7 @@ def main() -> int:
                     help="вернуть инструменты и службу версии, которая стояла до последнего обновления: "
                          "commit берётся из записи контура. Без --apply — план. Повторный --back "
                          "возвращает на новую. Шаги схемы, правила свода и файлы, которых в той "
-                         "версии не было, остаются")
+                         "версии не было, остаются; обработчики hook уходят в <каталог базы>/released/")
     ap.add_argument("--record-source", action="store_true",
                     help="ЗАПИСАТЬ meta.template_source этим --source, даже если источник "
                          "уже записан. Без флага источник в meta трогается только при первой "
@@ -1617,8 +1618,11 @@ def main() -> int:
         shipped = {fingerprint_key(rel) for rel in src_index}
         left_behind = [rel for rel in map(pathlib.Path, sorted(set(fingerprints) - shipped))
                        if (second_dir is not None or not is_second_rel(rel)) and dest_of(rel).exists()]
+        # Обработчик hook работает, пока лежит в папке: оставленный, он отказывал бы командам и после возврата
+        leaving = [rel for rel in left_behind if rel.parts[0] == "hooks"]
         for rel in left_behind:
-            print(f"   · {show_name(rel):40} в этой версии пакета его нет — остаётся как есть{where(rel)}")
+            fate = f"уйдёт в {keep_hint}/<дата-время UTC>/" if rel in leaving else "остаётся как есть"
+            print(f"   · {show_name(rel):40} в этой версии пакета его нет — {fate}{where(rel)}")
         steps_ahead = sorted({rel.stem for rel in left_behind if rel.parts[0] == "migrations"} & applied_steps(db))
         if steps_ahead:
             print(f"⚠️ Шаги схемы, которых в этой версии нет, а в базе они применены: {', '.join(steps_ahead)}. Назад они не "
@@ -1725,10 +1729,9 @@ def main() -> int:
 
         # ⚖️ --release: прежний текст копируется и СВЕРЯЕТСЯ ДО того, как встанет хоть один файл
         # пакета. Копия не совпала — выход, контур не тронут (кроме уже сделанных копий).
-        keep_dir = None
+        keep_dir = (pathlib.Path(db).resolve().parent / RELEASED_DIR_NAME
+                    / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime()))
         if released:
-            keep_dir = (pathlib.Path(db).resolve().parent / RELEASED_DIR_NAME
-                        / time.strftime("%Y%m%d-%H%M%SZ", time.gmtime()))
             for rel in released:
                 was = dest_of(rel)
                 kept = keep_dir / "second-dir" / rel.name if is_second_rel(rel) else keep_dir / rel
@@ -1775,6 +1778,9 @@ def main() -> int:
         for rel in taking:
             dest_of(rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_index[rel], dest_of(rel))
+        for rel in leaving:
+            (keep_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(dest_of(rel), keep_dir / rel)
         # 🪤 ОТПЕЧАТОК ОБНОВЛЯЕТСЯ ТОЛЬКО У ТОГО, ЧТО МЫ ПОЛОЖИЛИ САМИ. Первая редакция
         # переписывала отпечатки ВСЕХ файлов подряд — в том числе тех, что роль правила
         # у себя и которые мы честно не тронули. Их правка становилась «тем, что мы
@@ -1782,7 +1788,7 @@ def main() -> int:
         # ⇒ Обещание сохранности держалось бы ровно один заход. Поймано приёмкой (⑧),
         # а не рассуждением: контроль без отпечатков проходил, потому что отпечатки
         # тут же появлялись заново.
-        updated_fingerprints = dict(fingerprints)
+        updated_fingerprints = {key: value for key, value in fingerprints.items() if pathlib.Path(key) not in leaving}
         for rel in taking:
             mine = dest_of(rel)
             if mine.exists():
@@ -1834,6 +1840,9 @@ def main() -> int:
             print(f"⇄ отдано пакету по --release: {len(released)} — "
                   + " · ".join(show_name(x) for x in released))
             print(f"   прежний текст сохранён: {keep_dir.as_posix()}")
+        if leaving:
+            print(f"⇄ обработчики hook, которых в версии {rev} нет, перенесены в {(keep_dir / 'hooks').as_posix()}: "
+                  + " · ".join(rel.name for rel in leaving))
         if own_edits:
             print(f"✋ НЕ тронуто твоих правок: {len(own_edits)} — "
                   + " · ".join(show_name(x) + ("  (второй каталог)" if is_second_rel(x) else "")

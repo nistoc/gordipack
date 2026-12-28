@@ -98,9 +98,9 @@ def run_cases(tool=None):
               pack, install, container, tool)
 
         # ③ законное отсутствие: берём настоящее имя из перечня проверки
-        pack, install, container = stand(root / "c3", ["migrate-live.py", "a.py"], ["a.py"])
+        pack, install, container = stand(root / "c3", ["feed-index.py", "a.py"], ["a.py"])
         check("③ законное отсутствие не даёт провала и печатается с причиной",
-              0, ["законных отсутствий 1", "migrate-live.py", "2026-11-14"],
+              0, ["законных отсутствий 1", "feed-index.py", "2026-08-27"],
               ["ОТСТАВАНИЕ УСТАНОВКИ"], pack, install, container, tool)
 
         # ④ одно имя, два места: установлено в ПЕРВОМ наборе — не отставание
@@ -109,9 +109,9 @@ def run_cases(tool=None):
               0, ["отставания установки нет"], ["x.py"], pack, install, container, tool)
 
         # ⑤ протухшее оправдание: имя из перечня УСТАНОВЛЕНО
-        pack, install, container = stand(root / "c5", ["migrate-live.py"], ["migrate-live.py"])
+        pack, install, container = stand(root / "c5", ["feed-index.py"], ["feed-index.py"])
         check("⑤ протухшее оправдание: установленное объявлено отсутствующим — ошибка",
-              1, ["перечень законных отсутствий ПРОТУХ", "migrate-live.py"], [],
+              1, ["перечень законных отсутствий ПРОТУХ", "feed-index.py"], [],
               pack, install, container, tool)
 
         # ⑥ сверять нечем: каталога пакета нет — слова, и НЕ «отставания нет»
@@ -124,7 +124,7 @@ def run_cases(tool=None):
         #    в первом наборе, и которого НЕТ в перечне — обязано попасть в красное,
         #    даже когда рядом есть законные. Иначе перечень гасил бы соседей.
         pack, install, container = stand(root / "c7",
-                                         ["migrate-live.py", "лишний.py"], [])
+                                         ["feed-index.py", "лишний.py"], [])
         check("⑦ законное рядом с отставшим не гасит отставшего",
               1, ["ОТСТАВАНИЕ УСТАНОВКИ: 1", "лишний.py", "законных отсутствий 1"], [],
               pack, install, container, tool)

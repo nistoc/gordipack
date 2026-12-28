@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break;vnext/prototype/bite-feed-named.py;vnext/prototype/bite-install-lag.py;vnext/prototype/bite-breaks-in-copies.py;vnext/prototype/bite-all-verdict.py;vnext/prototype/bite-fresh-circuit.py;vnext/prototype/bite-dangling-refs.py"}, {"n": 2, "calls": "vnext/prototype/bite-addressee-dictionary.py;vnext/prototype/bite-rules-named.py;vnext/prototype/bite-wall-readers.py;vnext/prototype/bite-plain-words.py;vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-periscope-read.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-hooks-update.py;vnext/prototype/bite-hooks-entry.py;vnext/prototype/bite-pipe-hook.py;vnext/prototype/bite-checks-read.py;vnext/prototype/bite-verify-install.py;vnext/prototype/bite-guard-verify-line.py"}, {"n": 2, "calls": "vnext/prototype/bite-hooks-install.py;vnext/prototype/bite-python-stdin.py --break;vnext/prototype/bite-clean-words.py;vnext/prototype/bite-fresh-circuit.py;vnext/prototype/bite-read-guard.py --break"}]
     defaults:
       run:
         shell: bash
