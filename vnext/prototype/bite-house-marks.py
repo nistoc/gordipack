@@ -254,6 +254,13 @@ class Stand:
         return subprocess.run([sys.executable, "-X", "utf8", *words[1:]], capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=180, env=mezo_stand.stand_env(self.neighbour.parent, MEZO_ROLE=ME, PYTHONDONTWRITEBYTECODE="1"))
 
+    def near_rule(self) -> tuple:
+        """Текст и замок правила stand-rule у соседа."""
+        con = sqlite3.connect(self.near)
+        row = con.execute("SELECT body, locked_by FROM rules WHERE rule_key = 'stand-rule'").fetchone()
+        con.close()
+        return row
+
     def without_mark(self) -> list:
         """Запросы, которыми лента теряет столбец пометки: представления на него ссылаются и мешают его снять."""
         con = sqlite3.connect(self.clean)
@@ -712,11 +719,11 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
              and "Правило lent-rule заперто" not in said and not any("--locked-by" in line for line in commands.values())
              and all('--authorized-by <КТО_РАЗРЕШИЛ> ' in line for line in commands.values()), tail(packed) + said)
         look, put = stand.accept(commands.get("stand-rule", "")[:-len("--apply")]), stand.accept(commands.get("stand-rule", ""))
-        con = sqlite3.connect(stand.near)
-        body, lock = con.execute("SELECT body, locked_by FROM rules WHERE rule_key = 'stand-rule'").fetchone()
-        con.close()
+        body, lock = stand.near_rule()
+        eased = stand.accept(commands.get("stand-rule", "").replace("--apply", "--locked-by coord --apply"))
         case("㉓", "сосед применяет запертое сам: о слове владельца предупреждён, текст новый, замок прежний", look.returncode == put.returncode == 0
              and "ПРАВИЛО ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ" in look.stdout and body.startswith("📦 ПЕРЕНЕСЕНО") and lock == " Owner", f"{tail(look)} · {tail(put)}")
+        case("㉓", "тем же текстом с --locked-by coord замок снимается", eased.returncode == 0 and stand.near_rule() == (body, "coord"), tail(eased))
         stand.fresh_near()
         for empty in ("", " "):
             same("㉓", f"--invited «{empty}»: отказ, к соседу не ходили", program("share-rules.py", "--db", stand.db, *INVITED[:-1], empty), [], code=1,
@@ -796,7 +803,7 @@ SERVICE_BREAKS = (
     ("прежний адрес в историю не уходит", "ReadSession.cs", "note, transcript_id, :actor FROM role_sessions WHERE role = :role", "note, transcript_id, :actor FROM role_sessions WHERE 0 AND role = :role", "⑦"),
     ("таблица снимков не заводится", "ReadSession.cs", "CREATE TABLE IF NOT EXISTS stats_log", "CREATE TEMP TABLE IF NOT EXISTS stats_log", "⑧"),
     ("отметка ложится по частям", "ReadSession.cs", '            db.Exec("BEGIN IMMEDIATE");\n            foreach (var step in steps)', '            db.Exec("BEGIN IMMEDIATE"); db.Exec("COMMIT");\n            foreach (var step in steps)', "⑪"),
-    ("отметка ложится по частям: конец", "ReadSession.cs", 'total_changes()")[0][0]!;\n            db.Exec("COMMIT");', 'total_changes()")[0][0]!;', "⑪"),
+    ("отметка до базы не доходит", "ReadSession.cs", 'total_changes()")[0][0]!;\n            db.Exec("COMMIT");', 'total_changes()")[0][0]!;', "①"),
     ("помечена и чужая записка", "FeedWriteBody.Resolve.cs", r"WHERE id = ? AND tags LIKE '%\"DWERR\"%'", "WHERE id = ?", "⑯"),
     ("пометки ложатся по одной", "FeedWriteBody.Resolve.cs", "            conn.Execute(MarkResolved, id);", "            conn.Commit(); conn.Execute(MarkResolved, id);", "⑰"),
     ("правило соседу без строки журнала правок", "RulesTransferBody.cs", '                SetRuleBody.LogEdit(conn, $"контур {donor}", key, old);', "                _ = old;", "⑱"),
@@ -806,6 +813,7 @@ SERVICE_BREAKS = (
     ("замок с датой служба не узнаёт", "SetRuleBody.cs", r"\A\s*owner\b", r"\A\s*owner\z", "㉓"),
     ("замок другим регистром служба не узнаёт", "SetRuleBody.cs", r'owner\b", RegexOptions.IgnoreCase | ', r'owner\b", ', "㉓"),
     ("set-rule.py о замке владельца молчит", "SetRuleBody.cs", "if (old is not null && OwnerLocked(old[1])", "if (old is not null && OwnerLocked(null)", "㉓"),
+    ("set-rule.py замок из команды не берёт", "SetRuleBody.cs", "!string.IsNullOrEmpty(a.LockedBy) ? a.LockedBy : old", "old", "㉓"),
     ("просьбу без слов служба принимает", "RulesTransferBody.cs", "if (string.IsNullOrWhiteSpace(invited))", "if (invited.Length == 0)", "㉓"),
     ("новое правило приехало запертым", "RulesTransferBody.cs", "VALUES (?,?,'coord',1", "VALUES (?,?,'owner',1", "⑱"),
     ("чем попросили, в правило не легло", "RulesTransferBody.cs", "; чем попросили: {invited}", "", "㉔"),

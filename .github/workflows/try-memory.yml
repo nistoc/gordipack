@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-house-marks.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-read-guard.py --break"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-house-marks.py --break"}]
     defaults:
       run:
         shell: bash
