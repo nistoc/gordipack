@@ -27,6 +27,7 @@ import json
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -665,6 +666,7 @@ def case_call(run) -> tuple:
     w.do(run, db, "save", body=text)
     prepare(run, where, None, "again")
     score(run, where, without(BAN), folder="again")
+    time.sleep(1.1)     # сохранённое в одну секунду с prepare программа считает прочитанным на экзамене
     saved = w.do(run, db, "save", body=f"{text}склад закрывают в семь\n")      # память сохранена, а экзамена с тех пор не было
     missed = shown(run, where, None)
     listed = command(run, where, missed[0], "last")
