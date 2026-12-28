@@ -229,7 +229,7 @@ GROUPS_TITLES = {
 }
 
 # Помощник копии службы: какая поломка включена. Вкладывается в копию BridgeGroupsBody.cs перед Exists.
-SWITCH_ANCHOR = "    /// <summary>Path.exists() у Python: есть файл или каталог с таким путём.</summary>\n"
+SWITCH_ANCHOR = "    /// <summary>Path.exists() у Python: есть файл или каталог с таким путём. База, уехавшая на новое место, тоже есть.</summary>\n"
 SWITCH_HELPER = (
     GROUPS_FILE, SWITCH_ANCHOR,
     "    /// <summary>Нарочная поломка приёмки bite-bridge-layouts.py: включена переменной среды.</summary>\n"

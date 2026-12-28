@@ -322,6 +322,7 @@ def print_summary(rows: list[dict]) -> dict:
 
 
 def main() -> int:
+    global FIND_PHOENIX, READ_PHOENIX
     ap = argparse.ArgumentParser(
         description="Замер критерия ② карточки #525: поиск по памяти (find-phoenix.py) "
                      "вместо чтения раздела целиком (read-phoenix.py) — сколько знаков "
@@ -339,6 +340,9 @@ def main() -> int:
     ap.add_argument("--actor", default=None,
                      help="кто ищет — роль руки (отдельно от --role: чья память); "
                           "без флага берётся переменная среды MEZO_ROLE, нет и её — отказ")
+    ap.add_argument("--tool-dir", default=str(FIND_PHOENIX.parent),
+                     help="каталог, где лежат find-phoenix.py и read-phoenix.py "
+                          "(по умолчанию — инструменты контура)")
     ap.add_argument("--use-section", dest="use_section", action="store_true",
                      help="передавать find-phoenix.py раздел из набора как фильтр "
                           "--section (прежнее поведение); по умолчанию ВЫКЛЮЧЕНО — "
@@ -354,6 +358,7 @@ def main() -> int:
               "Ни один запрос не запускался.", file=sys.stderr)
         return 2
 
+    FIND_PHOENIX, READ_PHOENIX = (Path(args.tool_dir) / tool.name for tool in (FIND_PHOENIX, READ_PHOENIX))
     if not FIND_PHOENIX.exists():
         print(f"⛔ поиск не запускается: инструмент не найден: {FIND_PHOENIX}", file=sys.stderr)
         return 1

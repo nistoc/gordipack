@@ -246,7 +246,8 @@ def _conn_mezo_dir(conn):
     try:
         for _seq, name, file in conn.execute("PRAGMA database_list").fetchall():
             if name == "main" and file:
-                return Path(file).resolve().parent
+                path = Path(file).resolve()
+                return (mezo_paths.pointer_of(path) or path).parent
     except sqlite3.Error:
         pass
     return None
