@@ -6,11 +6,13 @@
 
 ЧТО СУДИТСЯ. Строки .claude/settings.json идут вместе с файлами версии: обновление ставит и меняет их, возврат к версии без
 hook снимает, снятое руками не возвращается без --restore-hooks, выключенный обработчик (--hook-off) обновлением не включается.
+Обработчик, которого в прежней версии нет, при возврате уходит из папки: иначе он отказывал бы командам и дальше.
 
-СТЕНД. Учебный пакет — репозиторий git из трёх версий, контур и служба — устройством bite-update-tools-back.py:
+СТЕНД. Учебный пакет — репозиторий git из четырёх версий, контур и служба — устройством bite-update-tools-back.py:
   первая   установщик, который о строках hook не знает, и ни одного обработчика (так устроены прежние выпуски);
   вторая   испытуемый установщик, настоящие mezo_hooks.py и entry.py, обработчики pipe_output (Bash) и ending (Stop);
-  третья   pipe_output слушает и PowerShell.
+  третья   pipe_output слушает и PowerShell;
+  четвёртая   новый обработчик python_stdin отказывает любой команде Bash.
 В настройках контура с начала стоят прежняя строка пакета и чужая команда. Сами правила сведения судит bite-hooks-install.py.
 
 Поломки — в BREAKS: замена в установщике и случай, который обязан её заметить; под поломкой повторяется только он.
@@ -24,6 +26,7 @@ import importlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -42,8 +45,8 @@ OLD_LINE = {"matcher": "Bash",
 START = {"model": "opus", "hooks": {"PreToolUse": [OLD_LINE, FOREIGN]}}
 
 
-def handler(events: dict) -> str:
-    return f"EVENTS = {events!r}\n\n\ndef handle(event, contour):\n    return None\n"
+def handler(events: dict, reply: dict | None = None) -> str:
+    return f"EVENTS = {events!r}\n\n\ndef handle(event, contour):\n    return {reply!r}\n"
 
 
 def knows_no_hooks(tool: str) -> str:
@@ -61,7 +64,8 @@ def versions(tool: str) -> list[dict]:
     second = {"scripts/update-tools.py": tool, **{f"scripts/{name}": text for name, text in own.items()},
               "scripts/hooks/pipe_output.py": handler({"PreToolUse": "Bash"}), "scripts/hooks/ending.py": handler({"Stop": ""})}
     third = {"scripts/hooks/pipe_output.py": handler({"PreToolUse": "Bash|PowerShell"})}
-    return [first, second, third]
+    fourth = {"scripts/hooks/python_stdin.py": handler({"PreToolUse": "Bash"}, {"deny": "учебный отказ"})}
+    return [first, second, third, fourth]
 
 
 class Contour(back.Contour):
@@ -78,6 +82,16 @@ class Contour(back.Contour):
     def ours(self, event: str) -> list[str | None]:
         """Отборы наших строк события."""
         return [g.get("matcher") for g in self.settings()["hooks"].get(event, []) if "entry.py" in str(g)]
+
+    def denies(self) -> bool:
+        """Откажет ли контур команде Bash: событие подаётся командой, стоящей в его настройках."""
+        [hook] = [g["hooks"][0] for g in self.settings()["hooks"]["PreToolUse"] if "entry.py" in str(g)]
+        event = {"hook_event_name": "PreToolUse", "session_id": "chat-1", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+        r = subprocess.run([sys.executable, *hook["args"][:3], str(self.scripts / "hooks" / "entry.py")], input=json.dumps(event).encode(),
+                           capture_output=True, timeout=120, env=mezo_stand.stand_env(self.root))
+        if r.returncode:
+            raise ValueError(f"входная программа вышла с кодом {r.returncode}: {r.stderr.decode('utf-8', 'replace')[-300:]}")
+        return b'"deny"' in r.stdout
 
     def record(self) -> dict:
         return json.loads(self.meta("template_hooks") or "{}")
@@ -188,7 +202,23 @@ def version_without_hooks(w: Contour, said: list, home: Path):
                "файл назван": "НЕ возвращена" in out and "/vnext-tools/hook-pipe-tool-output.py" in out}
         checks |= {f"{way[0]}, файла нет: {what}": ok for what, ok in got.items()}
         told += out if not all(got.values()) else ""
-    return checks, told
+
+    c = w.copy("one-less")
+    newcomer, own = (c.scripts / "hooks" / f"{name}.py" for name in ("python_stdin", "own"))
+    own.write_text(handler({"Stop": ""}), encoding="utf-8")         # обработчик самого контура
+    c.run("--rev", c.commits[3], "--apply")
+    denied, text = c.denies(), newcomer.read_bytes()
+    code, out = c.run("--back", "--apply")
+    kept = c.mez.glob("released/*/hooks/python_stdin.py")
+    known = json.loads(c.meta("template_files_sha"))
+    checks |= {"новый обработчик отказывал": denied, "после возврата команда проходит": code == 0 and not c.denies(),
+               "он лежит в копии": [p.read_bytes() for p in kept] == [text] and not newcomer.exists(),
+               "он назван": "обработчики hook, которых в версии" in out and out.count("python_stdin.py") == 2,
+               "проверка установки его не ждёт": "hooks/python_stdin.py" not in known and "hooks/ending.py" in known,
+               "обработчик контура на месте": own.is_file()}
+    code, out2 = c.run("--back", "--apply")
+    checks["снова вперёд — снова отказывает"] = code == 0 and c.denies()
+    return checks, told + out + out2
 
 
 def switched_off(w: Contour, said: list, home: Path):
@@ -257,7 +287,8 @@ CASES = {
           new_version_updates),
     "③": ("снятая руками названа и не возвращена; --restore-hooks возвращает её без источника", removed_by_hand),
     "④": ("версия без hook, названная или взятая --back: строки пакета сняты, прежняя возвращена, чужая цела; файла прежней нет — строка не "
-          "ставится, а файл назван", version_without_hooks),
+          "ставится, а файл назван; обработчик, которого в прежней версии нет, уходит в копию и команд не останавливает, при новом "
+          "обновлении возвращается", version_without_hooks),
     "⑤": ("выключенный обработчик обновлением не включается; включают один — другой остаётся выключен", switched_off),
     "⑥": ("негодный файл настроек обновления не останавливает и остаётся как был", unreadable_settings),
     "⑦": ("строку меняли руками: выключить или включить по имени — отказ с готовой командой, а не «записано»",
@@ -275,6 +306,14 @@ BREAKS = {
     "негодный файл роняет обновление": ("        except hooks.SettingsRefused as e:", "        except KeyError as e:", "⑥"),
     "при --back строки не снимаются": ("if hooks_plan and write_hooks(hooks, hooks_plan, db):",
                                        "if hooks_plan and not a.back and write_hooks(hooks, hooks_plan, db):", "④"),
+    "обработчик новой версии остаётся работать": ('leaving = [rel for rel in left_behind if rel.parts[0] == "hooks"]', "leaving = []", "④"),
+    "обработчик новой версии удалён без копии": ("shutil.move(dest_of(rel), keep_dir / rel)", "dest_of(rel).unlink()", "④"),
+    "ушедший обработчик не назван": ("        if leaving:\n", "        if False:\n", "④"),
+    "ушедший обработчик остался в записи установки": ("pathlib.Path(key) not in leaving and ", "", "④"),
+    "вместе с ним уходит обработчик контура": ('rel for rel in left_behind if rel.parts[0] == "hooks"',
+                                               'rel for rel in (p.relative_to(tools) for p in tools.glob("hooks/*.py"))'
+                                               ' if rel not in src_index', "④"),
+    "вперёд обработчик не возвращается": ("                new_files.append(rel)\n", "                a.back or new_files.append(rel)\n", "④"),
     "при --back о пропавшем файле молчит": (".join(hooks_plan.words)", ".join([] if a.back else hooks_plan.words)", "④"),
     "включение одного включает всех": ("- set(a.hook_on))", '- set(record.get("off", []) if a.hook_on else []))', "⑤"),
     "выключение поверх правленой строки «записано»": ("    if held:\n", "    if False:\n", "⑦"),

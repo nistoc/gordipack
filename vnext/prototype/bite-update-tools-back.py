@@ -483,10 +483,10 @@ BREAKS = {
                                           "            shutil.copy2(src_index[rel], dest_of(rel))\n"
                                           "        for rel in [] if a.back else left_behind:\n            dest_of(rel).unlink()\n")],
                                         {"ушедший из пакета файл остаётся у контура", "убранный руками снят с учёта"}),
-    "второй каталог при снятии забыт": ([("                   if (second_dir is not None or not is_second_rel(rel)) and not dest_of",
-                                          "                   if not is_second_rel(rel) and not dest_of")],
+    "второй каталог при снятии забыт": ([("if rel not in leaving and (second_dir is not None or not is_second_rel(rel)) and",
+                                          "if rel not in leaving and not is_second_rel(rel) and")],
                                         {"убранный руками снят с учёта"}),
-    "строка убранного файла остаётся": ([(" if pathlib.Path(key) not in removed}", "}")], {"убранный руками снят с учёта"}),
+    "строка убранного файла остаётся": ([(" and pathlib.Path(key) not in removed}", "}")], {"убранный руками снят с учёта"}),
     "шаги схемы не названы": ([("        if steps_ahead:", "        if False:")], {"шаг схемы назван"}),
     "отказ записи не замечен": ([("        if refusing:", "        if False:")],
                                 {"отказ записи на новой таблице", "прежняя служба не поймёт отказа"}),
