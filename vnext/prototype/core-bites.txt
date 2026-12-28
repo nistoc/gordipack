@@ -355,11 +355,11 @@ bite-find-phoenix-layouts.py             Г1     own  0 6 0
 bite-fresh-circuit.py                    Г2     own   0 46 1
 bite-guard-all-retired-wiring.py         Г1     done  0 7 0
 bite-guard-skip.py                       Г3     done  0 31 0
-bite-guard-verify-line.py                Г2     own  0 17 0
+bite-guard-verify-line.py                Г2     own  0 19 0
 bite-helper-lines.py                     Г1     own  0 6 0
-bite-hooks-entry.py                      Г1     own  0 40 0
-bite-hooks-install.py                    Г1     own  0 47 0
-bite-hooks-update.py                     Г1     own  0 18 0
+bite-hooks-entry.py                      Г1     own  0 41 0
+bite-hooks-install.py                    Г1     own  0 50 0
+bite-hooks-update.py                     Г1     own  0 21 0
 bite-house-marks.py                      Г1     own  0 86 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
@@ -391,7 +391,7 @@ bite-messages-archive.py                 Г1     done  0 8 0
 bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0
 bite-overdue-claim.py                    Г1     done  0 15 0
-bite-owner-answer.py                     Г1     own  0 51 0
+bite-owner-answer.py                     Г1     own  0 58 0
 bite-owner-word-hour.py                  Г1     own  0 104 0
 bite-pass-by-index.py                    Г1     done  0 8 0
 bite-periscope-read.py                   Г1     own  0 7 0
