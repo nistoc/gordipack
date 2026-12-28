@@ -7,9 +7,9 @@ r"""ПРИЁМКА: вызов Python без программы получает
   ① программы нет: «python», «python -», с ключами, обёртками, присваиванием, «< /dev/null», в любой команде строки — отказ
   ② ВСТРЕЧНЫЙ: программа подана файлом, ключом, каналом, heredoc или «< файл» — молчит
   ③ ВСТРЕЧНЫЙ: Python назван, а не запущен, либо печатает своё и выходит — молчит
-  ④ отказ называет вызов с его ключами и печатает три формы; каждая из них проходит
+  ④ отказ называет вызов с его ключами, кроме -i, и печатает три формы; каждая из них проходит
   ⑤ команды во входе нет — молчит
-  ⑦ границы, названные в документе: вызов в кавычках, скобках, if и цикле, «$PY -», «python -i файл» — проходит
+  ⑦ границы, названные в документе: вызов в кавычках, скобках, if, цикле и функции, «$PY -», «python -i файл» — проходит
   ⑥ через entry.py: отказ приходит ответом Claude Code; вызов с программой и та же команда в PowerShell — без ответа
 
     python bite-python-stdin.py [--break]       --break — после случаев нарочные поломки в копии обработчика
@@ -45,21 +45,31 @@ WAITS = (
     "C:/Python/python.exe -", '"C:/Program Files/Python/python.exe" -', "X=1 timeout 115 python -X utf8 -",
     "timeout -k 5 110 python -", "env python -", "cd C:/x && python -", "ls; python -", "python - | tail -3", "python -\nls",
     "cat > a.py <<EOF\nprint(1)\nEOF\npython -", "python \\\n -X utf8 -", "cat > a.txt <<-EOF\n\tтекст\n\tEOF\npython -",
+    "env X=1 python -", "MEZO_PIPE_GUARD=off python -", "timeout -s KILL 5 python -", "env -u PYTHONPATH python -",
+    "cd x  # don't wait\npython -", "python  # пояснение", "x=$(date); python -", "for x in a b; do ls; done; python -", "exec python -", "exec > a.txt; python -",
 )
 GIVEN = (
     "python a.py", "python -X utf8 -W ignore a.py -", "python -c 1", "python -Ic ''", "python -m pytest", "python -X importtime -c 1",
     "python - <<'EOF'\nprint(1)\nEOF", "python -X utf8 - <<EOF\n1\nEOF", "python - <<-\"END\" a b\n1\n\tEND", "python <<< 'print(1)'",
     "echo 1 | python -", "cat a.py |\n python -", "python - < a.py", "python - a b <a.py", "python \\\n a.py", "python 2>/dev/null a.py",
+    "./gen.sh |& python -", "cat a.py | (cd x && python -)", "cat a.py | { cd x; python -; }", "cat a.py | while read x; do cd $x; python -; done",
+    'cat a.py | bash -c "sh -c \\"cd x; python -\\""', 'x="$(cat a.py | ssh host "cd x && python -")"',
+    "python - \"$(cygpath -w \"$X\")\" <<'EOF'\nprint(1)\nEOF", "exec < a.py; python -",
 )
 NOT_RUN = (
     "which python", "command -v python", "echo python -", "grep -n python a.txt", "pip install python", "python-config --libs", "python/build.sh -",
     'PY="C:/Python314/python.exe"\n"$PY" a.py', "PY=python; $PY a.py",
     "cat > a.sh <<EOF\npython\nEOF", "cat <<-EOF\n\tpython -\n\tEOF\nls", 'git commit -m "x\npython\ny"', "ls | xargs python",
+    "cat > a.sh <<'EOF'\npython -\nEOF", "git commit -m \"$(cat <<'EOF'\npython\nEOF\n)\"", "cat > a.sh <<'END-1.2'\npython\nEND-1.2",
     "python --version", "python -V", "python -VV", "python3 -h", "py -0", "py -0p", "",
 )
 UNSEEN = (
     'bash -c "python -"', "sh -c 'python'", "(python -)", "( python - )", "{ python -; }", "x=$(python -)", "if python -; then ls; fi",
     "for x in 1 2; do python -; done", "while true; do python -; done", "$PY -", '"$PY" -', "python -i a.py",
+    "(cd x && python -)", "x=$( python - )", "x=`cd y; python -`", "for x in a b\ndo\n  cd $x\n  python -\ndone",
+    "for x in a b; do if ls; then ls; fi; python -; done", "f() { cd x; python -; }", "f(){ cd x; python -; }",
+    "case $x in\n  a) if ls; then ls; fi; python -;;\nesac", "case $x in a) if ls; then ls; fi; python -;; esac",
+    "command python -", "uv run python -", "! python -", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
 )
 FORMS = "Повтори одной из этих форм:\n"
 
@@ -107,7 +117,7 @@ def judge(handler: Path, stand: Path, entry: bool = True) -> list[str]:
 
     wrong = []
     for cmd, call in {"cd C:/x; X=1 timeout 9 python -X utf8 -u - < /dev/null": "python -X utf8 -u",
-                      '"C:/Program Files/py.exe" -3': '"C:/Program Files/py.exe" -3'}.items():
+                      '"C:/Program Files/py.exe" -3': '"C:/Program Files/py.exe" -3', "python -iu -i -": "python -u"}.items():
         head, _, tail = ask(cmd).partition(FORMS)
         by_file, by_key, by_text = (tail.split("\n", 2) + ["", "", ""])[:3]
         if not (f"«{call}»" in head and by_file.startswith(f"{call} C:/") and by_key.startswith(f"{call} -c ")
@@ -146,20 +156,42 @@ BREAKS = (
     ("присваивание пути к Python принято за вызов", "if ASSIGNMENT.match(word):", "if ASSIGNMENT.match(word) and not PYTHON.fullmatch(word):", "③"),
     ("номер версии в имени не узнан", r"w?[\d.]*(?:", "w?(?:", "①"),
     ("аргументы после «-» приняты за программу", "        elif named:         # после «-» идут аргументы программы\n            continue\n", "", "①"),
-    ("ключи без значения приняты за программу", " or OWN_FLAGS.fullmatch(word)", "", "①"),
+    ("ключи без значения приняты за программу", "elif OWN_FLAGS.fullmatch(word):", "elif False:", "①"),
+    ("совет повторяет ключ -i, и напечатанная форма висит", 'word.replace("i", "")', "word", "④"),
+    ("значение ключа обёртки принято за чужую программу", "elif wrapped and word in WRAPPER_VALUE_FLAGS:", "elif False:", "①"),
+    ("присваивание после env прячет вызов", "if ASSIGNMENT.match(word):", "if not wrapped and ASSIGNMENT.match(word):", "①"),
+    ("слово обхода, которого нет, действует", "        if call:\n", '        if call and "=off " not in cmd:\n', "①"),
     ("судится только первая команда строки", "    for links in pipelines(cmd):", "    for links in pipelines(cmd)[:1]:", "①"),
     ("heredoc не считается программой", '(<<<|<<-?|<>|>>|>\\||[<>]&?)', '(<>|>>|>\\||[<>]&?(?!<))', "②"),
     ("канал перед Python не считается программой", "    for links in pipelines(cmd):\n",
      "    for links in ([link] for line in pipelines(cmd) for link in line):\n", "②"),
-    ("перевод строки после канала рвёт команду", r"|(?<=\|)\s*\n", "", "②"),
+    ("перевод строки после канала рвёт команду", r"(?:&|\s*\n)", "&", "②"),
+    ("канал с ошибками «|&» не считается каналом", r"(?:&|\s*\n)", r"\s*\n", "②"),
     ("продолжение строки рвёт команду", r"\\\r?\n|", "", "①"),
     ("значение ключа -X принято за программу", "            skip = word in VALUE_FLAGS\n", "            skip = False\n", "④"),
     ("-c в связке ключей не узнан", "[^-cmhV?]+", "[^-mhV?]+", "②"),
     ("ключ -i принят за программу", "[^-cmhV?]+", "[^-cmhiV?]+", "①"),
-    ("вызов в скобках, if и цикле остановлен, а документ говорит иное", 'WRAPPERS = {"env", ', 'WRAPPERS = {"(", "if", "do", "env", ', "⑦"),
+    ("вызов в скобках остановлен", 'depth += piece[0] == "("', "depth += 0", "②"),
+    ("закрывающая скобка не узнана: строка дальше не судится", 'depth - (piece[0] == ")")', "depth", "①"),
+    ("вызов в { }, if и цикле остановлен", 'call = "" if depth else', "call =", "②"),
+    ("вложенность звеньев после канала не считается", "        for link in links:\n", "        for link in links[:1]:\n", "②"),
+    ("конец цикла не узнан: строка дальше не судится", "elif CLOSES.fullmatch(word):", "elif False:", "①"),
+    ("if после do не узнан", 'r"do|then|', 'r"then|', "⑦"),
+    ("функция и ветка case не узнаны", r"|time|\S*\)", "|time", "⑦"),
+    ("ветка case в одной строке с ним не прочтена", 'if word == "case":', "if False:", "⑦"),
+    ("ввод, поданный через exec, не узнан", "if EXEC_INPUT.match(cmd[slice(*links[0])]):", "if False:", "②"),
+    ("exec без ввода принят за поданную программу", r"exec\s[^\n]*<", r"exec\s", "①"),
+    ("функция «f(){» не узнана", r"|function|\S*\(\)\{", "|function", "⑦"),
+    ("апостроф комментария прячет вызов", "if not depth and not comment:", "if not depth:", "①"),
+    ("кавычка после «\\» принята за конец строки", r"\\[\"']|^`", "^`", "②"),
+    ("вызов в обратных кавычках остановлен", r"\\[\"']|^`", r"\\[\"']", "⑦"),
+    ("кавычки внутри «\"$(…)\"» приняты за конец строки", "if text and CUT_SUBSTITUTION.search(text):", "if False:", "②"),
+    ("heredoc после «\"$(… \"…\")\"» потерян", 'kept.append(" <…")', "pass", "②"),
     ("справка и версия приняты за вызов без программы", "[^-cmhV?]+", "[^-cm]+", "③"),
     ("перечень версий py -0 принят за вызов без программы", "-(?!0)", "-", "③"),
     ("текст heredoc читается как команды", "without_heredocs(str((event", "str(str((event", "③"),
+    ("метка heredoc в кавычках не узнана", r"[\"'\\]?([\w.-]+)", r"([\w.-]+)", "③"),
+    ("метка heredoc с дефисом и точкой не узнана", r"([\w.-]+)", r"(\w+)(?![\w.-])", "③"),
     ("конец heredoc с отступом не узнан", '(line.lstrip("\\t") if tabs else line)', "line", "①"),
     ("command -v принят за запуск", 'WRAPPERS = {"env", ', 'WRAPPERS = {"command", "env", ', "③"),
     ("слово python внутри имени принято за Python", "PYTHON.fullmatch(word)", "PYTHON.match(word)", "③"),

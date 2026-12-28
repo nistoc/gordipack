@@ -317,8 +317,9 @@
 #                указателем (посчитано по устройству приёмки: ей нужна сборка Перископа). bite-hooks-install.py 0 47 0 → 0 51 0 —
 #                случаи ⑲ и ㉑ с поломками: прежняя строка hook, файла которой уже нет, и имена трёх обработчиков пакета.
 #                выпуск вызова Python без программы: добавлена bite-python-stdin.py (своя: команды — только текст, базы и службы
-#                нет). «Было» 0 7 0 — 7 случаев и строка итога; 32 нарочные поломки — только с ключом --break, он стоит в шаге
+#                нет). «Было» 0 8 0 — 7 случаев и строка итога; 54 нарочные поломки — только с ключом --break, он стоит в шаге
 #                CI. bite-clean-words.py 0 190 0 → 0 192 0 — две поломки о строке «в правилах пакета» в вопросе владельцу.
+#                bite-hooks-update.py 0 18 0 → 0 24 0 — шесть поломок: возврат на версию, где одного обработчика ещё нет.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -367,7 +368,7 @@ bite-guard-verify-line.py                Г2     own  0 17 0
 bite-helper-lines.py                     Г1     own  0 6 0
 bite-hooks-entry.py                      Г1     own  0 40 0
 bite-hooks-install.py                    Г1     own  0 51 0
-bite-hooks-update.py                     Г1     own  0 18 0
+bite-hooks-update.py                     Г1     own  0 24 0
 bite-house-marks.py                      Г1     own  0 86 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0

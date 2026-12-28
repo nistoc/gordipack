@@ -9,8 +9,10 @@ Windows висит до своего срока; `< /dev/null` не спасае
 Программа подана, и вызов проходит: файл, -c, -m, канал перед Python, heredoc, `< файл`. Проходит и то, что печатает и
 выходит само: -h, -V, `py -0`, любой ключ с двух чёрточек.
 
-Обхода нет: отказ печатает формы, которые проходят всегда. Не видит обработчик вызова внутри кавычек, скобок, `if` и цикла и
-ввода, которого `python -i файл.py` ждёт после файла; команды PowerShell сюда не приходят.
+Обхода нет: отказ печатает формы, которые проходят всегда. Лучше пропустить вызов, который повиснет, чем отказать верной
+команде, поэтому внутри кавычек, скобок, `{ }`, `if`, `case`, цикла и функции не судят: программу туда мог подать канал,
+стоящий снаружи. Не видит обработчик и Python после незнакомого слова (`uv run python -`, `$PY -`), и ввода, которого
+`python -i файл.py` ждёт после файла; команды PowerShell сюда не приходят.
 """
 from __future__ import annotations
 
@@ -24,9 +26,18 @@ PYTHON = re.compile(r"(?:.*[\\/])?(?:python|pypy|py)w?[\d.]*(?:\.exe)?", re.IGNO
 OWN_FLAGS = re.compile(r"-(?!0)[^-cmhV?]+")                                 # -u, -I, -3; в связке без -c и -m, без справки и версии
 WRAPPERS = {"env", "nohup", "time", "sudo", "exec", "winpty", "timeout"}    # `command -v python` ищет программу, а не запускает
 WRAPPER_ARGUMENT = re.compile(r"-.*|\d+(\.\d+)?[smhd]?")                    # `timeout -k 5 110 python …`
+WRAPPER_VALUE_FLAGS = {"-s", "--signal", "-u", "--unset", "-C", "--chdir"}  # `timeout -s KILL 5 python …`, `env -u ИМЯ python …`
 REDIRECT = re.compile(r"(\d*|&)(<<<|<<-?|<>|>>|>\||[<>]&?)(.*)", re.S)
 NOTHING = {"/dev/null", "nul"}
-HEREDOC = re.compile(r"(?<!<)<<(-?)\s*([\"']?)(\w+)\2")
+HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([\w.-]+)")
+# строка в кавычках или знак после «\» · комментарий · любой другой знак
+PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|((?<![^\s;&|()])#[^\n]*)|.""", re.S)
+CONFUSING = re.compile(r"\\[\"']|^`")                                       # соседний разбор принял бы такую кавычку за конец строки
+CUT_SUBSTITUTION = re.compile(r'\$\([^()]*"$')                              # `"$(basename "$x")"`: кавычки внутри кавычек
+OPENS = re.compile(r"\{|if|for|while|until|select|case|function|\S*\(\)\{")
+CLOSES = re.compile(r"\}|fi|done|esac")
+LEADS = re.compile(r"do|then|else|elif|!|time|\S*\)")                       # после них открывающее слово ещё возможно; `a)` — ветка case
+EXEC_INPUT = re.compile(r"\s*exec\s[^\n]*<")                                # `exec < a.py`: ввод подан всем командам дальше
 
 
 def without_heredocs(cmd: str) -> str:
@@ -39,8 +50,39 @@ def without_heredocs(cmd: str) -> str:
                 ends.pop(0)
             continue
         kept.append(line)
-        ends = [(tabs, end) for tabs, _quote, end in HEREDOC.findall(line)]
+        ends = HEREDOC.findall(line)
     return "\n".join(kept)
+
+
+def outside_brackets(cmd: str) -> str:
+    """Команда без комментариев и без того, что стоит в скобках: апостроф в «# don't» и «;» в скобках сбили бы деление на звенья."""
+    kept, depth = [], 0
+    for piece in PIECE.finditer(cmd):
+        text, comment = piece.groups()
+        depth = max(0, depth - (piece[0] == ")"))
+        if not depth and not comment:
+            kept.append('"…"' if text and CONFUSING.search(text) else piece[0])
+        if text and CUT_SUBSTITUTION.search(text):
+            kept.append(" <…")      # где строка кончится, без разбора shell не узнать: эту команду считаем верной, дальше не судим
+            break
+        depth += piece[0] == "("
+    return "".join(kept)
+
+
+def nesting(link: str) -> int:
+    """Сколько `{`, `if`, `case`, циклов и функций звено открывает; закрывает — число меньше нуля."""
+    change = 0
+    rest = iter(words(link))
+    for word in rest:
+        if OPENS.fullmatch(word):
+            change += 1
+            if word == "case":
+                next((w for w in rest if w == "in"), "")     # `case $x in a) if …`: в той же строке стоит и первая ветка
+        elif CLOSES.fullmatch(word):
+            change -= 1
+        elif not LEADS.fullmatch(word):
+            break
+    return change
 
 
 def waits_for_program(link: str) -> str:
@@ -66,13 +108,18 @@ def waits_for_program(link: str) -> str:
                 call.append(f'"{word}"' if " " in word else word)
             elif word in WRAPPERS:
                 wrapped = True
+            elif wrapped and word in WRAPPER_VALUE_FLAGS:
+                next(rest, "")
             elif not (wrapped and WRAPPER_ARGUMENT.fullmatch(word)):
                 return ""
         elif word == "-":
             named = True
-        elif word in VALUE_FLAGS or word.startswith(("-X", "-W")) or OWN_FLAGS.fullmatch(word):
+        elif word in VALUE_FLAGS or word.startswith(("-X", "-W")):
             call.append(word)
             skip = word in VALUE_FLAGS
+        elif OWN_FLAGS.fullmatch(word):
+            word = word.replace("i", "")    # с -i Python ждёт ввода и после программы: совет с этим ключом повис бы
+            call += [word] if word != "-" else []
         else:               # файл, -c, -m либо ключ, после которого Python печатает своё и выходит
             return ""
     return " ".join(call)
@@ -80,9 +127,14 @@ def waits_for_program(link: str) -> str:
 
 def handle(event: dict, contour) -> dict | None:
     cmd = without_heredocs(str((event.get("tool_input") or {}).get("command") or ""))
-    cmd = re.sub(r"\\\r?\n|(?<=\|)\s*\n", " ", cmd)         # команда продолжается на следующей строке
+    cmd = re.sub(r"\\\r?\n|(?<=\|)(?:&|\s*\n)", " ", outside_brackets(cmd))        # команда продолжается на следующей строке
+    depth = 0
     for links in pipelines(cmd):
-        call = waits_for_program(cmd[slice(*links[0])])     # следующим звеньям программу подаёт канал
+        if EXEC_INPUT.match(cmd[slice(*links[0])]):
+            break
+        call = "" if depth else waits_for_program(cmd[slice(*links[0])])    # следующим звеньям программу подаёт канал
+        for link in links:
+            depth = max(0, depth + nesting(cmd[slice(*link)]))
         if call:
             return {"deny": (
                 f"⛔ «{call}» ЗАПУЩЕН БЕЗ ПРОГРАММЫ. Python ждёт её со стандартного ввода, там ничего нет, и в Windows команда висит, "
