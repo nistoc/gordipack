@@ -837,19 +837,19 @@ def breaks(stand: Stand, root: Path) -> int:
         finally:
             for path, before in zip(paths, whole):
                 path.write_bytes(before)
-    try:
-        exe = mezo_stand.build_broken_service(mezo_target.script("lease.py"), [edit for _, *edit, _ in SERVICE_BREAKS], root)
-        mezo_stand.point_client_to(stand.scripts, exe)
-        mezo_stand.point_client_to(stand.tools, exe)
-        shutil.copytree(exe.parent, stand.neighbour / "service", dirs_exist_ok=True)
-        stand.origins = {p: p.read_bytes() for p in stand.origins}
-    except mezo_stand.BrokenServiceRefused as e:
-        unchecked = len(SERVICE_BREAKS)
-        print(f"⚠️ НЕ ПРОВЕРЕНЫ {unchecked} поломок в копии службы: {e}")
-    else:
-        failed = judge(stand, only={expected for *_, expected in SERVICE_BREAKS}, show=False)
-        for name, *_, expected in SERVICE_BREAKS:
-            verdict(name, expected, expected in failed)
+    for number, (name, *edit, expected) in enumerate(SERVICE_BREAKS):
+        # Каждой поломке — своя сборка: в общей две поломки одного случая прикрывали бы друг друга
+        try:
+            exe = mezo_stand.build_broken_service(mezo_target.script("lease.py"), [edit], root / str(number))
+            mezo_stand.point_client_to(stand.scripts, exe)
+            mezo_stand.point_client_to(stand.tools, exe)
+            shutil.copytree(exe.parent, stand.neighbour / "service", dirs_exist_ok=True)
+            stand.origins = {p: p.read_bytes() for p in stand.origins}
+        except mezo_stand.BrokenServiceRefused as e:
+            unchecked += 1
+            print(f"⚠️ НЕ ПРОВЕРЕНА поломка в копии службы «{name}»: {e}")
+        else:
+            verdict(name, expected, expected in judge(stand, only={expected}, show=False))
     total = len(BREAKS) + len(SERVICE_BREAKS)
     print("-" * 76)
     print(f"{'🔴' if survived else '⚠️' if unchecked else '✅'} нарочных поломок поймано {total - len(survived) - unchecked} из {total}"
