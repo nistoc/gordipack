@@ -318,8 +318,13 @@
 #                --back. bite-hooks-install.py 0 50 0 → 0 54 0 — случаи ⑲ и ㉑ с поломками: прежняя строка hook, файла которой уже
 #                нет, и имена трёх обработчиков пакета. bite-periscope-read.py 0 7 0 → 0 8 0 — случай ⑦, база за указателем
 #                (посчитано по устройству приёмки: ей нужна сборка Перископа).
+#                выпуск 28.12, старые черновики убраны из пакета: bite-addressee-dictionary.py 0 12 0 → 0 9 0 — случаи ⑦а–⑦в
+#                судили черновик разового переноса адресатов. bite-update-tools-back.py 0 37 0 → 0 42 0 — файл, ушедший из
+#                пакета: два случая и три поломки. bite-drift-asymmetry.py 0 8 0 → 0 10 0 — файл, который пакет держал и убрал.
+#                bite-read-guard.py 0 78 0 → 0 79 0 — каталог базы на миг занят другой программой; поломка к нему есть только
+#                в Windows: в Linux занятый каталог удаляется.
 bite-actor-role-hint.py                  Г1     own  0 32 0
-bite-addressee-dictionary.py             Г2     done  0 12 0
+bite-addressee-dictionary.py             Г2     done  0 9 0
 bite-addressee-field.py                  Г1     done  0 10 0
 bite-archive-move-look.py                Г4     done  0 38 9
 bite-archive-move-records.py             Г1     done  0 27 0
@@ -341,7 +346,7 @@ bite-cursor-segment-fed.py               Г1     done  0 7 0
 bite-db-q.py                             Г1     done  0 8 0
 bite-default-stamp.py                    Г2     done  0 4 0
 bite-direction-focus.py                  Г1     done  0 14 0
-bite-drift-asymmetry.py                  Г1     own  0 8 0
+bite-drift-asymmetry.py                  Г1     own  0 10 0
 bite-drift-sanitize.py                   Г1     own  0 16 0
 bite-dropped-reason.py                   Г1     done  0 14 0
 bite-dryrun-commit-paths.py              Г1     own  0 11 0
@@ -411,7 +416,7 @@ bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
-bite-read-guard.py                       Г1     own  0 78 0
+bite-read-guard.py                       Г1     own  0 79 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
 bite-read-session.py                     Г1     own  0 22 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
@@ -436,7 +441,7 @@ bite-tool-brevity.py                     Г1     done  0 23 0
 bite-track-close.py                      Г1     done  0 11 0
 bite-two-locks.py                        Г1     own  0 12 0
 bite-unreachable-addressee.py            Г1     done  0 9 0
-bite-update-tools-back.py                Г1     own  0 37 0
+bite-update-tools-back.py                Г1     own  0 42 0
 bite-update-tools-merge.py               Г1     own  0 47 0
 bite-update-tools-rev.py                 Г1     own  0 40 0
 bite-verify-install.py                   Г1     own  0 25 0

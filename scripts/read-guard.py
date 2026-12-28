@@ -64,6 +64,7 @@ SHARING_VIOLATION = 32      # ответ Windows «файл занят друг�
 DELETE_RIGHT, SHARE_ALL = 0x00010000, 7     # DELETE — его же требует перенос файла; FILE_SHARE_READ, _WRITE и _DELETE разом
 REASON = "база_открывается_только_через_службу_mezo_read"      # имя несуществующей функции: его и видит чужая программа
 WAIT = 5.0                          # сколько секунд ждать занятую базу или другую такую же команду, как sqlite3.connect
+FREED_IN = 3.0                      # сколько секунд ждать, пока другая программа отпустит опустевший каталог
 CLOSE = "Закройте то, что открывает базу этого контура (просмотр в браузере, другие программы), и"
 READ_ONLY = b"\x03"                 # байт 18 заголовка: «писать в этот файл SQLite не умеет» — новую таблицу внутри указателя не завести
 
@@ -488,14 +489,27 @@ def move_back(db) -> str | None:
     return unread
 
 
+def drop_empty(folder: Path) -> None:
+    """Убрать каталог, если он пуст. В Windows его на миг держат чужие программы, антивирус или поиск: пробуем ещё, пока не отпустят."""
+    until = time.monotonic() + FREED_IN
+    while True:
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+        if not os.path.exists(folder) or time.monotonic() > until:
+            return
+        with contextlib.suppress(OSError):
+            if next(folder.iterdir(), None):           # в нём ещё что-то лежит
+                return
+        time.sleep(0.05)
+
+
 def clean_up(db) -> None:
     """Убрать за собой: непоставленный указатель и каталог, из которого база вернулась."""
     _new_pointer(db).unlink(missing_ok=True)
     moved = mezo_paths.moved_db(db)
     if not moved.is_file():
         drop_tails(moved)
-    with contextlib.suppress(OSError):                 # каталога нет или в нём ещё что-то лежит
-        moved.parent.rmdir()
+    drop_empty(moved.parent)
 
 
 def reads_through_service(db, want) -> str | None:

@@ -77,6 +77,19 @@ check("① файл контура, которого нет в пакете — 
       "МИМО ПАКЕТА" in out and "своя.py" in out, out.strip()[-200:])
 mezo_stand.release(tmp)  # уборка отложена до исхода прогона
 
+# ①б файл пакет держал и убрал (это видно в истории клона) — у контура он остался, но мимо пакета не создан
+tmp, rt, tpl = pair({"a.py": "1\n", "своя.py": "2\n", "старая.py": "3\n"}, {"a.py": "1\n", "старая.py": "3\n"})
+for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "было"], ["rm", "-q", "старая.py"], ["commit", "-q", "-m", "убрано"]):
+    subprocess.run(["git", "-C", str(tpl), "-c", "user.name=stand", "-c", "user.email=stand@example.invalid",
+                    "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], check=True, capture_output=True)
+out, _ = run(rt, tpl)
+left = [line for line in out.splitlines() if "остались от прежней версии пакета (1)" in line]
+check("①б файл, который пакет держал и убрал, назван оставшимся, а не созданным мимо пакета",
+      len(left) == 1 and "старая.py" in left[0] and "🔴 старая.py" not in out, out.strip()[-300:])
+check("①в свой файл контура рядом с ним — по-прежнему СОЗДАНО МИМО ПАКЕТА",
+      "СОЗДАНО МИМО ПАКЕТА (1)" in out and "🔴 своя.py" in out and "своя.py" not in "".join(left), out.strip()[-300:])
+mezo_stand.release(tmp)  # уборка отложена до исхода прогона
+
 # ② ✅ ВСТРЕЧНЫЙ: ТОЛЬКО В ШАБЛОНЕ — НОРМА, и это главный случай правки
 tmp, rt, tpl = pair({"a.py": "1\n"}, {"a.py": "1\n", "лишняя.py": "3\n"})
 out, _ = run(rt, tpl)
