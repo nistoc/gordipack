@@ -321,6 +321,8 @@
 #                выпуск 28.12, старые черновики убраны из пакета: bite-addressee-dictionary.py 0 12 0 → 0 9 0 — случаи ⑦а–⑦в
 #                судили черновик разового переноса адресатов. bite-update-tools-back.py 0 37 0 → 0 42 0 — файл, ушедший из
 #                пакета: два случая и три поломки. bite-drift-asymmetry.py 0 8 0 → 0 10 0 — файл, который пакет держал и убрал.
+#                bite-read-guard.py 0 78 0 → 0 79 0 — каталог базы на миг занят другой программой; поломка к нему есть только
+#                в Windows: в Linux занятый каталог удаляется.
 #                выпуск вызова Python без программы: добавлена bite-python-stdin.py (своя: команды — только текст, базы и службы
 #                нет). «Было» 0 8 0 — 7 случаев и строка итога; 54 нарочные поломки — только с ключом --break, он стоит в шаге
 #                CI. bite-clean-words.py 0 190 0 → 0 192 0 — две поломки о строке «в правилах пакета» в вопросе владельцу.
@@ -419,7 +421,7 @@ bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-python-stdin.py                     Г1     own  0 8 0
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
-bite-read-guard.py                       Г1     own  0 78 0
+bite-read-guard.py                       Г1     own  0 79 0
 bite-read-phoenix-sections.py            Г2+Г3  done  0 14 0
 bite-read-session.py                     Г1     own  0 22 0
 bite-reader-empty-honesty.py             Г1     done  0 7 0
