@@ -1,7 +1,6 @@
-# Проба чтения через службу. Живёт только в ветке try-memory, в main не вливается.
-name: Проба чтения через службу
+name: Проба настоящего обновления
 
-on:
+"on":
   push:
     branches: [try-memory]
 
@@ -13,15 +12,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  try:
-    name: Проба ${{ matrix.os }} ${{ matrix.shard.n }}
+  way:
+    name: Путь ${{ matrix.what }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-read-guard.py --break;vnext/prototype/bite-read-guard.py"}]
+        os: [ubuntu-latest, windows-latest]
+        what: [dec13, dec08, dec25]
     defaults:
       run:
         shell: bash
@@ -38,29 +37,9 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
-      - name: Сборка службы
-        working-directory: pack
-        run: |
-          python scripts/mezo_wall.py build
-          python scripts/mezo_wall.py check
-          python -m pip install -q -r tests/requirements.txt
-      - name: Приёмки
-        env:
-          CALLS: ${{ matrix.shard.calls }}
-        run: |
-          python pack/scripts/init-group.py --name ci --path "$GITHUB_WORKSPACE/.mezosync" --domain data-platform --roles coord core stud taxo > init.txt 2>&1 || { cat init.txt; exit 1; }
-          set +e; mkdir -p logs; bad=0
-          IFS=';' read -ra list <<< "$CALLS"
-          for c in "${list[@]}"; do
-            [ -z "$c" ] && continue
-            set -- $c; n=$(basename "$1" .py)$(printf %s "${*:2}" | tr -c "a-zA-Z0-9" "_")
-            s=$(date +%s); timeout 1500 python pack/$c > logs/$n.txt 2>&1; code=$?
-            echo "── $c: код $code, секунд $(( $(date +%s) - s )), ✅ $(grep -c '✅' logs/$n.txt), 🔴 $(grep -c '🔴' logs/$n.txt)"
-            grep -a 'ПОДТВЕРДИЛОСЬ\|^ИТОГ' logs/$n.txt | cut -c1-200; if [ $code -ne 0 ] && ! grep -aq '» ПОДТВЕРДИЛОСЬ' logs/$n.txt; then bad=1; grep -n '🔴' logs/$n.txt | head -40; tail -25 logs/$n.txt; fi
-          done
-          echo "── конец приёмок"; exit $bad
-      - uses: actions/upload-artifact@v5
+      - run: python pack/.github/real_way.py ${{ matrix.what }} 8711ddc9a179c460a5e12a2ef4272a06b20a2169
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: logs-${{ matrix.os }}-${{ matrix.shard.n }}
+          name: real-${{ matrix.what }}-${{ matrix.os }}
           path: logs
