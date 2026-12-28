@@ -945,7 +945,7 @@ def main():
     if a.selftest:
         return selftest()
     db = Path(a.db)
-    if not db.exists():
+    if not mezo_paths.has_db(db):
         print(f"⛔ ГАРД НЕ ПОСТАВЛЕН: БД не найдена: {db}")
         return 2
     con = mezo_read.connect(db, __file__, check=True)

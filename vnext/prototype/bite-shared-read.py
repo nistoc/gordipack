@@ -347,7 +347,7 @@ BREAKS = (
     ("поиск службы спрашивает базу", "mezo_paths.py", '_LEGACY_META_KEYS = ("mirror_repo",', '_LEGACY_META_KEYS = ("container", "mirror_repo",', "⑥"),
     ("отказ службы в mezo_paths не пойман", "mezo_paths.py", "_NO_SERVICE = (ImportError, SystemExit)", "_NO_SERVICE = (ImportError,)", "⑨"),
     ("отсутствие клиента в mezo_paths не поймано", "mezo_paths.py", "_NO_SERVICE = (ImportError, SystemExit)", "_NO_SERVICE = (SystemExit,)", "⑩"),
-    ("непроверенное прежнее место умолчано", "mezo_paths.py", "        unread = True\n", "        return None\n", "⑨"),
+    ("непроверенное прежнее место умолчано", "mezo_paths.py", '        unread = "служба контура не ответила"\n', "        return None\n", "⑨"),
     ("совет об отправке роняет вызывающего", "rule_status.py", "except (ImportError, SystemExit):   # SystemExit — mezo_read", "except ImportError:   # mezo_read", "⑪"),
     ("напоминание о карточках роняет вызывающего", "backlog_view.py", "except (ImportError, SystemExit) as e:", "except ImportError as e:", "⑨"),
     ("машинный слой роняет вызывающего", "machine_layer.py", "except (ImportError, SystemExit) as e:", "except ImportError as e:", "⑪"),

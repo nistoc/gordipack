@@ -20,10 +20,12 @@
 --remove кладёт базу поверх указателя одним действием. Одновременно идёт одна такая команда: вторая ждёт несколько секунд и отказывает.
 
 УСЛОВИЯ ВКЛЮЧЕНИЯ (проверяются и при --dry-run); не выполнено хоть одно — отказ, база не тронута:
+  · файл базы не открыт у другой программы, а у нового места базы нет непустого журнала SQLite;
   · служба контура цела и умеет открывать базу за указателем;
   · система отвечает, открыт ли файл базы у другой программы: Windows и Linux — да, macOS — нет, там отказ не включается;
   · программы пакета, стоящие в контуре, файл базы по прежнему адресу сами не открывают (разбор кода — db_opens.py).
-Программы самого контура, которые открывают базу сами, называются строкой: после включения они получат отказ.
+Программы самого контура, которые открывают базу сами, называются строкой: после включения они получат отказ. Просматриваются каталог
+программ, второй каталог установки и .mezosync/local, на любой глубине.
 
 УКАЗАТЕЛЬ НЕ ОТСТАЁТ: шаг схемы, записанный в журнал схемы, обновляет его сам (schema_journal.py). Отстал всё же — guard-wall.py говорит об
 этом, а повтор этой команды его обновляет.
@@ -59,8 +61,10 @@ import mezo_hooks  # noqa: E402
 import mezo_paths  # noqa: E402
 
 SHARING_VIOLATION = 32      # ответ Windows «файл занят другой программой»
+DELETE_RIGHT, SHARE_ALL = 0x00010000, 7     # DELETE — его же требует перенос файла; FILE_SHARE_READ, _WRITE и _DELETE разом
 REASON = "база_открывается_только_через_службу_mezo_read"      # имя несуществующей функции: его и видит чужая программа
 WAIT = 5.0                          # сколько секунд ждать занятую базу или другую такую же команду, как sqlite3.connect
+CLOSE = "Закройте то, что открывает базу этого контура (просмотр в браузере, другие программы), и"
 READ_ONLY = b"\x03"                 # байт 18 заголовка: «писать в этот файл SQLite не умеет» — новую таблицу внутри указателя не завести
 
 
@@ -252,13 +256,17 @@ def service_trouble(db) -> str | None:
             print(f"⚠️ папка пробы осталась, убрать её самому: {folder.as_posix()} ({e})")
 
 
-def moving_trouble(db) -> str | None:
-    """Почему базу здесь не перенести без риска; None — можно. Кто-то держит её прямо сейчас — это не сюда: скажет сам перенос."""
+def moving_trouble(db, dry) -> str | None:
+    """Почему базу здесь не перенести без риска; None — можно. Держит ли её кто-то прямо сейчас, говорит только холостой прогон (dry):
+    настоящему это скажет сам перенос, он же и ждёт, пока её отпустят."""
     try:
+        no_log_at(mezo_paths.moved_db(db))
+        if dry and os.name == "nt" and _is_held(db):
+            raise Busy(f"{db.as_posix()} открыт")
         with nobody_else(db):
             return None
-    except Busy:
-        return None
+    except Busy as e:
+        return f"файл базы держит другая программа: {e}. {CLOSE} повторите" if dry else None
     except (OSError, Refused) as e:
         return str(e)
 
@@ -269,15 +277,28 @@ def install_folders(db) -> list[Path]:
     return [HERE] + ([Path(second)] if second and Path(second).is_dir() else [])
 
 
+def _cure(calls) -> str:
+    """Что сделать с рабочей программой, которая открывает базу сама. calls — файлы настроек, которые зовут её как прежний файл hook."""
+    ours = calls and mezo_hooks.settings_path(HERE)
+    by_hand = [p.as_posix() for p in calls if p != ours]
+    steps = []
+    if not calls or ours in calls:
+        steps.append("Обновить: update-tools.py --apply" + (" — прежнюю строку hook снимает второй запуск" if calls else ""))
+    if by_hand:
+        steps.append(f"Строку hook, которая её зовёт, убрать самому: {', '.join(by_hand)} — обновление правит только settings.json контура")
+    return ". ".join(steps)
+
+
 def direct_openers(db) -> tuple[list[str], list[str]]:
-    """Программы, которые открывают базу по прежнему адресу: (рабочие программы пакета, остальные — свои у контура, старые черновики и
-    прежние файлы hook, которых настройки уже не зовут)."""
+    """Программы, которые открывают базу по прежнему адресу: (рабочие программы пакета и что с каждой делать, остальные — свои у контура,
+    старые черновики и прежние файлы hook, которых настройки уже не зовут)."""
     with contextlib.closing(open_to_read(db)) as base:
         row = base.execute("SELECT value FROM meta WHERE key = 'template_files_sha'").fetchone()
-    shipped = {Path(k).name for k in json.loads(row[0])} if row and row[0] else set()
-    working, others, unused = [], [], mezo_hooks.unused_old_files(HERE)
+    put = json.loads(row[0]) if row and row[0] else {}
+    shipped = {name for key in put for name in (key, Path(key).name)}      # файл второго каталога записан с приставкой
+    working, others, calls = [], [], mezo_hooks.callers_of_old_files(HERE)
     local = db.parent / "local"                        # своё у контура: пакет туда ничего не ставит
-    for path in [p for folder in install_folders(db) for p in sorted(folder.glob("*.py"))] + sorted(local.rglob("*.py")):
+    for folder, path in [(folder, p) for folder in (*install_folders(db), local) for p in sorted(folder.rglob("*.py"))]:
         if path.name.startswith("bite-"):
             continue                                   # приёмки работают с подставными базами
         try:
@@ -286,13 +307,15 @@ def direct_openers(db) -> tuple[list[str], list[str]]:
             lines = []                                 # не разобрать — не запустится и сама
         if not lines:
             continue
-        if path.is_relative_to(local):
-            others.append(path.relative_to(db.parent).as_posix())
+        name = path.relative_to(folder).as_posix()
+        if folder == local:
+            others.append(f"local/{name}")
         # отпечатков установки нет — своё от поставленного не отличить, и строже считать программу рабочей
-        elif path.stem in db_opens.DRAFTS or path.name in unused or (shipped and path.name not in shipped):
-            others.append(path.name)
+        elif path.stem in db_opens.DRAFTS or calls.get(name) == [] or (shipped and name not in shipped):
+            others.append(name)
         else:
-            working.append(f"{path.as_posix()} (строки {', '.join(map(str, lines))})")
+            working.append(f"{path.as_posix()} (строки {', '.join(map(str, lines))}) — открывает файл базы сама и остановилась бы. "
+                           + _cure(calls.get(name, [])))
     return working, others
 
 
@@ -369,12 +392,20 @@ def _replace(source, target) -> None:
 
 
 def _is_held(path) -> bool:
-    """Windows: открыт ли файл у другой программы."""
+    """Windows: держит ли файл другая программа так, что его не перенести. Спрошено право на перенос, и никому при этом не мешая: тот, кто
+    перенос разрешает (так читает файлы защита системы), занятым его не делает."""
     try:
-        _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0))
+        _winapi.CloseHandle(_winapi.CreateFile(str(path), DELETE_RIGHT, SHARE_ALL, 0, _winapi.OPEN_EXISTING, 0, 0))
         return False
     except OSError as e:
         return e.winerror == SHARING_VIOLATION
+
+
+def no_log_at(*places) -> None:
+    """У этих мест базы нет непустого журнала; есть — отказ."""
+    for log in (f"{place}{tail}" for place in places for tail in ("-wal", "-journal")):
+        if os.path.exists(log) and os.path.getsize(log):       # свой потерялся бы, чужой применился бы к базе на новом месте
+            raise Refused(f"журнал {Path(log).as_posix()} не пуст: записи из него потерялись бы или легли бы в чужую базу")
 
 
 def _move(conn, source, target) -> int | None:
@@ -389,9 +420,7 @@ def _move(conn, source, target) -> int | None:
     if mezo_paths.has_bytes(target) and not mezo_paths.is_pointer(target):
         raise Refused(f"в {Path(target).as_posix()} уже лежит другой файл: поверх него базу не кладу")
     with nobody_else(source) as still_nobody:
-        for log in (f"{place}{tail}" for place in (source, target) for tail in ("-wal", "-journal")):
-            if os.path.exists(log) and os.path.getsize(log):       # свой потерялся бы, чужой применился бы к базе на новом месте
-                raise Refused(f"журнал {Path(log).as_posix()} не пуст: записи из него потерялись бы или легли бы в чужую базу")
+        no_log_at(source, target)
         _replace(source, target)
         if not still_nobody():
             _take_back(target, source)
@@ -440,15 +469,15 @@ def move_in(db) -> int:
     return count
 
 
-def move_back(db) -> None:
-    """База — на прежнее место, поверх указателя. Не читается — возвращается как есть: сверять нечего."""
-    moved = mezo_paths.moved_db(db)
+def move_back(db) -> str | None:
+    """База — на прежнее место, поверх указателя. Не читается — возвращается как есть (сверять нечего), а почему, говорит ответ."""
+    moved, unread = mezo_paths.moved_db(db), None
     try:
         conn = take_alone(moved)
     except sqlite3.DatabaseError as e:
         if is_locked(e):
             raise
-        conn = None
+        conn, unread = None, str(e)
     try:
         _move(conn, moved, db)
     except (OSError, Refused):
@@ -456,6 +485,7 @@ def move_back(db) -> None:
             _new_pointer_at(db)                        # база вернулась за указатель, а он уже затёрт
         raise
     clean_up(db)
+    return unread
 
 
 def clean_up(db) -> None:
@@ -496,13 +526,11 @@ def enable(db, state, words, dry) -> int:
             _new_pointer_at(db)
             print(f"✅ включение доведено до конца: {state_of(db)[1]}")
         return 0
-    troubles = [t for t in (service_trouble(db), moving_trouble(db)) if t]
+    troubles = [t for t in (service_trouble(db), moving_trouble(db, dry)) if t]
     working, others = direct_openers(db)
     if others:
         print(f"ℹ️ сами открывают файл базы и после включения получат отказ: {', '.join(others)}")
-    problems = troubles + [
-        f"{p} — открывает файл базы сама и остановилась бы. Обновить: update-tools.py --apply — прежнюю строку hook снимает второй запуск"
-        for p in working]
+    problems = troubles + working
     for p in problems:
         print(f"⛔ условие включения не выполнено: {p}")
     if problems:
@@ -527,9 +555,24 @@ def remove(db, state) -> int:
         clean_up(db)
         print("✅ уже снят: база на прежнем месте, ничего не изменено")
         return 0
-    move_back(db)
-    print(f"⚠️ отказ чтения мимо службы снят: база снова в {db.as_posix()}, её откроет любая программа")
+    unread = move_back(db)
+    if unread:
+        print(f"⚠️ отказ чтения мимо службы снят: файл базы возвращён в {db.as_posix()} как есть, но он не читается: {unread}. Вернуть базу "
+              f"из копии: положить копию туда же")
+    else:
+        print(f"⚠️ отказ чтения мимо службы снят: база снова в {db.as_posix()}, её откроет любая программа")
     return 0
+
+
+def next_step(db, before, now, removing) -> str:
+    """Что делать дальше — к словам о состоянии, в которых этого нет. before и now — состояния до команды и после её неудачи."""
+    if now in ("half", "both", "lost", "unread"):
+        return ""
+    if now == "absent":
+        return ". Вернуть её из копии: положить копию туда же"
+    if before == "off" and now in ("on", "stale"):     # служба не прочла базу, а вернуть её не вышло
+        return f". Если служба базу не читает, снять отказ: {command(db, '--remove')}"
+    return f". Повторить: {command(db, *(['--remove'] if removing else []))}"
 
 
 def main(argv=None) -> int:
@@ -557,14 +600,15 @@ def main(argv=None) -> int:
     except (Refused, OSError, sqlite3.Error) as e:
         busy = isinstance(e, Busy) or is_locked(e)
         print(f"⛔ файл базы держит другая программа: {e}" if busy else f"⛔ не вышло: {e}")
+        now = before
         if before:
             try:
                 now = state_of(db)
             except (OSError, sqlite3.Error) as again:
                 now = ("", f"состояние базы не прочесть ({again})")
-            print("   Ничего не изменено" if now == before else f"   Сейчас: {now[1]}")
+            print("   Ничего не изменено" if now == before else f"   Сейчас: {now[1]}{next_step(db, before[0], now[0], a.remove)}")
         if busy:
-            print("   Закройте то, что открывает базу этого контура (просмотр в браузере, другие программы), и повторите ту же команду")
+            print(f"   {CLOSE} {'повторите ту же команду' if now == before else 'сделайте названное строкой выше'}")
         return 1
 
 

@@ -286,7 +286,7 @@ def main() -> int:
               " «address already in use», а health ответил сосед). Проверять её read-only"
               " — доказывать не тот предмет")
         return 2
-    if not db.exists():
+    if not mezo_paths.has_db(db):
         print(f"⚪ НЕ СМОГЛА ПРОВЕРИТЬ: служба назвала базу, которой нет на диске: {db}")
         return 2
 

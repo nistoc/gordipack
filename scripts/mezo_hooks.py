@@ -134,14 +134,15 @@ def settings_places(path: Path) -> tuple[Path, ...]:
     return path.with_name("settings.local.json"), path, home / "settings.json"
 
 
-def unused_old_files(scripts: Path) -> set[str]:
-    """Прежние файлы hook, которых настройки больше не зовут: их работу делает обработчик пакета. Настройки не разобрать — пусто."""
+def callers_of_old_files(scripts: Path) -> dict[str, list[Path]]:
+    """Прежний файл hook → файлы настроек, которые его ещё зовут; не зовёт никто — его работу делает обработчик пакета. Настройки не
+    разобрать — пусто."""
     try:
-        said = [said_in(hook) for place in settings_places(settings_path(scripts))
-                for groups in read(place).get("hooks", {}).values() for group in groups for hook in group["hooks"]]
+        said = {place: [said_in(hook) for groups in read(place).get("hooks", {}).values() for group in groups for hook in group["hooks"]]
+                for place in settings_places(settings_path(scripts))}
     except SettingsRefused:
-        return set()
-    return {old for old in REPLACES if not any(old in line for line in said)}
+        return {}
+    return {old: [place for place, lines in said.items() if any(old in line for line in lines)] for old in REPLACES}
 
 
 def take_out(groups: list, gone) -> list:
