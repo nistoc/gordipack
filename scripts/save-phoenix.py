@@ -516,9 +516,12 @@ def whole_lines(text, wanted):
     return list(first.values())
 
 
+NOT_SOUGHT = "— похожую строку не искали, правок слишком много: посмотри, что с ней стало"
+
+
 def marked_changes(conn, role, section, prev_body, body):
     """Запреты и обязательства прежнего текста (mezo_memory.mark_of), которых дословно больше нет ни в новом тексте, ни в
-    других разделах: [(строка, похожая новая | None)]. Для отчёта выше «нельзя» → «можно» — правка одного слова, а роль
+    других разделах: [(строка, похожая новая | None | NOT_SOUGHT)]. Для отчёта выше «нельзя» → «можно» — правка одного слова, а роль
     обязана увидеть её целиком. Заголовок «## СЕЙЧАС — жду …», смененный начатым тем же словом, — не пропажа (см. gone_lines)."""
     if body == prev_body:
         return []
@@ -534,7 +537,7 @@ def marked_changes(conn, role, section, prev_body, body):
     renewed = {heading_name(l) for l in fresh} - {None}
     changed = [l for l in changed if mezo_memory.mark_of(l) == "запрет" or heading_name(l) not in renewed]
     if len(changed) * len(fresh) > CLASSIFY_PAIR_CEILING:      # переписан весь раздел: пары искать дорого
-        fresh = []
+        return [(l, NOT_SOUGHT) for l in changed]
     return [(l, mezo_memory.similar_line(l.strip(), fresh, CHANGED_SIMILARITY)) for l in changed]
 
 
@@ -551,7 +554,7 @@ def marked_report(marked):
 def chat_line(last):
     """Строка о том, что сверить чаты не вышло, — или None. last — ответ службы о прошлой версии раздела."""
     why = {None: "служба контура старше этой программы", "unknown": "номер её чата или этого не записан",
-           "foreign": "её записала другая роль"}.get(last and last["state"])
+           "foreign": "её записала другая роль", "none": "версий раздела в этой базе нет"}.get(last and last["state"])
     return why and f"ℹ️ не записал ли прошлую версию раздела другой чат этой роли, НЕ ПРОВЕРЕНО: {why}"
 
 

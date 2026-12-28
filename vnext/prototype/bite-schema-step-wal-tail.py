@@ -55,7 +55,7 @@ FOREIGN_MARK = "чужая запись другой роли во время ш
 # Нарочная поломка: блок резервного копирования → прежняя строка пакета (0330860^).
 # Блок обязан найтись ровно один раз — иначе поломка не легла, и это говорится словами.
 NEW_BACKUP_BLOCK = (
-    "    backup_src = sqlite3.connect(mezo_paths.file_uri(DB), uri=True)\n"
+    "    backup_src = sqlite3.connect(f\"file:{Path(DB).as_posix()}?mode=ro\", uri=True)\n"
     "    backup_dst = sqlite3.connect(str(backup))\n"
     "    try:\n"
     "        with backup_dst:\n"

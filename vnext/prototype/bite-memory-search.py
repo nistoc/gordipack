@@ -141,8 +141,7 @@ acceptance-isolated-from-live): 0 — все проверенные случаи
     после сохранения → проваливается РОВНО случай д). memory-records.py и
     find-phoenix.py в этом прогоне не тронуты.
   Флаг --tool-dir подменяет каталог, откуда случаи БЕЗ поломки берут find-phoenix.py
-  и save-phoenix.py, а измеритель случая ④ — find-phoenix.py и read-phoenix.py
-  (по умолчанию — живой .mezosync/scripts; нужен для ручной
+  и save-phoenix.py (по умолчанию — живой .mezosync/scripts; нужен для ручной
   проверки другой копии инструментов). На нарочные поломки не влияет: у каждой из
   них своя копия строится ОТ ЖИВОГО инструмента намеренно — иначе поломка судила бы
   чужую, уже подменённую копию, а не тот код, который реально стоит в контуре.
@@ -656,7 +655,7 @@ def case_3(find_tool: Path, db: Path, coord_missing_reason: str | None) -> bool:
                        ok, "\n".join(lines))
 
 
-def case_4(scripts_dir: Path, db: Path, coord_missing_reason: str | None) -> bool | None:
+def case_4(db: Path, coord_missing_reason: str | None) -> bool | None:
     name = "④ измеритель печатает «первым N из 10» и даёт JSON через --out"
     if not MEASURE_TOOL.exists():
         case_skip(name, "измеритель не сдан (файла measure-memory-search.py нет)")
@@ -674,7 +673,7 @@ def case_4(scripts_dir: Path, db: Path, coord_missing_reason: str | None) -> boo
     # отказывает словами (карточка #677, этап Э3, работа Р2).
     code, out = run_tool(MEASURE_TOOL,
                          ["--set", str(QUERY_SET), "--db", str(db), "--out", str(out_path),
-                          "--actor", ACTOR, "--tool-dir", str(scripts_dir)])
+                          "--actor", ACTOR])
     loud = re.search(r"первым \d+ из \d+", out)
     json_ok = out_path.exists()
     summary_ok = False
@@ -1018,7 +1017,7 @@ def main() -> int:
     case_1(find_tool_live, db, coord_reason)
     case_2(find_tool_for_2, db, env=env_for_2)
     case_3(find_tool_live, db, coord_reason)
-    case_4(scripts_dir, db, coord_reason)
+    case_4(db, coord_reason)
     case_a(find_tool_live, db)
     case_b(find_tool_live, db)
     case_v(find_tool_for_v, db, env=env_for_v)

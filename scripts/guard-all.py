@@ -1115,8 +1115,6 @@ def main():
             tail = v_tail.split("РАСХОДИТСЯ — ", 1)[-1]
             print(f"⚠️ сверка тел: РАСХОДИТСЯ — {tail} · это не провал общего прогона: правка контура, принятая установщиком, читается так же"
                   f" · разбор: {v_call}")
-            if "hook контура: " in tail:
-                print("   о hook контура сказанное выше не успокаивает: пока это не исправлено, часть проверок в чатах не работает")
         elif v_code == 1:
             print(f"сверка тел НЕ ВЫПОЛНЕНА: команда вернула код 1, но строки итога в её выводе нет — похоже на сбой самой команды,"
                   f" а не на разницу тел — это не ноль · вызвать вручную: {v_call}")
@@ -1302,10 +1300,10 @@ def main():
                 if p.stat().st_size == 0:
                     strays.append(p)
                     continue
-                c2 = sqlite3.connect(mezo_paths.file_uri(p), uri=True)
+                c2 = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
                 n = c2.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
                 c2.close()
-                if n == 0 and not mezo_paths.is_pointer(p):     # указатель соседнего контура: таблиц в нём и не должно быть
+                if n == 0:
                     strays.append(p)
             except sqlite3.Error:
                 pass                              # нечитаемое — не наш класс, молчим

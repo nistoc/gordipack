@@ -11,7 +11,8 @@
   ② службы нет: каждая говорит «не проверено: служба не ответила — <причина>», код 69 — и с ключом --soft; ответа «в порядке»
     и трассировки нет ни у одной. verify-install.py судит саму службу, поэтому у него это находка: код 1, причина в итоге
   ③ общий прогон без службы: код 69, причина названа один раз, ни одна проверка не запускалась
-  ④ общий прогон, когда служба не ответила его проверкам: «не проверено», причина один раз, имена — среди непрошедших
+  ④ общий прогон, когда служба не ответила его проверкам: «не проверено», причина один раз, имена — среди непрошедших; спор
+    памяти с базой он называет одной строкой на роль и от него не проваливается
   ⑤ своё чтение общего прогона — одна служба, файл базы контура он не открывает
   ⑥ разбор ссылок в тексте судит текст: службы нет — ответ тот же, пропадает только память о показанных подсказках
 
@@ -240,6 +241,19 @@ class Stand:
                 if name in kept:
                     (self.scripts / name).write_bytes(kept[name])
 
+    @contextlib.contextmanager
+    def second_memory(self):
+        """Память второй роли, тоже со спорной строкой, — на время случая: прочие проверки сверены по памяти одной роли."""
+        def write(sql: str, *values) -> None:
+            with contextlib.closing(sqlite3.connect(self.db)) as con, con:
+                con.execute(sql, values)
+
+        write("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, 'plan', 'жду карточку #1', '2026-01-10 09:12:32')", OTHER)
+        try:
+            yield
+        finally:
+            write("DELETE FROM phoenix WHERE role = ?", OTHER)
+
     def run(self, name: str, args=()) -> subprocess.CompletedProcess:
         self.trace.write_text("", encoding="utf-8")
         env = mezo_stand.stand_env(self.root, PYTHONPATH=str(self.root / "hook"), CHECKS_READ_TRACE=str(self.trace), MEZO_TEMPLATE=str(self.root / "pack"),
@@ -259,8 +273,7 @@ class Stand:
         rows = [line.split("\t", 3) for line in self.trace.read_text(encoding="utf-8").splitlines()]
         rows = [r for r in rows if r[1] == event and (name is None or r[0] == name)]
         if event == "sqlite3.connect":
-            rows = [r for r in rows if r[2] not in MAY_OPEN and self.is_db(r[3])
-                    and not (r[2] == "mezo_paths.py" and r[3].endswith("immutable=1"))]     # вопрос «указатель ли здесь», данных не читает
+            rows = [r for r in rows if r[2] not in MAY_OPEN and self.is_db(r[3])]
         return [f"{r[0]} ({r[2]}): {r[3]}" for r in rows]
 
 
@@ -314,14 +327,18 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
     stand.service(True)
 
     if wanted("④") or wanted("⑤"):
-        with stand.stubs(SILENT):
+        with stand.stubs(SILENT), stand.second_memory():
             done = stand.run("guard-all.py", DB)
         lines = done.stdout.splitlines()
         if wanted("④"):
-            case("④", "общий прогон: проверке не ответила служба — «не проверено», причина один раз, имя среди непрошедших",
+            disputes = [line for line in lines if "строк памяти, с которыми спорит база" in line]
+            case("④", "общий прогон: проверке не ответила служба — «не проверено», причина один раз, имя среди непрошедших; спор памяти с "
+                      "базой — строка на роль, прогон от неё не проваливается",
                  done.returncode == 1 and f"⛔ utc — {NOT_CHECKED}служба замолчала" in lines and f"⛔ drift — {NOT_CHECKED}причина та же" in lines
                  and "⛔ не проверено, служба не ответила: 2 — utc, drift" in lines and "НЕ ПРОШЛИ: " in lines[-1]
-                 and "utc, drift" in lines[-1], tail(done))
+                 and "utc, drift" in lines[-1] and [line.partition(" — python ")[0] for line in disputes]
+                 == [f"   ⚠️ {role}: строк памяти, с которыми спорит база: 1" for role in (ME, OTHER)]
+                 and "строки памяти, с которыми спорит база" not in lines[-1], f"{tail(done)} · о споре: {disputes}")
         if wanted("⑤"):
             services = [r for r in stand.traced("subprocess.Popen", "guard-all.py") if "gordi-wall" in r]
             opened = stand.traced("sqlite3.connect", "guard-all.py")
@@ -359,6 +376,11 @@ BREAKS = (
     ("общий прогон без службы называет причину дважды", "guard-all.py", "mezo_read.connect(DB, __file__, quiet=True)", "mezo_read.connect(DB, __file__, check=True)", "③"),
     ("«не проверено» читается как находка", "guard-all.py", "    if r.returncode == mezo_read.NO_SERVICE_CODE:\n", "    if False:\n", "④"),
     ("причина повторена у каждой проверки", "guard-all.py", "known = why in [w for _, w in NOT_CHECKED]", "known = False", "④"),
+    ("общий прогон не сверяет память с базой", "guard-all.py", '    sub_guard("строки памяти, с которыми спорит база", None, skip,\n'
+     '              "--db", str(DB), "--soft", script_path=tool("guard-memory-facts.py"))\n', "", "④"),
+    ("спор памяти с базой роняет общий прогон", "guard-all.py", '"--db", str(DB), "--soft", script_path=tool("guard-memory-facts.py"))',
+     '"--db", str(DB), script_path=tool("guard-memory-facts.py"))', "④"),
+    ("из спорящих ролей названа одна", "guard-all.py", "        for l in lines:\n", "        for l in forward[:1]:\n", "④"),
     ("без службы разбор ссылок в тексте падает", "check-dangling-refs.py", "except (Exception, mezo_read.NoService):", "except Exception:", "⑥"),
 )
 
