@@ -58,6 +58,7 @@ from pathlib import Path
 # mezo_paths лежит рядом; каталог скрипта Python кладёт в sys.path[0] сам, поэтому импорт
 # работает независимо от того, откуда скрипт позвали (в этом и смысл R15a).
 from mezo_paths import resolve_db
+import mezo_memory     # напоминание о сохранении памяти — общее с backlog.py
 import mezo_paths      # файл путей контура: каталог каналов (карточка #677, Э3-Р4)
 import mezo_read       # чтение базы — через службу
 import mezo_wall
@@ -541,61 +542,10 @@ def _save_phoenix_alongside(args, db_path: Path, msg_id=None) -> tuple[list, lis
 
     # Отставание называется ВСЛУХ и с числом — но только когда оно ЕСТЬ. Признак, который
     # горит всегда, перестаёт значить что-либо: это довод COORD против вечно-жёлтого.
-    if getattr(args, "save_state", None) or getattr(args, "save_plan", None):
-        return not_saved, unknown
-    try:
-        con = mezo_read.connect(db_path, __file__, quiet=True)
-        cols = {r[1] for r in con.execute("PRAGMA table_info(phoenix)")}
-        look = "confirmed_at" if "confirmed_at" in cols else "saved_at"
-        # ⚖️ ВОЗРАСТ ПАМЯТИ — ПО РАЗДЕЛУ state, а не по самому свежему разделу (записка #5197,
-        # PROTO, по разбору OPSSRE, записка #5196). Замер 14.09: у COORD самый свежий раздел
-        # был записан за 2,4 ч до замера, а state — за 16 ч, и после него 41 её записка:
-        # запись любого мелкого раздела глушила напоминание при устаревшем положении дел.
-        # Раздела state нет — меряем по самому свежему, как прежде. Тот же отсчёт у сводки
-        # своих записок при пробуждении (machine_layer.py).
-        row = con.execute(
-            f"SELECT section, COALESCE({look}, saved_at) FROM phoenix WHERE role=? AND section='state'",
-            (args.role,)).fetchone()
-        if not row:
-            row = con.execute(
-                f"SELECT section, COALESCE({look}, saved_at) AS seen FROM phoenix WHERE role=? "
-                f"ORDER BY seen DESC LIMIT 1", (args.role,)).fetchone()
-        con.close()
-        if not row or not row[1]:
-            return not_saved, unknown
-        section, seen = row
-        gap = (datetime.now(timezone.utc).replace(tzinfo=None)
-               - datetime.fromisoformat(seen)).total_seconds() / 3600
-        if gap > 3:
-            print(f"\n⏳ ПАМЯТЬ РОЛИ {args.role} НЕ ПОДТВЕРЖДАЛАСЬ {gap:.0f} ч, а работа идёт.")
-            if section == "state":
-                print("   (возраст — по разделу state, положению дел: запись другого раздела его не обновляет)")
-            else:
-                print(f"   (раздела state нет — возраст по самому свежему разделу, {section})")
-            print("   Приложение может закрыться без предупреждения — тогда пропадёт то,")
-            print("   чего нет в базе. Сохранить ТЕМ ЖЕ вызовом:")
-            print("     write-message.py … --save-state <файл> [--save-plan <файл>]")
-            # 🩸 ДВЕ ПРАВДЫ В СОВЕТЕ — записка #5189 (PROTO) по разбору OPSSRE, записка #5188.
-            # 14.09 роль OPSSRE трижды получила это напоминание и трижды отложила запись: считала,
-            # что раздел упёрся в порог объёма и сначала надо резать или уносить в архив. Порог
-            # запись НЕ останавливает (карточка #478) — та же ложная причина у ING 31.08 и RCC
-            # (шапка save-phoenix.py). Совет, молчащий об этом, оставлял роли её ошибку.
-            # Второй путь — «правок нет»: отметка взгляда без записи тела (карточка #160).
-            # ⚖️ Число порога здесь НЕ пишется: оно живёт в guard-phoenix-volume.py (правило
-            # «один источник — один текст»). Путь к save-phoenix.py — от своего расположения;
-            # --db — только когда база не та, что рядом со скриптом: зовущий из песочницы
-            # иначе отметил бы взгляд на ЖИВОЙ памяти.
-            confirm = f"python {(here / 'save-phoenix.py').as_posix()} --role {args.role}"
-            if Path(db_path).resolve() != (here.parent / "mezosync.db").resolve():
-                confirm += f" --db {Path(db_path).as_posix()}"
-            print("   Правок с прошлой записи нет — отметь взгляд, тело не трогая:")
-            print(f"     {confirm} --section {section} --confirm")
-            print("   Порог объёма раздела запись НЕ останавливает — только сообщает о превышении")
-            print("   (карточка #478): резать текст или уносить в архив ПЕРЕД записью не нужно.")
-    except mezo_read.NoService as exc:     # записка уже в базе: молчащая служба подсказку отменяет, а записку — нет
-        print(f"  (подсказку о памяти собрать не удалось: служба не ответила — {exc})")
-    except Exception as exc:  # noqa: BLE001 — подсказка не имеет права ронять запись ноты
-        print(f"  (подсказку о памяти собрать не удалось: {exc.__class__.__name__})")
+    # Строка одна на все пишущие программы (mezo_memory.py). Возраст — по разделу state, а не по самому свежему:
+    # запись мелкого раздела глушила напоминание при устаревшем положении дел.
+    if msg_id is not None and not is_dry_run and not (args.save_state or args.save_plan):
+        mezo_memory.print_save_reminder(__file__, db_path, args.role)
     return not_saved, unknown
 
 

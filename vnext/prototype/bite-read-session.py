@@ -367,7 +367,8 @@ def seed_memory(con: sqlite3.Connection) -> None:
     """Память роли СТЕНД: раздел, его версии, архивы и записи — чтобы каждому именованному запросу было что отдать."""
     if "layer" not in {row[1] for row in con.execute("PRAGMA table_info(phoenix_records)")}:       # шаги схемы, которых в ней может не быть
         con.execute("ALTER TABLE phoenix_records ADD COLUMN layer TEXT NOT NULL DEFAULT 'hot'")
-    con.execute("CREATE TABLE IF NOT EXISTS phoenix_read_marks (id INTEGER PRIMARY KEY, role TEXT, at TEXT, read_mark INTEGER, how TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS phoenix_read_marks (id INTEGER PRIMARY KEY, role TEXT, at TEXT, read_mark INTEGER, how TEXT, "
+                "chat_id TEXT, actor TEXT)")
     place, hour, body = ("СТЕНД", "state"), "2026-12-01 10:00:00", "## Ёлка\nвешаю гирлянду на ёлку\n"
     con.execute("INSERT INTO phoenix (role, section, body, saved_at) VALUES (?, ?, ?, ?)", (*place, body, hour))
     for table, extra in (("phoenix_history", {}), ("phoenix_history_archive", {"moved_by": "СТЕНД", "rule": "проба"})):

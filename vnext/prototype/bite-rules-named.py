@@ -87,7 +87,7 @@ LEFT = (
         "role-brief.py": ("released",), "signal-templates.py": ("current_lease",), "sync_backoff.py": ("_saved",)}),
     ("через службу, но таблица другого предмета: счёт по памяти среди прочего", {
         "phoenix_lag.py": ("_look", "_roles", "memory_lag", "seen_at"), "role-prompts.py": ("counts",), "sieve-role-memory.py": ("sieve",),
-        "stats.py": ("collect",), "write-message.py": ("_save_phoenix_alongside",)}),
+        "stats.py": ("collect",)}),
     ("спрашивает у базы час, а не данные", {
         "gordi-issue.py": ("cmd_poll",), "machine_layer.py": ("_collect",), "save-phoenix.py": ("file_time_question",),
         "share-rules.py": ("main",), "signal-templates.py": ("claim_info",), "write-message.py": ("main",)}),

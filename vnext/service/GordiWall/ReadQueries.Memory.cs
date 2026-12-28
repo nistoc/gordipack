@@ -128,6 +128,16 @@ internal static partial class ReadQueries
              ORDER BY rank LIMIT :limit
             """,
 
+        // отстала ли память роли: раздел (state, без него — самый свежий), сколько секунд назад его сохранили или перечитали и
+        // сколько записей роль сделала с тех пор — событий карточек и записок; записи одной секунды — один вызов программы
+        ["memory-work-since-save"] = $"""
+            SELECT s.section, CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', s.seen) AS INTEGER) AS seconds,
+                   (SELECT count(*) FROM (SELECT at FROM backlog_events WHERE actor_role = :role AND at > s.seen
+                                          UNION SELECT timestamp FROM messages WHERE writer_role = :role AND timestamp > s.seen)) AS records
+              FROM (SELECT ifnull({Confirmed}, saved_at) AS seen, section FROM phoenix p WHERE role = :role
+                     ORDER BY section = 'state' DESC, seen DESC LIMIT 1) s
+            """,
+
         // последняя отметка «прочитано», сохранённая вместе с памятью роли
         ["memory-read-mark"] = "SELECT id, read_mark, at, how FROM phoenix_read_marks WHERE role = :role ORDER BY id DESC LIMIT 1",
     };
