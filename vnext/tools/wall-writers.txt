@@ -33,14 +33,8 @@ vnext/prototype/init-group-vnext.py · посев из .sql до включен�
 
 # образцы устройства: у каждого своя база
 vnext/prototype/init-group-vnext.py · прототип
-vnext/prototype/migrate-addressee.py · прототип
-vnext/prototype/migrate-addressee-vnext.py · прототип
-vnext/prototype/phoenix-vnext.py · прототип
-vnext/prototype/write-message-vnext.py · прототип
 
 # читают рабочую базу, а пишут только в базу своей самопроверки (--selftest)
-vnext/prototype/feed-index.py · стенд
-vnext/prototype/fix-phoenix-slashes.py · стенд
 vnext/prototype/guard-mechanism-unused.py · стенд
 vnext/prototype/guard-phoenix-time.py · стенд
 vnext/prototype/guard-section-lag.py · стенд

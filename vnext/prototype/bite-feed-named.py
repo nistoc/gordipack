@@ -69,8 +69,6 @@ LEFT = {
     "scratch-folders.py": ({"has_messages_table": 1}, "спрашивает чужой файл, база это контура или нет"),
     "read-messages.py": ({"_touch_check_cmd": 1, "main": 1}, COMMAND),
     "machine_layer.py": ({"_own_notes_command": 1}, COMMAND),
-    **dict.fromkeys(("cursor-advance.py", "feed-index.py", "feed.py", "phoenix-machine-layer.py", "phoenix-vnext.py",
-                     "write-message-vnext.py"), (None, OWN)),
 }
 
 ME, OTHER, LATE = "СТЕНД", "ДРУГАЯ", "ТРЕТЬЯ"        # роли посева bite-read-session.py (seed_feed)

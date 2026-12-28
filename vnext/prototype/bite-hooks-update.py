@@ -309,7 +309,7 @@ BREAKS = {
     "обработчик новой версии остаётся работать": ('leaving = [rel for rel in left_behind if rel.parts[0] == "hooks"]', "leaving = []", "④"),
     "обработчик новой версии удалён без копии": ("shutil.move(dest_of(rel), keep_dir / rel)", "dest_of(rel).unlink()", "④"),
     "ушедший обработчик не назван": ("        if leaving:\n", "        if False:\n", "④"),
-    "ушедший обработчик остался в записи установки": (" if pathlib.Path(key) not in leaving}", "}", "④"),
+    "ушедший обработчик остался в записи установки": ("pathlib.Path(key) not in leaving and ", "", "④"),
     "вместе с ним уходит обработчик контура": ('rel for rel in left_behind if rel.parts[0] == "hooks"',
                                                'rel for rel in (p.relative_to(tools) for p in tools.glob("hooks/*.py"))'
                                                ' if rel not in src_index', "④"),
