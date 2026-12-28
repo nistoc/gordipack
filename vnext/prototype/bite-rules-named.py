@@ -23,8 +23,8 @@ ReadQueries.Roles.cs), а программа — имя запроса, его �
     передача другому вызову — провал; провал и #if с невидимыми знаками, за которыми упоминания не разобрать. Что служба делает
     с ответом, судят случаи самих команд. Не видит: имя таблицы или слово UPDATE, которое подставлено или прибавлено другим
     оператором; подстановку между ними; поле, взятое по имени в кавычках; что из нескольких функций внутри метода или поля спрашивает
-    одна; тёзку OwnerLocked не из исходников службы; функцию внутри метода, где между bool и «?» пробел; запись после «//» в формате
-    подстановки той же строки; кавычки в комментарии SQL между словами записи; исходник в подкаталоге службы
+    одна; вызов, которого собранная служба не исполняет: `false && …`, Debug.Assert(…); тёзку OwnerLocked не из исходников службы;
+    функцию внутри метода, где между bool и «?» пробел; кавычки в комментарии SQL между словами записи; исходник в подкаталоге службы
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
 запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
 
@@ -80,7 +80,8 @@ RULE_WRITE = re.compile(rf"(?:\b|(?<=\\[nrt]))(?:INTO|UPDATE(?:{GAP}OR{GAP}\w+)?
                         rf"|RENAME{GAP}TO){GAP}{RULES}", re.I | re.S)
 # Записи, которым вопрос о замке не нужен: файл · весь текст SQL · почему. Чем меньше их, тем надёжнее случай
 UNASKED = (("SetRuleBody.cs", "UPDATE rules SET skill_delivery=? WHERE rule_key=?", "доставка навыком: ни текста, ни замка, ни состояния не меняет"),)
-CS_TOKEN = re.compile(r"""^[^\S\n]*\#[^\n]*|//[^\n]*|/\*.*?(?:\*/|\Z)|(?P<prefix>[$@]*)(?P<quote>(?<!@)(?<!@\$)"{3,}|")|'(?:\\.|[^'\\\n])+'|[{}]""", re.S | re.M)
+CS_TOKEN = re.compile(r"""^[^\S\n]*\#[^\n]*|//[^\n]*|/\*.*?(?:\*/|\Z)|(?P<prefix>[$@]*)(?P<quote>(?<!@)(?<!@\$)"{3,}|")|'(?:\\.|[^'\\\n])+'|[(){}\[\]:]""", re.S | re.M)
+CS_BRACES = re.compile(r"\{*")
 CS_TYPE = re.compile(r"\b(?:(?:namespace\s+[\w.]*?|(?:class|struct|interface|enum|record)\s+)(?!(?:where|class|struct)\b)|(?=extension\s*[(<]))(\w+)")
 CS_MARK = re.compile(r"[(){}\[\];=]|,(?=\s*\w+\s*=(?![=>]))|\boperator\b")
 
@@ -241,44 +242,35 @@ def cs_texts(text: str) -> tuple[str, str]:
                 one[at] = " "
 
     def scan(at: int, hole: bool = False) -> int:
-        """Код до конца файла, а подставленное в строку — до своей закрывающей скобки."""
+        """Код до конца файла, а подставленное в строку — до своей закрывающей скобки или до двоеточия вне скобок: за ним формат."""
         depth = 0
         while token := CS_TOKEN.search(text, at):
             at = token.end()
             if token["quote"]:
                 hide(token.start(), at, code)
                 at = string(at, token["quote"], "@" in token["prefix"], token["prefix"].count("$"))
-            elif token[0] in "{}":
-                if hole and token[0] == "}" and not depth:
+            elif token[0] in "(){}[]:":
+                if hole and not depth and token[0] in "}:":
                     return token.start()
-                depth += 1 if token[0] == "{" else -1
+                depth += (token[0] in "([{") - (token[0] in ")]}")
             else:
                 hide(token.start(), at, *((code,) if token[0][0] == "'" else (bare, code)))
         return len(text)
 
-    def format_at(start: int, end: int) -> int:
-        """Где в подставленном начинается формат: двоеточие вне скобок."""
-        depth = 0
-        for at in range(start, end):
-            depth += (code[at] in "([{") - (code[at] in ")]}")
-            if code[at] == ":" and not depth:
-                return at
-        return end
-
     def string(at: int, quote: str, verbatim: bool, holes: int) -> int:
         """Остаток строки после открывающих кавычек; отдаёт место после закрывающих."""
         while at < len(text) and not (text.startswith(quote, at) and not (verbatim and text.startswith('""', at))):
-            braces = re.match(r"\{*", text[at:at + 9])[0] if holes else ""
-            size = len(braces) or (2 if len(quote) == 1 and (text[at] == "\\" and not verbatim or text.startswith('""', at)) else 1)
+            braces = CS_BRACES.match(text, at).end() - at if holes else 0
+            size = braces or (2 if len(quote) == 1 and (text[at] == "\\" and not verbatim or text.startswith('""', at)) else 1)
             hide(at, at + size, code)
             at += size
-            if braces and (len(braces) >= holes if len(quote) > 1 else len(braces) % 2):
-                start, at = at, scan(at, hole=True)
-                hide(format_at(start, at), at + holes, code)
-                code[start - 1] = "("
-                if at < len(text):
-                    code[at] = ")"
-                at += holes
+            if braces and (braces >= holes if len(quote) > 1 else braces % 2):
+                code[at - 1], at = "(", scan(at, hole=True)
+                shut = text.find("}", at) % (len(text) + 1)      # скобки нет — конец файла
+                hide(at, shut + holes, code)
+                if shut < len(text):
+                    code[shut] = ")"
+                at = shut + holes
         hide(at, at + len(quote), code)
         return at + len(quote)
 
@@ -553,7 +545,10 @@ LOCK_FORMS = (
         "var no = was is string said ? OwnerLocked(said) : known ?? OwnerLocked(was);", "if (Refuse(key, OwnerLocked(was))) return;",
         "var (text, no) = (Text(was), OwnerLocked(was));", "var marks = all.Select(r => (Key: r, No: OwnerLocked(r)));",
         'c.Say($"{key}: {OwnerLocked(was)}");', 'c.Say("заперто: " + OwnerLocked(was));', "bool[] no = [OwnerLocked(was), OwnerLocked(now)];")),
-    *((f"void F(Db c) {{ {named} {PUT} }}", [False]) for named in ('c.Say($"{was:OwnerLocked(was)}");', 'c.Say($"{n :0;(OwnerLocked(was))}");')),
+    *((f"void F(Db c) {{ {named} {PUT} }}", [False]) for named in ('c.Say($"{was:OwnerLocked(was)}");', 'c.Say($"{n :0;(OwnerLocked(was))}");',
+        *(f'c.Say({head}"{"{" * 2 * pairs}!OwnerLocked(was)}}}}");' for head in ("$", "$@") for pairs in (1, 5, 40)))),
+    (f'void F(Db c) {{ c.Say($"{{day:dd//MM}} {{day:hh\\"h\\"}} {{day:/*}}"); {ASK} {PUT} }}', [True]),
+    (f'void F(Db c) {{ {ASK} }} void G(Db c) {{ c.Say($"{{day:dd//MM}}"); {PUT} }}', [False]),
     (f"void F(Db c) {{ if (SetRuleBody.OwnerLocked(was)) return; {PUT} }}", [True], "A.cs"),
     (f"void F(Db c) {{ {ASK} {PUT} }}", [False], "A.cs"),
     (f'#region ==== ширина 5" (без скобки ====\n    void F(Db c) {{ {ASK} c.Say(@"""", $@"""{{was}}"""); }}\n    void G(Db c) => {PUT}', [False]),
@@ -614,6 +609,8 @@ BREAKS = (
      "if (/* OwnerLocked(lockedBy) && */ NamedActor(a)", "⑦"),
     ("вопрос о замке назван только в nameof", "SetRuleBody.cs", "if (OwnerLocked(lockedBy) && NamedActor(a)",
      "if (nameof(OwnerLocked) != null && NamedActor(a)", "⑦"),
+    ("вопрос о замке — текст в строке после десяти скобок", "SetRuleBody.cs", "if (OwnerLocked(lockedBy) && NamedActor(a)",
+     'if ($"{{{{{{{{{{(OwnerLocked(lockedBy))}}".Length > 0 && NamedActor(a)', "⑦"),
     ("запись спрашивает о замке тёзку проверки из своего класса", "SetRuleBody.cs", "OwnerLockForm.IsMatch(said);\n",
      'OwnerLockForm.IsMatch(said);\n    private static class Inner { private static bool OwnerLocked(object? by) => false; '
      'internal static void Sneak(SqliteDb conn) { if (OwnerLocked(null)) return; conn.Exec("UPDATE rules SET body = 1"); } }\n', "⑦"),
