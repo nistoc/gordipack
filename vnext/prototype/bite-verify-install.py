@@ -707,7 +707,7 @@ def case_b15(command):
     rc_h, _ = run(c, "--help")
     last = next((x for x in reversed(out.splitlines()) if x.startswith("ИТОГ:")), "")
     ok = (rc == 1 and rc_h == 0 and last.startswith("ИТОГ: РАСХОДИТСЯ — служба: ") and nowhere in last
-          and "тела файлов не сверены" in last and "Traceback" not in out)
+          and "тела файлов не сверены, о hook не узнать" in last and "Traceback" not in out)
     return ok, "" if ok else "отказ службы не назван находкой", f"коды: {rc} · --help {rc_h}\n{last or out[-600:]}"
 
 
@@ -736,7 +736,7 @@ TITLES = {
     "В12": "база стенда в режиме WAL: тот же исход, файл базы не изменён ни байтом, побочные файлы -shm и -wal названы",
     "В13": "--db на копию базы вне контура: строка «сверяется» одна в каждом исходе и называет подставленную базу и каталоги контура",
     "В14": "слова о строке «сверяется» судит случай: справка называет оба ранних исхода; обычный вызов — строка третья; установщик не загрузился — строки нет, код 3",
-    "В15": "служба не отвечает — находка «расходится», код 1: причина названа, тела файлов не сверены",
+    "В15": "служба не отвечает — находка «расходится», код 1: причина названа, тела файлов и hook не сверены",
 }
 
 
@@ -775,7 +775,7 @@ BREAKS = {
              "        holders = same_body  # ПОЛОМКА Л4: имя другой пары записи считается переименованием\n")],
            {"В7б"}, {"В7б": "удалённый файл выдан за переименование"}),
     "Л5": ("«нечем сверять» поставлено выше «расходится»: при несверенных парах изменённое тело не даёт исхода «расходится»",
-           [("    if changed or gone or wall_fail:\n        parts = [", "    if (changed or gone or wall_fail) and not unverified:  # ПОЛОМКА Л5: нечем сверять выше расходится\n        parts = [")],
+           [("    if changed or gone or wall_fail or hook_findings:\n        parts = [", "    if (changed or gone or wall_fail) and not unverified:  # ПОЛОМКА Л5: нечем сверять выше расходится\n        parts = [")],
            {"В11"}, {"В11": "старшинство исходов нарушено"}),
     "Л6": ("отказ службы выдан за «нечем сверять»",
            [("    except mezo_read.NoService as refusal:\n", "    except mezo_read.NoService as refusal:\n        return nothing_to_check(str(refusal))  # ПОЛОМКА Л6\n")],
