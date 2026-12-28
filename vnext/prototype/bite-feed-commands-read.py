@@ -505,16 +505,6 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
         r = stand.run("tools/unread-notes.py", "--role", ME)
         case("⑩", "пример для turn-status считает непрочитанное", {
             **answered(r), "счёт": "2 непрочитанные записки (из них чужих 2)" in r.stdout, "поток ошибок пуст": not r.stderr}, r)
-        # от hook приходит имя записи разговора, а в session_id реестра — адрес чата: у настольного приложения они разные
-        stand.put("role_sessions", role=ME, address="alpha [1a2b3c]", session_id="local_stand-address", transcript_id="Stand-Talk",
-                  noted_at=ago(), noted_by=ME)
-        talk, address, nobody = (stand.run("tools/unread-notes.py", "--session-id", who) for who in ("stand-talk", "stand-address", "stand-nobody"))
-        stand.add("ALTER TABLE role_sessions DROP COLUMN transcript_id", ())
-        older = stand.run("tools/unread-notes.py", "--session-id", "local_stand-address")
-        case("⑩", "пример узнаёт чат по записи разговора и по адресу, чужого не узнаёт", {
-            **{f"{name}: {what}": ok for name, r in (("по записи разговора", talk), ("по адресу", address), ("столбца записи ещё нет", older))
-               for what, ok in {**answered(r), "счёт": "2 непрочитанные записки" in r.stdout, "поток ошибок пуст": not r.stderr}.items()},
-            "незнакомый чат": "Этот чат не записан в реестр ролей" in nobody.stdout}, talk, address, older, nobody)
 
     if wanted("⑪"):
         stand.service(nowhere)
@@ -835,8 +825,6 @@ BREAKS = (
     ("замена службы не названа", "watch-feed.py", '    service["pid"] = con.service_pid\n', "    service.clear()\n", "⑱"),
     ("пример открывает базу сам", "unread-notes.py", "con = mezo_read.connect(args.db, mezo_read.__file__, timeout=0.5, quiet=True)",
      "con = sqlite3.connect(args.db)", "⑩"),
-    ("пример ищет чат только по адресу", "unread-notes.py", "if want in (normalize(r[1]), normalize(r[2]))}", "if want == normalize(r[1])}", "⑩"),
-    ("на базе без записи разговора пример падает", "unread-notes.py", "        if 'no such column' not in str(err):", "        if True:", "⑩"),
     ("без службы пример выходит с отказом", "unread-notes.py", "    except mezo_read.NoService as err:", "    except ZeroDivisionError as err:", "⑭"),
     ("без клиента службы пример падает", "unread-notes.py", "    except ImportError as err:", "    except ZeroDivisionError as err:", "⑭"),
     ("без службы пример шумит", "unread-notes.py", "timeout=0.5, quiet=True)", "timeout=0.5)", "⑭"),

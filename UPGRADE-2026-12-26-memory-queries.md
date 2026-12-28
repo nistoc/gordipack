@@ -34,7 +34,7 @@
 
 1. `update-tools.py --apply`; есть второй каталог — дважды, как всегда.
 2. Проверка: `read-phoenix.py --role <РОЛЬ>` и `find-phoenix.py --role <РОЛЬ> "<слово>"` отвечают.
-3. Откат — `update-tools.py --back --apply`.
+3. Откат — `update-tools.py --back`.
 
 | Пара | Что будет |
 |---|---|

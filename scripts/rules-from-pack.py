@@ -1267,8 +1267,8 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
             sys.exit(f"⛔ ключа «{key}» нет в пакете вовсе")
         plan.append((key, pick_rule_set(rows, key, rule_set_hint)))
 
-    owner_locked = sorted({key for key, row in plan if rule_status.owner_locked(row["locked_by"])}
-                          | {key for key, row in plan if rule_status.owner_locked(circuit_locked_by(conn, key))})
+    owner_locked = sorted({key for key, row in plan if row["locked_by"] == "owner"}
+                          | {key for key, row in plan if circuit_locked_by(conn, key) == "owner"})
     # ВОЗВРАТ PROTO (карточка #608): --adopt по ключу, который контур САМ отключил
     # (status≠'active'), — это возврат осознанно снятого правила, не обычное взятие.
     # --word здесь обязан явно называть это решение, а не быть общим словом про запись.
@@ -1358,7 +1358,7 @@ def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path,
     # сведении дописывается к нему; прежние строки о пакете обоих видов снимаются, а не копятся.
     line = merge_basis_line(row)
     basis, basis_line = plan_adopt_basis(conn, key, row, source, line)
-    owner_locked = rule_status.owner_locked(row["locked_by"]) or rule_status.owner_locked(circuit_locked_by(conn, key))
+    owner_locked = row["locked_by"] == "owner" or circuit_locked_by(conn, key) == "owner"
     tag = "СВЁЛ БЫ" if apply_gate(apply) else "СВОЖУ"
     print(f"{tag}: {key} ← набор «{row['rule_set']}» · основание: {line}")
     if basis_line:

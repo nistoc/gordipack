@@ -23,12 +23,9 @@
 Базу соседа читает и пишет ЕГО служба, а свою читает наша: файл базы программа не открывает. Служба соседа бывает старше нашей и
 нашего запроса не знать — тогда отказ говорит обновить контур СОСЕДА. Запись по приглашению (--apply
 --invited) — тело «rules-transfer» службы соседа (vnext/service/GordiWall/RulesTransferBody.cs): правила ложатся одной
-транзакцией, целиком или никак, и на каждое — строка его журнала правок с тем, чем он попросил.
-  · ⛔ правило, запертое владельцем СОСЕДА, по приглашению не меняется: попросила роль, а замок — его владельца. Такое правило
-    отдают каталогом (без --invited), и сосед применяет его у себя сам.
-Каталог собирается и тогда, когда служба соседа не ответила: он ничего не пишет, а незнание названо словами.
+транзакцией, целиком или никак, и на каждое — строка его журнала правок.
 КОДЫ: 0 — сделано · 1 — часть правил отклонена или запись не удалась · 6 — ответ службы не разобран: правила могли лечь ·
-64 — служба соседа старше этой записи · 69 — для --diff и --invited: службы у соседа нет или она старше чтения.
+64 — служба соседа старше этой записи · 69 — службы у соседа нет или она старше чтения.
 """
 from __future__ import annotations
 
@@ -73,33 +70,27 @@ def their_client(their_db: pathlib.Path) -> pathlib.Path:
     return their_db.parent / "scripts" / "set-rule.py"
 
 
-def read_theirs(their_db: pathlib.Path, name: str, needed: bool) -> dict | None:
-    """{ключ: (текст, замок)} всех правил соседа, снятых тоже, — через службу соседа. Она не ответила: None, а кому без её ответа
-    нельзя (needed) — отказ с кодом 69."""
+def read_theirs(their_db: pathlib.Path, name: str) -> dict:
+    """{ключ: текст} всех правил соседа, снятых тоже, — через службу соседа."""
     try:
         conn = mezo_read.connect(their_db, their_client(their_db), quiet=True)
         try:
-            return {key: (body, locked) for key, body, locked, _live in conn.named("rule-list")}
+            return {key: body for key, body, _locked, _live in conn.named("rule-list")}
         finally:
             conn.close()
     except mezo_read.NoService as e:
         reason = str(e).removesuffix(" Обновите контур: update-tools.py --apply")
-        if not needed:
-            print(f"⚠️ служба контура «{name}» базу не прочла: {reason}\n"
-                  f"   Что из названного у него уже есть и что заперто его владельцем, не знаю — каталог от этого не меняется.")
-            return None
         print(f"⛔ служба контура «{name}» базу не прочла: {reason}\n"
               f"   Мимо его службы чужую базу не читаем. Обновить надо контур СОСЕДА, не наш: попроси его выполнить у себя "
-              f"update-tools.py --apply и повтори. Отдать правила каталогом можно и сейчас: --keys … --apply без --invited.", file=sys.stderr)
+              f"update-tools.py --apply и повтори.", file=sys.stderr)
         raise
 
 
-def put_into_theirs(their_db: pathlib.Path, donor: str, when: str, invited: str, plan) -> int:
+def put_into_theirs(their_db: pathlib.Path, donor: str, when: str, plan) -> int:
     """Отдать правила службе соседа. Возврат — код: 0 — легли все, иначе исход назван словами."""
-    # замок донора не переносим: владелец соседа его не ставил. Службе выпусков 26–28.12 поле нужно, новая ставит coord сама
-    rules = [{"key": k, "body": body, "locked_by": "coord"} for k, body, _ in plan]
+    rules = [{"key": k, "body": body, "locked_by": locked} for k, body, locked, _ in plan]
     code, out, err = mezo_wall.call_body(their_client(their_db), "rules-transfer",
-                                         {"db": str(their_db), "donor": donor, "when": when, "invited": invited, "rules": rules})
+                                         {"db": str(their_db), "donor": donor, "when": when, "rules": rules})
     said = " ".join(err.split())
     if code == 0 and out == f"✅ Перенесено правил: {len(plan)} → {their_db}\n":
         print(f"\n{out}", end="")
@@ -145,20 +136,17 @@ def main() -> int:
     ap.add_argument("--db", default=None)
     a = ap.parse_args()
 
-    if a.invited is not None and not a.invited.strip():
-        sys.exit("⛔ --invited пуст: назови, чем попросили, — эти слова лягут в правило и в журнал соседа")
-
     db = a.db or mezo_paths.live_db()
     ours = mezo_read.connect(db, __file__)
     donor = ours.named("meta-value", key="group_name").fetchone()
     donor = donor[0] if donor else "неизвестный контур"
     their_db = neighbour(ours, a.to)
-    hers = read_theirs(their_db, a.to, needed=a.diff or a.invited is not None)
+    hers = read_theirs(their_db, a.to)
 
     donor_root = mezo_paths.container_root(__file__)
     their_root = their_db.parent.parent
 
-    mine = {key: body for key, body, _locked, live in ours.named("rule-list") if rule_status.in_force(body, live)}
+    mine = {key: (body, locked) for key, body, locked, live in ours.named("rule-list") if rule_status.in_force(body, live)}
 
     # ⚖️ Расписку о переносе при сличении СНИМАЕМ: иначе уже отданное правило вечно числится
     # «разошедшимся» — только потому, что мы сами приписали ему сверху три строки. Замер бы
@@ -171,12 +159,12 @@ def main() -> int:
 
     if a.diff:
         newer = [k for k in sorted(set(mine) & set(hers))
-                 if bare(mine[k]) != bare(hers[k][0])]
+                 if bare(mine[k][0]) != bare(hers[k])]
         absent = sorted(set(mine) - set(hers))
         print(f"у соседа «{a.to}»: правил {len(hers)} · у нас живых {len(mine)}")
         print(f"текст расходится: {len(newer)} · нет вовсе: {len(absent)}")
         for k in newer:
-            print(f"   ≠ {k:34} у него {len(hers[k][0]):6} знаков · у нас {len(mine[k]):6}")
+            print(f"   ≠ {k:34} у него {len(hers[k]):6} знаков · у нас {len(mine[k][0]):6}")
         for k in absent:
             print(f"   + {k:34} нет вовсе")
         print("⚖️ Расхождение НЕ значит «у нас лучше»: короткий ранний текст бывает вернее "
@@ -187,26 +175,20 @@ def main() -> int:
         sys.exit("⛔ назови правила: --keys ключ1,ключ2 (или --diff, чтобы увидеть разницу)")
 
     when = ours.execute("SELECT strftime('%Y-%m-%d %H:%M', 'now')").fetchone()[0] + " UTC"
-    keys = list(dict.fromkeys(k.strip() for k in a.keys.split(",") if k.strip()))
+    keys = [k.strip() for k in a.keys.split(",") if k.strip()]
     plan, refused = [], []
     for k in keys:
         if k not in mine:
             row = ours.named("rule-one", key=k).fetchone()
             refused.append((k, "снято у нас — отдавать нельзя" if row else "у нас такого нет"))
             continue
-        body = HEAD_FMT.format(donor=donor, when=when) + retarget(mine[k], donor_root, their_root)
-        plan.append((k, body, "есть ли у соседа, не знаю —" if hers is None else "обновится" if k in hers else "появится"))
-    # замок владельца соседа: по приглашению такое правило не меняем (служба соседа откажет и сама)
-    closed = [k for k, *_ in plan if hers and k in hers and rule_status.owner_locked(hers[k][1])]
+        body = HEAD_FMT.format(donor=donor, when=when) + retarget(mine[k][0], donor_root, their_root)
+        plan.append((k, body, mine[k][1], "обновится" if k in hers else "появится"))
 
     for k, why in refused:
         print(f"⛔ {k}: {why}")
-    for k, _, what in plan:
-        print(f"→ {k:34} {what} у «{a.to}»" + (" · 🔒 заперто его владельцем: только каталогом, применит он сам" if k in closed else ""))
-    if a.invited and closed:
-        print(f"\n⛔ {'НЕ ПЕРЕНЕСЕНО' if a.apply else 'НЕ ПЕРЕНЕСЁТСЯ'} НИЧЕГО: у «{a.to}» заперто его владельцем: {', '.join(closed)}. Просьба "
-              f"роли замка не снимает. Отдай такое правило каталогом — эта же команда без --invited, — а остальные перенеси, убрав его из --keys.")
-        return 1
+    for k, _, _, what in plan:
+        print(f"→ {k:34} {what} у «{a.to}»")
     if not a.apply:
         print(f"\n[ПЛАН] Ничего не записано. Для записи — флаг --apply. "
               f"Готово к переносу: {len(plan)}, отказано: {len(refused)}")
@@ -227,20 +209,17 @@ def main() -> int:
         their_set_rule = (their_db.parent / "scripts" / "set-rule.py").resolve()
         lines = ["Перенос правил из контура-донора. ПРИМЕНЯЕТ ПОЛУЧАТЕЛЬ У СЕБЯ, своим set-rule.py: у вас может быть включён",
                  "отказ записи мимо службы, и прямая запись в базу (sqlite3 <база> < файл) тогда не пройдёт.",
-                 "Ничего не применяется само: это ваша база и ваше решение. Вместо <РОЛЬ> подставьте свою роль-руку,",
-                 "вместо <КТО_РАЗРЕШИЛ> — owner, coord или имя роли: без замены команда не запустится.",
-                 "Каждая команда — одно правило; тело лежит рядом файлом. Применяйте по одной и читайте ответ.",
-                 "Сперва та же команда без --apply: она скажет, не заперто ли правило у вас владельцем. Такое — по его слову.",
-                 "Новое правило ляжет без замка владельца. Запереть — добавить --locked-by owner, тоже по его слову.", ""]
-        for k, body, _ in plan:
+                 "Ничего не применяется само: это ваша база и ваше решение. Вместо <РОЛЬ> подставьте свою роль-руку.",
+                 "Каждая команда — одно правило; тело лежит рядом файлом. Применяйте по одной и читайте ответ.", ""]
+        for k, body, locked, _ in plan:
             body_file = (out / f"{k}.body.txt").resolve()
             body_file.write_text(body, encoding="utf-8", newline="\n")
-            # --locked-by в команде нет: замок донора владелец соседа не ставил, а у прежнего правила ключ снял бы его замок
-            if k in closed:
-                lines.append(f"Правило {k} заперто вашим владельцем: команда ниже — только по его живому слову.")
+            # замок пишем в команду только когда донор его назвал: без ключа set-rule.py получателя сам берёт прежний
+            # замок правила либо свой по умолчанию — имя чужой роли в команду за получателя не подставляем
+            lock_arg = f"--locked-by {locked} " if locked else ""
             lines.append(
-                f'python "{their_set_rule}" --key {k} --body-file "{body_file}" '
-                f'--actor <РОЛЬ> --basis "перенос из контура-донора {donor}" --authorized-by <КТО_РАЗРЕШИЛ> '
+                f'python "{their_set_rule}" --key {k} --body-file "{body_file}" {lock_arg}'
+                f'--actor <РОЛЬ> --basis "перенос из контура-донора {donor}" --authorized-by owner '
                 f'--source-ref "перенос {when}" --expiry-kind forever --apply')
         (out / "APPLY.txt").write_text(NEWLINE.join(lines) + NEWLINE, encoding="utf-8", newline="\n")
         print(f"{NEWLINE}📄 Перенос сложен КАТАЛОГОМ: {out.resolve()}")
@@ -262,7 +241,7 @@ def main() -> int:
         print(f"⛔ НЕ ПЕРЕНЕСЕНО НИЧЕГО: все {len(refused)} названных правил "
               f"отклонены (причины выше). Это НЕ «сосед уже всё имеет».")
         return 1
-    code = put_into_theirs(their_db, donor, when, a.invited, plan)
+    code = put_into_theirs(their_db, donor, when, plan)
     if code:
         return code
     print("👉 ОБЯЗАТЕЛЬНЫЙ СЛЕДУЮЩИЙ ШАГ на их стороне: перегенерировать зеркало свода "

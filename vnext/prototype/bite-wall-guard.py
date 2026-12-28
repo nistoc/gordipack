@@ -1237,7 +1237,7 @@ def case24(w, rec, tmp):
     # донор: новое правило zz-share-new (появится) и новая редакция существующего (обновится)
     con = sqlite3.connect(w.db)
     try:
-        key = con.execute("SELECT rule_key FROM rules WHERE status='active' AND locked_by <> 'owner' ORDER BY rule_key LIMIT 1").fetchone()[0]
+        key = con.execute("SELECT rule_key FROM rules WHERE status='active' ORDER BY rule_key LIMIT 1").fetchone()[0]
         con.execute("INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-share-new', 'тело нового правила для переноса', 'coord')")
         con.execute("INSERT INTO rules (rule_key, body, locked_by) VALUES ('zz-share-new2', 'второе новое правило', 'coord')")
         con.execute("UPDATE rules SET body = body || ' — правка донора' WHERE rule_key = ?", (key,))
@@ -1285,7 +1285,7 @@ def case24(w, rec, tmp):
               and "INSERT INTO rules" not in apply_txt.read_text(encoding="utf-8"))
     applied = []
     for line in cmds:
-        parts = [t.strip('"') for t in shlex.split(line.replace("<РОЛЬ>", "COORD").replace("<КТО_РАЗРЕШИЛ>", "owner"), posix=False)]
+        parts = [t.strip('"') for t in shlex.split(line.replace("<РОЛЬ>", "COORD"), posix=False)]
         parts[0] = sys.executable
         rc_c, out_c = run(parts[1:], neighbours["guard"].env, neighbours["guard"].mez)
         applied.append((rc_c, out_c))

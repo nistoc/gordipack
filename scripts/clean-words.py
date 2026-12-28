@@ -64,7 +64,6 @@ import mezo_paths  # noqa: E402
 import mezo_stand  # noqa: E402
 import plain_words  # noqa: E402
 import read_mark  # noqa: E402
-import rule_status  # noqa: E402
 from plain_words import flat  # noqa: E402
 try:
     import mezo_wall                  # noqa: E402  отказ записи мимо службы: писатель из перечня называет себя
@@ -1124,7 +1123,7 @@ def write_suggestions(out: Path, count: Count, found, edits) -> list:
             for rid in rids) if rids else ""
 
     rules = [rid for table, rid in rows if table == "rules"]
-    locked = [rid for rid in rules if rule_status.owner_locked(count.rules[rid][1])]
+    locked = [rid for rid in rules if count.rules[rid][1] == "owner"]
     memory = sorted((rid for table, rid in rows if table == "phoenix"), key=count.memory.get)
     made = []
     for name, who, text in (

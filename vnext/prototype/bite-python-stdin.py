@@ -47,6 +47,8 @@ WAITS = (
     "cat > a.py <<EOF\nprint(1)\nEOF\npython -", "python \\\n -X utf8 -", "cat > a.txt <<-EOF\n\tтекст\n\tEOF\npython -",
     "env X=1 python -", "MEZO_PIPE_GUARD=off python -", "timeout -s KILL 5 python -", "env -u PYTHONPATH python -",
     "cd x  # don't wait\npython -", "python  # пояснение", "x=$(date); python -", "for x in a b; do ls; done; python -", "exec python -", "exec > a.txt; python -",
+    "python -< /dev/null", "python</dev/null", '"C:/Program Files/py.exe"</dev/null', "python ->o.txt", "python&>o.txt", "python 2> err.txt",
+    "ls;2>err.txt python -", "while read x; do ls; done<a.txt; python -",
 )
 GIVEN = (
     "python a.py", "python -X utf8 -W ignore a.py -", "python -c 1", "python -Ic ''", "python -m pytest", "python -X importtime -c 1",
@@ -55,6 +57,9 @@ GIVEN = (
     "./gen.sh |& python -", "cat a.py | (cd x && python -)", "cat a.py | { cd x; python -; }", "cat a.py | while read x; do cd $x; python -; done",
     'cat a.py | bash -c "sh -c \\"cd x; python -\\""', 'x="$(cat a.py | ssh host "cd x && python -")"',
     "python - \"$(cygpath -w \"$X\")\" <<'EOF'\nprint(1)\nEOF", "exec < a.py; python -",
+    "python -<<'EOF'\nprint(1)\nEOF", "python -<<EOF 2>&1 | tail\n1\nEOF", "python -X utf8 -<<-EOF\n\t1\n\tEOF", "py -3.12 -<<EOF\n1\nEOF",
+    "python -<<<'print(1)'", "python -<a.py", 'python -<"$F"', "python -u<a.py", "python -u -<a.py > out.txt", "python3.12<a.py", "python -O<a.py",
+    "env -u HTTP_PROXY python -<a.py", "timeout 60 python -<a.py", "python 2>err.txt<a.py", "python >&2<a.py", "python &>o.txt<a.py", "exec<a.py; python -",
 )
 NOT_RUN = (
     "which python", "command -v python", "echo python -", "grep -n python a.txt", "pip install python", "python-config --libs", "python/build.sh -",
@@ -69,7 +74,7 @@ UNSEEN = (
     "(cd x && python -)", "x=$( python - )", "x=`cd y; python -`", "for x in a b\ndo\n  cd $x\n  python -\ndone",
     "for x in a b; do if ls; then ls; fi; python -; done", "f() { cd x; python -; }", "f(){ cd x; python -; }",
     "case $x in\n  a) if ls; then ls; fi; python -;;\nesac", "case $x in a) if ls; then ls; fi; python -;; esac",
-    "command python -", "uv run python -", "! python -", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
+    "command python -", "uv run python -", "! python -", "python - <a.py </dev/null", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
 )
 FORMS = "Повтори одной из этих форм:\n"
 
@@ -157,6 +162,12 @@ BREAKS = (
     ("номер версии в имени не узнан", r"w?[\d.]*(?:", "w?(?:", "①"),
     ("аргументы после «-» приняты за программу", "        elif named:         # после «-» идут аргументы программы\n            continue\n", "", "①"),
     ("ключи без значения приняты за программу", "elif OWN_FLAGS.fullmatch(word):", "elif False:", "①"),
+    ("знак ввода вплотную к ключу принят за ключ", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "②"),
+    ("пустое устройство вплотную к ключу принято за программу", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "①"),
+    ("номер потока отделён от знака и принят за программу", r"[^\s<>&;|()\d])\d*)", r"[^\s<>&;|()])\d*)", "①"),
+    ("номер потока сразу после «;» принят за слово", r"[^\s<>&;|()\d]", r"[^\s<>&|()\d]", "①"),
+    ("«&>» вплотную к слову не отделено", "(?=[<>]|&>)", "(?=[<>])", "①"),
+    ("ввод сразу после «>&2» не прочтён", r"(?:(?<=[<>])&|[^\s<>&;|()\d])", r"(?:[^\s<>&;|()\d])", "②"),
     ("совет повторяет ключ -i, и напечатанная форма висит", 'word.replace("i", "")', "word", "④"),
     ("значение ключа обёртки принято за чужую программу", "elif wrapped and word in WRAPPER_VALUE_FLAGS:", "elif False:", "①"),
     ("присваивание после env прячет вызов", "if ASSIGNMENT.match(word):", "if not wrapped and ASSIGNMENT.match(word):", "①"),

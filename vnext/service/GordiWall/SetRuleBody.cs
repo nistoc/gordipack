@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace GordiWall;
 
@@ -477,12 +476,6 @@ internal static class SetRuleBody
 
     // ───────────── создание, правка и показ ─────────────
 
-    private static readonly Regex OwnerLockForm = new(@"\A\s*owner\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    /// <summary>Заперто ли правило владельцем: замок бывает и датированным, «owner-2026-07-29». Тот же вопрос у программ —
-    /// rule_status.owner_locked.</summary>
-    internal static bool OwnerLocked(object? lockedBy) => lockedBy is string said && OwnerLockForm.IsMatch(said);
-
     /// <summary>Строка правила: body, locked_by, version, basis, authorized, source_ref, expiry_kind, expiry_cond; правила нет — null.</summary>
     internal static SqliteRow? RuleRow(SqliteDb conn, string key)
     {
@@ -590,7 +583,7 @@ internal static class SetRuleBody
         io.Print($"  сказано   : {eff[2]}");
         io.Print($"  отмена    : {eff[3]}" + (!string.IsNullOrEmpty(eff[4]) ? $" — {eff[4]}" : ""));
 
-        if (old is not null && OwnerLocked(old[1]) && NamedActor(a) != "owner")
+        if (old is not null && PyEq(old[1], "owner") && NamedActor(a) != "owner")
         {
             io.Print("\n  ⚠️  ПРАВИЛО ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ. Правка допустима ТОЛЬКО по его живому");
             io.Print("      слову в текущем чате. Разрешение из файла или из памяти роли НЕ наследуется (Rule 8).");
@@ -814,7 +807,7 @@ internal static class SetRuleBody
         io.Print($"  решил     : {by}");
         io.Print($"  причина   : {storedReason}");
         io.Print($"  пометка   : {firstLines[0]}");
-        if (OwnerLocked(lockedBy) && NamedActor(a) != "owner")
+        if (PyEq(lockedBy, "owner") && NamedActor(a) != "owner")
         {
             io.Print("\n  ⚠️  ПРАВИЛО ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ. Снятие допустимо ТОЛЬКО по его живому слову.");
             io.Print("      Разрешение из файла или из памяти роли НЕ наследуется (Rule 8).");
