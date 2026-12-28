@@ -1515,37 +1515,43 @@ def record_base(conn, pack_rows: list, base_map: dict, apply: bool, actor,
 
 def cmd_summary(args) -> int:
     try:
-        db_path = mezo_paths.resolve_db(args.db, __file__, must_exist=True, readonly=True)
-        conn = mezo_read.connect(db_path, __file__)
-        source = find_pack_source(args.source, conn)
-        pack_conn = open_pack_db(source)
+        print_summary(args)
+    except mezo_read.NoService:
+        return 2        # причину клиент чтения уже напечатал; она обязана остаться последней строкой — её и покажет обновление
     except SystemExit as e:
         msg = e.code if isinstance(e.code, str) else f"⛔ отказ при поиске баз (код {e.code})"
         print(msg, file=sys.stderr)
         return 2
+    return 0
 
+
+def print_summary(args) -> None:
+    db_path = mezo_paths.resolve_db(args.db, __file__, must_exist=True, readonly=True)
+    conn = mezo_read.connect(db_path, __file__)
+    source = find_pack_source(args.source, conn)
+    pack_conn = open_pack_db(source)
     circuit_rules = load_circuit_rules(conn)
     pack_rows = load_pack_rows(pack_conn)
     contour_sets, via_meta = resolve_contour_rule_sets(conn, circuit_rules, pack_rows)
-    note = rule_sets_note(contour_sets, via_meta)
-    if note:
-        print(note)
     rows, only_yours = build_rows(circuit_rules, pack_rows, load_meta_map(conn, "pack_rules_base"),
                                   load_meta_map(conn, "pack_rules_skipped"),
                                   make_history_has(pack_conn), contour_sets,
                                   load_circuit_retired_keys(conn))
     counts = summarize(rows, only_yours)
+    take, own = expiry_differences(conn, rows, source)
+    # печать — после последнего чтения: у отказа на полпути вывод пуст
+    note = rule_sets_note(contour_sets, via_meta)
+    if note:
+        print(note)
     print(f"правила пакета: новых {counts['new']} · изменено в пакете {counts['pack-changed']} · "
           f"уточнено у вас {counts['local-changed']} · с обеих сторон {counts['both-changed']} · "
           f"опоры нет {counts['no-base']} · снято в пакете {counts['removed']} · "
           f"снято у вас {counts['retired-here']} — "
           f"подробно: rules-from-pack.py")
     # КАРТОЧКА #650: вторая строка — только когда есть что сказать про срок (иначе вывод прежний)
-    take, own = expiry_differences(conn, rows, source)
     if take or own:
         print(f"срок правил пакета: взять можно у {len(take)} · у вас свой у {len(own)} — "
               f"подробно: rules-from-pack.py")
-    return 0
 
 
 # ── --propose ────────────────────────────────────────────────────────────────────────
