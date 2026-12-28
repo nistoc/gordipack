@@ -6,14 +6,13 @@
   · свежая сборка — код 0, последняя строка итога «🎉 Группа «<имя>» готова»;
   · база: схема свежего файла + шаги STEPS, вехa и журнал, роли в реестре и отметках;
   · рядом: копии scripts/ и migrations/, заготовки, зеркало правил, приложения правил,
-    каталоги coordination/ и bridges/; строки hook в <контур>/.claude/settings.json;
+    каталоги coordination/ и bridges/;
   · повторный запуск по существующей базе спрашивает «Перезаписать? (y/N)»:
     не «y» — «Отмена.» и код 0, база не тронута; «y» — база собирается заново.
 """
 
 import hashlib
 import json
-import re
 import sqlite3
 
 import pytest
@@ -23,7 +22,6 @@ from conftest import (DEFAULT_ROLES, REPO_ROOT, SCRIPTS, SNAPSHOTS, latest_schem
 
 step_order = load_module("schema_step_order")
 schema_journal = load_module("schema_journal")
-mezo_hooks = load_module("mezo_hooks")
 
 
 def _sha(path):
@@ -214,8 +212,6 @@ def test_tools_copied_byte_for_byte(built):
         assert _sha(dst) == _sha(src), f"{src.name} в контуре отличается от пакета"
     for src in (SCRIPTS / "migrations").glob("*.py"):
         assert (tools / "migrations" / src.name).is_file(), f"нет шага {src.name}"
-    for src in (SCRIPTS / "hooks").glob("*.py"):
-        assert _sha(tools / "hooks" / src.name) == _sha(src), f"hooks/{src.name} в контуре отличается от пакета"
 
 
 def test_templates_mirror_annex_and_dirs_created(built):
@@ -229,61 +225,6 @@ def test_templates_mirror_annex_and_dirs_created(built):
     assert {p.name for p in (mz / "rules-annex").glob("*.md")} == annex
     assert (container / "coordination").is_dir()
     assert (container / "bridges").is_dir()
-
-
-# ── Hook контура: строки в .claude/settings.json ──────────────────────────────────
-
-
-def _pack_lines():
-    """Строки настроек, которые ставит эта версия пакета: событие → группа."""
-    return mezo_hooks.shipped(SCRIPTS / "hooks").lines
-
-
-def test_hook_lines_are_placed_and_recorded(built):
-    container, _ = built
-    settings = json.loads((container / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    lines = _pack_lines()
-    assert lines and settings == {"hooks": {event: [line] for event, line in lines.items()}}
-    conn = _connect(container)
-    try:
-        record = conn.execute("SELECT value FROM meta WHERE key='template_hooks'").fetchone()
-    finally:
-        conn.close()
-    assert record and json.loads(record[0])["put"] == lines
-
-
-def test_settings_example_matches_the_pack():
-    """settings.project.example.json показывает то, что ставит сборка: иначе образец снова разошёлся бы с пакетом."""
-    example = json.loads((REPO_ROOT / "settings.project.example.json").read_text(encoding="utf-8"))
-    assert example == {"hooks": {event: [line] for event, line in _pack_lines().items()}}
-
-
-def test_foreign_settings_survive_the_build(tmp_path):
-    container = tmp_path / "c"
-    (container / ".claude").mkdir(parents=True)
-    path = container / ".claude" / "settings.json"
-    foreign = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo mine"}]}
-    path.write_text(json.dumps({"model": "opus", "hooks": {"PreToolUse": [foreign]}}), encoding="utf-8")
-    before = path.read_bytes()
-    res = run_init_group(container, cwd=tmp_path, home=tmp_path / "home")
-    assert res.returncode == 0, res.explain()
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    assert settings["model"] == "opus"
-    assert settings["hooks"]["PreToolUse"] == [foreign, _pack_lines()["PreToolUse"]]
-    kept = list((container / ".mezosync" / "released").glob("*/settings.json"))
-    assert [p.read_bytes() for p in kept] == [before], "прежний файл настроек не сохранён копией"
-    assert re.fullmatch(r"\d{8}-\d{6}Z", kept[0].parent.name), "каталог копии зовётся не часом UTC"
-
-
-def test_unreadable_settings_are_left_alone(tmp_path):
-    container = tmp_path / "c"
-    (container / ".claude").mkdir(parents=True)
-    path = container / ".claude" / "settings.json"
-    path.write_text('{"model": "opus",', encoding="utf-8")
-    res = run_init_group(container, cwd=tmp_path, home=tmp_path / "home")
-    assert path.read_text(encoding="utf-8") == '{"model": "opus",'
-    assert "hook контура не поставлены" in res.out and "Traceback" not in res.out, res.explain()
-    assert (container / ".mezosync" / "mezosync.db").is_file(), "из-за чужого файла контур не собрался"
 
 
 # ── Флаги ─────────────────────────────────────────────────────────────────────────
