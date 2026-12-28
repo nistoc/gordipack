@@ -98,6 +98,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import mezo_paths
 import mezo_read         # чтение базы — через службу
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -677,7 +678,7 @@ def main(argv=None) -> int:
             raise Refusal("не задан ключ --since: начало пилота программа не угадывает")
         since = key_time("--since", a.since)
         db = Path(a.db)
-        if not db.is_file():
+        if not mezo_paths.has_db(db):
             raise Refusal(f"файла базы нет: {db}")
         if a.days < 1:
             raise Refusal(f"--days {a.days}: срок пилота должен быть не меньше суток")

@@ -50,6 +50,7 @@ import pathlib
 import sys
 import time
 
+import mezo_paths
 import mezo_read       # чтение базы — через службу
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -128,7 +129,7 @@ def main() -> int:
     a = ap.parse_args()
     role = a.role.upper()
     db = pathlib.Path(a.db) if a.db else HERE.parent / ".mezosync" / "mezosync.db"
-    if not db.exists():
+    if not mezo_paths.has_db(db):
         print(f"⛔ наблюдатель {role}: базы нет — {db}. Это отказ, а не «новостей нет»",
               flush=True)
         return 2

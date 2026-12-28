@@ -1020,6 +1020,12 @@ def cmd_hooks(db: pathlib.Path, tools: pathlib.Path, record: dict, a) -> int:
         print(f"⛔ hook контура не изменены: {e}")
         return 1
     print(f"hook контура ({planned.path.as_posix()}): " + (f"{NEWLINE}   ".join(planned.words) or "менять нечего"))
+    held = mezo_hooks.held_by_hand(planned, tools / "hooks", a.hook_off, a.hook_on)
+    if held:
+        keys = " ".join([*(f"--hook-off {name}" for name in a.hook_off), *(f"--hook-on {name}" for name in a.hook_on)])
+        print(f"⛔ ничего не записано: строку в настройках меняли руками ({', '.join(held)}), и обработчик остался бы как был. "
+              f"Заменить её строкой пакета: update-tools.py --restore-hooks {keys} --apply")
+        return 1
     if not a.apply:
         print("[ПЛАН] Ничего не записано. Записать: тот же вызов с --apply")
         return 0

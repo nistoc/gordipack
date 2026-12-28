@@ -822,7 +822,7 @@ def main():
         DB = Path(args.db)
         print(f"⚠️ БД НЕ ЖИВАЯ: {DB} — числа относятся к ней, а не к контуру")
 
-    if not DB.exists():
+    if not mezo_paths.has_db(DB):
         print(f"⛔ БД не найдена: {DB}")
         sys.exit(1)
     conn = own_conn()        # первым делом: без службы прогон кончается здесь, а не отказом каждой проверки

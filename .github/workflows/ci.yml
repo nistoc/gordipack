@@ -834,5 +834,9 @@ jobs:
       - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
         run: python vnext/prototype/bite-shared-repo-guard.py
 
+      # Та же приёмка, что в задании python: короткое имя каталога бывает только в Windows, и его поломка есть только здесь.
+      - name: Приёмка записи ответа владельца из окна вопроса (bite-owner-answer.py)
+        run: python vnext/prototype/bite-owner-answer.py
+
       - name: Проверки расширения turn-status
         run: node plugins/turn-status/test/run.js

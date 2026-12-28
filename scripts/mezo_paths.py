@@ -152,6 +152,14 @@ def _refuse_astray(path) -> None:
         sys.exit(f"ERR: {trouble[1]}")
 
 
+def has_db(path) -> bool:
+    """Есть ли по этому адресу файл базы — вопрос программы перед чтением. База не на своём месте (astray) — отказ с причиной: своё
+    «базы нет» программа сказала бы и о базе, которая цела."""
+    if has_bytes(moved_db(path)):       # на новом месте пусто — база на прежнем: ради вопроса её файл не открывается
+        _refuse_astray(path)
+    return Path(path).is_file()
+
+
 def real_db(path) -> Path:
     """Файл самой базы — для программы, которая открывает его сама: за указателем либо тот, что назван."""
     _refuse_astray(path)
@@ -626,11 +634,12 @@ def _legacy_hint(key: str, candidates: list):
     """
     where = None
     db = None
-    unread = False
+    unread = None                       # почему таблицу meta прочесть не вышло
     try:
         for c in candidates:
-            if _is_db_file(c.parent.parent / DB_NAME):
-                db = c.parent.parent / DB_NAME
+            place = c.parent.parent / DB_NAME
+            if has_bytes(place) or has_bytes(moved_db(place)):      # база не на своём месте — тоже ответ: её адрес тот же
+                db = place
                 break
         if key in _LEGACY_FILE_KEYS:
             old = Path(__file__).resolve().parent / "local.paths"
@@ -639,7 +648,10 @@ def _legacy_hint(key: str, candidates: list):
                     if line.startswith(key + "=") and line.split("=", 1)[1].strip():
                         where = f"строка {key}= в файле {old.as_posix()}"
                         break
-        if where is None and key in _LEGACY_META_KEYS and db is not None:
+        trouble = astray(db) if db is not None and key in _LEGACY_META_KEYS and has_bytes(moved_db(db)) else None
+        if trouble:
+            unread = trouble[1]
+        elif where is None and key in _LEGACY_META_KEYS and db is not None:
             con = _connect_read(db, timeout=2)
             try:
                 row = con.named("meta-value", key=key).fetchone()
@@ -648,7 +660,7 @@ def _legacy_hint(key: str, candidates: list):
             if row and row[0]:
                 where = f"запись {key} в таблице meta базы {db.as_posix()}"
     except _NO_SERVICE:
-        unread = True
+        unread = "служба контура не ответила"
     except Exception:  # noqa: BLE001 — подсказка не вправе ронять вызывающего
         return None
     if where is None and not unread:
@@ -659,7 +671,7 @@ def _legacy_hint(key: str, candidates: list):
            + (f" --db {db.as_posix()}" if db is not None else ""))
     if unread:
         return (f"не проверено, несёт ли «{key}» прежний источник — таблица meta базы {db.as_posix()}: "
-                f"служба контура не ответила. Покажет шаг переноса: {cmd}")
+                f"{unread}. Покажет шаг переноса: {cmd}")
     return (f"прежний источник ещё несёт «{key}»: {where} — он больше не читается. "
             f"Перенести в файл путей: {cmd} --apply  (без --apply шаг только показывает)")
 

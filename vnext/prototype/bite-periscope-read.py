@@ -467,7 +467,13 @@ def judge(dll: Path, stand: Stand, fake: Path, log: Path, only=None, broken="") 
             while (still := mismatches(periscope, "/overview", {"messages.value": before + 1})) and time.monotonic() < until:
                 time.sleep(0.5)       # опрос базы — раз в две секунды
             bad += still
-        case("⑦", "чтение мимо службы отклоняется: база открывается по прежнему адресу, показана одна, новая запись видна", bad)
+        beside = db.parent.parent / "beside"          # обходят чужую папку: открытая база показана и тогда, тоже своими размером и временем
+        beside.mkdir(exist_ok=True)
+        os.utime(moved, (1_700_000_000, 1_700_000_000))
+        with run(db, "--dir", beside, "--wall", stand.exe) as periscope:
+            bad += mismatches(periscope, "/sources", {"#": 1, "0.path": str(db), "0.isActive": True, "0.sizeBytes": moved.stat().st_size,
+                                                      "0.modifiedUtc": "2023-11-14T22:13:20+00:00"})
+        case("⑦", "чтение мимо службы отклоняется: база открывается по прежнему адресу, показана одна, новая запись видна; вне папки обхода — тоже", bad)
     return failed
 
 
@@ -491,14 +497,20 @@ BREAKS = (
     ("вместо времени базы показано время указателя", "Services/SourceRegistry.cs", "                            new DateTimeOffset(real.LastWriteTimeUtc",
      "                            new DateTimeOffset((@@ ? fi : real).LastWriteTimeUtc", "⑦"),
 )
+# файл назван в самой записи: в перечне образцов (vnext/tools/break-anchors.tsv) пути расписаны по номерам BREAKS
+BREAKS_ASIDE = (
+    ("вне папки обхода показан размер указателя", "Services/SourceRegistry.cs", "            var real = new FileInfo(ReadOnlyDb.RealFile(active));\n",
+     "            var real = new FileInfo(@@ ? active : ReadOnlyDb.RealFile(active));\n", "⑦"),
+)
 
 
 def breaks(root: Path, stand: Stand, fake: Path, log: Path) -> int:
     print("═══ нарочные поломки в копии исходников Перископа ═══")
+    every = BREAKS + BREAKS_ASIDE
     dll = build(root / "broken", [(file, old, new.replace("@@", f'(Environment.GetEnvironmentVariable("STAND_BREAK") == "{number}")'))
-                                  for number, (_name, file, old, new, _case) in enumerate(BREAKS, 1) if file != ALIVE.name])
+                                  for number, (_name, file, old, new, _case) in enumerate(every, 1) if file != ALIVE.name])
     survived = []
-    for number, (name, file, old, new, expected) in enumerate(BREAKS, 1):
+    for number, (name, file, old, new, expected) in enumerate(every, 1):
         if file == ALIVE.name:
             stand.alive.write_bytes(altered(ALIVE, old, new))
         caught = expected in judge(dll, stand, fake, log, only=expected, broken=str(number))
@@ -506,7 +518,7 @@ def breaks(root: Path, stand: Stand, fake: Path, log: Path) -> int:
             survived.append(name)
         print(f"{'✅ поймана' if caught else '🔴 НЕ ПОЙМАНА'}: {name} — ждали отказ случая {expected}")
     print("-" * 76)
-    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(BREAKS) - len(survived)} из {len(BREAKS)}"
+    print(f"{'🔴' if survived else '✅'} нарочных поломок поймано {len(every) - len(survived)} из {len(every)}"
           + (f"; не пойманы: {' · '.join(survived)}" if survived else ""))
     return 1 if survived else 0
 

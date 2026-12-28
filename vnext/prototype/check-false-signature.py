@@ -204,7 +204,8 @@ def main() -> int:
 
     names = db_names(db)
     if names is None:
-        print(f"⚠️ база {db} недоступна — правило А-имя НЕ сверялось (А-флаг и Б работали)")
+        trouble = mezo_paths.astray(db)
+        print(f"⚠️ база {db} недоступна{f' ({trouble[1]})' if trouble else ''} — правило А-имя НЕ сверялось (А-флаг и Б работали)")
 
     total = []
     files_args = {}
