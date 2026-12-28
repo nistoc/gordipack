@@ -327,7 +327,7 @@
 #                нет). «Было» 0 8 0 — 7 случаев и строка итога; 54 нарочные поломки — только с ключом --break, он стоит в шаге
 #                CI. bite-clean-words.py 0 190 0 → 0 192 0 — две поломки о строке «в правилах пакета» в вопросе владельцу.
 #                bite-hooks-update.py 0 22 0 → 0 28 0 — шесть поломок: возврат на версию, где одного обработчика ещё нет.
-#                выпуск замка владельца соседа: bite-house-marks.py 0 86 0 → 0 93 0 — случаи ㉓ (запертое владельцем соседа
+#                выпуск замка владельца соседа: bite-house-marks.py 0 86 0 → 0 103 0 — случаи ㉓ (запертое владельцем соседа
 #                перенос не меняет) и ㉔ (чем попросили), в ⑭ — каталог без ответа соседа; нарочных поломок прибавилось семь.
 #                bite-feed-commands-read.py 0 30 0 → 0 31 0 — ⑩: пример узнаёт чат по записи разговора; поломок прибавилось две.
 bite-actor-role-hint.py                  Г1     own  0 32 0
@@ -379,7 +379,7 @@ bite-helper-lines.py                     Г1     own  0 6 0
 bite-hooks-entry.py                      Г1     own  0 41 0
 bite-hooks-install.py                    Г1     own  0 54 0
 bite-hooks-update.py                     Г1     own  0 28 0
-bite-house-marks.py                      Г1     own  0 93 0
+bite-house-marks.py                      Г1     own  0 103 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
 bite-improve-events.py                   Г1     own  0 35 0
