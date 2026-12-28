@@ -20,9 +20,10 @@ ReadQueries.Roles.cs), а программа — имя запроса, его �
   ⑦ каждая запись службы в таблицу правил спрашивает о замке владельца — SetRuleBody.OwnerLocked — в том же методе или свойстве,
     где пишет; текст записи лежит в поле — спрашивает каждый, кто называет это поле. Не спрашивают только записи из перечня UNASKED,
     у каждой причина. Имя OwnerLocked служба объявляет один раз и дальше только зовёт; всякое другое упоминание — тёзка, nameof,
-    передача другому вызову — провал. Что служба делает с ответом, судят случаи самих команд. Не видит: имя таблицы или слово UPDATE,
-    которое подставлено или прибавлено другим оператором; подстановку между ними; поле, взятое по имени в кавычках; вопрос под #if;
-    что из нескольких функций внутри метода или поля спрашивает одна
+    передача другому вызову — провал; провал и #if с невидимыми знаками, за которыми упоминания не разобрать. Что служба делает
+    с ответом, судят случаи самих команд. Не видит: имя таблицы или слово UPDATE, которое подставлено или прибавлено другим
+    оператором; подстановку между ними; поле, взятое по имени в кавычках; что из нескольких функций внутри метода или поля спрашивает
+    одна; тёзку OwnerLocked не из исходников службы; функцию внутри метода, где между bool и «?» пробел; исходник в подкаталоге службы
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
 запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
 
@@ -71,7 +72,7 @@ MOVED_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:pack_rules\w*|rules(?:
 OTHER_SUBJECT = ("через службу", "спрашивает")
 MODULE = "модуль"                                    # место вне функций
 # Запись в правила в исходниках службы. Текст бывает склеен из строк, а имя таблицы — стоять в кавычках и с именем базы
-GAP = r'(?:\s|\\[nrt]|/\*.*?\*/|\{[^{}"]*\}|"\s*\+\s*[$@]*")+'
+GAP = r'(?:\s|\\[nrt]|/\*.*?\*/|--[^\n"]*|\{[^{}"]*\}|"\s*\+\s*[$@]*")+'
 QUOTE = r'(?:\\?"{1,2}|[\[\]`\'])?'
 RULES = rf'(?:(?:{QUOTE}\w+{QUOTE}|\{{[^{{}}"]*\}})\s*\.\s*)?{QUOTE}rules\b'
 RULE_WRITE = re.compile(rf"(?:\b|(?<=\\[nrt]))(?:INTO|UPDATE(?:{GAP}OR{GAP}\w+)?|DELETE{GAP}FROM|(?:DROP|ALTER){GAP}TABLE(?:{GAP}IF{GAP}EXISTS)?"
@@ -229,7 +230,8 @@ class Member(typing.NamedTuple):
 
 @functools.lru_cache(maxsize=512)
 def cs_texts(text: str) -> tuple[str, str]:
-    """Исходник C# без комментариев и строк «#…» и он же ещё и без текста в кавычках; длина прежняя. Подставленное в строку, `$"{Имя}"`, остаётся кодом."""
+    """Исходник C# без комментариев и строк «#…» и он же ещё и без текста в кавычках; длина прежняя. Подставленное в строку, `$"{Имя:формат}"`,
+    остаётся кодом в круглых скобках: `(Имя)`."""
     bare, code = list(text), list(text)
 
     def hide(start: int, end: int, *where: list[str]) -> None:
@@ -253,6 +255,15 @@ def cs_texts(text: str) -> tuple[str, str]:
                 hide(token.start(), at, *((code,) if token[0][0] == "'" else (bare, code)))
         return len(text)
 
+    def format_at(start: int, end: int) -> int:
+        """Где в подставленном начинается формат: двоеточие вне скобок, но не «::»."""
+        depth = 0
+        for at in range(start, end):
+            depth += (code[at] in "([{") - (code[at] in ")]}")
+            if code[at] == ":" and not depth and ":" not in (code[at - 1], code[at + 1]):
+                return at
+        return end
+
     def string(at: int, quote: str, verbatim: bool, holes: int) -> int:
         """Остаток строки после открывающих кавычек; отдаёт место после закрывающих."""
         while at < len(text) and not (text.startswith(quote, at) and not (verbatim and text.startswith('""', at))):
@@ -261,8 +272,11 @@ def cs_texts(text: str) -> tuple[str, str]:
             hide(at, at + size, code)
             at += size
             if braces and (len(braces) >= holes if len(quote) > 1 else len(braces) % 2):
-                at = scan(at, hole=True)
-                hide(at, at + holes, code)
+                start, at = at, scan(at, hole=True)
+                hide(format_at(start, at), at + holes, code)
+                code[start - 1] = "("
+                if at < len(text):
+                    code[at] = ")"
                 at += holes
         hide(at, at + len(quote), code)
         return at + len(quote)
@@ -318,7 +332,9 @@ def cs_members(file: str, text: str) -> tuple[Member, ...]:
 
 # Вызов проверки замка. Перед ним стоит знак или слово, после которых в C# бывает вызов, но не объявление; без имени класса —
 # только в самом SetRuleBody. Незнакомое место считается чужим: лишний провал виден сразу, пропуск — нет
-LOCK_CALL = re.compile(r"(?:=>|[&|!({;}=]|\s[?:]|\?\?|\b(?:return|when|where)\b)\s*(SetRuleBody\s*\.\s*)?\bOwnerLocked(?=\s*\()")
+LOCK_CALL = re.compile(r"(?:=>|[&|!({;}=,\[+]|(?<!:):|\s\?|\?\?|\b(?:return|when|where)\b)\s*(SetRuleBody\s*\.\s*)?\bOwnerLocked(?=\s*\()")
+# То, за чем упоминание не разобрать: код под условием и знаки, которых не видно
+UNREADABLE = re.compile(r"^[ \t]*#[ \t]*(?:if|elif|else)\b|[\x85\xad\u200b-\u200f\u2028-\u202e\u2060-\u2064]", re.M)
 LOCK_DECLARED = "internal static bool OwnerLocked(object? "
 
 
@@ -329,11 +345,12 @@ def lock_calls(file: str, code: str) -> set[int]:
 
 def lock_named_twice(texts: dict[str, str]) -> list[str]:
     """Упоминания, из-за которых вопросом о замке сочли бы другое: OwnerLocked не вызовом и не единственным объявлением, SetRuleBody
-    без точки и не объявлением класса, имя с @ или \\u — так пишут то же имя другими знаками."""
+    без точки и не объявлением класса, имя с @ или \\u — так пишут то же имя другими знаками. Сюда же — UNREADABLE."""
     found = []
     for file, text in sorted(texts.items()):
         if not file.endswith(".cs"):
             continue
+        found += [f"{file}:{text.count(chr(10), 0, odd.start()) + 1}: {odd[0].strip()!a}" for odd in UNREADABLE.finditer(text)]
         code = cs_texts(text)[1]
         fine = lock_calls(file, code)
         if file == "SetRuleBody.cs" and code.count(LOCK_DECLARED) == 1:
@@ -341,7 +358,7 @@ def lock_named_twice(texts: dict[str, str]) -> list[str]:
         own = re.search(r"\bclass\s+SetRuleBody\b", code) if file.startswith("SetRuleBody.") else None
         fine |= {own.end()} if own else set()
         found += [f"{file}:{text.count(chr(10), 0, name.start()) + 1}: {text[name.start():name.end() + 20].splitlines()[0]}"
-                  for name in re.finditer(r"\bOwnerLocked\b|\bSetRuleBody\b(?!\s*\.)|@(?=[^\W\d])|\\[uU][0-9a-fA-F]{4}", code) if name.end() not in fine]
+                  for name in re.finditer(r"\bOwnerLocked(?:Attribute)?\b|\bSetRuleBody\b(?!\s*\.)|@(?=[^\W\d])|\\[uU][0-9a-fA-F]{4}", code) if name.end() not in fine]
     return found
 
 
@@ -488,7 +505,7 @@ def judge(root: Path, bases: tuple[Path, ...], edits: dict[str, str] | None = No
         writes = rule_writes(texts)
         bad = [f"{name}:{line}: правило меняется, а заперто ли оно владельцем, не спрошено — позовите SetRuleBody.OwnerLocked в том же методе; "
                "ни текста, ни замка, ни состояния запись не меняет — впишите её с причиной в UNASKED" for name, line, asked in writes if not asked]
-        bad += [f"{place} — тёзка или упоминание без вызова; OwnerLocked объявляют один раз и дальше только зовут: SetRuleBody.OwnerLocked(…)"
+        bad += [f"{place} — вопрос о замке здесь не узнать: тёзка, упоминание без вызова, #if или невидимый знак; пишите SetRuleBody.OwnerLocked(…)"
                 for place in lock_named_twice(texts)]
         bad += lock_forms_judged(texts)
         case("⑦", f"каждая запись в правила спрашивает о замке владельца: записей {len(writes)}", bad if writes else ["ни одной записи не найдено"])
@@ -531,7 +548,10 @@ LOCK_FORMS = (
     *((f"void F(Db c) {{ {asked} {PUT} }}", [True]) for asked in (
         "if (was is not null && !OwnerLocked(was[1])) return;", "var no = OwnerLocked\n        (was);", "bool No() => OwnerLocked(was);",
         "if (OwnerLocked(was) || SetRuleBody.OwnerLocked(now)) return;", "bool No() { return OwnerLocked(was); }",
-        "var no = was is string said ? OwnerLocked(said) : known ?? OwnerLocked(was);")),
+        "var no = was is string said ? OwnerLocked(said) : known ?? OwnerLocked(was);", "if (Refuse(key, OwnerLocked(was))) return;",
+        "var (text, no) = (Text(was), OwnerLocked(was));", "var marks = all.Select(r => (Key: r, No: OwnerLocked(r)));",
+        'c.Say($"{key}: {OwnerLocked(was)}");', 'c.Say("заперто: " + OwnerLocked(was));', "bool[] no = [OwnerLocked(was), OwnerLocked(now)];")),
+    *((f"void F(Db c) {{ {named} {PUT} }}", [False]) for named in ('c.Say($"{was:OwnerLocked(was)}");', 'c.Say($"{n :0;(OwnerLocked(was))}");')),
     (f"void F(Db c) {{ if (SetRuleBody.OwnerLocked(was)) return; {PUT} }}", [True], "A.cs"),
     (f"void F(Db c) {{ {ASK} {PUT} }}", [False], "A.cs"),
     (f'#region ==== ширина 5" (без скобки ====\n    void F(Db c) {{ {ASK} c.Say(@"""", $@"""{{was}}"""); }}\n    void G(Db c) => {PUT}', [False]),
@@ -540,12 +560,14 @@ LOCK_FORMS = (
         '"UPDATE rules SET (version, body) = (1, 2)"', r'"UPDATE rules SET \"body\" = 1"', '"DELETE FROM `rules`"', "\"DELETE FROM 'rules'\"",
         '"UPDATE " + "rules SET " + "body = 1"', '"""\n        UPDATE "rules"\n        SET body = 1\n        """', '@"DELETE FROM ""rules"""',
         '"INSERT OR REPLACE INTO rules VALUES (1)"', '"REPLACE INTO rules VALUES (1)"', '"UPDATE rules" + SetText', '"DROP TABLE IF EXISTS rules"',
-        '"ALTER TABLE rules DROP COLUMN body"', '$"UPDATE {schema}.rules SET body = 1"', r'"BEGIN;\nDELETE FROM\trules"', '"UPDATE /* всё */ rules SET body = 1"')),
+        '"ALTER TABLE rules DROP COLUMN body"', '$"UPDATE {schema}.rules SET body = 1"', r'"BEGIN;\nDELETE FROM\trules"', '"UPDATE /* всё */ rules SET body = 1"',
+        '"""\n        DELETE FROM -- весь свод\n        rules\n        """')),
 )
 # Имена рядом с проверкой замка: верно ли, что замечаний нет. Без имени файла код стоит в самом SetRuleBody.cs
 LOCK_NAMES = (
     *((code, True) for code in ("", f"void F(object was) {{ {ASK} }}", 'void F() => Say("OwnerLocked"); // OwnerLocked',
-        'void F() => Say($@"{OwnerLocked(was)}", @"OwnerLocked", \'@\', "\\u0041");')),
+        'void F() => Say($@"{OwnerLocked(was)}", @"OwnerLocked", \'@\', "\\u0041");',
+        'void F(object was) => Say($"{was:OwnerLocked(was)}", $"{global::System.Environment.NewLine}: {OwnerLocked(was)}");')),
     ("class B { void F(object was) { if (SetRuleBody.OwnerLocked(was)) return; } }", True, "B.cs"),
     (f"static partial class SetRuleBody {{ static void F(object was) {{ {ASK} }} }}", True, "SetRuleBody.Revoke.cs"),
     *((code, False) for code in (
@@ -553,8 +575,9 @@ LOCK_NAMES = (
         "static bool OwnerLocked(object? by, int depth) => false;", "class B { Func<object?, bool> OwnerLocked = _ => false; }",
         "class B(Func<object?, bool> OwnerLocked) { }", "void F() { (bool, string) OwnerLocked(object? by) => (false, null); }",
         "void F() { bool @OwnerLocked(object? by) => false; }", "void F() { bool Owner\\u004Cocked(object? by) => false; }",
-        "record OwnerLocked(object By);", '[OwnerLocked("coord")] void F() { }', '[Obsolete, OwnerLocked("coord")] void F() { }',
-        "bool F(object was) => was is not OwnerLocked(var by);", 'void F(object was) => Say($"{was:OwnerLocked(was)}");', "class @Inner { }",
+        "record OwnerLocked(object By);", 'class OwnerLockedAttribute(string by) : Attribute;\n    [method : OwnerLocked("coord")] void F() { }',
+        "bool F(object was) => was is not OwnerLocked(var by);", "class @Inner { }",
+        "bool Owner\u200dLocked(object? by) => false;", "#if NEVER\n    void F() { }\n#endif", "// примечание\u2028 void F() { }",
         "bool F(string @operator) => true;", "class B { class SetRuleBody { } }", f"internal {LOCK_DECLARED[9:]}by) => false;")),
     *((code, False, "B.cs") for code in (
         "class B { static bool OwnerLocked(object? by) => false; }", f"class B {{ void F(object was) {{ {ASK} }} }}", "using SetRuleBody = GordiWall.Loose;",
