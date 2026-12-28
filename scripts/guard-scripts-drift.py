@@ -78,7 +78,6 @@ import filecmp
 import difflib
 import hashlib
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -362,18 +361,6 @@ def scripts_in(root):
             for p in root.rglob("*.py") if "__pycache__" not in p.parts}
 
 
-def retired_by_pack(folder):
-    """Имена файлов, которые пакет в этом каталоге держал и убрал, — по истории клона. Истории нет — пустое множество:
-    тогда о файле сказано прежними словами, «создано мимо пакета»."""
-    try:
-        r = subprocess.run(["git", "-C", str(folder), "-c", "core.quotepath=off", "log", "--diff-filter=D", "--no-renames",
-                            "--name-only", "--relative", "--format=", "--", "."],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return set()
-    return set(r.stdout.splitlines()) - {""} if r.returncode == 0 else set()
-
-
 def report_pair(left, right, left_name, right_name, whose):
     """Показать расхождение двух копий, НЕ трогая ни одну. Код возврата не меняет."""
     if not (left.exists() and right.exists()):
@@ -407,12 +394,6 @@ def report_pair(left, right, left_name, right_name, whose):
     # именно, отвечает план update-tools.py по отпечаткам установки, а не этот разбор по байтам.
     only_a = sorted(set(a) - set(b))   # 🔴 есть у контура, в пакете нет ⇒ создан мимо пакета
     only_b = sorted(set(b) - set(a))   # ✅ есть только в пакете ⇒ норма, молчим
-    retired = sorted(set(only_a) & retired_by_pack(right)) if only_a else []
-    only_a = [n for n in only_a if n not in retired]
-    if retired:
-        print(f"\nℹ️ {left_name}: остались от прежней версии пакета ({len(retired)}) — пакет их убрал и больше не "
-              f"присылает: {', '.join(retired)}")
-        print("   Заводить их в пакете не нужно. Если в контуре их никто не зовёт, их можно убрать.")
     if sanitized:
         print("")
         print(f"📝 {left_name} ↔ {right_name}: обезличено {len(sanitized)} — совпадают"

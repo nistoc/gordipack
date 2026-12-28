@@ -279,8 +279,8 @@
 #                check-errors.py --resolve и о правилах, которые share-rules.py кладёт в базу соседа, по строке прибавили ⑬, ⑭
 #                и ⑮; нарочных поломок стало 31.
 #                выпуск именованных запросов к ленте и карточкам: добавлена bite-feed-named.py (своя: базу строит из схемы
-#                источника, сеет её посевом bite-read-session.py). «Было» 0 7 0 — 6 случаев и строка итога; 22 нарочные
-#                поломки — только с ключом --break, он стоит в шаге CI. Тем же выпуском bite-feed-commands-read.py
+#                источника, сеет её посевом bite-read-session.py). «Было» 0 7 0 — 6 случаев и строка итога; 21 нарочная
+#                поломка — только с ключом --break, он стоит в шаге CI. Тем же выпуском bite-feed-commands-read.py
 #                0 24 0 → 0 29 0 — случаи ㉔–㉘: отставание памяти без представления ленты, числа контура и ошибки двойной
 #                записи, просроченное взятие, границы повтора записки, служба прежнего выпуска; нарочных поломок стало 62.
 #                выпуск 26.12, перенос памяти вместо вырезания: добавлена bite-memory-archive-lines.py (своя: базу строит из
@@ -318,15 +318,8 @@
 #                --back. bite-hooks-install.py 0 50 0 → 0 54 0 — случаи ⑲ и ㉑ с поломками: прежняя строка hook, файла которой уже
 #                нет, и имена трёх обработчиков пакета. bite-periscope-read.py 0 7 0 → 0 8 0 — случай ⑦, база за указателем
 #                (посчитано по устройству приёмки: ей нужна сборка Перископа).
-#                выпуск 28.12, старые черновики убраны из пакета: bite-addressee-dictionary.py 0 12 0 → 0 9 0 — случаи ⑦а–⑦в
-#                судили черновик разового переноса адресатов. bite-update-tools-back.py 0 37 0 → 0 42 0 — файл, ушедший из
-#                пакета: два случая и три поломки. bite-drift-asymmetry.py 0 8 0 → 0 10 0 — файл, который пакет держал и убрал.
-#                выпуск вызова Python без программы: добавлена bite-python-stdin.py (своя: команды — только текст, базы и службы
-#                нет). «Было» 0 8 0 — 7 случаев и строка итога; 54 нарочные поломки — только с ключом --break, он стоит в шаге
-#                CI. bite-clean-words.py 0 190 0 → 0 192 0 — две поломки о строке «в правилах пакета» в вопросе владельцу.
-#                bite-hooks-update.py 0 22 0 → 0 28 0 — шесть поломок: возврат на версию, где одного обработчика ещё нет.
 bite-actor-role-hint.py                  Г1     own  0 32 0
-bite-addressee-dictionary.py             Г2     done  0 9 0
+bite-addressee-dictionary.py             Г2     done  0 12 0
 bite-addressee-field.py                  Г1     done  0 10 0
 bite-archive-move-look.py                Г4     done  0 38 9
 bite-archive-move-records.py             Г1     done  0 27 0
@@ -341,14 +334,14 @@ bite-card-turn.py                        Г1     own  0 51 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
 bite-checks-read.py                      Г1     own  0 78 0
 bite-claim-second-hand.py                Г1     own  0 13 0
-bite-clean-words.py                      Г1     own  0 192 0
+bite-clean-words.py                      Г1     own  0 190 0
 bite-common-helpers.py                   Г1     own  0 10 0
 bite-copy-tool-neighbours.py             Г1     own  0 8 0
 bite-cursor-segment-fed.py               Г1     done  0 7 0
 bite-db-q.py                             Г1     done  0 8 0
 bite-default-stamp.py                    Г2     done  0 4 0
 bite-direction-focus.py                  Г1     done  0 14 0
-bite-drift-asymmetry.py                  Г1     own  0 10 0
+bite-drift-asymmetry.py                  Г1     own  0 8 0
 bite-drift-sanitize.py                   Г1     own  0 16 0
 bite-dropped-reason.py                   Г1     done  0 14 0
 bite-dryrun-commit-paths.py              Г1     own  0 11 0
@@ -373,7 +366,7 @@ bite-guard-verify-line.py                Г2     own  0 19 0
 bite-helper-lines.py                     Г1     own  0 6 0
 bite-hooks-entry.py                      Г1     own  0 41 0
 bite-hooks-install.py                    Г1     own  0 54 0
-bite-hooks-update.py                     Г1     own  0 28 0
+bite-hooks-update.py                     Г1     own  0 22 0
 bite-house-marks.py                      Г1     own  0 86 0
 bite-improve-baseline.py                 Г1     own  0 34 0
 bite-improve-close.py                    Г1     own  0 55 0
@@ -416,7 +409,6 @@ bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
-bite-python-stdin.py                     Г1     own  0 8 0
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-guard.py                       Г1     own  0 78 0
@@ -444,7 +436,7 @@ bite-tool-brevity.py                     Г1     done  0 23 0
 bite-track-close.py                      Г1     done  0 11 0
 bite-two-locks.py                        Г1     own  0 12 0
 bite-unreachable-addressee.py            Г1     done  0 9 0
-bite-update-tools-back.py                Г1     own  0 42 0
+bite-update-tools-back.py                Г1     own  0 37 0
 bite-update-tools-merge.py               Г1     own  0 47 0
 bite-update-tools-rev.py                 Г1     own  0 40 0
 bite-verify-install.py                   Г1     own  0 25 0

@@ -45,3 +45,14 @@ vnext/tools/diff-schema-sample.py · остаётся · мест 2 · сбор�
 vnext/tools/gen-schema.py · остаётся · мест 1 · сборка пакета: снимает с базы контура только схему, в работе контура не участвует
 vnext/prototype/sandbox-bootstrap.py · остаётся · мест 4 · снимает с базы копию для проб: копия берётся целиком
 vnext/sandbox/bootstrap.py · остаётся · мест 5 · снимает с базы копию для проб: копия берётся целиком
+
+# старые черновые программы
+vnext/prototype/feed.py · снять · мест 1 · черновик чтения ленты; нужен только приёмке bite-addressee.py
+vnext/prototype/feed-index.py · снять · мест 5 · черновик заголовков ленты; его никто не зовёт, а без ключа он открывает рабочую базу
+vnext/prototype/phoenix-vnext.py · снять · мест 1 · черновик памяти роли; нужен только приёмке bite-phoenix.py
+vnext/prototype/write-message-vnext.py · снять · мест 1 · черновик записи записки; звала его только снятая приёмка bite-closure.py
+vnext/prototype/phoenix-machine-layer.py · снять · мест 1 · черновик, вместо него scripts/machine_layer.py; никто не зовёт, а без ключа открывает рабочую базу
+vnext/prototype/cursor-advance.py · снять · мест 1 · черновик сдвига отметки прочитанного, работает на копии; нужен только приёмке bite-cursor.py
+vnext/prototype/migrate-addressee.py · снять · мест 2 · черновик переноса адресатов, работает на копии; нужен только приёмке bite-addressee.py
+vnext/prototype/migrate-addressee-vnext.py · снять · мест 1 · черновик переноса адресатов; нужен только приёмке bite-addressee-dictionary.py
+vnext/prototype/fix-phoenix-slashes.py · снять · мест 2 · разовая правка путей в памяти; её никто не зовёт, а без ключа она открывает рабочую базу

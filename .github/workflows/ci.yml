@@ -432,7 +432,7 @@ jobs:
         run: python pack/vnext/prototype/bite-memory-read.py --break
 
       # Запросы к ленте и карточкам лежат в службе: программы их текста не носят, а каждое имя отдаёт записанные столбцы, строки
-      # и порядок — и на базе без поздних шагов схемы. С --break — двадцать две нарочные поломки, тринадцать из них в копиях службы.
+      # и порядок — и на базе без поздних шагов схемы. С --break — двадцать одна нарочная поломка, тринадцать из них в копиях службы.
       - name: Приёмка именованных запросов к ленте и карточкам (bite-feed-named.py)
         if: matrix.part == 4
         run: python pack/vnext/prototype/bite-feed-named.py --break
@@ -494,15 +494,11 @@ jobs:
         if: matrix.part == 1
         run: python pack/vnext/prototype/bite-helper-lines.py --break
 
-      # Три отказывающих hook: обрезка вывода инструментов, Python без программы и команды git, забирающие чужое. Точная команда, напечатанная
+      # Два отказывающих hook: обрезка вывода инструментов и команды git, забирающие чужое. Точная команда, напечатанная
       # отказом, обязана пройти. Служба не нужна; с --break — нарочные поломки в копиях обработчиков.
       - name: Приёмка запрета обрезки вывода (bite-pipe-hook.py)
         if: matrix.part == 1
         run: python pack/vnext/prototype/bite-pipe-hook.py --break
-
-      - name: Приёмка отказа вызову Python без программы (bite-python-stdin.py)
-        if: matrix.part == 1
-        run: python pack/vnext/prototype/bite-python-stdin.py --break
 
       - name: Приёмка запрета забрать чужое в общем репозитории (bite-shared-repo-guard.py)
         if: matrix.part == 1

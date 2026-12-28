@@ -44,8 +44,7 @@ OTHER_PLACES = {
     "bootstrap": {"snapshot: str(dest)": _COPY, "verify: mezo_paths.file_uri(dest)": _COPY, "apply_migrations: str(dest)": _COPY},
 }
 SCHEMA_STEP = re.compile(r"\d{8}-")                    # шаг схемы: указатель он узнаёт сам и называет команду (schema_journal.py)
-# Старые черновики: пакет их больше не присылает, но в контуре они могли остаться от прежней версии — файлов обновление не удаляет.
-# В работе контура не участвуют, поэтому включению отказа чтения не мешают — просто получат его
+# Старые черновики: в работе контура не участвуют, поэтому включению отказа чтения не мешают — просто получат его
 DRAFTS = {"feed", "feed-index", "phoenix-vnext", "write-message-vnext", "phoenix-machine-layer", "cursor-advance",
           "migrate-addressee", "migrate-addressee-vnext", "fix-phoenix-slashes"}
 
