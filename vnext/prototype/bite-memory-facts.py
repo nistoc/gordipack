@@ -66,6 +66,8 @@ BREAKS = {
     "absent-as-dispute": (CHECK, '                    absent.append(f"{name}: {detail}")\n',
                           '                    (disputed if dispute(kind, line, start, end) else absent).append(f"{name}: {detail}")\n', "①"),
     "wrong-total": (CHECK, "· адресов {sum(look.answers.values())}: ", "· адресов {look.sections}: ", "①"),
+    "opened-not-heard": (CHECK, "открыт(?:а|ы|ая", "открыт(?:ы|ая", "①"),
+    "capital-not-heard": (CHECK, "{_CARD_LIVE})(?![а-яё])\", re.I)", "{_CARD_LIVE})(?![а-яё])\")", "①"),
     "revoked-right-alive": (CHECK, '        if kind == "right" and any(table[key]):\n', '        if False:\n', "①"),
     "revoked-rule-alive": (CHECK, '        if kind == "rule" and table[key][0] != "active":\n', '        if False:\n', "①"),
     "wrong-hour": (CHECK, "{self.closed_at.get(key) or table[key][1]} UTC", "{table[key][1]} UTC", "②"),
@@ -87,6 +89,10 @@ BREAKS = {
     "wake-silent": (READER, "        if count:\n            print(f\"   ⚠️ строк памяти", "        if False:\n            print(f\"   ⚠️ строк памяти", "⑧"),
     "wake-always-speaks": (READER, "        if count:\n            print(f\"   ⚠️ строк памяти", "        if True:\n            print(f\"   ⚠️ строк памяти", "⑧"),
     "wake-hides-failure": (READER, "        print(f\"   ⚠️ память с базой НЕ СВЕРЕНА", "        str(f\"   ⚠️ память с базой НЕ СВЕРЕНА", "⑧"),
+    "wake-only-by-section": (READER, "\n    print_disputes(db, role)\n", "\n    if \"--section\" in sys.argv: print_disputes(db, role)\n", "⑧"),
+    "wake-without-state-silent": (READER, "                print_archive(args.db, role)\n", "", "⑧"),
+    "wake-falls-with-check": (READER, "    except (Exception, SystemExit) as e:", "    except Exception as e:", "⑧"),
+    "card-words-at-right": (CHECK, "(?:{_RIGHT_LIVE})(?![а-яё])", "(?:{_RIGHT_LIVE}|{_CARD_LIVE})(?![а-яё])", "③"),
     "neighbours-only-here": (CHECK, "mezo_memory.tool_path(file)", "Path(__file__).with_name(file)", "⑨"),
 }
 
@@ -96,12 +102,13 @@ CASE_NAMES = {
     "②": "спор назван целиком: раздел и номер строки, вся строка, что говорит база и с какого часа; закрытие — по событию, а не "
          "по последней правке карточки",
     "③": "закрытая карточка в рассказе о сделанном, в прошедшем времени, в чужом отрезке строки и далеко от слова о живом — не "
-         "находка",
+         "находка; «жду» рядом с отозванным правом — тоже: у права слова свои",
     "④": "«не смогла проверить» — не «такого нет»: таблицы нет, номер другого контура",
     "⑤": "строка с пометкой о снятии не судится и сосчитана",
     "⑥": "адрес в кавычках, дата «право 08.08», пункт списка задач чата — не адреса",
     "⑦": "коды: спор 1, нет спора 0, мягкий режим 0 с одной строкой «⚠️» и командой; ролей две — у каждой свои числа",
-    "⑧": "пробуждение: число спорных строк и команда, споров нет — строки нет, сверка сломана — сказано",
+    "⑧": "пробуждение: число спорных строк и команда — у раздела, у всей памяти и у роли без раздела state; споров нет — строки нет, "
+         "сверка сломана или вышла сама — сказано",
     "⑨": "контур со вторым каталогом: проверка среди скриптов, её соседи — в vnext-tools; ответ тот же",
 }
 
@@ -131,17 +138,17 @@ def totals(r) -> dict:
 def case_kinds(run) -> tuple:
     alive = ["жду карточку #901", "право #901 действует", f"правило `{LIVE_RULE}` действует", "записка #901 прочитана"]
     ended = ["жду карточку #902", "карточка #903 в работе", "карточки #901 и #904 открыты", "право #902 действует",
-             "по праву #903 — разрешено", f"правило `{OLD_RULE}` действует"]
+             "по праву #903 — разрешено", f"правило `{OLD_RULE}` действует", "карточка #903 открыта", "Жду карточку #902"]
     absent = ["карточка #999", "право #999", f"правило `{NO_RULE}`", "записка #999", "событие #999", NOT_HERE]
     where, db = seat(run, "kinds", *alive, *ended, *absent)
     r = check(run, where, db)
     said = {line: what for _place, what, line in disputes(r)}
     return w.told([
         (f"код {r.code}", r.code == 1),
-        (f"ответы: {totals(r)}", totals(r) == {"живой": 5, "закрыт": 3, "отозвано или истрачено": 2, "снято": 1, "такого нет": 6,
+        (f"ответы: {totals(r)}", totals(r) == {"живой": 5, "закрыт": 5, "отозвано или истрачено": 2, "снято": 1, "такого нет": 6,
                                                "не смогла проверить": 0}),
-        ("в первой строке — споры и все адреса", r.out.startswith(f"🔴 {OWNER}: строк, с которыми спорит база: 6 · адресов 17: ")),
-        ("спорят шесть строк, ожидание номера, которого нет, — не спор", sorted(said) == sorted(ended)),
+        ("в первой строке — споры и все адреса", r.out.startswith(f"🔴 {OWNER}: строк, с которыми спорит база: 8 · адресов 19: ")),
+        ("спорят восемь строк, ожидание номера, которого нет, — не спор", sorted(said) == sorted(ended)),
         ("права: отозвано и истрачено", "отозвано " in said.get(ended[3], "") and "истрачено " in said.get(ended[4], "")),
         ("в перечне назван только закрытый номер", "#904" in said.get(ended[2], "") and "#901" not in said.get(ended[2], "")),
         ("«такого нет» — строками", [line for _place, line in re.findall(r"   такого нет · \[([^]]+)\] .+\n      (.+)\n", r.out)] == absent),
@@ -168,11 +175,11 @@ def case_story(run) -> tuple:
         run, "story", "карточка #902 закрыта, правка влита", "ждала карточку #902 две недели, карточка #902 закрыта",
         "жду ответа по карточке #902 — сделано 10.01", "была открыта карточка #902, теперь приёмка",
         "карточка #902 влита. Осталось прибрать стенд", "· карточка #902 ⛔ жду слова владельца о стенде",
-        "право #902 отозвано, прежде было стоячее",
+        "право #902 отозвано, прежде было стоячее", "жду бумаг из архива, право #902 лежит там же",
         "жду письма со склада о замках и полках, которые привезут на той неделе вместе с новой лестницей, а карточка #902 тут для справки")
     r = check(run, where, db)
     return w.told([(f"код {r.code}, споров {disputes(r)}", r.code == 0 and not disputes(r)),
-                   (f"ответы: {totals(r)}", totals(r).get("закрыт") == 8 and totals(r).get("отозвано или истрачено") == 1)], r)
+                   (f"ответы: {totals(r)}", totals(r).get("закрыт") == 8 and totals(r).get("отозвано или истрачено") == 2)], r)
 
 
 def case_unknown(run) -> tuple:
@@ -228,27 +235,37 @@ def case_codes(run) -> tuple:
 def case_wake(run) -> tuple:
     where, db = seat(run, "wake", WAITS, "жду карточку #903", NOT_HERE, "карточка #904 в работе")
 
-    def wake() -> str:
-        r = kit.run_py(run.scripts("real") / READER, ["--db", db, "--role", OWNER, "--section", SECTION], env=run.env(where), cwd=where)
+    def wake(*args, role: str = OWNER) -> str:
+        r = kit.run_py(run.scripts("real") / READER, ["--db", db, "--role", role, *args], env=run.env(where), cwd=where)
         return r.out.partition("## §4⅝")[2].partition("\n" + "─" * 79)[0]
 
-    first = wake()
-    command = re.search(r"⚠️ строк памяти, с которыми спорит база: 3 — прочитай до работы: python (.+)", first)
+    def wake_with(text: str) -> str:
+        """Пробуждение, когда вместо сверки лежит программа text."""
+        tool = run.scripts("real") / CHECK
+        whole = tool.read_bytes()
+        tool.write_text(text, encoding="utf-8")
+        try:
+            return wake("--section", SECTION)
+        finally:
+            tool.write_bytes(whole)
+
+    said = "⚠️ строк памяти, с которыми спорит база: {} — прочитай до работы: python "
+    first, whole = wake("--section", SECTION), wake()
+    other = w.do(run, db, "save", role=OTHER, section="plan", body="## План\n\nжду карточку #902\n")
+    no_state = wake(role=OTHER)
+    command = re.search(said.format(3) + "(.+)", first)
     r = kit.run_py(Path(shlex.split(command[1])[0]), shlex.split(command[1])[1:], env=run.env(where), cwd=where) if command else None
     w.write_all(db, [["DROP TABLE phoenix_archive", []]])
-    poor = wake()
+    poor = wake("--section", SECTION)
     w.write_all(db, [["UPDATE backlog SET status='open'", []]])
-    clean = wake()
-    tool = run.scripts("real") / CHECK
-    text = tool.read_bytes()
-    tool.write_text("raise ValueError('сломана')\n", encoding="utf-8")
-    try:
-        broken = wake()
-    finally:
-        tool.write_bytes(text)
+    clean = wake("--section", SECTION)
+    broken, gone = wake_with("raise ValueError('сломана')\n"), wake_with("raise SystemExit('служба замолчала')\n")
     return w.told([("число и команда", bool(command)), ("команда показывает строки", r is not None and len(disputes(r)) == 3),
+                   ("вся память, без --section, — та же строка", said.format(3) in whole),
+                   (f"у роли нет раздела state (код {other.code}) — строка есть", other.code == 0 and said.format(1) in no_state),
                    ("архива нет — строка та же", "спорит база: 3" in poor), (f"споров нет: {clean.strip()[-80:]!r}", "спорит" not in clean),
-                   ("сверка сломана — сказано", "НЕ СВЕРЕНА (ValueError: сломана)" in broken and "НЕ «споров нет»" in broken)])
+                   ("сверка сломана — сказано", "НЕ СВЕРЕНА (ValueError: сломана)" in broken and "НЕ «споров нет»" in broken),
+                   ("сверка вышла сама — тоже", "НЕ СВЕРЕНА (SystemExit: служба замолчала)" in gone)])
 
 
 def case_two_folders(run) -> tuple:
