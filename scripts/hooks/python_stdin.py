@@ -95,7 +95,7 @@ def waits_for_program(link: str) -> str:
         redirect = REDIRECT.fullmatch(word)
         if redirect:
             target = redirect[3] or next(rest, "")
-            if redirect[2].startswith("<") and target.lower() not in NOTHING:
+            if redirect[1].strip("0") == "" and redirect[2].startswith("<") and target.lower() not in NOTHING:
                 return ""
         elif named:         # после «-» идут аргументы программы
             continue

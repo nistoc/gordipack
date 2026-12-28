@@ -47,7 +47,7 @@
 
 ЗОВУТ ТАК:
     python bite-house-marks.py             случаи
-    python bite-house-marks.py --break     и нарочные поломки: в копиях программ и в копии исходников службы (одна сборка)
+    python bite-house-marks.py --break     и нарочные поломки: в копиях программ и в копии исходников службы (каждой своя сборка)
 """
 from __future__ import annotations
 
@@ -793,7 +793,7 @@ BREAKS = (
     ("потерянный ответ о пометке сошёл за успех", "check-errors.py", "code == 0 and _answers_all(out, ids)", "code == 0", "㉒"),
     ("опора и отказы перепутаны", "rules-from-pack.py", '{"pack_rules_base": "pack-base", "pack_rules_skipped": "pack-skip"}', '{"pack_rules_base": "pack-skip", "pack_rules_skipped": "pack-base"}', "⑨"),
 )
-# ══ и в копии исходников службы — одной сборкой: случаи у них разные; порядок тот же ══
+# ══ и в копии исходников службы — каждая своей сборкой; порядок полей тот же ══
 SERVICE_BREAKS = (
     ("занятость не судится", "ReadSession.cs", "WHERE :alongside IS NOT NULL OR NOT EXISTS ({BusyTools})", "WHERE :alongside IS NOT NULL OR 1", "⑩"),
     ("снятие без пометки пишет пустое", "ReadSession.cs", "coalesce(nullif(:note, ''), 'без пометки')", "coalesce(:note, '')", "②"),

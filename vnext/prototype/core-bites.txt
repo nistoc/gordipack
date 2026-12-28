@@ -330,6 +330,8 @@
 #                выпуск замка владельца соседа: bite-house-marks.py 0 86 0 → 0 104 0 — случаи ㉓ (запертое владельцем соседа
 #                перенос не меняет) и ㉔ (чем попросили), в ⑭ — каталог без ответа соседа и с его старой службой; нарочных поломок прибавилось двадцать одна.
 #                bite-feed-commands-read.py 0 30 0 → 0 31 0 — ⑩: пример узнаёт чат по записи разговора; поломок прибавилось две.
+#                bite-rules-named.py 0 7 0 → 0 8 0 — ⑦: каждая запись службы в правила спрашивает о замке владельца; поломок тринадцать.
+#                bite-python-stdin.py 0 8 0 → 0 9 0 — ⑧: 443 формы со знаком ввода и вывода сличены с настоящим bash; поломок четыре.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 9 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -421,7 +423,7 @@ bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-pipe-hook.py                        Г1     own  0 25 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
-bite-python-stdin.py                     Г1     own  0 8 0
+bite-python-stdin.py                     Г1     own  0 9 0
 bite-r16-reissue.py                      Г1     done  0 3 0
 bite-read-broadcasts.py                  Г1     own  0 11 0
 bite-read-guard.py                       Г1     own  0 79 0
@@ -434,7 +436,7 @@ bite-reviewed-repeat.py                  Г1     done  0 5 0
 bite-reviewer-named.py                   Г1     done  0 10 0
 bite-rights-amend.py                     Г1     own  0 12 0
 bite-rules-from-pack.py                  Г1     done  0 143 0
-bite-rules-named.py                      Г1     own  0 7 0
+bite-rules-named.py                      Г1     own  0 8 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
