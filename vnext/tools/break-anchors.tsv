@@ -36,6 +36,8 @@
 check	bite-helper-lines.py	файл=scripts/hooks/helper_lines.py	мимо=breaks	поля=BREAKS:2,3
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
 check	bite-pipe-hook.py	файл=scripts/hooks/pipe_output.py	мимо=breaks	поля=BREAKS:2,3
+# мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
+check	bite-python-stdin.py	файл=scripts/hooks/python_stdin.py	мимо=breaks	поля=BREAKS:2,3
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями; judge — правит текст отказа перед сравнением
 check	bite-shared-repo-guard.py	файл=scripts/hooks/shared_repo.py	мимо=breaks,judge	поля=BREAKS:2,3
 # мимо: main — замены берутся из таблицы BREAKS, её образцы читаются полями

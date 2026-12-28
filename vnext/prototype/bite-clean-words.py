@@ -286,6 +286,8 @@ BREAKS = {
     "remind-uncalled": ("guard-all.py", '"remind", "--db", str(DB)]', '"remind", "--base", str(DB)]', {"Ⓖ"}),
     "places-by-edits": (TOOL, '            state["places"] = count.writable + more\n', '            state["places"] = count.writable + back\n',
                         {"Ⓓ"}),
+    "foreign-not-in-question": (TOOL, '    print(foreign(count), end="")\n    for item in examples:\n', "    for item in examples:\n", {"⑫"}),
+    "foreign-always-said": (TOOL, 'их владельцу не предлагаем\\n" if rest else ""', 'их владельцу не предлагаем\\n"', {"③"}),
     "neighbours-uncounted": (TOOL, "plain_words.open_places(old, words, owner) - stands", "len(done)", {"Ⓓ"}),
     "fallen-out-counted": (TOOL, "    in_base = sum(len(r[5]) for r in rows)\n",
                            '    in_base = sum(x[0] in WRITE for k in edits for x in found[k]["at"])\n', {"Ⓓ"}),
@@ -572,6 +574,7 @@ def case_question(p: Pass) -> tuple:
     return told([("код 0", q.code == 0),
                  ("где и сколько", f"База {at[1].resolve().as_posix()}." in q.out and "может изменить: 2." in q.out
                   and "Всего найдено 2: записки 1 · карточки 1" in q.out),
+                 ("чужих правил нет — и строки о них нет", "в правилах пакета" not in q.out),
                  ("возврат, модель и подписка", all(x in q.out for x in (
                      "возвращается одной командой", "Модели уходят куски записок", "на подписке это доля недельного предела"))),
                  ("цена", re.search(r"Около \d+ вызовов модели: .+ tokens .+ примерно \$\d+ по цене API .+ и \d+ мин",
@@ -785,7 +788,7 @@ def case_rules(p: Pass) -> tuple:
                 ("meta", dict(key="pack_rules_base", value=json.dumps({"universal/pack-rule": "отпечаток"}))))
     where, db = at
     before = texts(db)["rules"]
-    r = p.tool(at, "check")
+    r, asked = p.tool(at, "check"), p.tool(at, "question")
     plan = planned(p, at, [NEW, say("[[сторож]]", "Каждый сторож", "Каждая проверка")])
     path = folder(at) / "suggest-rules.md"
     offered = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -800,12 +803,13 @@ def case_rules(p: Pass) -> tuple:
     con.close()
     other = p.tool(at, "check", "--source", where / "pack")
     return told([("коды 0", r.code == plan.code == done.code == other.code == 0),
-                 ("чужие правила названы числом", "из них 2 — в правилах пакета и снятых правилах" in r.out),
+                 ("чужие правила названы числом — и в вопросе владельцу",
+                  all("из них 2 — в правилах пакета и снятых правилах: их владельцу не предлагаем\n" in x for x in (r.out, asked.out))),
                  ("своё предложено", f"правило {own_key}" in open_part),
                  ("под замком — отдельно", f"правило {locked_key}" in locked and locked_key not in open_part),
                  ("чужих нет", not any(x in offered for x in ("pack-rule", "old-rule", "правило plain-words"))),
                  ("правила записью не тронуты", texts(db)["rules"] == before),
-                 ("перечень пакета из --source: own-rule и снятое", "из них 2 — " in other.out)], r, plan, other)
+                 ("перечень пакета из --source: own-rule и снятое", "из них 2 — " in other.out)], r, asked, plan, other)
 
 
 def case_plan_changed(p: Pass) -> tuple:

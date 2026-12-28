@@ -394,8 +394,7 @@ def cmd_check(a) -> int:
     print(count.beyond({**WRITE, **SUGGEST}), end="")
     if count.total:
         print(f"   чаще всего: {count.often(4 if a.summary else None)}")
-        if count.total > count.ours:
-            print(f"   из них {count.total - count.ours} — в правилах пакета и снятых правилах: их владельцу не предлагаем")
+        print(foreign(count), end="")
         for where, piece, say in count.examples(1 if a.summary else 5, {**WRITE, **SUGGEST}):
             print(f"   пример, {where}: «{flat(piece)}» → {say}")
         print(f"   {COLOURS}")
@@ -438,6 +437,12 @@ def cmd_remind(a) -> int:
     return 0
 
 
+def foreign(count) -> str:
+    """Сколько найденных мест не предлагают владельцу: одна строка для счёта и для вопроса; таких мест нет — пусто."""
+    rest = count.total - count.ours
+    return f"   из них {rest} — в правилах пакета и снятых правилах: их владельцу не предлагаем\n" if rest else ""
+
+
 def cmd_question(a) -> int:
     words, conn = plain_words.load(a.base), open_db(a.base)
     count, state = Count(conn, a.base, words, a.source), load_state(conn)
@@ -471,6 +476,7 @@ def cmd_question(a) -> int:
 Где. База {Path(a.base).as_posix()}.
    Мест в записках и карточках, которые программа может изменить: {spaced(count.writable)}.
    Всего найдено {spaced(count.total)}: {count.kinds()}. Чаще всего: {count.often(4)}.""")
+    print(foreign(count), end="")
     for item in examples:
         print("   Пример, {}: «{}» → {}".format(item[0], flat(item[1]), item[2]))
     print(f"""   Правила и память ролей программа не меняет, а только предлагает замены файлом.
