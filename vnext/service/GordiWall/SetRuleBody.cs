@@ -213,16 +213,16 @@ internal static class SetRuleBody
 
     private static void Execute(Args a, BodyOutput io)
     {
-        // sqlite3.connect(f"file:{db}?mode=rw", uri=True): строка как есть; нулевой знак в пути у Python — ValueError
+        // нулевой знак в пути у Python — ValueError
         if (a.Db.Contains('\0')) throw Trace("в пути базы нулевой знак: у скрипта здесь ValueError");
         SqliteDb conn;
         try
         {
-            conn = SqliteDb.OpenUri($"file:{a.Db}?mode=rw");
+            conn = SqliteDb.OpenExisting(a.Db);
         }
         catch (SqliteException e) when (PyErrorClass(e.Code) == "OperationalError")
         {
-            throw Die(io, $"ERR: БД не найдена: {a.Db}");
+            throw Die(io, $"ERR: БД не найдена: {a.Db}{e.InBrackets}");
         }
         using (conn)
         {

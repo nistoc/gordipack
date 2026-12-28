@@ -56,9 +56,9 @@ REGISTER_CALL = "register_writer("
 # манифест: программа → ключи meta, которые ей можно писать
 MANIFEST_PROGRAMS = {
     "scripts/update-tools.py": ("template_commit", "template_source", "template_recorded_at", "template_files_sha",
-                                "template_closure", "template_previous", "wall_digest"),
+                                "template_closure", "template_previous", "wall_digest", "template_hooks"),
     "scripts/init-group.py": ("group_name", "template_source", "template_commit", "template_copied_at", "template_files_sha",
-                              "pack_rule_sets", "wall_digest"),
+                              "pack_rule_sets", "wall_digest", "template_hooks"),
 }
 # пишут в meta не о версиях: программа → её ключ
 META_OTHER = {"scripts/clean-words.py": "words_clean — ответ владельца о чистке слов",
@@ -71,6 +71,7 @@ FN_ALLOWED = (
     "scripts/migrations/20261203-wall-write-guard.py", "scripts/guard-wall.py",
     "scripts/mezo_stand.py", "vnext/prototype/mezo_stand.py",
     "vnext/prototype/bite-wall-guard.py", "vnext/prototype/bite-wall-install.py", "vnext/prototype/bite-wall-writers.py",
+    "vnext/prototype/bite-read-guard.py",
     "vnext/tools/guard-wall-writers.py",
     "vnext/service/GordiWall/*.cs",
 )

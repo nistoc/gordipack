@@ -727,6 +727,29 @@ def _refuse_source(func: str, src, dst, why: str) -> None:
     raise SystemExit(finish(2))
 
 
+def _real_db(src: Path) -> Path:
+    """Файл самой базы: при включённом отказе чтения мимо службы на прежнем месте лежит указатель, и копия вышла бы пустой."""
+    try:
+        import mezo_paths  # здесь, а не наверху: этот помощник кладут в стенд и без соседей
+        return mezo_paths.real_db(src)
+    except (ImportError, AttributeError):
+        return src
+
+
+def _open_ro(path, timeout: float = 5.0) -> sqlite3.Connection:
+    """Открыть базу строго на чтение, где бы она ни лежала: при включённом отказе чтения мимо службы — не указатель на прежнем месте.
+    Нет файла или база не на своём месте — исключение: здешние читатели ждут его, а не конца программы. Знаки «#», «?» и «%» в пути
+    экранированы: SQLite приняла бы их за свои."""
+    from urllib.parse import quote
+    try:
+        path = _real_db(Path(path))
+    except SystemExit as e:
+        raise sqlite3.OperationalError(str(e)) from e
+    if not path.is_file():
+        raise sqlite3.OperationalError("файла нет")
+    return sqlite3.connect("file:" + quote(Path(path).as_posix(), safe="/:") + "?mode=ro", uri=True, timeout=timeout)
+
+
 def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     """Открыть источник копии СТРОГО НА ЧТЕНИЕ и убедиться, что он отвечает как база.
 
@@ -737,7 +760,7 @@ def _open_source(func: str, src: Path, dst: Path) -> sqlite3.Connection:
     """
     conn = None
     try:
-        conn = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
+        conn = _open_ro(src)
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as e:
         if conn is not None:
@@ -1112,7 +1135,7 @@ def content_digest(db) -> str:
 
     Отказ записи сам строка журнала (audit_log, action 'write_refused') и шаг его счётчика номеров. «Отказано, база не
     изменилась» значит «ничего, кроме этой строки»; сам счёт судит bite-write-checks.py."""
-    con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    con = _open_ro(db)
     try:
         kept = [line for line in con.iterdump()
                 if not (line.startswith('INSERT INTO "audit_log"') and ",'write_refused'," in line)
@@ -1143,7 +1166,7 @@ def traces(db, marks) -> dict:
     found: dict[str, int] = {}
     if not marks:
         return found
-    conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    conn = _open_ro(db)
     try:
         inlist = ", ".join("?" * len(marks))
         for row in conn.execute("PRAGMA main.table_list").fetchall():
@@ -1178,7 +1201,7 @@ def tail_traces(db, tails) -> dict:
     found: dict[str, int] = {}
     if not tails:
         return found
-    conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    conn = _open_ro(db)
     try:
         params = [x for t in tails for x in (_TAIL_TRIM, -len(t), t)]
         for row in conn.execute("PRAGMA main.table_list").fetchall():
@@ -1223,7 +1246,7 @@ def marks_found(db, marks) -> set:
     seen: set = set()
     if not marks:
         return seen
-    conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+    conn = _open_ro(db)
     try:
         inlist = ", ".join("?" * len(marks))
         for row in conn.execute("PRAGMA main.table_list").fetchall():
@@ -1256,7 +1279,7 @@ def ask_traces(db, marks, need, tails=()) -> tuple:
         raise SystemExit("ERR: ask_traces: назови таблицы, в которые приёмка сеет пробные имена (need): "
                          "без них пустой файл неотличим от чистой базы")
     try:
-        conn = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True)
+        conn = _open_ro(db)
         try:
             have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         finally:
@@ -1281,7 +1304,7 @@ def base_unreadable(db) -> str:
     try:
         if not db.is_file():
             return "файла нет"
-        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        conn = _open_ro(db)
         try:
             objects = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
         finally:
@@ -2956,14 +2979,8 @@ class SignsUnreadable(Exception):
 
 
 def _ro_connect(db_path):
-    """Соединение СТРОГО на чтение: URI mode=ro и query_only. Нет файла — исключение, а не пустая база:
-    sqlite3.connect() на отсутствующий путь без mode=ro молча создал бы новую пустую базу."""
-    import urllib.parse
-    p = Path(db_path)
-    if not p.is_file():
-        raise sqlite3.OperationalError("файла нет")
-    uri = "file:" + urllib.parse.quote(p.resolve().as_posix(), safe="/:") + "?mode=ro"
-    con = sqlite3.connect(uri, uri=True, timeout=10)
+    """Соединение СТРОГО на чтение: _open_ro и query_only. Нет файла — исключение, а не пустая база."""
+    con = _open_ro(db_path, timeout=10)
     con.execute("PRAGMA query_only = ON")
     return con
 

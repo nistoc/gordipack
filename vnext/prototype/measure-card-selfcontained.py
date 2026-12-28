@@ -132,7 +132,7 @@ def main() -> int:
     args = ap.parse_args()
 
     db = Path(args.db) if args.db else mezo_paths.live_db()
-    if not db.is_file():
+    if not mezo_paths.has_db(db):
         print(f"⛔ базы нет: {db.as_posix()}")
         return 2
     cards, zone_rx, roles_known = load(args.last, db)
