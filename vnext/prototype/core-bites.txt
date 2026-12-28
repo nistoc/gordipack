@@ -318,8 +318,10 @@
 #                --back. bite-hooks-install.py 0 50 0 → 0 54 0 — случаи ⑲ и ㉑ с поломками: прежняя строка hook, файла которой уже
 #                нет, и имена трёх обработчиков пакета. bite-periscope-read.py 0 7 0 → 0 8 0 — случай ⑦, база за указателем
 #                (посчитано по устройству приёмки: ей нужна сборка Перископа).
+#                выпуск 28.12, старые черновики убраны из пакета: bite-addressee-dictionary.py 0 12 0 → 0 9 0 — случаи ⑦а–⑦в
+#                судили черновик разового переноса адресатов.
 bite-actor-role-hint.py                  Г1     own  0 32 0
-bite-addressee-dictionary.py             Г2     done  0 12 0
+bite-addressee-dictionary.py             Г2     done  0 9 0
 bite-addressee-field.py                  Г1     done  0 10 0
 bite-archive-move-look.py                Г4     done  0 38 9
 bite-archive-move-records.py             Г1     done  0 27 0
