@@ -17,6 +17,8 @@ ReadQueries.Roles.cs), а программа — имя запроса, его �
     поля состояния, и второго условия на состояние в запросах к правилам нет
   ⑤ таблицы заведены в базе в обратном порядке — ответы те же; запрос, у которого порядок строк не назван, отдаёт не больше одной
   ⑥ перечень --left: каждое место названо один раз и под своей причиной, числа сходятся
+  ⑦ каждая запись службы, которая меняет текст или замок правила либо удаляет его, спрашивает о замке владельца —
+    SetRuleBody.OwnerLocked — в том же члене класса, где пишет. Что она делает с ответом, судят случаи самих команд
 Что каждое имя кто-нибудь зовёт и каждый вызов служба исполняет, судит bite-memory-read.py, случай ⑫. Что служба соседа, которая
 запроса не знает, отвергнута словами про ЕГО контур, — bite-house-marks.py, случай ⑭.
 
@@ -62,6 +64,9 @@ SQL = re.compile(r"\A\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH|PRAGMA|CREAT
 MOVED_SQL = re.compile(r"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:pack_rules\w*|rules(?:_history)?|role_rights|roles|role_status|role_skill|owner_words|audit_log|meta)\b")
 OTHER_SUBJECT = ("через службу", "спрашивает")
 MODULE = "модуль"                                    # место вне функций
+# Запись в правила в исходниках службы — до конца оператора; какие из них меняют текст или замок, решает rule_writes
+RULE_WRITE = re.compile(r"\b(?:(?:INSERT|REPLACE)\b[^;]*?\bINTO\s+rules\b|UPDATE\s+rules\b|DELETE\s+FROM\s+rules\b)[^;]*", re.I)
+MEMBER = re.compile(r"^    (?:public|private|internal|protected)\b", re.M)      # начало члена класса: метод, свойство, строка SQL
 
 # Где текст SQL в программах пакета остался: почему → программа → функции (None — вся программа)
 LEFT = (
@@ -198,6 +203,25 @@ def left_places(texts: dict[str, str]) -> dict[tuple[str, str], str]:
     return found
 
 
+def rule_writes(texts: dict[str, str]) -> list[tuple[str, int, bool]]:
+    """Записи службы, меняющие текст или замок правила либо удаляющие его: файл, строка, спрошен ли замок владельца. Текст SQL,
+    вынесенный в именованную строку, судится в тех членах класса, которые её зовут."""
+    found = []
+    for name, text in sorted(texts.items()):
+        if not name.endswith(".cs"):
+            continue
+        starts = [m.start() for m in MEMBER.finditer(text)] or [0]
+        members = [text[a:b] for a, b in zip(starts, [*starts[1:], len(text)])]
+        for write in RULE_WRITE.finditer(text):
+            if write[0].upper().startswith("UPDATE") and not re.search(r"\b(?:body|locked_by)\s*=", write[0]):
+                continue                      # правится другое поле: доставка навыком, состояние
+            own = members[max(0, sum(start <= write.start() for start in starts) - 1)]
+            constant = re.match(r"    [^=(]*\bstring (\w+)\s*=", own)
+            asked = [m for m in members if constant and m is not own and re.search(rf"\b{constant[1]}\b", m)] if constant else [own]
+            found.append((name, text.count("\n", 0, write.start()) + 1, bool(asked) and all("OwnerLocked(" in m for m in asked)))
+    return found
+
+
 def left_report(found: dict[tuple[str, str], str]) -> str:
     """Перечень оставшихся мест для человека: причина, программы, функции."""
     lines = []
@@ -282,6 +306,12 @@ def judge(root: Path, bases: tuple[Path, ...], edits: dict[str, str] | None = No
         case("⑥", f"перечень --left называет каждое место под его причиной: мест {len(printed)}", bad)
     elif wanted("⑥"):
         print("⚪ ⑥ НЕ ПРОВЕРЕНО: по той же причине, что ①")
+    if wanted("⑦") and in_pack:
+        writes = rule_writes(texts)
+        bad = [f"{name}:{line}: правило меняется, а заперто ли оно владельцем, не спрошено" for name, line, asked in writes if not asked]
+        case("⑦", f"каждая запись в правила спрашивает о замке владельца: записей {len(writes)}", bad if writes else ["ни одной записи не найдено"])
+    elif wanted("⑦"):
+        print("⚪ ⑦ НЕ ПРОВЕРЕНО: исходников службы в каталоге контура нет")
     return failed
 
 
@@ -292,6 +322,12 @@ BREAKS = (
     ("запрос службы остался без записанного ответа", "ReadQueries.Rules.cs", '["rule-changed"] = ', '["rule-edited"] = ', "②"),
     ("состояние правила судит сам текст", "rule_status.py", "return bool(answer) if answer is not None else not is_revoked_body(body)", "return not is_revoked_body(body)", "④"),
     ("у запроса своё условие на состояние", "ReadQueries.Rules.cs", "WHERE updated_at > :after ORDER BY", "WHERE updated_at > :after AND status = 'active' ORDER BY", "④"),
+    ("перенос соседу не спрашивает о замке", "RulesTransferBody.cs", "SetRuleBody.OwnerLocked(row[1])", 'row[1] as string == "owner"', "⑦"),
+    ("новая запись в правила без вопроса о замке", "RuleStatus.cs", "internal static class RuleStatus\n{\n",
+     'internal static class RuleStatus\n{\n    internal static void Put(SqliteDb conn) => conn.Exec("UPDATE rules SET body = 1");\n\n', "⑦"),
+    ("отзыв правила о замке не спрашивает", "SetRuleBody.cs", "if (OwnerLocked(lockedBy) && NamedActor(a)", "if (NamedActor(a)", "⑦"),
+    ("новое удаление правила без вопроса о замке", "RuleStatus.cs", "internal static class RuleStatus\n{\n",
+     'internal static class RuleStatus\n{\n    internal static void Drop(SqliteDb conn) => conn.Exec("DELETE FROM rules");\n\n', "⑦"),
     ("в перечне --left место без причины", "rebirth-mark.py", 'conn.named("role-list", role=role)', 'conn.execute("SELECT 1 FROM roles WHERE role=?", (role,))', "⑥"),
 )
 # То же в копиях исходников службы: каждая собирается, без .NET SDK поломка не проверена. Назван и запрос («② имя») — поломки
