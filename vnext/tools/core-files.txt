@@ -69,7 +69,6 @@ scripts/mezo_sessions.py
 scripts/mezo_stand.py
 scripts/mezo_wall.py
 scripts/new-bridge-letter.py
-scripts/owner_hour.py
 scripts/phoenix_lag.py
 scripts/plain_words.py
 scripts/read-broadcasts.py
