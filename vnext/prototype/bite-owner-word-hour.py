@@ -180,21 +180,24 @@ BREAKS = {
     "said-other-hour-passes": (JUDGE, 'if counts["вопрос"] or said and counts["мимо"]:', 'if counts["вопрос"]:', {"㊸", "㊹"}),
     "said-minute-before": (JUDGE, "-60 <= (moment - at).total_seconds() < 60 ", "-61 <= (moment - at).total_seconds() < 61 ", {"㊹"}),
     "said-not-before": (JUDGE, '(s - SAID_NEAR, e + SAID_NEAR) if "said" in p', '(s, e + SAID_NEAR) if "said" in p', {"㊸"}),
+    "said-not-after": (JUDGE, '(s - SAID_NEAR, e + SAID_NEAR) if "said" in p', '(s - SAID_NEAR, e) if "said" in p', {"㊸"}),
     "said-near-short": (JUDGE, "SAID_NEAR = dt.timedelta(hours=25)", "SAID_NEAR = dt.timedelta(hours=6)", {"㊸"}),
     "said-other-chat-answer": (JUDGE, "(asked or same)[0]", "same[0]", {"㊸"}),
     "said-farthest": (JUDGE, 'key=lambda w: abs(w["at"] - at))', 'key=lambda w: -abs(w["at"] - at))', {"㊸", "㊹"}),
     "said-as-piece": (JUDGE, 'if not forms.isdisjoint(w["whole"])]', 'if any(f in w["text"] for f in forms)]', {"㊹"}),
-    "said-mark-kept": (JUDGE, 'RECOMMENDED.sub("", FINDER_NOTE.sub("", text))', 'FINDER_NOTE.sub("", text)', {"㊹"}),
+    "said-mark-kept": (JUDGE, 'RECOMMENDED.sub("", text).rstrip()', "text.rstrip()", {"㊹"}),
     "said-bold-kept": (JUDGE, r'RECOMMENDED = re.compile(r"\*\*|\(', r'RECOMMENDED = re.compile(r"\(', {"㊹"}),
     "said-sign-kept": (JUDGE, 'text = norm(bare(text)).strip(" .…,!")', "text = norm(bare(text))", {"㊹"}),
-    "said-finder-note-kept": (JUDGE, 'FINDER_NOTE.sub("", text)', "text", {"㊹"}),
+    "said-finder-note-kept": (JUDGE, 'FINDER_NOTE.sub("", RECOMMENDED.sub("", text).rstrip())', 'RECOMMENDED.sub("", text)', {"㊹"}),
+    "said-note-only-at-end": (JUDGE, r"⟩(?=\W{0,9}$)", r"⟩\s*$", {"㊹"}),
     "said-quotes-kept": (JUDGE, "[-1:] in AROUND:", "[-1:] in ():", {"㊹"}),
     "said-comma-as-is": (JUDGE, r'return re.sub(r"\s*,\s*", ", ", text)', "return text", {"㊹"}),
     "said-answer-not-cut": (JUDGE, 'text[asked.end():] if asked else ""', '""', {"㊹"}),
     "said-asked-not-needed": (JUDGE, r'r"\s*[^\w«]{0,9}(?:Вопрос', r'r".*?(?:Вопрос', {"㊹"}),
-    "said-question-no-colon": (JUDGE, r'Вопрос\w{0,3}\b(?:[^«»:\n]|\d:\d){0,120}:.*?', "Вопрос.*?", {"㊹"}),
+    "said-question-no-colon": (JUDGE, r'Вопрос\w{0,3}\b(?:«[^«»]*»|[^«»:\n]|\d:\d){0,120}:.*?', "Вопрос.*?", {"㊹"}),
+    "said-question-to-quote": (JUDGE, r"Вопрос\w{0,3}\b(?:«[^«»]*»|", r"Вопрос\w{0,3}\b(?:", {"㊹"}),
     "said-any-answer-word": (JUDGE, r'r"Ответ\w{0,3}\b', r'r"Ответ\w*', {"㊹"}),
-    "said-answer-to-quote": (JUDGE, "(?:«[^«»]*»|[^«»:", "(?:[^«»:", {"㊹"}),
+    "said-answer-to-quote": (JUDGE, r"Ответ\w{0,3}\b(?:«[^«»]*»|", r"Ответ\w{0,3}\b(?:", {"㊹"}),
     "said-place-not-bare": (JUDGE, "    text = bare(text)\n", "", {"㊹"}),
     "said-parts-not-tried": (JUDGE, '(*parts, " · "', '(" · "', {"㊹"}),
     "said-dots-not-tried": (JUDGE, '" · ".join(parts), ', "", {"㊹"}),
@@ -826,15 +829,20 @@ def case_said(run) -> tuple:
     where = place(run, "said")
     # тот же ответ в другом чате ближе к часу вопроса, чем свой
     later = [typed(f"10:{m:02}:00", f"Строка номер {m}", **HUMAN) for m in range(60)]
-    chats(where, alpha=[*window("09:28:42", "09:34:46"), *later], beta=window("09:20:00", "09:25:00", call="call-2"))
+    asked, answered = window("09:50:00", "11:20:00", "Оставить как было", call="call-3")
+    chats(where, alpha=[*window("09:28:42", "09:34:46"), asked, *later, answered], beta=window("09:20:00", "09:25:00", call="call-2"))
     label, ready, absent = "Сузить до одной", f'Замена: --at "{DAY} 09:34 UTC", чат alpha', "🔴 ответа владельца «"
     want = {"минута ответа": (label, "09:34", 0, "сошлось 1"), "следующая минута": (label, "09:35", 0, "сошлось 1"),
             "минута раньше": (label, "09:33", 1, ready), "час вопроса": (label, "09:28", 1, "это час вопроса", ready, "alpha-0000-1111.jsonl:2"),
             "на два часа позже": (label, "11:34", 1, ready),
             "дата на сутки позже": (label, "2026-03-11 09:34", 1, ready), "дата на сутки раньше": (label, "2026-03-09 09:28", 1, "Замена: --at"),
             "за пять дней": (label, "2026-03-05 09:34", 1, absent), "такого не говорил": ("Расширить до трёх", "09:34", 1, absent)}
-    big = said(run, where, label, "11:34", folder=altered(run, "judge-said-tight", r"\bPIECE = 8 \* 1024 \* 1024", "PIECE = 512"))
-    return said_all(run, where, want, big, (f"запись больше куска чтения, на два часа позже: код {big.code}", big.code == 1 and ready in big.out))
+    tight = altered(run, "judge-said-tight", r"\bPIECE = 8 \* 1024 \* 1024", "PIECE = 512")
+    big = said(run, where, label, "11:34", folder=tight)
+    ahead = said(run, where, "Оставить как было", "09:50", folder=tight)
+    return said_all(run, where, want, ahead, (f"запись больше куска чтения, на два часа позже: код {big.code}", big.code == 1 and ready in big.out),
+                    (f"она же, час вопроса, ответ через полтора часа: код {ahead.code}", ahead.code == 1 and "это час вопроса" in ahead.out
+                     and f'Замена: --at "{DAY} 11:20 UTC"' in ahead.out))
 
 
 def said_all(run, where: Path, want: dict, other=None, *checked) -> tuple:
@@ -869,6 +877,11 @@ def case_said_words(run) -> tuple:
             "за «Ответ:», «Да» и час": (f"{asked} Ответ владельца в 16:00 UTC: «Да»", "16:00", 0, yes),
             "за «Ответ:», час вопроса": (f"{asked}\nОтвет: «Сузить до одной»", "09:28", 1, "это час вопроса"),
             "вопрос без кавычек": ("Вопрос: Записать замены? Ответ владельца дословно: «Да»", "16:00", 0, yes),
+            "«ёлочки» в подписи вопроса": ("Вопрос по «Окнам»: записать?\nОтвет: Да", "16:00", 0, yes),
+            "с припиской внутри кавычек": ("«бери вторую   ⟨косая команда, набрана владельцем⟩»", "17:00", 0, yes),
+            "вопрос через тире": ("Вопрос: Записать замены — ответ владельца: «Да»", "16:00", 0, yes),
+            "в фигурных кавычках": ("“Сузить до одной”", "09:34", 0, yes),
+            "часть с жирным": ("**Берите** «Сузить", "15:00", 1, "только часть слов владельца", "alpha-0000-1111.jsonl:6"),
             "жирные подписи и точка": ("**Вопрос:** «Записать?».\n**Ответ владельца дословно:** «Да».", "16:00", 0, yes),
             "«Ответ:» и внутри вопроса": ("Вопрос: что значит «Ответ: позже»? Ответ: Да", "16:00", 0, yes),
             "ответ на «вопрос»": ("Ответ владельца на «Что делаем с окнами?»: Сузить до одной", "09:34", 0, yes),
