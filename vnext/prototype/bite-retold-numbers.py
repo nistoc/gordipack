@@ -256,19 +256,29 @@ def main() -> int:
                differ=True)
 
     # ㉑ ㉒ ОБРАТНЫЙ ХОД к ⑲: без каждой из двух правок свои строки снова краснеют.
-    for mark, what, old, new, needle in (
-            ("㉑", "даты не вынуты", 'bare = WHEN.sub("…", line)', "bare = line", "ЧИСЛО РОЛЕЙ ТЕКСТОМ (30)"),
-            ("㉒", "«роли N» читается без знака", r"\bроли\b\s*[—:\-]\s*", r"\bроли\b{ADJ}", "ЧИСЛО РОЛЕЙ ТЕКСТОМ (3)")):
-        copy = mezo_stand.copy_tool(pathlib.Path(CHECK), mezo_stand.new("bite-retold-dates-"))
-        text = copy.read_text(encoding="utf-8")
-        if text.count(old) != 1:
-            ok &= case(f"{mark} ОБРАТНЫЙ ХОД: {what}", False,
-                       f"⛔ НЕ ЗАПУСТИЛСЯ: место правки найдено {text.count(old)} раз — проверка менялась, правь приёмку")
-            continue
-        copy.write_text(text.replace(old, new), encoding="utf-8")
-        out, code = stand(tmp, f"u{ord(mark)}", "\n".join(dates), check=copy)
-        ok &= case(f"{mark} ОБРАТНЫЙ ХОД: {what} — строки ⑲ снова дают ошибку", code == 1 and needle in out,
-                   f"код {code} против 0 у нынешней", differ=True)
+    copy21 = mezo_stand.copy_tool(pathlib.Path(CHECK), mezo_stand.new("bite-retold-dates-"))
+    text21 = copy21.read_text(encoding="utf-8")
+    old21 = 'bare = WHEN.sub("…", line)'
+    if text21.count(old21) != 1:
+        ok &= case("㉑ ОБРАТНЫЙ ХОД: даты не вынуты", False,
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: место правки найдено {text21.count(old21)} раз — проверка менялась, правь приёмку")
+    else:
+        copy21.write_text(text21.replace(old21, "bare = line"), encoding="utf-8")
+        out, code = stand(tmp, "u21", "\n".join(dates), check=copy21)
+        ok &= case("㉑ ОБРАТНЫЙ ХОД: даты не вынуты — строки ⑲ снова дают ошибку",
+                   code == 1 and "ЧИСЛО РОЛЕЙ ТЕКСТОМ (30)" in out, f"код {code} против 0 у нынешней", differ=True)
+
+    copy22 = mezo_stand.copy_tool(pathlib.Path(CHECK), mezo_stand.new("bite-retold-dates-"))
+    text22 = copy22.read_text(encoding="utf-8")
+    old22 = r"\bроли\b\s*[—:\-]\s*"
+    if text22.count(old22) != 1:
+        ok &= case("㉒ ОБРАТНЫЙ ХОД: «роли N» читается без знака", False,
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: место правки найдено {text22.count(old22)} раз — проверка менялась, правь приёмку")
+    else:
+        copy22.write_text(text22.replace(old22, r"\bроли\b{ADJ}"), encoding="utf-8")
+        out, code = stand(tmp, "u22", "\n".join(dates), check=copy22)
+        ok &= case("㉒ ОБРАТНЫЙ ХОД: «роли N» читается без знака — строки ⑲ снова дают ошибку",
+                   code == 1 and "ЧИСЛО РОЛЕЙ ТЕКСТОМ (3)" in out, f"код {code} против 0 у нынешней", differ=True)
 
     print()
     print(f"{'✅ ПРИЗНАК ПРИНЯТ' if ok else '🔴 ПРИЗНАК НЕ ПРИНЯТ'} — случаев {CASES}, "
