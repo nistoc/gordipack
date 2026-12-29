@@ -602,24 +602,25 @@ def parse_names(s):
 
 
 def card_state(conn, number):
-    """→ (состояние, None) · (None, None) — карточки с таким номером нет · (None, причина) — прочитать не вышло."""
+    """→ ((состояние, чья), None) · (None, None) — карточки с таким номером нет · (None, причина) — прочитать не вышло."""
     try:
-        row = conn.execute("SELECT status FROM backlog WHERE id = ?", (number,)).fetchone()
+        return conn.execute("SELECT status, role FROM backlog WHERE id = ?", (number,)).fetchone(), None
     except sqlite3.OperationalError as e:
         return None, str(e)
-    return (row[0] if row else None), None
 
 
-def card_line(number, state, why, role, dry):
+def card_line(number, card, why, role, dry):
     """Строка о карточке из --task. Записка карточку не двигает, и до этой строки роль узнавала об этом не здесь:
     связала записку «сделано» — и считала, что карточка закрыта (предложил контур-сосед, 2026-12-28)."""
     link = "записка привязалась бы" if dry else "записка привязана"
     if why:
         return f"⚠️ карточка #{number}: {link}, но состояние карточки не прочитано — {why}"
-    if state is None:
+    if card is None:
         return f"⚠️ карточки #{number} в базе нет — проверь номер в --task; {link} к нему как есть"
+    state, owner = card
+    foreign = "" if (owner or "").upper() == role.upper() else f" --foreign {owner}"   # без него чужую карточку не сменить
     return (f"карточка #{number}: {link}, состояние карточки она не меняет — {state}. Сменить: "
-            f"python {Path(__file__).resolve().parent.as_posix()}/backlog.py status {number} <СОСТОЯНИЕ> --actor {role}")
+            f"python {Path(__file__).resolve().parent.as_posix()}/backlog.py status {number} <СОСТОЯНИЕ> --actor {role}{foreign}")
 
 
 def check_addressees(conn, to, cc):
