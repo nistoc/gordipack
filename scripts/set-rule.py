@@ -19,13 +19,15 @@ audit_log.diff_md — правило можно откатить, посмотр
     python <КОНТУР>/.mezosync/scripts/set-rule.py --key <rule-key> --locked-by owner --body-file <f>
     python <КОНТУР>/.mezosync/scripts/set-rule.py --key <rule-key> --show
     python <КОНТУР>/.mezosync/scripts/set-rule.py --key <rule-key> --annex
-    python <КОНТУР>/.mezosync/scripts/set-rule.py --key <rule-key> --revoke --revoked-by owner --reason "…" [--apply]
+    python <КОНТУР>/.mezosync/scripts/set-rule.py --key <rule-key> --revoke --revoked-by owner --reason "…" \
+        --source-ref "чат РОЛЬ ГГГГ-ММ-ДД ЧЧ:ММ UTC, «слова владельца дословно»" [--apply]
     python <КОНТУР>/.mezosync/scripts/set-rule.py --list
 
 СЛОВО ВЛАДЕЛЬЦА. Назван владелец в --authorized-by, --source-ref или --revoked-by — слова в «кавычках» и час из --authorized-by и
 --source-ref сверяются с записью чата (owner_hour.py). Чужой час — отказ; слов в записях нет — отказ, пока не названа причина
-(--word-hour-reason); нет самих слов или часа — одна строка, и запись идёт: источником бывает и записка. Час из --revoked-at не
-сверяется. Запрос прямо в службу эту сверку минует.
+(--word-hour-reason); нет самих слов или часа — одна строка, и запись идёт: источником бывает и записка. Не сверено — рядом с
+источником встаёт пометка, а при снятии — рядом с причиной: источника снятия служба не хранит. Час из --revoked-at не сверяется.
+Запрос прямо в службу эту сверку минует.
 
 ТЕЛО В СЛУЖБЕ (Э4, карточка 806). Разбор аргументов и расчёт путей остались здесь; всё остальное — запись
 правил, печать, журнал правок, пересборка зеркала — делает тело `set-rule` в службе (vnext/service/GordiWall).
@@ -82,7 +84,7 @@ def main():
     # ── Три поля основания + вид и деталь условия отмены (миграция 20260808-rule-basis-and-cancel)
     ap.add_argument("--basis", help="на каком основании правило существует (замер · инцидент · довод)")
     ap.add_argument("--authorized-by", dest="authorized", help="кто разрешил")
-    ap.add_argument("--source-ref", dest="source_ref", help="где сказано: «#3385» или «чат COORD ... UTC»")
+    ap.add_argument("--source-ref", dest="source_ref", help=f"где сказано: «#3385», а у слова владельца — {owner_hour.FORM}")
     owner_hour.add_reason(ap)
     ap.add_argument("--expiry-kind", dest="expiry_kind", choices=sorted(EXPIRY_KINDS),
                     help="вид условия отмены: " + " · ".join(sorted(EXPIRY_KINDS)))
@@ -109,14 +111,17 @@ def main():
     args.db = str(resolve_db(args.db, __file__))   # R15a: от расположения скрипта, не от CWD
 
     words = " · ".join(dict.fromkeys(x for x in (args.authorized, args.source_ref) if x))
-    if words and not (args.show or args.list or args.annex) and owner_hour.names_owner(words, args.revoked_by):
+    named = owner_hour.names_owner(words, args.revoked_by if args.revoke else "")
+    if named and not (args.show or args.list or args.annex):
         try:
             mark = owner_hour.mark_of(words, db=args.db, script_file=__file__, reason=args.word_hour_reason, must=False)
         except owner_hour.NotAccepted as e:
             print(e, file=sys.stderr)
             return 1
-        where = "source_ref" if args.source_ref else "authorized"
-        setattr(args, where, getattr(args, where) + (f" ({mark})" if mark else ""))
+        # при снятии служба хранит причину, а источника не хранит: пометка встаёт туда, где её прочтут
+        where = "reason" if args.revoke else "source_ref" if args.source_ref else "authorized"
+        if mark and getattr(args, where):
+            setattr(args, where, f"{getattr(args, where)} ({mark})")
 
     # ── Расчёт того, что у прежнего скрипта зависело от его расположения и файловой системы: тело не знает,
     # где лежит скрипт. Отказ resolve_db (базы нет) выше уходит наружу как раньше — тело в этом случае не зовут.

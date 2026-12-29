@@ -1978,18 +1978,18 @@ def main() -> int:
         # ── ㊿ папка не на своём томе: функции копии инструмента, том подменён ──
         near50, far50 = folder(scratch(50), n("near")).parent, folder(new_scratch(50), n("far")).parent
         here = mod.folders_off_volume([near50, far50])
-        cleanup = argparse.Namespace(owner_word=word)
+        cleanup = argparse.Namespace(owner_word=word, word_hour_reason=None)
         kept_env = {k: os.environ.get(k) for k in ("MEZO_TRASH_DIR", "MEZO_SCRATCH_ROOT")}
         os.environ.update(MEZO_TRASH_DIR=str(trash(50)), MEZO_SCRATCH_ROOT=str(root(50)))
         real_device = mod.device_of
         try:
             said_own, said_away = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(said_own):
-                code_own = mod.apply_cleanup(cleanup, [], [near50, far50], time.time())
+                code_own = mod.apply_cleanup(cleanup, [], [near50, far50], time.time(), db)
             mod.device_of = lambda path: 2 if Path(path) == far50 else 1
             away = mod.folders_off_volume([near50, far50])
             with contextlib.redirect_stdout(said_away):
-                code_away = mod.apply_cleanup(cleanup, [], [near50, far50], time.time())
+                code_away = mod.apply_cleanup(cleanup, [], [near50, far50], time.time(), db)
         finally:
             mod.device_of = real_device
             for k, v in kept_env.items():

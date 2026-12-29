@@ -37,7 +37,7 @@ internal static class SetRuleBody
     [
         ("basis", "--basis", "на каком ОСНОВАНИИ правило существует " + "(замер с числом · инцидент · довод)"),
         ("authorized", "--authorized-by", "КТО разрешил (owner · coord · имя роли)"),
-        ("source_ref", "--source-ref", "ГДЕ это сказано («#3385» · «чат COORD 2026-08-08 10:29 UTC»)"),
+        ("source_ref", "--source-ref", "ГДЕ это сказано (#3385 · чат COORD 2026-08-08 10:29 UTC, «слова владельца дословно»)"),
     ];
 
     private const string StatusMigration = "20260810-rule-status-field.py";

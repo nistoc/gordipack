@@ -540,7 +540,7 @@ ROLE = (
     ("owner-word.py", "find", "берёза"),
     ("track.py", "open", "--id", "TRACK-PROBE", "--title", "набор пробы", "--actor", "COORD"),
     ("role-rights.py", "grant", "--role", "CORE", "--right", "проба", "--kind", "once", "--scope", "проба", "--authorized-by", "owner",
-     "--granted-at", "2026-12-03 10:00 UTC", "--source-ref", "проба"),
+     "--granted-at", "2026-12-03 10:00 UTC", "--source-ref", "чат CORE, «проба права»"),
     ("role-brief.py", "--role", "CORE", "--full"),
     ("db-q.py", "SELECT writer_role, body_md FROM messages ORDER BY id"),
     ("stats.py",),

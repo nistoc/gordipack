@@ -66,7 +66,7 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
     python <инструменты контура>/rules-from-pack.py --state pack-changed
     python <инструменты контура>/rules-from-pack.py --show acceptance-e2e
     python <инструменты контура>/rules-from-pack.py --adopt acceptance-e2e --word \
-        "владелец, чат PROTO 2026-09-14 03:31:16 UTC" --apply
+        "владелец, чат PROTO 2026-09-14 03:31 UTC, «слова владельца дословно»" --apply
     python <инструменты контура>/rules-from-pack.py --merge acceptance-e2e \
         --file merged.txt --word "координатор, записка #608" --apply
     python <инструменты контура>/rules-from-pack.py --skip acceptance-e2e --word "..." --apply
@@ -88,7 +88,8 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
 слова в «кавычках» и час set-rule.py сверяет с записью чата (не сверить — причина ключом
 --word-hour-reason; у --skip сверки нет). Про это ли решение слово, инструмент проверить НЕ МОЖЕТ.
 Если правило залочено владельцем (locked_by='owner' — у контура ИЛИ у пакета), это
-называется отдельной строкой: --word здесь обязан быть словом ИМЕННО владельца. --record-base --word НЕ спрашивает
+называется отдельной строкой: --word здесь обязан быть словом ИМЕННО владельца. Не назван он в самом --word — сверки не
+будет, и это сказано там же. --record-base --word НЕ спрашивает
 (объяснение — в шапке над `record_base`): совпавший текст ничьего решения не меняет.
 
 --actor <имя роли> ОБЯЗАТЕЛЕН вместе с --apply у --adopt/--merge/--record-base/--annexes —
@@ -163,6 +164,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
 import mezo_read  # noqa: E402 — базы контура и пакета через службу
+import owner_hour  # noqa: E402 — назван ли в --word владелец
 import rule_status  # noqa: E402 — действует ли правило
 import mezo_stand  # noqa: E402 — временный клон источника (карточка #614) убирается штатно:
                     # решает finish() внизу файла, как у update-tools.py
@@ -1023,6 +1025,13 @@ def apply_gate(apply: bool) -> bool:
     return not apply
 
 
+def owner_lock_words(word) -> str:
+    """Чего правило под замком владельца требует от --word, и будет ли оно сверено: сверяет set-rule.py, когда владелец назван."""
+    return ("--word обязан быть словом ИМЕННО владельца" + ("; его слова и час set-rule.py сверяет с записью чата."
+            if owner_hour.names_owner(word) else ", и владелец в нём должен быть назван: иначе слово с записью чата не сверяется. "
+            f"Форма: --word \"владелец, {owner_hour.FORM}\""))
+
+
 def require_word(word, why) -> None:
     if not (word or "").strip():
         sys.exit(
@@ -1303,7 +1312,7 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
                     print("   " + msg)
     if owner_locked:
         print(f"⚠️ ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ (в пакете или у контура): {', '.join(owner_locked)} — "
-              f"--word обязан быть словом ИМЕННО владельца; его слова и час set-rule.py сверит с записью чата.")
+              + owner_lock_words(word))
     if retired_here:
         print(f"⚠️ У ВАС СНЯТО: {', '.join(retired_here)} — правило было отключено в контуре "
               f"самим контуром, пакет его по-прежнему держит; --word обязан явно подтверждать "
@@ -1379,8 +1388,7 @@ def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path,
             if msg:
                 print("   " + msg)
     if owner_locked:
-        print("⚠️ ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ — --word обязан быть словом ИМЕННО владельца; "
-              "его слова и час set-rule.py сверит с записью чата.")
+        print("⚠️ ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ — " + owner_lock_words(word))
 
     if apply_gate(apply):
         print("\n[ХОЛОСТОЙ ПРОГОН] Не записано. Для записи — флаг --apply (и --word).")
