@@ -1979,8 +1979,8 @@ def main() -> int:
         near50, far50 = folder(scratch(50), n("near")).parent, folder(new_scratch(50), n("far")).parent
         here = mod.folders_off_volume([near50, far50])
         cleanup = argparse.Namespace(owner_word=word, word_hour_reason=None)
-        kept_env = {k: os.environ.get(k) for k in ("MEZO_TRASH_DIR", "MEZO_SCRATCH_ROOT")}
-        os.environ.update(MEZO_TRASH_DIR=str(trash(50)), MEZO_SCRATCH_ROOT=str(root(50)))
+        kept_env = {k: os.environ.get(k) for k in ("MEZO_TRASH_DIR", "MEZO_SCRATCH_ROOT", "MEZO_CONTAINER")}
+        os.environ.update(MEZO_TRASH_DIR=str(trash(50)), MEZO_SCRATCH_ROOT=str(root(50)), MEZO_CONTAINER=str(stand))
         real_device = mod.device_of
         try:
             said_own, said_away = io.StringIO(), io.StringIO()

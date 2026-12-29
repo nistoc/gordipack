@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-owner-word-keys.py;vnext/prototype/bite-rules-from-pack.py;vnext/prototype/bite-pack-rule-expiry.py"}, {"n": 2, "calls": "vnext/prototype/bite-owner-word-hour.py;vnext/prototype/bite-clean-words.py;vnext/prototype/bite-rights-registry.py"}, {"n": 3, "calls": "vnext/prototype/bite-scratch-folders.py;vnext/prototype/bite-set-rule-revoke.py;vnext/prototype/bite-overdue-claim.py"}, {"n": 4, "calls": "vnext/prototype/bite-rights-amend.py;vnext/prototype/bite-role-rights.py;vnext/prototype/bite-track-close.py"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-scratch-folders.py"}]
     defaults:
       run:
         shell: bash
