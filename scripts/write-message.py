@@ -609,7 +609,7 @@ def card_state(conn, number):
         return None, str(e)
 
 
-def card_line(number, card, why, role, dry):
+def card_line(number, card, why, role, dry, db):
     """Строка о карточке из --task. Записка карточку не двигает, и до этой строки роль узнавала об этом не здесь:
     связала записку «сделано» — и считала, что карточка закрыта (предложил контур-сосед, 2026-12-28)."""
     link = "записка привязалась бы" if dry else "записка привязана"
@@ -618,9 +618,11 @@ def card_line(number, card, why, role, dry):
     if card is None:
         return f"⚠️ карточки #{number} в базе нет — проверь номер в --task; {link} к нему как есть"
     state, owner = card
-    foreign = "" if (owner or "").upper() == role.upper() else f" --foreign {owner}"   # без него чужую карточку не сменить
+    foreign = f" --foreign {owner}" if (owner or role).upper() != role.upper() else ""   # без него чужую карточку не сменить
+    # база названа всегда: без --db команда сменила бы карточку у базы рядом со скриптом, а записка могла лечь в другую
     return (f"карточка #{number}: {link}, состояние карточки она не меняет — {state}. Сменить: "
-            f"python {Path(__file__).resolve().parent.as_posix()}/backlog.py status {number} <СОСТОЯНИЕ> --actor {role}{foreign}")
+            f'python "{Path(__file__).resolve().parent.as_posix()}/backlog.py" --db "{Path(db).resolve().as_posix()}" '
+            f"status {number} <СОСТОЯНИЕ> --actor {role}{foreign}")
 
 
 def check_addressees(conn, to, cc):
@@ -1454,7 +1456,7 @@ def main():
         # Состояние карточки читается ДО записи, пока соединение открыто: записка его не меняет, второй запуск
         # службы ради одной строки не нужен.
         if args.task:
-            _card_line = card_line(args.task, *card_state(conn, args.task), args.role, dry)
+            _card_line = card_line(args.task, *card_state(conn, args.task), args.role, dry, args.db)
         # ── АДРЕСАТЫ ИМЕНАМИ (слово владельца 2026-08-08 11:50 UTC) ──────────────
         # linked_by='field' — ОБЪЯВЛЕНО ручкой. Разбор прозы обязан помечаться 'backfill'
         # и живёт в отдельном ходе: смешать их значило бы выдать догадку за объявленное,

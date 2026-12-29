@@ -61,8 +61,9 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   ⑰  разбор кода write-message.py, без запуска: в main вызов службы один, и прямо перед ним стоит закрытие
      соединения без условия — во время записи скрипт базу не держит
   ⑱  --task называет состояние карточки: чужая на проверке — «состояние карточки она не меняет — in_review» и команда
-     смены с --foreign, своя открытая — «open» и команда без него; состояния в базе прежние, а команды из вывода их
-     меняют, код 0. Карточки нет — «в базе нет», записка легла. Холостой прогон — «привязалась бы» в обоих случаях.
+     смены с --foreign, своя открытая и карточка без владельца — «open» и команда без него; состояния в базе прежние, а
+     команды, исполненные как напечатаны, их меняют, код 0. Карточки нет — «в базе нет», записка легла. Холостой прогон —
+     «привязалась бы» в обоих случаях.
      Строка стоит выше числа адресатов: «OK #N» остаётся на прежнем месте от конца вывода
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названные случаи:
@@ -88,6 +89,8 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   missing-card-as-usual ...... write-message.py: карточки нет, а сказано, что состояние не прочитано  → ⑱
   card-state-constant ........ write-message.py: состояние любой карточки названо «open»              → ⑱
   foreign-key-lost ........... write-message.py: в команде для чужой карточки нет --foreign           → ⑱
+  card-base-lost ............. write-message.py: в команде нет --db — она меняет другую базу          → ⑱
+  empty-owner-named .......... write-message.py: у карточки без владельца напечатан пустой --foreign  → ⑱
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-feed-broadcast.py: копию исходников с поломками собирает
 mezo_stand.build_broken_service, копии клиента её подставляет mezo_stand.point_client_to. Все поломки службы вложены в
@@ -115,6 +118,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -305,8 +309,14 @@ CLIENT_BREAKS = {
         "    state, owner = card\n",
         "    state, owner = \"open\", card[1]  # нарочная поломка: состояние не из базы\n", {"⑱"}),
     "foreign-key-lost": (
-        "else f\" --foreign {owner}\"",
-        "else \"\"", {"⑱"}),
+        "f\" --foreign {owner}\" if (owner or role)",
+        "\"\" if (owner or role)", {"⑱"}),
+    "card-base-lost": (
+        """ --db "{Path(db).resolve().as_posix()}" '""",
+        """ '""", {"⑱"}),
+    "empty-owner-named": (
+        "if (owner or role).upper() != role.upper()",
+        "if (owner or \"\").upper() != role.upper()", {"⑱"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -925,23 +935,24 @@ def case_status_failure(run: Run) -> tuple:
 
 
 def card_command(line: str) -> list:
-    """Ключи команды смены состояния из строки о карточке: то, что роль скопирует, с in_progress вместо места для состояния."""
-    return line.partition("/backlog.py ")[2].replace("<СОСТОЯНИЕ>", "in_progress").split()
+    """Команда смены состояния, как её скопирует роль: слово в слово, только на месте «<СОСТОЯНИЕ>» — in_progress."""
+    return shlex.split(line.partition(" Сменить: python ")[2].replace("<СОСТОЯНИЕ>", "in_progress"))
 
 
 def case_card_state(run: Run) -> tuple:
     where, db = run.base("card-state")
-    own = TASK_ID + 1
+    own, stray = TASK_ID + 1, TASK_ID + 2
     con = sqlite3.connect(str(db))
     try:
         con.executemany("INSERT INTO backlog (id, role, title, status) VALUES (?, ?, 'карточка приёмки', ?)",
-                        [(TASK_ID, PEER, "in_review"), (own, ROLE, "open")])
+                        [(TASK_ID, PEER, "in_review"), (own, ROLE, "open"), (stray, "", "open")])
         con.commit()
     finally:
         con.close()
     before = last_id(db)
     r = run.write(where, db, "--body", "проба: карточка чужая", "--to", PEER, "--task", TASK_ID)
     mine = run.write(where, db, "--body", "проба: карточка своя", "--to", PEER, "--task", own)
+    nobody = run.write(where, db, "--body", "проба: карточка без владельца", "--to", PEER, "--task", stray)
     miss = run.write(where, db, "--body", "проба: карточки нет", "--to", PEER, "--task", MISSING_ID)
     dry = run.write(where, db, "--body", "проба: холостой прогон", "--to", PEER, "--task", TASK_ID, "--dry-run")
     dry_miss = run.write(where, db, "--body", "проба: холостой прогон без карточки", "--to", PEER, "--task", MISSING_ID, "--dry-run")
@@ -949,24 +960,27 @@ def case_card_state(run: Run) -> tuple:
     lines = r.out.splitlines()
     at = next((i for i, line in enumerate(lines) if line.startswith(f"карточка #{TASK_ID}: записка привязана, ")), -1)
     theirs = lines[at] if at >= 0 else ""
-    ours = next((line for line in mine.out.splitlines() if line.startswith(f"карточка #{own}: записка привязана, ")), "")
-    moved = [run_py(run.scripts("real") / "backlog.py", ["--db", db, *card_command(line)], env=run.env(where), cwd=where)
-             for line in (theirs, ours)]
-    ran = (r, mine, miss, dry, dry_miss)
+    ours, none = (next((line for line in x.out.splitlines() if line.startswith(f"карточка #{n}: записка привязана, ")), "")
+                  for x, n in ((mine, own), (nobody, stray)))
+    # ключ --db случай от себя не подставляет: он обязан стоять в самой строке
+    moved = [run_py(Path(words[0]), words[1:], env=run.env(where), cwd=where) for words in map(card_command, (theirs, ours, none)) if words]
+    ran = (r, mine, nobody, miss, dry, dry_miss)
     return judged(Ran(miss.code, "".join(x.out for x in ran), "".join(x.err for x in (*ran, *moved))), {
         "коды записок 0": all(x.code == 0 for x in ran),
-        "чужая карточка: состояние и команда": theirs.endswith(f" — in_review. Сменить: python {run.scripts('real').resolve().as_posix()}"
-                                                               f"/backlog.py status {TASK_ID} <СОСТОЯНИЕ> --actor {ROLE} --foreign {PEER}"),
+        "чужая карточка: состояние и команда": theirs.endswith(
+            f' — in_review. Сменить: python "{run.scripts("real").resolve().as_posix()}/backlog.py" --db "{db.resolve().as_posix()}" '
+            f"status {TASK_ID} <СОСТОЯНИЕ> --actor {ROLE} --foreign {PEER}"),
         "своя карточка: состояние и команда": " состояние карточки она не меняет — open. " in ours
                                               and ours.endswith(f" status {own} <СОСТОЯНИЕ> --actor {ROLE}"),
+        "карточка без владельца: --foreign нет": none.endswith(f" status {stray} <СОСТОЯНИЕ> --actor {ROLE}"),
         "строка сразу над числом адресатов": at >= 0 and lines[at + 1].startswith("адресатов: "),
-        "записки состояний не сменили": states == [("in_review",), ("open",)],
+        "записки состояний не сменили": states == [("in_review",), ("open",), ("open",)],
         "карточки нет: предупреждение": f"⚠️ карточки #{MISSING_ID} в базе нет — проверь номер в --task; записка привязана" in miss.out,
         "холостой прогон: «привязалась бы»": f"карточка #{TASK_ID}: записка привязалась бы, " in dry.out
                                              and f"⚠️ карточки #{MISSING_ID} в базе нет — проверь номер в --task; записка привязалась бы" in dry_miss.out,
-        "записок легло три": len(added) == 3,
-        "команды из вывода меняют состояние": [x.code for x in moved] == [0, 0]
-                                              and read_rows(db, "SELECT status FROM backlog ORDER BY id") == [("in_progress",)] * 2,
+        "записок легло четыре": len(added) == 4,
+        "команды из вывода меняют состояние": [x.code for x in moved] == [0, 0, 0]
+                                              and read_rows(db, "SELECT status FROM backlog ORDER BY id") == [("in_progress",)] * 3,
     }, f"записок прибавилось {len(added)}, коды команд смены {[x.code for x in moved]}")
 
 
