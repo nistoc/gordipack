@@ -547,7 +547,7 @@ def judge_said(place: dict, found: dict, address) -> tuple:
     words = sorted((w for w in found["words"] if abs(w["at"] - at) <= SAID_NEAR), key=lambda w: abs(w["at"] - at))
 
     def is_hour(moment: dt.datetime) -> bool:
-        return abs((moment - at).total_seconds()) <= EXACT_S
+        return -60 <= (moment - at).total_seconds() < 60          # названа минута события или следующая
 
     def shown(word: dict) -> str:
         return f"{address(word['path'])}:{line_number(word['path'], word['place'])}"

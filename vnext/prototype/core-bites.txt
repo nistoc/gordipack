@@ -332,7 +332,7 @@
 #                bite-feed-commands-read.py 0 30 0 → 0 31 0 — ⑩: пример узнаёт чат по записи разговора; поломок прибавилось две.
 #                bite-rules-named.py 0 7 0 → 0 8 0 — ⑦: каждая запись службы в правила спрашивает о замке владельца; поломок тринадцать.
 #                bite-python-stdin.py 0 8 0 → 0 9 0 — ⑧: 443 формы со знаком ввода и вывода сличены с настоящим bash; поломок четыре.
-#                выпуск о часе в чистке слов: bite-owner-word-hour.py 0 104 0 → 0 128 0 — случаи ㊸–㊺ (ключи --said и --at) и 21 поломка;
+#                выпуск о часе в чистке слов: bite-owner-word-hour.py 0 104 0 → 0 129 0 — случаи ㊸–㊺ (ключи --said и --at) и 22 поломки;
 #                bite-clean-words.py 0 192 0 → 0 201 0 — случай Ⓗ (час ответа владельца сверяется) и восемь поломок.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 9 0
@@ -415,7 +415,7 @@ bite-migration-idempotent.py             Г1     own  0 12 0
 bite-off-pool.py                         Г1     done  0 8 0
 bite-overdue-claim.py                    Г1     done  0 15 0
 bite-owner-answer.py                     Г1     own  0 58 0
-bite-owner-word-hour.py                  Г1     own  0 128 0
+bite-owner-word-hour.py                  Г1     own  0 129 0
 bite-pass-by-index.py                    Г1     done  0 8 0
 bite-periscope-read.py                   Г1     own  0 8 0
 bite-phoenix-block-metric.py             Г1     own  0 12 0

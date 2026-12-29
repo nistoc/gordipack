@@ -178,6 +178,7 @@ BREAKS = {
     "limit-as-refusal": (ASKER, "    except (OSError, subprocess.SubprocessError) as e:\n        return False, f\"⚠️ час",
                          "    except OSError as e:\n        return False, f\"⚠️ час", {"㊵"}),
     "said-other-hour-passes": (JUDGE, 'if counts["вопрос"] or said and counts["мимо"]:', 'if counts["вопрос"]:', {"㊸", "㊹"}),
+    "said-minute-before": (JUDGE, "-60 <= (moment - at).total_seconds() < 60 ", "-61 <= (moment - at).total_seconds() < 61 ", {"㊹"}),
     "said-near-short": (JUDGE, "SAID_NEAR = dt.timedelta(hours=25)", "SAID_NEAR = dt.timedelta(hours=6)", {"㊸"}),
     "said-other-chat-answer": (JUDGE, "(asked or same)[0]", "same[0]", {"㊸"}),
     "said-farthest": (JUDGE, 'key=lambda w: abs(w["at"] - at))', 'key=lambda w: -abs(w["at"] - at))', {"㊸", "㊹"}),
@@ -844,7 +845,9 @@ def case_said_words(run) -> tuple:
                         line(queued), chosen("18:00:05", "call-3", ",".join(halves), *halves),
                         chosen("19:00:05", "call-4", "не 1, 2", "1", "2"), line(noted)])
     asked, yes, no, absent = "Вопрос: «Что делаем с окнами?»", "сошлось 1", "🔴", "🔴 ответа владельца «"
-    want = {"в две строки": ("Пишите.\r\nИ давайте быстрее\r\n", "10:00", 0, yes), "с пометкой": ("Сузить до одной (Рекомендую)", "09:34", 0, yes),
+    want = {"в две строки": ("Пишите.\r\nИ давайте быстрее\r\n", "10:00", 0, yes),
+            "ответ в 10:00:00, минута раньше": ("Пишите. И давайте быстрее", "09:59", 1, 'Замена: --at "2026-03-10 10:00 UTC"'),
+            "с пометкой": ("Сузить до одной (Рекомендую)", "09:34", 0, yes),
             "в прямых кавычках": ('"Сузить до одной"', "09:34", 0, yes), "«Да» набранное": ("Да", "12:00", 0, yes),
             "«Да» у варианта с пометкой": ("Да", "16:00", 0, yes), "«Да» до ответа": ("Да", "10:00", 1, 'Замена: --at "2026-03-10 12:00 UTC"'),
             "за «Ответ:»": (f"{asked}\nОтвет владельца дословно: «Сузить до одной (Рекомендую)»", "09:34", 0, yes),
