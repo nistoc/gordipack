@@ -496,7 +496,7 @@ def case_key(run) -> tuple:
         *((f"чат A {a}, {WORDS}, {after}", None, 5, f"названо: {named} · {a}")
           for after, named in (("или раньше", "или раньше"), ("или позже", "или позже"), ("≤15 слов", "≤"), ("_примерно_", "примерно"))),
         *((line, None, 0, "сошлось 1") for line in (f"чат A -> {a}, {WORDS}", f"> {a}, {WORDS}", f"чат A <{a}>, {WORDS} -> принято")),
-        (f"чат A, {WORDS}", f"> {a}", 5, f"названо: > {a}"), (f"{WORDS} — > {a}", None, 5, f"названо: > {a}"),
+        (f">= {a}, чат A, {WORDS}", None, 5, f"названо: >= · {a}"), (f"чат A, {WORDS}", f"> {a}", 5, f"названо: > {a}"), (f"{WORDS} — > {a}", None, 5, f"названо: > {a}"),
         *((f"чат A {a}{shift}, {WORDS}", None, 5, alone) for shift in ("-5", "−5", "–5", " + 1")),
         (f"чат A {a}+1, {WORDS}", None, 5, alone), (f"чат A {a}, {WORDS}, вопрос:{s.asked:%H:%M}", None, 5, f"{a} · {s.asked:%H:%M}"),
         (f"чат A:{a}, {WORDS}, ~/x и N~1", None, 0, "сошлось 1"), (f"чат A {day}, {alone} UTC, {WORDS}", None, 0, "сошлось 1"),
@@ -667,7 +667,8 @@ BREAKS = {
     "signs-forgotten": (JUDGE, "[≈≤≥±]|", "[≈]|", set("⑯")),
     "less-is-hour": (JUDGE, "|(?<![=-])<|(?<![=—–-])>)", ")", set("⑯")),
     "arrow-is-more": (JUDGE, "(?<![=—–-])>)", ">)", set("⑯")),
-    "markdown-is-more": (JUDGE, '.lstrip("> ")', "", set("⑯")),
+    "markdown-is-more": (JUDGE, 'MARKDOWN.sub("", " ".join(text.split()))', '" ".join(text.split())', set("⑯")),
+    "at-least-is-markdown": (JUDGE, '"^(?:>(?!=)\\s?)+"', '"^[> ]+"', set("⑯")),
     "brackets-are-less": (JUDGE, 'text = PAIRED.sub(r" \\1 ", text)', "text = str(text)", set("⑯")),
     "comma-than-lost": (JUDGE, "(?:,?\\s+чем)?", "(?:\\s+чем)?", set("⑯")),
     "or-earlier-lost": (JUDGE, "|или\\s+(?:раньше|ранее|позже|позднее))", ")", set("⑯")),
