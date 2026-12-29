@@ -242,6 +242,7 @@ INEXACT = re.compile(r"[≈≤≥±]|(?<!\w)~(?!/)|[<>]=|(?<![^\W_])(?:окол�
 BOUND = re.compile(r"(?:\b(?:к|до|после|(?:не\s+)?(?:позже|позднее|раньше|ранее)(?:,?\s+чем)?)|(?<![=-])<|(?<![=—–-])>)"
                    r"[\s:(—–-]*(?:в\s+)?$", re.I)     # перед часом; «->» — стрелка, а не «больше»
 PAIRED = re.compile(r"<([^\s=<>-][^<>]*(?<![\s=-]))>")          # «чат <A>» — скобки, а не «меньше» и «больше»
+MARKDOWN = re.compile(r"^(?:>(?!=)\s?)+")                       # «>» первым знаком — цитата в markdown, «>=» — неточность
 SIGNS = re.compile(r"[\W_]+")
 SKIPPED = re.compile(r"…|\.\.\.")
 
@@ -297,7 +298,7 @@ def key_hour(text: str) -> tuple:
 
 def place_key(text: str, at: str = "") -> dict:
     """Место из значения ключа: слова — во внешних «ёлочках», час — вне их либо готовый; у готового «UTC» могли не написать."""
-    line, at = " ".join(text.split()).lstrip("> "), " ".join(at.split())       # «>» первым знаком — цитата в markdown
+    line, at = MARKDOWN.sub("", " ".join(text.split())), " ".join(at.split())
     outside, edge, quotes = "", 0, []
     for start, end in outer_quotes(line):
         outside, edge = f"{outside}{line[edge:start]}«»", end
