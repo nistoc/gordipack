@@ -103,12 +103,14 @@ internal static partial class ReadQueries
               FROM messages m WHERE m.id > :after AND m.writer_role <> :role
             """,
 
-        // тот же долг кусками по piece записок, без последних tail: первый номер куска, последний и сколько в нём чужих записок
+        // тот же долг кусками по piece чужих записок, без последних tail: первый номер куска, последний и сколько всего записок, своих
+        // тоже, от отметки до конца куска — это предел прохода заголовками
         ["feed-debt-pieces"] = """
-            SELECT min(id) AS first, max(id) AS last, count(*) AS notes
-              FROM (SELECT id, row_number() OVER (ORDER BY id) AS place, count(*) OVER () AS total
-                      FROM messages WHERE id > :after AND writer_role <> :role)
-             WHERE place <= total - :tail GROUP BY (place - 1) / :piece ORDER BY first
+            SELECT first, last, (SELECT count(*) FROM messages WHERE id > :after AND id <= last) AS through
+              FROM (SELECT min(id) AS first, max(id) AS last
+                      FROM (SELECT id, row_number() OVER (ORDER BY id) AS place, count(*) OVER () AS total
+                              FROM messages WHERE id > :after AND writer_role <> :role)
+                     WHERE place <= total - :tail GROUP BY (place - 1) / :piece) ORDER BY first
             """,
 
         // объявления с меткой CTA по всей ленте, которых роль ещё не подтвердила; свои не в счёт

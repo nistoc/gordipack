@@ -11,7 +11,9 @@
   · чат записан за ролью — её непрочитанное; объявления, которых она не подтвердила; давность общего прогона, если он
     старше суток или не был; что стало с её адресом. Чего ждать нечего, о том строки нет;
   · чат записан за двумя ролями — сводка обеих и просьба оставить одну;
-  · чат ни за кем не записан — одна строка с командой записи: роль назначает владелец.
+  · чат ни за кем не записан — одна строка с командой записи: роль назначает владелец. Номер записи разговора у роли прежний,
+    а сессия та же (чат очищен) — в команде уже стоит роль;
+  · роль перешла в другой чат — одна строка: здесь за неё не работают без слова владельца.
 Долг больше порога долгого сна печатается с кусками для помощников.
 
 ЧТО МЕНЯЕТ. Одно: номер сессии в адресе роли, когда чат тот же и имя его то же, а номер в реестре прежний. Прежняя строка
@@ -68,10 +70,13 @@ def greeting(contour: pathlib.Path, chat: str):
     db = contour / ".mezosync" / "mezosync.db"
     with contextlib.closing(mezo_read.connect(db, mezo_read.__file__, timeout=1.0, quiet=True)) as con:
         roles = read_mark.owners_of_chat(con, chat)
+        home = {row[0].upper(): row[1:] for row in con.execute("SELECT role, address, session_id, transcript_id FROM role_sessions")}
         if not roles:
-            yield ("🧭 MEZO, старт чата: этот чат ни за одной ролью не записан. Роль назначает владелец; записать: "
-                   f"python {tool('signal-templates.py')} --role <РОЛЬ> --set-address \"<имя чата [различитель]>\" "
-                   "--session-id \"<local_…>\"")
+            yield nobody(home, own_session(chat))
+            return
+        if (home.get(roles[0], ("", "", ""))[2] or "").strip().lower() != chat:      # роль чата — из истории адресов
+            yield (f"🧭 MEZO, старт чата: этот чат вёл роль {roles[0]}, теперь она записана за чатом "
+                   f"«{home.get(roles[0], ('без адреса',))[0]}» — здесь за неё работай только по слову владельца")
             return
         if len(roles) > 1:
             yield (f"🧭 MEZO, старт чата: чат записан сразу за ролями {', '.join(roles)} — оставь одну: у другой запиши её "
@@ -83,7 +88,7 @@ def greeting(contour: pathlib.Path, chat: str):
             yield f"🧭 MEZO, старт чата роли {role}: " + ("ждёт —" if waiting else "ничего не ждёт")
             yield from waiting
             if len(roles) == 1:
-                yield from address(con, role, chat)
+                yield from address(con, role, chat, home[role])
 
 
 def tool(name: str) -> str:
@@ -102,10 +107,10 @@ def debt(con, role: str, scripts: pathlib.Path) -> list[str]:
     pieces = con.named("feed-debt-pieces", role=role, after=after, piece=PIECE, tail=TAIL).fetchall()
     return [f"   · лента после долгого сна: чужих записок за отметкой {notes}, целиком читать {whole}. Старую часть раздай "
             f"помощникам на дешёвой модели, последние {TAIL} прочти сама. Кусков {len(pieces)}: "
-            + " · ".join(f"{first}–{last}" for first, last, _n in pieces),
+            + " · ".join(f"{first}–{last}" for first, last, _through in pieces),
             f"     задание помощнику и порядок — python {(scripts / 'set-rule.py').as_posix()} --key full-scan-every-tick "
             "--annex, раздел «После долгого сна»",
-            f"     потом отметка: {read} --pass-by-index --limit {notes - TAIL} --basis \"старую часть просмотрели помощники: "
+            f"     потом отметка: {read} --pass-by-index --limit {pieces[-1][2]} --basis \"старую часть просмотрели помощники: "
             f"кусков {len(pieces)}, отмечено <сколько>: <номера>\", и {read}"]
 
 
@@ -132,16 +137,31 @@ def run(db: pathlib.Path, scripts: pathlib.Path) -> list[str]:
     return [f"   · общий прогон проверок был {mark['at'][:16]} UTC, {age:.0f} ч назад{failed} — {command}"]
 
 
-def address(con, role: str, chat: str) -> list[str]:
-    """Номер сессии приложения у роли прежний, а чат тот же — записать новый; имя другое — сказать команду."""
-    row = con.execute("SELECT address, session_id, transcript_id FROM role_sessions WHERE role = ?", (role,)).fetchone()
+def own_session(chat: str):
+    """Запись приложения об этом чате. Хранилища нет (терминал), оно чужое или записей не одна — None: сверить не с чем."""
     store = mezo_sessions.trusted(mezo_sessions.read_store())
-    if row is None or not store.found:
-        return []                       # хранилища сессий нет (терминал) — сверить не с чем
     here = [s for s in store.sessions if (s.transcript_id or "").lower() == chat and not s.archived]
-    if len(here) != 1 or here[0].session_id == row[1]:
+    return here[0] if len(here) == 1 else None
+
+
+def nobody(home: dict, session) -> str:
+    """Чат ни за кем не записан: строка с командой записи — готовой, если сессия у роли та же."""
+    write = f"python {tool('signal-templates.py')} --role"
+    known = [role for role, (_address, number, _chat) in home.items() if session and number == session.session_id]
+    if len(known) == 1:
+        return (f"🧭 MEZO, старт чата: сессия та же, что у роли {known[0]}, а запись разговора новая — чат очищен или продолжен "
+                f"копией. Подтверди владельцу роль и запиши: {write} {known[0]} --session-id {session.session_id}")
+    return (f"🧭 MEZO, старт чата: этот чат ни за одной ролью не записан. Роль назначает владелец; записать: {write} <РОЛЬ> "
+            f"--set-address \"{(session and session.title) or '<имя чата>'} [<различитель из ListAgents>]\" "
+            f"--session-id {session.session_id if session else '<local_…>'}")
+
+
+def address(con, role: str, chat: str, row: tuple) -> list[str]:
+    """Номер сессии приложения у роли прежний, а чат тот же — записать новый; имя другое — сказать команду."""
+    session = own_session(chat)
+    if session is None or session.session_id == row[1]:
         return []
-    name, session = (row[0] or "").split(" [")[0].strip(), here[0]
+    name = (row[0] or "").split(" [")[0].strip()
     if (session.title or "") != name:
         return [f"   · адрес роли записан на чат «{name}», а этот зовётся «{session.title}» — запиши: python "
                 f"{tool('signal-templates.py')} --role {role} --set-address \"{session.title} [<различитель из ListAgents>]\" "
