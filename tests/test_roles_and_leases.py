@@ -376,9 +376,14 @@ def test_release_with_unnamed_waiter_succeeds_without_inventing_a_name(circuit):
 # ══════════════════════════════════════════════════════════════════════════════════
 
 
+# Слова владельца в «кавычках» и час: без них role-rights.py запись не делает. Записей чатов у контура нет — пометка в note.
+GRANT_SOURCE = "chat CORE 2026-10-01 10:00 UTC, «take the repo»"
+COORDINATOR_WORD = "chat CORE 2026-10-01 10:00 UTC, «lead the circuit»"
+
+
 def grant(circuit, role="CORE", right="rk-push", kind="standing", scope="repo-x",
           authorized_by="owner", granted_at="2026-10-01 10:00",
-          source_ref="chat CORE 2026-10-01 10:00 UTC", force=False):
+          source_ref=GRANT_SOURCE, force=False):
     """Выдать право; значение None — флаг не передаётся вовсе."""
     args = ["grant", "--role", role, "--right", right, "--kind", kind]
     for flag, value in (("--scope", scope), ("--authorized-by", authorized_by),
@@ -460,13 +465,13 @@ def test_role_rights_missing_database_is_refused_without_creating_it(circuit, tm
 def test_grant_writes_all_fields(circuit):
     res = ok(grant(circuit, role="core", right="rk-push", kind="once", scope="repo-x",
                    authorized_by="owner", granted_at="2026-10-01 10:00",
-                   source_ref="chat CORE 2026-10-01 10:00 UTC"))
+                   source_ref=GRANT_SOURCE))
     assert "CORE" in res.stdout and "rk-push" in res.stdout, res.explain()
     row = circuit.query(
         "SELECT role, right_key, scope, kind, authorized_by, granted_at, source_ref, declared_by, "
         "spent_at, revoked_at FROM role_rights")
     assert row == [("CORE", "rk-push", "repo-x", "once", "owner", "2026-10-01 10:00",
-                    "chat CORE 2026-10-01 10:00 UTC", "field", None, None)]
+                    GRANT_SOURCE, "field", None, None)]
 
 
 def test_grant_without_scope_is_allowed_but_stored_without_it(circuit):
@@ -713,7 +718,7 @@ def test_coordinator_show_survives_undefined_state(circuit, marked):
 def test_coordinator_set_without_apply_changes_nothing(circuit):
     before = circuit.query("SELECT role, lifecycle_reason FROM roles ORDER BY role")
     ok(circuit.run("role-rights.py", "coordinator", "--set", "CORE", "--actor", "owner",
-                   "--word", "test-word"))
+                   "--word", COORDINATOR_WORD))
     assert circuit.query("SELECT role, lifecycle_reason FROM roles ORDER BY role") == before
 
 
@@ -725,7 +730,7 @@ def test_coordinator_help_shows_flags(circuit):
 
 def test_coordinator_apply_moves_the_mark_and_leaves_a_trace(circuit):
     ok(circuit.run("role-rights.py", "coordinator", "--set", "core", "--actor", "owner",
-                   "--word", "test-word", "--apply"))
+                   "--word", COORDINATOR_WORD, "--apply"))
     shown = ok(circuit.run("role-rights.py", "coordinator"))
     assert "CORE" in shown.stdout, "теперь координатор — CORE"
     reasons = dict(circuit.query("SELECT role, lifecycle_reason FROM roles"))
@@ -742,7 +747,7 @@ def test_coordinator_apply_moves_the_mark_and_leaves_a_trace(circuit):
 def test_coordinator_set_current_coordinator_changes_nothing(circuit):
     before = circuit.query("SELECT role, lifecycle_reason FROM roles ORDER BY role")
     refused(circuit.run("role-rights.py", "coordinator", "--set", "COORD", "--actor", "owner",
-                        "--word", "test-word", "--apply"), code=1)
+                        "--word", COORDINATOR_WORD, "--apply"), code=1)
     assert circuit.query("SELECT role, lifecycle_reason FROM roles ORDER BY role") == before
     assert circuit.scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'set_coordinator'") == 0
 
@@ -750,7 +755,7 @@ def test_coordinator_set_current_coordinator_changes_nothing(circuit):
 def test_coordinator_set_unknown_role_is_refused(circuit):
     before = circuit.query("SELECT role, lifecycle_reason FROM roles ORDER BY role")
     res = refused(circuit.run("role-rights.py", "coordinator", "--set", "ghost", "--actor", "owner",
-                              "--word", "test-word", "--apply"))
+                              "--word", COORDINATOR_WORD, "--apply"))
     assert "GHOST" in res.out, res.explain()
     assert circuit.query("SELECT role, lifecycle_reason FROM roles ORDER BY role") == before
 

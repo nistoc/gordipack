@@ -1379,7 +1379,7 @@ def case25(w, rec, tmp, pack, swap=None):
     record = rowq(w.db, "SELECT max(id) FROM phoenix_records WHERE role='CORE' AND section='state'")[0]
     call("memory-records.py", "--role", "CORE", "--section", "state", "--revoke", record, "--why", "проба", MEZO_ROLE="CORE")
     call("role-rights.py", "grant", "--role", "CORE", "--right", "проба", "--kind", "once", "--scope", "проба", "--authorized-by", "owner",
-         "--granted-at", "2026-12-03 10:00 UTC", "--source-ref", "чат COORD 2026-12-03 10:00 UTC")
+         "--granted-at", "2026-12-03 10:00 UTC", "--source-ref", "чат COORD 2026-12-03 10:00 UTC, «проба права»")
     moved = changed(before, prints(w.db))
     silent = [t for t in CLIENT_TABLES if t not in moved]
     if rowq(w.db, "SELECT resolved FROM messages WHERE id = 901")[0] != 1:      # ленту меняют и записки: пометку судим отдельно
