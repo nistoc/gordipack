@@ -204,6 +204,7 @@ BREAKS = {
     "said-one-choice-split": (JUDGE, 'asked.get("multiSelect") is False', "False", {"㊹"}),
     "said-lies-not-tried": (JUDGE, 'lies = tool["answers"].get(window["question"], "")', 'lies = ""', {"㊹"}),
     "said-own-note-not-tried": (JUDGE, 'window["note"] or ""', '""', {"㊹"}),
+    "said-part-as-written": (JUDGE, 'f in whole(w["text"]) for f in forms', 'f in w["text"] for f in forms', {"㊹"}),
     "said-part-no-place": (JUDGE, "Нужен его ответ целиком: {shown(part)}", "Нужен его ответ целиком", {"㊹"}),
     "said-part-not-named": (JUDGE, "    if part:\n", "    if False:\n", {"㊹"}),
     "said-damaged-as-absent": (JUDGE, '    if found["damaged"]:\n        return', "    if False:\n        return", {"㊺"}),
@@ -864,7 +865,7 @@ def case_said_words(run) -> tuple:
     halves = ("Первую половину (Рекомендую)", "Вторую половину")
     chats(where, alpha=[*window("09:28:42", "09:34:46"), typed("10:00:00", "Пишите.\nИ давайте быстрее", **HUMAN),
                         typed("12:00:00", "Да", **HUMAN), typed("13:00:00", "Когда дадите ответ?", **HUMAN),
-                        typed("15:00:00", "Берите «Сузить до одной», и всё", **HUMAN), chosen("16:00:05", "call-2", "Да (Рекомендую)"),
+                        typed("15:00:00", "Берите **«Сузить до одной»**,и всё", **HUMAN), chosen("16:00:05", "call-2", "Да (Рекомендую)"),
                         line(queued), chosen("18:00:05", "call-3", ",".join(halves), *halves),
                         chosen("19:00:05", "call-4", "не 1, 2", "1", "2"), line(noted), line(one)])
     asked, yes, no, absent = "Вопрос: «Что делаем с окнами?»", "сошлось 1", "🔴", "🔴 ответа владельца «"
@@ -881,6 +882,7 @@ def case_said_words(run) -> tuple:
             "с припиской внутри кавычек": ("«бери вторую   ⟨косая команда, набрана владельцем⟩»", "17:00", 0, yes),
             "вопрос через тире": ("Вопрос: Записать замены — ответ владельца: «Да»", "16:00", 0, yes),
             "в фигурных кавычках": ("“Сузить до одной”", "09:34", 0, yes),
+            "часть через запятую": ("одной», и", "15:00", 1, "только часть слов владельца", "alpha-0000-1111.jsonl:6"),
             "часть с жирным": ("**Берите** «Сузить", "15:00", 1, "только часть слов владельца", "alpha-0000-1111.jsonl:6"),
             "жирные подписи и точка": ("**Вопрос:** «Записать?».\n**Ответ владельца дословно:** «Да».", "16:00", 0, yes),
             "«Ответ:» и внутри вопроса": ("Вопрос: что значит «Ответ: позже»? Ответ: Да", "16:00", 0, yes),
