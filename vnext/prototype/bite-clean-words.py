@@ -105,8 +105,8 @@ HELM, OMEGA, KEEL, RUDDER; служба не нужна.
      цена в вопросе его вычитает; новая замена проверяется заново
   Ⓕ  начатую запись можно прекратить: журнала ещё нет, каталог плана пропал, записанное успели поправить
   Ⓖ  guard-all.py печатает одну строку о словах — ту, что готовит эта программа
-  Ⓗ  час слова владельца сверяется с записью чата и у первого ответа, и у записи: час вопроса и час вне записей — отказ с верным
-     часом, ничего не записано; верный — принят; причина и «не сверен» ложатся в audit_log
+  Ⓗ  час слова владельца сверяется с записью чата и у первого ответа, и у записи: час вопроса — отказ с верным часом, час и слова
+     вне записей — отказ, ничего не записано; верный — принят; причина и «не сверен» ложатся в audit_log и в записку-поправку
 
 Нарочные поломки (правка копии scripts) — каждая обязана провалить названные случаи (перечень BREAKS). Обычный прогон
 гоняет поломку только на них; что она не роняет других, показывает ключ --full. Они идут одним процессом на поломку:
@@ -158,6 +158,11 @@ BREAKS = {
 """, {"㉒"}),
     "hour-unchecked": (TOOL, "    wrong, told = owner_hour.ask(word, at)\n", '    wrong, told = False, ""\n', {"Ⓗ"}),
     "hour-refusal-not-held": (TOOL, "    if wrong and not reason:\n", "    if False:\n", {"Ⓗ"}),
+    "hour-word-file-unread": (TOOL, "owner_hour.ask(word, at)", 'owner_hour.ask(a.word or "", at)', {"Ⓗ"}),
+    "hour-lost-in-write": (TOOL, "{when(said)}, план {", "{said['at']}, план {", {"Ⓗ"}),
+    "hour-lost-in-letter": (TOOL, "{when(said)}. План", "{said['at']}. План", {"Ⓗ"}),
+    "hour-reason-not-in-command": (TOOL, "        if reason:                                # час", "        if False:  # час", {"Ⓗ"}),
+    "hour-spare-reason-silent": (TOOL, "    if reason and not told:\n", "    if False:\n", {"Ⓗ"}),
     "hour-note-lost": (TOOL, """(f" ({said['hour']})" if "hour" in said else "")""", '""', {"Ⓗ"}),
     "no-word-needed": (TOOL, """    if not re.search(r"\\w", word) or re.fullmatch(r"<.*>", word):\n""", "    if False:\n", {"④"}),
     "plan-unchecked": (TOOL, """    if sha(raw) != plan["print"]:\n""", "    if False:\n", {"⑬"}),
@@ -2058,8 +2063,16 @@ def hour_told(p: Pass) -> tuple:
     def hour(when) -> str:
         return f"{when:%Y-%m-%d %H:%M} UTC"
 
-    def first(at, when, *more):
-        return tool(at, "answer", "--yes", "--word", FIRST, "--at", hour(when), "--role", "HELM", *more)
+    def by_file(at, word) -> tuple:
+        path = at[0] / "word.txt"
+        path.write_text(word, encoding="utf-8")
+        return "--word-file", path
+
+    def first(at, when, *more, how="--yes"):
+        return tool(at, "answer", how, *by_file(at, FIRST), "--at", hour(when), "--role", "HELM", *more)
+
+    def planned(at):
+        return tool(at, "plan", **model(at, replace=[NEW], check=OK_CHECK, agree=OK_CHECK))
 
     def journal(at) -> str:
         return " | ".join(d for d, in stand_kit.read_rows(at[1], "SELECT diff_md FROM audit_log WHERE target LIKE 'meta:%' ORDER BY rowid"))
@@ -2069,35 +2082,48 @@ def hour_told(p: Pass) -> tuple:
     told_first = hour_kit.window(asked, answered, FIRST, "call-1")
     hour_kit.chats(at[0], alpha=told_first)
     question, alien, empty = first(at, asked), first(at, now - 3000 * minute), first(at, asked, "--word-hour-reason", " ")
+    refused = first(at, asked, how="--no")
     untouched = not saved(at[1]) and not journal(at)
-    right = first(at, answered)
-    plan = tool(at, "plan", **model(at, replace=[NEW], check=OK_CHECK, agree=OK_CHECK))
+    right = first(at, answered, "--word-hour-reason", "на всякий случай")
+    plan = planned(at)
     now = datetime.datetime.now(datetime.timezone.utc)      # второй ответ дан после плана
     hour_kit.chats(at[0], alpha=[*told_first, *hour_kit.window(now - 9 * minute, now, SECOND, "call-2")])
-    before = texts(at[1])
+    before = mezo_stand.content_digest(at[1])
 
-    def second(when):
-        return tool(at, "apply", "--plan", folder(at).name, "--word", SECOND, "--at", hour(when), "--role", "HELM", "--go")
-    late = second(now - 9 * minute)
-    kept = texts(at[1]) == before and SECOND not in journal(at)
-    done = second(now)
+    def second(at, when, *more, word=SECOND):
+        return tool(at, "apply", "--plan", folder(at).name, *by_file(at, word), "--at", hour(when), "--role", "HELM", "--go", *more)
+    late, never = second(at, now - 9 * minute), second(at, now, word="Удаляйте базу целиком")
+    kept = mezo_stand.content_digest(at[1]) == before
+    done = second(at, now)
     aloud, bare = p.base("hour-aloud", note(1, "Поставил новый прибор у входа.")), p.base("hour-bare", note(1, "Поставил новый прибор у входа."))
     hour_kit.chats(aloud[0], alpha=told_first)
-    reason, unknown = first(aloud, asked, "--word-hour-reason", "ответ дан голосом"), first(bare, asked)
+    voice = "--word-hour-reason", 'ответ дан "голосом"'
+    reason, unknown = first(aloud, asked, *voice), first(bare, asked)
+    plans = planned(aloud), planned(bare)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    spoken, unseen = second(aloud, now, *voice), second(bare, now)
+    left, unsure = "(час оставлен как есть: ответ дан 'голосом')", "(час с записью чата не сверен)"
+    letter = (folder(aloud) / "note.md").read_text(encoding="utf-8") if spoken.code == 0 else ""
     return told([("первый ответ, час вопроса: отказ с верным часом", question.code == 1 and "это час вопроса" in question.out
                   and f'--at "{hour(answered)}"' in question.out),
                  ("первый ответ, час вне записей: отказ", alien.code == 1 and "нет в записях чатов" in alien.out),
+                 ("«не сейчас», час вопроса: отказ", refused.code == 1 and "это час вопроса" in refused.out),
                  ("пустая причина: отказ", empty.code == 2 and "причина" in empty.out),
                  ("после отказов ничего не записано", untouched),
                  ("верный час принят, журнал как прежде", right.code == 0 and f"«{FIRST}», {hour(answered)}, мест 1" in journal(at)),
-                 ("запись, час вопроса: отказ с верным часом, тексты прежние", plan.code == 0 and late.code == 1 and kept
+                 ("лишняя причина: сказано", "не понадобился" in right.out),
+                 ("запись, час вопроса: отказ с верным часом, база прежняя", plan.code == 0 and late.code == 1 and kept
                   and f'--at "{hour(now)}"' in late.out),
+                 ("запись, таких слов не было: отказ", never.code == 1 and "нет в записях чатов" in never.out),
                  ("запись, верный час: записано", done.code == 0 and body(at[1], 1) == "Поставил новый инструмент у входа."),
                  ("причина принята и лежит в журнале", reason.code == 0
-                  and f"{hour(asked)} (час оставлен как есть: ответ дан голосом), мест" in journal(aloud)),
+                  and f"{hour(asked)} {left}, мест" in journal(aloud)),
+                 ("то же у записи, и в записке, и в её команде", plans[0].code == 0 and f"{hour(now)} {left}, план" in journal(aloud)
+                  and f"{hour(now)} {left}. План" in letter and '--word-hour-reason "ответ дан \'голосом\'"' in spoken.out),
                  ("записей чатов нет: принято, но сказано вслух и в журнале", unknown.code == 0 and "не проверен" in unknown.out
-                  and "(час с записью чата не сверен), мест" in journal(bare))],
-                question, alien, empty, right, plan, late, done, reason, unknown)
+                  and f"{unsure}, мест" in journal(bare)),
+                 ("то же у записи", plans[1].code == 0 and unseen.code == 0 and "не проверен" in unseen.out and f"{unsure}, план" in journal(bare))],
+                question, alien, empty, refused, right, plan, late, never, done, reason, unknown, *plans, spoken, unseen)
 
 
 CASES = {"①": case_count, "②": case_empty, "③": case_question, "④": case_no_word, "⑤": case_whole_way, "⑥": case_changed_row,

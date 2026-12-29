@@ -21,7 +21,8 @@ scripts/plain_words.py и файл <каталог базы>/local/plain-words.j
 базы в программе нет. Правила и память ролей она лишь предлагает файлами: правила вносит координатор через set-rule.py,
 память — каждая роль свою через save-phoenix.py.
 
-ЧАС ОТВЕТА сверяется с записями чатов контура (owner_hour.py): чужой час и слова, которых там нет, — отказ с верным часом, код 1.
+ЧАС ОТВЕТА сверяется с записями чатов контура (owner_hour.py): чужой час — отказ с верным, ответ не целиком и ответ, которого там
+нет, — отказ; код 1. В файле — ответ владельца целиком; можно и «Вопрос: … Ответ: …».
 Ответ дан в другом месте — ключ --word-hour-reason "ПРИЧИНА". Записей нет вовсе — предупреждение. И причина, и
 «не сверен» ложатся в audit_log рядом со словом.
 
@@ -39,7 +40,7 @@ scripts/plain_words.py и файл <каталог базы>/local/plain-words.j
     {"замена": [["кусок строки", {"from": "…", "to": "…"}], …], "проверка": [["", {"ok": true}]], "согласование": […]}
 на каждую строку запроса отвечает первая подходящая пара; ступени в файле нет — вызов считается неудачным.
 
-КОДЫ ВЫХОДА: 0 — сделано; 1 — сделано не всё или делать нечего (названо что); 2 — не могу работать, причина словами.
+КОДЫ ВЫХОДА: 0 — сделано; 1 — сделано не всё, делать нечего или час ответа чужой (названо что); 2 — не могу работать, причина словами.
 """
 from __future__ import annotations
 
@@ -608,7 +609,7 @@ def owner_word(a) -> dict:
         raise Refused(f"час ответа {at} ещё не наступил, сейчас {now()}: проверь --at")
     if not role:
         raise Refused("не названа роль, которая записывает ответ: --role РОЛЬ")
-    reason = " ".join((a.word_hour_reason or "").split())
+    reason = " ".join((a.word_hour_reason or "").replace('"', "'").split())      # уходит и в печатаемую команду
     if a.word_hour_reason is not None and not reason:
         raise Refused("причина в --word-hour-reason пустая: её увидит читатель журнала")
     wrong, told = owner_hour.ask(word, at)
@@ -616,10 +617,15 @@ def owner_word(a) -> dict:
         raise AlienHour(f"час ответа владельца не принят, ничего не записано.\n{told}\n"
                         "   Ответ дан не в чате этого контура — добавь --word-hour-reason \"ПРИЧИНА\": она ляжет в audit_log")
     said = dict(word=word, at=at, role=role)
+    if reason and not told:
+        print("ℹ️ ключ --word-hour-reason не понадобился: час сошёлся с записью чата, причина в журнал не вписана")
     if told:
         print(told)
-        said["hour"] = f"час оставлен как есть: {reason}" if reason else "час с записью чата не сверен"
+        said["hour"] = f"{KEPT_HOUR}: {reason}" if reason else "час с записью чата не сверен"
     return said
+
+
+KEPT_HOUR = "час оставлен как есть"         # пометка ложится в журнал, а из неё причина — в команду записки-поправки
 
 
 def when(said: dict) -> str:
@@ -1319,6 +1325,9 @@ def cmd_apply(a) -> int:
         print(f"   ⚠️ {r[0]}.{r[1]} {r[2]}: строка изменилась с момента чтения, не тронута — допиши: {command(a, 'apply --go')}")
     if note.exists():
         letter = f' --role {said["role"]} --file "{note.as_posix()}"'
+        reason = said.get("hour", "").partition(f"{KEPT_HOUR}: ")[2]
+        if reason:                                # час в записке тот же — и сверка у write-message.py та же
+            letter += f' --word-hour-reason "{reason}"'
         print(f"👉 поправка в ленту готова: {command(a, letter, 'write-message.py')}")
     print(f"   вернуть прежний текст: {undo_command(a, folder.name)}")
     return 1 if moved or whole != "ok" else 0
@@ -1413,7 +1422,7 @@ def write_note(a, conn, path: Path, said: dict) -> None:
     path.write_text(
         f"Поправка: в старых записях внутренние слова заменены обычными — записок {len(rows) - cards}, карточек и их "
         f"событий {cards}, мест {sum(places.values())}. Тексты изменены прямо в базе, мимо службы.\n\n"
-        f"Владелец разрешил: «{said['word']}», {said['at']}. План {said['plan']}, пары «было → стало»: "
+        f"Владелец разрешил: «{said['word']}», {when(said)}. План {said['plan']}, пары «было → стало»: "
         f"{(path.parent / 'pairs.md').as_posix()}\n"
         f"Копия базы до записи: {(backup / 'mezosync.db').as_posix()}; рядом plan.json и программы: {prints}\n"
         f"Замена исказила смысл — назовите запись; вернуть всё: {undo_command(a, path.parent.name)}\n",
@@ -1618,7 +1627,7 @@ def check_role(db, role: str) -> None:
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Замена внутренних слов в текстах базы контура: счёт, вопрос владельцу, план, "
                                              "запись с журналом, возврат. Порядок и файлы — в шапке программы.",
-                                 epilog=f"Код выхода: 0 — сделано; 1 — часть строк не изменена, названы; 2 — не могу работать. "
+                                 epilog=f"Код выхода: 0 — сделано; 1 — часть строк не изменена, названы, или час ответа чужой; 2 — не могу работать. "
                                         f"{MODEL_FILE_ENV} — файл ответов вместо модели, для приёмки.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, func, about in (
@@ -1650,7 +1659,7 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--after", action="store_true", help="второй проход после записи: добрать то, что не записалось")
         if name in ("answer", "apply"):
             word = p.add_mutually_exclusive_group()
-            word.add_argument("--word-file", help="файл с ответом владельца дословно")
+            word.add_argument("--word-file", help="файл с ответом владельца: целиком и дословно")
             word.add_argument("--word", help="то же ключом — для слов без кавычек и «$»")
             p.add_argument("--at", help="час ответа, а не вопроса: ГГГГ-ММ-ДД ЧЧ:ММ UTC; сверяется с записями чатов")
             p.add_argument("--word-hour-reason", metavar="ПРИЧИНА",
