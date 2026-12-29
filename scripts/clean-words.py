@@ -10,7 +10,7 @@ scripts/plain_words.py и файл <каталог базы>/local/plain-words.j
     check [--summary]            счёт без модели; ничего не стоит
     question [--second]          готовый вопрос владельцу: первый — на счёт и цену, второй — на готовый план
     answer --yes|--no --word-file ФАЙЛ --at "ГГГГ-ММ-ДД ЧЧ:ММ UTC" --role РОЛЬ     ответ владельца дословно — в файле:
-                                 кавычки и «$» в --word "…" исказила бы оболочка
+                                 кавычки и «$» в --word "…" исказила бы оболочка; --at — час ответа, а не вопроса
     plan [--after]               копия базы, замены моделью, проверка другим её вызовом, пары — в файлы;
                                  --after — второй проход после записи: добрать то, что первый план не записал
     apply                        пробный прогон; запись — готовой командой из второго вопроса: --plan КАТАЛОГ, на который
@@ -20,6 +20,10 @@ scripts/plain_words.py и файл <каталог базы>/local/plain-words.j
 ЧТО ПИШЕТ. Только записки (с архивом и ранней историей), карточки и их события — перечень WRITE, другого пути к текстам
 базы в программе нет. Правила и память ролей она лишь предлагает файлами: правила вносит координатор через set-rule.py,
 память — каждая роль свою через save-phoenix.py.
+
+ЧАС ОТВЕТА сверяется с записями чатов контура (owner_hour.py): чужой час и слова, которых там нет, — отказ с верным часом, код 1.
+Ответ дан в другом месте — ключ --word-hour-reason "ПРИЧИНА". Записей нет вовсе — предупреждение. И причина, и
+«не сверен» ложатся в audit_log рядом со словом.
 
 КАК ЗАЩИЩЕНЫ ДАННЫЕ. План считается по копии, запись находит места в базе заново — по слову с соседями. Строка пишется,
 только если её текст не изменился с момента чтения. План, запись и возврат не идут рядом: второй отказывает. Замена не
@@ -62,6 +66,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mezo_paths  # noqa: E402
 import mezo_stand  # noqa: E402
+import owner_hour  # noqa: E402
 import plain_words  # noqa: E402
 import read_mark  # noqa: E402
 import rule_status  # noqa: E402
@@ -101,6 +106,12 @@ USD_PER_PLACE = 40 / 10_575
 
 class Refused(Exception):
     """Работать нельзя; текст — причина и что делать. Код выхода 2."""
+    code = 2
+
+
+class AlienHour(Refused):
+    """Час ответа владельца с записью чата не сошёлся. Код 1, как у самой сверки и у write-message.py."""
+    code = 1
 
 
 def now() -> str:
@@ -597,7 +608,23 @@ def owner_word(a) -> dict:
         raise Refused(f"час ответа {at} ещё не наступил, сейчас {now()}: проверь --at")
     if not role:
         raise Refused("не названа роль, которая записывает ответ: --role РОЛЬ")
-    return dict(word=word, at=at, role=role)
+    reason = " ".join((a.word_hour_reason or "").split())
+    if a.word_hour_reason is not None and not reason:
+        raise Refused("причина в --word-hour-reason пустая: её увидит читатель журнала")
+    wrong, told = owner_hour.ask(word, at)
+    if wrong and not reason:
+        raise AlienHour(f"час ответа владельца не принят, ничего не записано.\n{told}\n"
+                        "   Ответ дан не в чате этого контура — добавь --word-hour-reason \"ПРИЧИНА\": она ляжет в audit_log")
+    said = dict(word=word, at=at, role=role)
+    if told:
+        print(told)
+        said["hour"] = f"час оставлен как есть: {reason}" if reason else "час с записью чата не сверен"
+    return said
+
+
+def when(said: dict) -> str:
+    """Час ответа для журнала — с пометкой, если записью чата он не подтверждён."""
+    return said["at"] + (f" ({said['hour']})" if "hour" in said else "")
 
 
 def not_reused(conn, said: dict, since="") -> None:
@@ -635,7 +662,7 @@ def cmd_answer(a) -> int:
     how = "да" if a.yes else "нет"
     with writing(conn):
         audit(conn, said["role"], "meta", "value", STATE_KEY,
-              f"{'второй' if second else 'первый'} ответ владельца «{how}»: «{said['word']}», {said['at']}, "
+              f"{'второй' if second else 'первый'} ответ владельца «{how}»: «{said['word']}», {when(said)}, "
               f"мест {count.writable}")
         put_state(conn, state)
     print(f"✅ записан ответ владельца «{how}» от {said['at']}, мест {count.writable}")
@@ -1219,7 +1246,7 @@ def permission(a, conn, state: dict) -> dict:
     write, plan, closed = state.get("write", {}), state["plan"], state.get("closed", {})
     said = None if unfinished(state) and not (a.word or a.word_file) else owner_word(a)
     if unfinished(state) and (not said or (said["word"], said["at"]) == (write["word"], write["at"])):
-        return {k: write[k] for k in ("word", "at", "role")}
+        return {k: write[k] for k in ("word", "at", "role", "hour") if k in write}
     shown = Path(a.plan).name if a.plan else ""
     if shown != plan["dir"]:
         raise Refused((f"владелец отвечал на план {shown}, а нынешний — {plan['dir']}" if shown else
@@ -1260,7 +1287,7 @@ def cmd_apply(a) -> int:
     state.update(places=count.writable, write=dict(said, plan=plan["print"], backup=prior["backup"], lost=prior["lost"]))
     with writing(conn):
         audit(conn, said["role"], "meta", "value", STATE_KEY,
-              f"слово владельца на запись: «{said['word']}», {said['at']}, план {plan['print']}")
+              f"слово владельца на запись: «{said['word']}», {when(said)}, план {plan['print']}")
         put_state(conn, state)
     journal, note = folder / f"journal-{stamp()}.jsonl", folder / "note.md"
 
@@ -1625,7 +1652,9 @@ def parser() -> argparse.ArgumentParser:
             word = p.add_mutually_exclusive_group()
             word.add_argument("--word-file", help="файл с ответом владельца дословно")
             word.add_argument("--word", help="то же ключом — для слов без кавычек и «$»")
-            p.add_argument("--at", help="час ответа: ГГГГ-ММ-ДД ЧЧ:ММ UTC")
+            p.add_argument("--at", help="час ответа, а не вопроса: ГГГГ-ММ-ДД ЧЧ:ММ UTC; сверяется с записями чатов")
+            p.add_argument("--word-hour-reason", metavar="ПРИЧИНА",
+                           help="почему записи чатов этого ответа не несут: он дан в чате другого проекта, на другой машине")
         if name in ("apply", "undo"):
             p.add_argument("--go", action="store_true", help="записать в базу")
     return ap
@@ -1634,7 +1663,7 @@ def parser() -> argparse.ArgumentParser:
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    a = parser().parse_args()
+    a, code = parser().parse_args(), 2
     try:
         a.base = str(mezo_paths.resolve_db(a.db, __file__, readonly=a.cmd in ("check", "remind", "question") or None))
         if a.role:
@@ -1642,7 +1671,7 @@ def main() -> int:
         with alone(a) if a.cmd in ("plan", "answer") or a.go else contextlib.nullcontext():
             return a.func(a)
     except (Refused, plain_words.DictionaryError) as e:
-        why = str(e)
+        why, code = str(e), getattr(e, "code", code)
     except sqlite3.Error as e:
         why = f"база не отвечает: {e.__class__.__name__}: {e}"
     except OSError as e:
@@ -1652,7 +1681,7 @@ def main() -> int:
             raise
         why = e.code
     print(f"⛔ {why}")
-    return 2
+    return code
 
 
 if __name__ == "__main__":

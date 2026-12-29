@@ -105,6 +105,8 @@ HELM, OMEGA, KEEL, RUDDER; служба не нужна.
      цена в вопросе его вычитает; новая замена проверяется заново
   Ⓕ  начатую запись можно прекратить: журнала ещё нет, каталог плана пропал, записанное успели поправить
   Ⓖ  guard-all.py печатает одну строку о словах — ту, что готовит эта программа
+  Ⓗ  час слова владельца сверяется с записью чата и у первого ответа, и у записи: час вопроса и час вне записей — отказ с верным
+     часом, ничего не записано; верный — принят; причина и «не сверен» ложатся в audit_log
 
 Нарочные поломки (правка копии scripts) — каждая обязана провалить названные случаи (перечень BREAKS). Обычный прогон
 гоняет поломку только на них; что она не роняет других, показывает ключ --full. Они идут одним процессом на поломку:
@@ -135,6 +137,7 @@ sys.path.insert(0, str(HERE))
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
 stand_kit = importlib.import_module("bite-feed-read-ack")   # база и копии scripts — одним устройством
+hour_kit = importlib.import_module("bite-owner-word-hour")  # записи чатов с окнами вопросов
 
 TOOL, WORDS = "clean-words.py", "plain_words.py"
 MODEL_ENV = "MEZO_WORDS_MODEL_FILE"
@@ -153,6 +156,9 @@ BREAKS = {
                     f.flush()
                     os.fsync(f.fileno())
 """, {"㉒"}),
+    "hour-unchecked": (TOOL, "    wrong, told = owner_hour.ask(word, at)\n", '    wrong, told = False, ""\n', {"Ⓗ"}),
+    "hour-refusal-not-held": (TOOL, "    if wrong and not reason:\n", "    if False:\n", {"Ⓗ"}),
+    "hour-note-lost": (TOOL, """(f" ({said['hour']})" if "hour" in said else "")""", '""', {"Ⓗ"}),
     "no-word-needed": (TOOL, """    if not re.search(r"\\w", word) or re.fullmatch(r"<.*>", word):\n""", "    if False:\n", {"④"}),
     "plan-unchecked": (TOOL, """    if sha(raw) != plan["print"]:\n""", "    if False:\n", {"⑬"}),
     "old-word-taken": (TOOL, """    if said["at"] < since:\n""", "    if False:\n", {"⑭"}),
@@ -2032,6 +2038,68 @@ def case_guard_all(p: Pass) -> tuple:
                   and " question " in lines[0])], stand_kit.Ran(r.code, "\n".join(lines), ""))
 
 
+def case_hour(p: Pass) -> tuple:
+    judge = [p.scripts / name for name in (hour_kit.JUDGE, hour_kit.FINDER)]
+    for path in judge:                              # у прочих случаев проверки часа рядом нет: записей чата у них тоже нет
+        shutil.copyfile(Path(__file__).with_name(path.name), path)
+    try:
+        return hour_told(p)
+    finally:
+        for path in judge:
+            path.unlink()
+
+
+def hour_told(p: Pass) -> tuple:
+    at = p.base("hour", note(1, "Поставил новый прибор у входа."))
+
+    def tool(at, command, *args, **extra):
+        return p.tool(at, command, *args, MEZO_CONTAINER=hour_kit.CONTOUR, **extra)
+
+    def hour(when) -> str:
+        return f"{when:%Y-%m-%d %H:%M} UTC"
+
+    def first(at, when, *more):
+        return tool(at, "answer", "--yes", "--word", FIRST, "--at", hour(when), "--role", "HELM", *more)
+
+    def journal(at) -> str:
+        return " | ".join(d for d, in stand_kit.read_rows(at[1], "SELECT diff_md FROM audit_log WHERE target LIKE 'meta:%' ORDER BY rowid"))
+
+    now, minute = datetime.datetime.now(datetime.timezone.utc), datetime.timedelta(minutes=1)
+    asked, answered = now - 50 * minute, now - 30 * minute
+    told_first = hour_kit.window(asked, answered, FIRST, "call-1")
+    hour_kit.chats(at[0], alpha=told_first)
+    question, alien, empty = first(at, asked), first(at, now - 3000 * minute), first(at, asked, "--word-hour-reason", " ")
+    untouched = not saved(at[1]) and not journal(at)
+    right = first(at, answered)
+    plan = tool(at, "plan", **model(at, replace=[NEW], check=OK_CHECK, agree=OK_CHECK))
+    now = datetime.datetime.now(datetime.timezone.utc)      # второй ответ дан после плана
+    hour_kit.chats(at[0], alpha=[*told_first, *hour_kit.window(now - 9 * minute, now, SECOND, "call-2")])
+    before = texts(at[1])
+
+    def second(when):
+        return tool(at, "apply", "--plan", folder(at).name, "--word", SECOND, "--at", hour(when), "--role", "HELM", "--go")
+    late = second(now - 9 * minute)
+    kept = texts(at[1]) == before and SECOND not in journal(at)
+    done = second(now)
+    aloud, bare = p.base("hour-aloud", note(1, "Поставил новый прибор у входа.")), p.base("hour-bare", note(1, "Поставил новый прибор у входа."))
+    hour_kit.chats(aloud[0], alpha=told_first)
+    reason, unknown = first(aloud, asked, "--word-hour-reason", "ответ дан голосом"), first(bare, asked)
+    return told([("первый ответ, час вопроса: отказ с верным часом", question.code == 1 and "это час вопроса" in question.out
+                  and f'--at "{hour(answered)}"' in question.out),
+                 ("первый ответ, час вне записей: отказ", alien.code == 1 and "нет в записях чатов" in alien.out),
+                 ("пустая причина: отказ", empty.code == 2 and "причина" in empty.out),
+                 ("после отказов ничего не записано", untouched),
+                 ("верный час принят, журнал как прежде", right.code == 0 and f"«{FIRST}», {hour(answered)}, мест 1" in journal(at)),
+                 ("запись, час вопроса: отказ с верным часом, тексты прежние", plan.code == 0 and late.code == 1 and kept
+                  and f'--at "{hour(now)}"' in late.out),
+                 ("запись, верный час: записано", done.code == 0 and body(at[1], 1) == "Поставил новый инструмент у входа."),
+                 ("причина принята и лежит в журнале", reason.code == 0
+                  and f"{hour(asked)} (час оставлен как есть: ответ дан голосом), мест" in journal(aloud)),
+                 ("записей чатов нет: принято, но сказано вслух и в журнале", unknown.code == 0 and "не проверен" in unknown.out
+                  and "(час с записью чата не сверен), мест" in journal(bare))],
+                question, alien, empty, right, plan, late, done, reason, unknown)
+
+
 CASES = {"①": case_count, "②": case_empty, "③": case_question, "④": case_no_word, "⑤": case_whole_way, "⑥": case_changed_row,
          "⑦": case_after_plan, "⑧": case_owner_words, "⑨": case_crlf, "⑩": case_not_now, "⑪": case_no_claude, "⑫": case_rules,
          "⑬": case_plan_changed, "⑭": case_old_word, "⑮": case_memory_untouched, "⑯": case_remind, "⑰": case_dictionary,
@@ -2043,7 +2111,7 @@ CASES = {"①": case_count, "②": case_empty, "③": case_question, "④": case
          "㊸": case_spoilt, "㊹": case_second_question, "㊺": case_one_cleanup_back, "㊻": case_quoted,
          "㊼": case_money, "㊽": case_who_asks, "㊾": case_no_extra_question, "㊿": case_traces,
          "Ⓐ": case_asked, "Ⓑ": case_passes, "Ⓒ": case_lost_traces, "Ⓓ": case_honest_numbers,
-         "Ⓔ": case_paid_before, "Ⓕ": case_stop_writing, "Ⓖ": case_guard_all}
+         "Ⓔ": case_paid_before, "Ⓕ": case_stop_writing, "Ⓖ": case_guard_all, "Ⓗ": case_hour}
 
 
 def run_all(p: Pass, only=None) -> dict:

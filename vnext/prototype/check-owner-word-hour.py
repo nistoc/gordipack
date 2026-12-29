@@ -8,6 +8,7 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 
     python check-owner-word-hour.py --file нота.md [--day 2026-12-04]
     python check-owner-word-hour.py --dir <каталог планов> [--dir <ещё>] [--days 3]
+    python check-owner-word-hour.py --said слова.txt --at "2026-12-04 23:56 UTC"
 
 ЧТО СУДИТСЯ. Предложение, где есть и «слово / выбор / ответ владельца» («владелец выбрал, ответил, сказал»), и цитата в
 «кавычках», и час с «UTC». Нет одного из трёх — места нет, записи чатов не открываются. Часы и даты ВНУТРИ кавычек не в счёт,
@@ -17,13 +18,15 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 ЧЬИ ЗАПИСИ ЧИТАЕТ. Только чатов своего контура: открытых в его каталоге или глубже. Чужие проекты той же машины не читаются (у
 проекта с похожим именем — лишь первые строки: узнать, чей он); по всем ищет find-owner-word.py. Ключ --root — выбор человека:
 читается ровно названное.
+СЛОВА И ЧАС ГОТОВЫМИ (--said с --at) — для программ, которые берут их ключами. Предложение не разбирается: слова ищутся целиком, а
+не нашлись — цитатами внутри них («Вопрос: … Ответ: «…»»). Короткий ответ («Да») ищется целым ответом или его частью между запятыми.
 КАК. «в ЧЧ:ММ» — ±1 минута; «к», «до», «≤», «не позже» — ответ раньше названного часа, но не больше чем на 6 часов; «≈», «~»,
 «около» — ±15 минут. День — ближайшая к часу дата предложения; даты нет — день текста, а сошёлся час и со вчерашним — тоже верно.
 Ответ ищется не позже суток после названного часа. Слов в предложении несколько — верный час одного не оправдывает час вопроса другого.
 
 КОДЫ
     0 — сошлось, или судить нечего, или час не сошёлся ни с вопросом, ни с ответом (строка «⚠️» с обоими часами);
-    1 — назван час вопроса: строка «🔴» несёт готовую замену;
+    1 — назван час вопроса: строка «🔴» несёт готовую замену; у --said — и любой другой чужой час, и слова, которых в записях нет;
     2 — не судила: цитаты нет в записях, своих записей нет или они не прочитаны (строка «⚠️» с причиной, у цитаты — и со счётом
         просмотренного); либо звать так нельзя. Ключ --unjudged-ok ставит вместо «не судила» код 0 — для общего прогона, где это не провал.
 
@@ -31,7 +34,7 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 нужный кусок ищется делением пополам по часам строк; из него берутся строки с признаком человека и с цитатой — в байтах, до
 разбора JSON (кириллица бывает и как есть, и как \uXXXX).
 ПОЧЕМУ ОТДЕЛЬНЫЙ ПРОЦЕСС. Чтение записи работающего чата может не вернуться, и такой процесс не снять. Читает поэтому второй
-процесс, а этот ждёт его не дольше предела (FILE_LIMIT_S, DIR_LIMIT_S) и отвечает «не судила».
+процесс, а этот ждёт его не дольше предела (FILE_LIMIT_S, SAID_LIMIT_S, DIR_LIMIT_S) и отвечает «не судила».
 
 Ничего не пишет ни в базу, ни в записи чатов; свой временный каталог убирает.
 """
@@ -63,8 +66,10 @@ EXACT_S = 61                # «в ЧЧ:ММ»: соседняя минута �
 ABOUT_S = 15 * 60           # «≈», «около»
 LIMIT_S = 6 * 3600          # «к ЧЧ:ММ»: насколько раньше названного часа мог прийти ответ
 TWIN_S = 6 * 60             # «в те же минуты» — такой же вопрос в другом чате
+SHORT = 4                   # цитата короче («Да») в тексте не судится
 ANSWER_WAIT = dt.timedelta(days=1)      # сколько ждём ответа после названного часа: вопрос, заданный на ночь
 FILE_LIMIT_S = 30           # предел чтения записей для одного текста: его автор ждёт, обычно это секунды
+SAID_LIMIT_S = 90           # для слов и часа из ключей: шаг редкий, непроверенный час в нём дороже минуты ожидания
 DIR_LIMIT_S = 180           # для каталогов: слова там за разные месяцы, и читаются почти все записи
 PIECE = 8 * 1024 * 1024     # кусок записи при поиске по времени; больше самого длинного блока старых строк, перенесённых
 #                             в конец при продолжении чата (замер: 3,4 МБ), иначе такой блок сошёл бы за старое место
@@ -94,15 +99,20 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("Ё", "Е").replace("ё", "е").lower()).strip(" .…")
 
 
+def unmarked(quote: str) -> str:
+    """Слова цитаты: без жирного и пометки «рекомендую»; у сокращённой многоточием — её длинный кусок."""
+    quote = re.sub(r"\*\*|\((?:рекомендую|recommended)\)", "", quote, flags=re.I)
+    return max(re.split(r"…|\.\.\.", quote), key=len).strip(" .")
+
+
 def quotes_of(sentence: str) -> list:
-    """Цитаты предложения: без жирного и пометки «рекомендую»; у сокращённой многоточием — её длинный кусок."""
-    found = []
-    for q in QUOTED.findall(sentence):
-        q = re.sub(r"\*\*|\((?:рекомендую|recommended)\)", "", q[1:-1], flags=re.I)
-        q = max(re.split(r"…|\.\.\.", q), key=len).strip(" .")
-        if len(norm(q)) >= 4:
-            found.append(q)
-    return found
+    """Цитаты предложения, кроме коротких."""
+    return [q for q in (unmarked(found[1:-1]) for found in QUOTED.findall(sentence)) if len(norm(q)) >= SHORT]
+
+
+def holds(text: str, quote: str) -> bool:
+    """Есть ли цитата в словах владельца; короткая — только целым ответом: куском чужих слов «да» найдётся всегда."""
+    return quote in text if len(quote) >= SHORT else quote in re.split(r" \| |, ", text)
 
 
 def date_near(plain: str, hour, day: dt.date):
@@ -178,6 +188,13 @@ def places_of(text: str, day: dt.date, source: str = "") -> list:
     return places
 
 
+def place_given(words: str, at: dt.datetime) -> dict:
+    """Место из готовых частей: слова владельца и час его ответа. given — сколько первых цитат это слова целиком."""
+    whole = [q for q in dict.fromkeys((words.strip(), unmarked(words))) if norm(q)]
+    return {"source": "", "given": len(whole), "quotes": whole + quotes_of(words),
+            "hours": [{"text": f"{at:%Y-%m-%d %H:%M}", "dated": True, "mode": "=", "spans": [(at, at)]}]}
+
+
 # ── записи чатов ────────────────────────────────────────────────────────────────────────────────────────────
 STAMP = re.compile(rb'"timestamp":\s?"(20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d)')
 
@@ -201,7 +218,7 @@ def load_finder():
 
 def windows_of(places: list) -> list:
     """Промежутки времени, где искать: от «к ЧЧ:ММ» назад и до ответа, которого ждали долго; соседние слиты."""
-    spans = sorted((s - dt.timedelta(seconds=LIMIT_S if h["mode"] == "к" else ABOUT_S), e + ANSWER_WAIT)
+    spans = sorted((s - dt.timedelta(seconds=LIMIT_S if h["mode"] == "к" or p.get("given") else ABOUT_S), e + ANSWER_WAIT)
                    for p in places for h in p["hours"] for s, e in h["spans"])
     merged = [spans[0]]
     for since, until in spans[1:]:
@@ -432,21 +449,27 @@ def stamp(at: dt.datetime) -> str:
 def judge(place: dict, found: dict, address) -> tuple:
     """Место → (сошлось | вопрос | мимо | нет, строка человеку); address — полный путь записи чата."""
     head = f"{place['source']}: " if place["source"] else ""
-    quotes = [norm(q) for q in place["quotes"]]
+    quotes, given = [norm(q) for q in place["quotes"]], place.get("given")
 
     def said(text: str = "") -> str:
         """Цитата места — та, что нашлась в этом слове владельца; без слова — первая."""
         return "«" + next((q for q in place["quotes"] if norm(q) in text), place["quotes"][0])[:60] + "»"
 
     def fits(wanted: list) -> list:
-        return [w for w in words if any(q in w["text"] for q in wanted)]
+        return [w for w in words if any(holds(w["text"], q) for q in wanted)]
+
+    def instead(at: dt.datetime) -> str:
+        """Готовая замена часа: текстом, а у часа из ключа — ключом."""
+        return f'--at "{at:%Y-%m-%d %H:%M} UTC"' if given else f"{at:%H:%M:%S} UTC ({at:%Y-%m-%d})"
 
     # запись меньше куска читается целиком, а исход от её размера зависеть не должен
     windows = windows_of([place])
     words = [w for w in found["words"] if any(a <= w["at"] <= b for a, b in windows)]
+    if given and fits(quotes[:given]):
+        quotes = quotes[:given]         # слова нашлись целиком — цитаты внутри них не судятся
     right = [(n, w) for n, h in enumerate(place["hours"]) for w in fits(quotes) if any(answered(h, s, w["at"]) for s in h["spans"])]
     # верный час оправдывает своё слово, а не соседнее: дальше судятся прочие цитаты и прочие часы
-    quotes = [q for q in quotes if not any(q in w["text"] for _n, w in right)]
+    quotes = [q for q in quotes if not any(holds(w["text"], q) for _n, w in right)]
     hours = [h for n, h in enumerate(place["hours"]) if n not in {n for n, _w in right}]
     fit = fits(quotes)
     if right and (not fit or found["unread"]):
@@ -456,6 +479,10 @@ def judge(place: dict, found: dict, address) -> tuple:
     if not fit:
         days = " и ".join(f"{a:%Y-%m-%d %H:%M} … {b:%Y-%m-%d %H:%M}" for a, b in windows[:3])
         among = "записях чатов своего контура" if found["own"] else "записях чатов"
+        if given and not found["damaged"]:
+            return "мимо", (f"🔴 слов владельца {said()} нет в {among}: просмотрено файлов {found['files']}, строк {found['lines']}, "
+                            f"за {days} UTC. Нужны его слова дословно и час, когда он ответил"
+                            + ("; ответ в чате другого проекта найдёт find-owner-word.py" if found["own"] else ""))
         return "нет", (f"⚠️ {head}час слова владельца не проверен: цитаты {said()} нет в {among}: просмотрено файлов {found['files']}, "
                        f"строк {found['lines']}, за {days} UTC"
                        + (f"; не разобрано повреждённых строк: {found['damaged']}" if found["damaged"] else "")
@@ -468,7 +495,7 @@ def judge(place: dict, found: dict, address) -> tuple:
         for n, span in enumerate(hour["spans"]):
             near = [(abs(apart(a["at"], span)), call, a) for call, a in found["asks"].items()
                     if abs(apart(a["at"], span)) <= max(TWIN_S, reach)
-                    and (call in calls or any(q in a["labels"] for q in quotes))]
+                    and (call in calls or any(holds(a["labels"], q) for q in quotes))]
             own = min((x for x in near if x[1] in calls and x[0] <= reach), default=None, key=lambda x: x[0])
             if own is None:
                 continue
@@ -480,20 +507,20 @@ def judge(place: dict, found: dict, address) -> tuple:
                 hint = f" · это час вчерашнего вопроса, ответ на него — {stamp(word['at'])} UTC; назови дату"
                 continue
             return "вопрос", (
-                f"🔴 {head}написано {hour['text']} UTC — это час вопроса, а не ответа. Замена: {word['at']:%H:%M:%S} UTC "
-                f"({word['at']:%Y-%m-%d}), чат {word['path'].name[:8]}\n"
+                f"🔴 {head}написано {hour['text']} UTC — это час вопроса, а не ответа. Замена: {instead(word['at'])}, "
+                f"чат {word['path'].name[:8]}\n"
                 f"   ответ {said(word['text'])}: {address(word['path'])}:{line_number(word['path'], word['place'])} · "
-                f"вопрос показан {stamp(own[2]['at'])} UTC\n"
-                "   это час другого события? Тогда допиши рядом час ответа")
+                f"вопрос показан {stamp(own[2]['at'])} UTC"
+                + ("" if given else "\n   это час другого события? Тогда допиши рядом час ответа"))
     if right:
         return "сошлось", ""
     gap, hour, word = min(((abs(apart(w["at"], s)), h, w) for h in hours for s in h["spans"] for w in fit),
                           key=lambda x: x[0])
     ask = found["asks"].get(word["call"])
-    return "мимо", (f"⚠️ {head}час не сошёлся ни с вопросом, ни с ответом: написано {hour['text']} UTC, а ближайший ответ "
+    return "мимо", (f"{'🔴' if given else '⚠️'} {head}час не сошёлся ни с вопросом, ни с ответом: написано {hour['text']} UTC, а ближайший ответ "
                     f"{said(word['text'])} — "
                     f"{stamp(word['at'])} UTC" + (f" (вопрос показан {stamp(ask['at'])} UTC)" if ask else "")
-                    + f", чат {word['path'].name[:8]}{hint}")
+                    + f", чат {word['path'].name[:8]}{hint}" + (f". Замена: {instead(word['at'])}" if given else ""))
 
 
 # ── тексты и прогон ─────────────────────────────────────────────────────────────────────────────────────────
@@ -542,7 +569,7 @@ def scan(a, places: list, temp: Path, out) -> None:
 def verdicts_of(a, places: list) -> tuple:
     """Суд мест в отдельном процессе: ([(исход, строка)], "") или ([], почему не судила)."""
     finder = load_finder()
-    limit = FILE_LIMIT_S if a.file else DIR_LIMIT_S
+    limit = SAID_LIMIT_S if a.said else FILE_LIMIT_S if a.file else DIR_LIMIT_S
     home = finder.work_home()
     finder.sweep_stale(home, time.time())       # следы прогонов, чей читающий процесс не вернулся
     work = Path(tempfile.mkdtemp(prefix=finder.WORK_PREFIX, dir=home))
@@ -571,6 +598,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="час слова владельца в тексте: час ответа или час вопроса")
     ap.add_argument("--file", help="судить один текст")
     ap.add_argument("--day", help="день текста ГГГГ-ММ-ДД для часов без даты (по умолчанию — сегодня, UTC); только с --file")
+    ap.add_argument("--said", metavar="ФАЙЛ", help="вместо текста — сами слова владельца, дословно; час ответа — ключом --at")
+    ap.add_argument("--at", help="час ответа к --said: ГГГГ-ММ-ДД ЧЧ:ММ UTC")
     ap.add_argument("--dir", action="append", default=[],
                     help="судить файлы *.md каталога и его подкаталогов, менявшиеся недавно; можно повторять; "
                          "день файла — день его изменения")
@@ -580,6 +609,16 @@ def main() -> int:
                     help="«не судила» — не провал: код 0 вместо 2, причина строкой «⚠️» (для общего прогона проверок)")
     ap.add_argument("--scan-into", help=argparse.SUPPRESS)
     a = ap.parse_args()
+    given = None
+    if a.said or a.at:
+        a.file, spare = a.said, a.file or a.dir or a.day
+        try:
+            given = place_given(read_text(Path(a.said)), dt.datetime.strptime(a.at.strip(), "%Y-%m-%d %H:%M UTC").replace(tzinfo=UTC))
+        except (AttributeError, TypeError, ValueError, OSError):
+            pass
+        if spare or not given or not given["quotes"]:
+            print("⛔ отказ: --said ФАЙЛ со словами владельца и --at \"ГГГГ-ММ-ДД ЧЧ:ММ UTC\" идут вдвоём и без прочих текстов", file=sys.stderr)
+            return NOT_JUDGED
     refusal = ("назови, что судить: --file <текст> или --dir <каталог>" if not a.file and not a.dir else
                "--file и --dir вместе не судятся: день у них считается по-разному" if a.file and a.dir else
                f"файла нет: {a.file}" if a.file and not Path(a.file).is_file() else "")
@@ -592,8 +631,8 @@ def main() -> int:
         print(f"⛔ отказ: {refusal}", file=sys.stderr)
         return NOT_JUDGED
 
-    texts, lines = texts_of(a)
-    places = [p for source, day, path in texts for p in places_of(read_text(path), day, source)]
+    texts, lines = texts_of(a) if not given else ([], [])
+    places = [given] if given else [p for source, day, path in texts for p in places_of(read_text(path), day, source)]
     if a.scan_into:
         work = Path(a.scan_into)
         with open(work / "out.jsonl", "w", encoding="utf-8") as out:
@@ -614,7 +653,7 @@ def main() -> int:
                  + (f" — сошлось {counts['сошлось']} · назван час вопроса {counts['вопрос']} · не сошлось ни с чем "
                     f"{counts['мимо']} · не проверено {counts['нет']}" if places else ": судить нечего"))
     print("\n".join(lines))
-    if counts["вопрос"]:
+    if counts["вопрос"] or given and counts["мимо"]:
         return QUESTION_HOUR
     return NOT_JUDGED if counts["нет"] and not a.unjudged_ok else OK
 

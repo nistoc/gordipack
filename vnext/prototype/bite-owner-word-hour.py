@@ -5,7 +5,7 @@
     python vnext/prototype/bite-owner-word-hour.py                  # все случаи и все нарочные поломки
     python vnext/prototype/bite-owner-word-hour.py --break <имя>    # случаи и одна нарочная поломка
 
-ЧТО СУДИТСЯ. check-owner-word-hour.py (случаи ①–㉟) и отказ write-message.py (㊱–㊷). Записи чатов и тексты — свои, в
+ЧТО СУДИТСЯ. check-owner-word-hour.py (случаи ①–㉟, ㊸–㊺) и отказ write-message.py (㊱–㊷). Записи чатов и тексты — свои, в
 домашней папке случая; база и копии scripts — устройством bite-card-close-answer.py. Живой базы и настоящих записей чатов
 приёмка не касается. Записку пишет настоящая служба; нет её — отказ, код 2: судить нечем.
 
@@ -41,6 +41,7 @@ import mezo_wall  # noqa: E402
 kit = importlib.import_module("bite-card-close-answer")   # база, копии scripts и среда случая — одним устройством
 OWNER, OTHER = kit.OWNER, kit.OTHER
 JUDGE, FINDER, WRITER, PATHS = "check-owner-word-hour.py", "find-owner-word.py", "write-message.py", "mezo_paths.py"
+ASKER = "owner_hour.py"                 # запускает проверку для write-message.py; ею же пользуется clean-words.py
 DAY = "2026-03-10"
 UNCHECKED = "⚠️ час слова владельца не проверен: "
 ASKED = "Как поступаем?"
@@ -89,9 +90,13 @@ CASE_NAMES = {
     "㊵": "проверка не ответила за предел — записка ушла со строкой",
     "㊶": "записка без цитаты проверку не запускает",
     "㊷": "проверка лежит во втором каталоге установки или рядом со скриптами, искатель — в другом: отказ",
+    "㊸": "--said и --at: час ответа — код 0; час вопроса и час позже ответа — код 1 с готовым --at; слов нет в записях — код 1",
+    "㊹": "--said: ответ в несколько строк и с пометкой «Рекомендую»; «Да» — только целым ответом, а не куском чужих слов; "
+          "вопрос вместе с ответом в «кавычках» — судится ответ",
+    "㊺": "--said: своих записей нет, строки записи повреждены, ключ без пары или с другим текстом — код 2",
 }
 WRITER_CASES = "㊱㊲㊳㊴㊵㊶㊷"
-CONTROL = {JUDGE: "①②", WRITER: "㊶㊱"}     # берётся первый, которого поломка не касается
+CONTROL = {JUDGE: "①②", WRITER: "㊶㊱", ASKER: "㊶㊱"}     # берётся первый, которого поломка не касается
 
 OWN_FOLDER = ('        if name == own or name.startswith(own + "-"):\n            for path in sorted(folder.rglob("*.jsonl")):\n'
               '                say({"start": path.as_posix()})\n')
@@ -120,8 +125,8 @@ BREAKS = {
     "dot-ends-mark": (JUDGE, r"(?:[^.]|\.(?=\d)){0,40}?", "[^.]{0,40}?", {"⑫"}),
     "signature-judged": (JUDGE, 'SIGNATURE.sub("", text)', "text", {"㉝"}),
     "label-judged": (JUDGE, 'LABEL.sub(" ", ', "str(", {"㉝"}),
-    "ellipsis-kept": (JUDGE, 'max(re.split(r"…|\\.\\.\\.", q), key=len)', "q", {"㉗"}),
-    "short-quote-judged": (JUDGE, "if len(norm(q)) >= 4:", "if len(norm(q)) >= 1:", {"⑯"}),
+    "ellipsis-kept": (JUDGE, 'max(re.split(r"…|\\.\\.\\.", quote), key=len)', "quote", {"㉗"}),
+    "short-quote-judged": (JUDGE, "if len(norm(q)) >= SHORT]", "if len(norm(q)) >= 1]", {"⑯"}),
     "commas-not-tried": (JUDGE, 'text += " | " + re.sub(r"\\n+", ", ", text)', "pass", {"㉘"}),
     "question-as-word": (JUDGE, 'text = window["answer_text"]', 'text = window["match"]', {"⑮"}),
     "alarm-as-word": (JUDGE, "or text.lstrip().startswith(finder.OLD_ALARM_WRAPPER)", "or False", {"⑮"}),
@@ -155,19 +160,27 @@ BREAKS = {
     "deeper-not-read": (JUDGE, ' or name.startswith(own + "-"):', ":", {"㉓"}),
     "no-own-unsaid": (JUDGE, '"" if files else f"своих', '"" if True else f"своих', {"㉔"}),
     "refusal-not-held": (WRITER, "            if not _hour_reason:\n", "            if False:\n", {"㊱", "㊷"}),
-    "body-left": (WRITER, "                tmp.unlink()\n            except OSError:\n                pass\n    # код 1",
+    "body-left": (ASKER, "                tmp.unlink()\n            except OSError:\n                pass\n    # код 1",
                   "                pass\n            except OSError:\n                pass\n    # код 1", {"㊱"}),
-    "always-said": (WRITER, "    if r.returncode and not said:\n", "    if not said:\n", {"㊱"}),
-    "warning-lost": (WRITER, 'if line.startswith("⚠️")]\n    if r.returncode', 'if r.returncode and line.startswith("⚠️")]\n    if r.returncode',
+    "always-said": (ASKER, "    if r.returncode and not said:\n", "    if not said:\n", {"㊱"}),
+    "warning-lost": (ASKER, 'if line.startswith("⚠️")]\n    if r.returncode', 'if r.returncode and line.startswith("⚠️")]\n    if r.returncode',
                      {"㊴"}),
     "reason-below-signature": (WRITER, "args.body.rstrip().rpartition(NEWLINE)", "args.body.rstrip(NEWLINE).rpartition(NEWLINE)", {"㊲"}),
     "reason-always": (WRITER, '            _hour_reason = ""\n', "            pass\n", {"㊲"}),
-    "one-folder-known": (WRITER, "(refs_check.CANDIDATES if refs_check", "(refs_check.CANDIDATES[-1:] if refs_check", {"㊷"}),
+    "one-folder-known": (ASKER, "(refs_check.CANDIDATES if refs_check", "(refs_check.CANDIDATES[-1:] if refs_check", {"㊷"}),
     "reason-lost": (WRITER, "        if _hour_reason:            #", "        if False:                   #", {"㊲"}),
     "empty-reason-taken": (WRITER, "not (has_note and _hour_reason)", "not has_note", {"㊳"}),
-    "crash-as-finding": (WRITER, 'if r.returncode == 1 and "🔴" in r.stdout:', "if r.returncode == 1:", {"㊴"}),
-    "limit-as-refusal": (WRITER, "    except (OSError, subprocess.SubprocessError) as e:\n        print(f\"⚠️ час",
-                         "    except OSError as e:\n        print(f\"⚠️ час", {"㊵"}),
+    "crash-as-finding": (ASKER, 'if r.returncode == 1 and "🔴" in r.stdout:', "if r.returncode == 1:", {"㊴"}),
+    "limit-as-refusal": (ASKER, "    except (OSError, subprocess.SubprocessError) as e:\n        return False, f\"⚠️ час",
+                         "    except OSError as e:\n        return False, f\"⚠️ час", {"㊵"}),
+    "given-other-hour-passes": (JUDGE, 'if counts["вопрос"] or given and counts["мимо"]:', 'if counts["вопрос"]:', {"㊸", "㊹"}),
+    "given-looks-short-back": (JUDGE, ' or p.get("given") else ABOUT_S', " else ABOUT_S", {"㊸"}),
+    "given-short-as-piece": (JUDGE, 'return quote in text if len(quote) >= SHORT else quote in re.split(r" \\| |, ", text)',
+                             "return quote in text", {"㊹"}),
+    "given-mark-kept": (JUDGE, "dict.fromkeys((words.strip(), unmarked(words)))", "(words.strip(),)", {"㊹"}),
+    "given-wrapped-refused": (JUDGE, '"quotes": whole + quotes_of(words)', '"quotes": whole', {"㊹"}),
+    "given-inner-first": (JUDGE, "if given and fits(quotes[:given]):", "if False:", {"㊹"}),
+    "given-damaged-as-absent": (JUDGE, 'if given and not found["damaged"]:', "if given:", {"㊺"}),
     "always-launched": (WRITER, '    if not ("«" in body and "UTC" in body and "владел" in body.lower()):', "    if False:", {"㊶"}),
 }
 
@@ -738,8 +751,8 @@ def case_not_judged(run) -> tuple:
 def case_limit(run) -> tuple:
     where, db, text, _answer = note_case(run, "limit")
     tool = writer(run, "hasty", judge_text="import time\ntime.sleep(30)\n")
-    tool.write_text(re.sub(r"WORD_HOUR_LIMIT_S = \d+", "WORD_HOUR_LIMIT_S = 1", tool.read_text(encoding="utf-8")),
-                    encoding="utf-8", newline="\n")
+    asker = tool.with_name(ASKER)
+    asker.write_text(re.sub(r"TEXT_LIMIT_S = \d+", "TEXT_LIMIT_S = 1", asker.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
     r = send(run, where, db, tool, "--body", text)
     return told([(f"код {r.code}", r.code == 0), ("сказано о пределе", UNCHECKED + "TimeoutExpired" in r.err),
                  ("записка в базе", len(bodies(db)) == 1)], r)
@@ -774,13 +787,66 @@ def case_two_homes(run) -> tuple:
                  (f"записок {len(bodies(db))}", not bodies(db))], far, near)
 
 
+def given(run, where: Path, words: str, at: str, *more):
+    """Слова владельца и час его ответа — готовыми, ключами."""
+    said = where / "said.txt"
+    said.write_text(words, encoding="utf-8")
+    return check(run, where, "--said", said, "--at", at, *more)
+
+
+def case_given(run) -> tuple:
+    where = place(run, "given")
+    chats(where, alpha=window("09:28:42", "09:34:46"))
+    label, ready = "Сузить до одной", f'Замена: --at "{DAY} 09:34 UTC"'
+    right = given(run, where, label, f"{DAY} 09:34 UTC")
+    asked, later = given(run, where, label, f"{DAY} 09:28 UTC"), given(run, where, label, f"{DAY} 11:34 UTC")
+    old, never = given(run, where, label, "2026-03-05 09:34 UTC"), given(run, where, "Расширить до трёх", f"{DAY} 09:34 UTC")
+    return told([(f"час ответа: код {right.code}", right.code == 0 and "сошлось 1" in right.out),
+                 (f"час вопроса: код {asked.code}", asked.code == 1 and "это час вопроса" in asked.out and ready in asked.out),
+                 (f"на два часа позже: код {later.code}", later.code == 1 and "🔴 час не сошёлся" in later.out and ready in later.out),
+                 (f"за пять дней до ответа: код {old.code}", old.code == 1 and "🔴 слов владельца" in old.out and "нет в записях" in old.out),
+                 (f"такого не говорил: код {never.code}", never.code == 1 and "🔴 слов владельца" in never.out)],
+                right, asked, later, old, never)
+
+
+def case_given_words(run) -> tuple:
+    where = place(run, "given-words")
+    chats(where, alpha=[*window("09:28:42", "09:34:46"), typed("10:00:00", "Пишите.\nИ давайте быстрее", **HUMAN),
+                        typed("12:00:00", "Да", **HUMAN), typed("13:00:00", "Когда дадите ответ?", **HUMAN),
+                        typed("15:00:00", "Берите «Сузить до одной», и всё", **HUMAN)])
+    wrapped = "Вопрос: «Что делаем с окнами?»\nОтвет владельца дословно: «Сузить до одной (Рекомендую)»"
+    want = {"в две строки": ("Пишите.\r\nИ давайте быстрее\r\n", "10:00", 0), "с пометкой": ("Сузить до одной (Рекомендую)", "09:34", 0),
+            "«Да» целиком": ("Да", "12:00", 0), "«Да» внутри слова": ("Да", "13:00", 1), "«Да» до ответа": ("Да", "10:00", 1),
+            "вопрос с ответом": (wrapped, "09:34", 0), "они же, час вопроса": (wrapped, "09:28", 1),
+            "цитата внутри слов": ("Берите «Сузить до одной», и всё", "09:34", 1)}
+    runs = {name: given(run, where, words, f"{DAY} {at} UTC") for name, (words, at, _code) in want.items()}
+    return told([(f"{name}: код {r.code}", r.code == want[name][2]) for name, r in runs.items()], *runs.values())
+
+
+def case_given_unjudged(run) -> tuple:
+    where = place(run, "given-unjudged")
+    at, label = f"{DAY} 09:34 UTC", "Сузить до одной"
+    none = given(run, where, label, at)
+    chats(where, alpha=[*window("08:00:00", "08:10:00", "Отложить всё"), chosen("09:34:46", "call-9", label)[:-40]])
+    spoilt = given(run, where, label, at)
+    note = where / "note.md"
+    note.write_text("текст", encoding="utf-8")
+    wrong = {"с --file": given(run, where, label, at, "--file", note), "с --day": given(run, where, label, at, "--day", DAY),
+             "без часа": check(run, where, "--said", where / "said.txt"), "без слов": check(run, where, "--at", at),
+             "час без UTC": given(run, where, label, f"{DAY} 09:34"), "пустые слова": given(run, where, " …", at)}
+    return told([(f"своих записей нет: код {none.code}", none.code == 2 and UNCHECKED + "своих записей нет: в " in none.out),
+                 (f"строка повреждена: код {spoilt.code}", spoilt.code == 2 and "повреждённых строк: 1" in spoilt.out),
+                 *((f"{name}: код {r.code}", r.code == 2 and "⛔ отказ: --said" in r.err) for name, r in wrong.items())],
+                none, spoilt, *wrong.values())
+
+
 CASES = dict(zip(CASE_NAMES, (
     case_question, case_right, case_by, case_about, case_by_question, case_both, case_midnight, case_no_quote, case_two_chats,
     case_two_answers, case_damaged, case_crlf, case_escaped, case_inside_quote, case_typed, case_nothing, case_big_record,
     case_folders, case_unread, case_call, case_neighbour, case_same_start, case_deeper, case_no_own, case_close,
     case_yearless, case_ellipsis, case_several, case_two_words, case_same_name, case_two_folders, case_fallen, case_stamped,
     case_late_answer, case_blank_piece, case_refused, case_reason, case_empty_reason, case_not_judged, case_limit,
-    case_plain_note, case_two_homes), strict=True))
+    case_plain_note, case_two_homes, case_given, case_given_words, case_given_unjudged), strict=True))
 
 
 def run_all(run, only=None) -> dict:
@@ -797,7 +863,7 @@ def run_all(run, only=None) -> dict:
 
 
 def source_of(name: str) -> str:
-    folder = kit.SCRIPTS if name == WRITER else HERE
+    folder = kit.SCRIPTS if name in (WRITER, ASKER) else HERE
     return (folder / name).read_bytes().decode("utf-8").replace("\r\n", "\n")
 
 
@@ -839,7 +905,7 @@ def main() -> int:
         run = kit.Run(stand, f"break-{name}", {file: source_of(file).replace(anchor, replacement)}, exe)
         control = next(case for case in CONTROL[file] if case not in expected)
         broken = run_all(run, expected | {control} if not a.break_name else
-                         WRITER_CASES if file == WRITER else set(CASES) - set(WRITER_CASES))
+                         WRITER_CASES if file in (WRITER, ASKER) else set(CASES) - set(WRITER_CASES))
         fell = {case for case, (ok, _d) in broken.items() if not ok}
         caught += fell == expected
         print(f"{'✅' if fell == expected else '🔴'} нарочная поломка «{name}»: провалились {' '.join(sorted(fell)) or 'никто'} · "
