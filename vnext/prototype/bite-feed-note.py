@@ -75,7 +75,7 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   poll-skipped ............... служба: статус по --poll не пишется                                    → ⑦
   ack-already-ignored ........ служба: повторное подтверждение не узнаётся                            → ⑧
   partial-commit ............. служба: при сбое записанное фиксируется, а не откатывается            → ⑨
-  dry-writes-live ............ служба: холостой прогон пишет в живой файл                             → ⑫
+  dry-writes-live ............ служба: холостой прогон пишет в живой файл                             → ⑫ ⑱
   status-failure-fatal ....... служба: сбой второго шага отменяет ответ (код 70)                      → ⑭
   unknown-read-as-failure .... write-message.py: исход неизвестен назван отказом (код 1)              → ⑩ ⑮
   no-service-code-1 .......... write-message.py: службы нет — код 1 вместо 69                         → ⑪
@@ -261,7 +261,7 @@ SERVICE_BREAKS = {
     "dry-writes-live": (
         NOTE, "            conn = CardsCommon.Conn(io, a.Db, dry: a.DryRun, writes: true);\n",
         "            conn = CardsCommon.Conn(io, a.Db, dry: a.DryRun && !BiteBroken(\"dry-writes-live\"), writes: true);\n",
-        {"⑫"}),
+        {"⑫", "⑱"}),
     "status-failure-fatal": (
         NOTE, "                    status = \"failed\";\n",
         "                    if (BiteBroken(\"status-failure-fatal\")) return Refuse(io, lost, \"статус роли\", e);\n"
