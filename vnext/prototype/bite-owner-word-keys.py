@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
+import re
 import shutil
 import sys
 import time
@@ -51,7 +52,7 @@ VOICE = (REASON, 'сказано "голосом"')
 REFUSED = "СЛОВО ВЛАДЕЛЬЦА НЕ ПРИНЯТО"
 
 CASE_NAMES = {
-    "①": "role-rights.py grant: час ответа — записано; час вопроса, другой час, слова не из чата и слова без кавычек — код 1",
+    "①": "role-rights.py grant: час ответа — записано; час вопроса, другой час, слова не из чата и слова без кавычек, час неточный или без минут — код 1",
     "②": "role-rights.py amend: то же у нового часа при прежнем источнике",
     "③": "role-rights.py coordinator: то же у --word, пробный прогон отказывает так же",
     "④": "track.py open: то же у --word",
@@ -66,8 +67,10 @@ CASE_NAMES = {
     "⑬": "база не этого контура: слово не сверяется, об этом сказано и помечено",
     "⑭": "rules-from-pack.py --adopt и --merge: чужой час не записан, верный час и причина дошли до правила; о замке владельца сказано верно",
     "⑮": "scratch-folders.py из второго каталога установки находит owner_hour.py; нет его — сказано и помечено",
-    "⑯": "check-owner-word-hour.py --key: коды 0–4 у каждого вида значения; из двух таких ответов назван ближайший",
+    "⑯": "check-owner-word-hour.py --key, час: коды 0–5; неточный, второй и будущий час — отказ; из двух таких ответов назван ближайший",
     "⑰": "пустая причина — отказ, лишняя — не вписана",
+    "⑱": "форму слова, которую печатают отказ, подсказки службы и приложение правила, программа принимает",
+    "⑲": "check-owner-word-hour.py --key, слова: знаки и регистр не в счёт, «ёлочки» внутри, пропуск «…», целые слова; короткие — целиком",
 }
 
 
@@ -189,17 +192,17 @@ def outcomes(run, name: str) -> tuple:
     s = Spot(run, name)
     checks, runs = [], []
 
-    def refuses(what: str, *said, words=WORDS, at=s.asked, more=(), **k):
+    def refuses(what: str, *said, words=WORDS, at=s.asked, more=(), code=1, **k):
         s.seeded = kit.fingerprint(s.db)
-        r = call(s, words, clock(at), *more, **k)
+        r = call(s, words, at if isinstance(at, str) else clock(at), *more, **k)
         text = r.out + r.err
         stays = kit.unchanged(s.db, s.seeded) and (sql is not None or s.old.is_dir())
-        missing = [x for x in (REFUSED, *said) if x not in text]
-        checks.append((f"{what}: код {r.code}, {'цело' if stays else 'ИЗМЕНИЛОСЬ'}, нет слов {missing}", r.code == 1 and stays and not missing))
+        missing = [x for x in (*([REFUSED] if code == 1 else []), *said) if x not in text]
+        checks.append((f"{what}: код {r.code}, {'цело' if stays else 'ИЗМЕНИЛОСЬ'}, нет слов {missing}", r.code == code and stays and not missing))
         runs.append(r)
 
     def takes(what: str, mark: str, *said, words=WORDS, at=s.answer, more=()):
-        r = call(s, words, clock(at), *more)
+        r = call(s, words, at if isinstance(at, str) else clock(at), *more)
         left = written(s, sql, r)
         missing = [x for x in said if x not in r.out]
         fine = r.code == 0 and not missing and (mark in left if mark else UNSURE not in left and "оставлен" not in left)
@@ -214,10 +217,15 @@ def outcomes(run, name: str) -> tuple:
     refuses("слов нет в записях", "нет в записях чатов", REASON, words=NEVER, at=s.answer)
     if name == "coordinator":
         refuses("пробный прогон, час вопроса", "это час вопроса", go=())
+    about, day = f"≈{clock(s.answer)}", f"{s.answer:%Y-%m-%d}"
+    refuses("час неточный", f"названо: {about}", *([sample] if sample else []), at=about)
     if sample:
-        refuses("слова без кавычек", "нет слов владельца в «кавычках»", sample, words='"Сузить до одной"', at=s.answer)
+        refuses("слова без кавычек", "нет слов владельца в «ёлочках»", sample, words='"Сузить до одной"', at=s.answer)
+        refuses("дата без часа", *(("нет часа", sample) if name != "folders" else ("НЕТ ЧАСА UTC",)), at=day, code=1 if name != "folders" else 2)
     else:
-        takes("слова без кавычек", "", "ℹ️ слово владельца с записью чата не сверялось — нет слов владельца", words="записка #7")
+        unasked = "ℹ️ слово владельца с записью чата не сверялось — "
+        takes("слова без кавычек", "", unasked + "нет слов владельца", words="записка #7")
+        takes("дата без часа", "", unasked + "нет часа", at=day)
     takes("слов нет в записях, причина названа", KEPT, "⚠️ слов владельца", words=NEVER, more=VOICE)
     takes("час ответа", "")
     return told(checks, *(r for r, (_name, ok) in zip(runs, checks) if not ok))
@@ -252,7 +260,7 @@ def case_short(run) -> tuple:
             "«Да», час вопроса с причиной": (dry("«Да»", clock(s.asked), *VOICE), 1, "это час вопроса"),
             "«1», другой час": (dry("«1»", clock(one - 90 * MINUTE)), 1, "ответа владельца «1» в названную минуту нет"),
             "«1» — часть ответа": (dry("«1»", clock(long_ago)), 1, "ответа владельца «1» в названную минуту нет"),
-            "«1» без часа": (dry("«1»", ""), 1, "нет часа с датой"),
+            "«1» без часа": (dry("«1»", ""), 1, "нет часа"),
             "«1», другой час, причина": (dry("«1»", clock(one - 90 * MINUTE), *VOICE), 0, KEPT)}
     return told([(f"{what}: код {r.code}, ждали {code} и «{text}»", r.code == code and text in r.out + r.err)
                  for what, (r, code, text) in runs.items()], *(r for r, code, text in runs.values() if r.code != code or text not in r.out + r.err))
@@ -303,7 +311,7 @@ def case_amend_source(run) -> tuple:
                  (f"право не от владельца: код {other.code}", other.code == 0 and "владельца" not in other.out),
                  (f"право из старой прозы: код {prose.code}, «{prose_note}»", prose.code == 0 and "не свер" not in prose_note),
                  (f"те же час и источник: код {again.code}", again.code == 1 and "НИЧЕГО НЕ ИЗМЕНЕНО" in again.out and REFUSED not in again.err),
-                 (f"пустой час: код {erased.code}", erased.code == 1 and "нет часа с датой" in erased.err),
+                 (f"пустой час: код {erased.code}", erased.code == 1 and "нет часа" in erased.err),
                  (f"служба старше: код {late.code}", late.code == 69 and "служба старше этой программы" in late.err),
                  ("после трёх отказов база прежняя", same)], good, bad, other, prose, again, erased, late)
 
@@ -380,8 +388,9 @@ def case_pack(run) -> tuple:
 
     def source() -> str:
         return s.last(f"SELECT source_ref FROM rules WHERE rule_key = '{key}'")
-    alien = adopt(WORDS, s.asked, "--apply")
-    untouched = not source()
+    before = kit.fingerprint(s.db)
+    alien, absent = adopt(WORDS, s.asked, "--apply"), adopt(NEVER, s.answer, "--apply")
+    untouched = kit.unchanged(s.db, before)
     shown = adopt(NEVER, s.answer, *VOICE)
     spoken = adopt(NEVER, s.answer, "--apply", *VOICE)
     marked = source()
@@ -394,24 +403,30 @@ def case_pack(run) -> tuple:
     def merge(words: str, at: datetime, *more):
         return s.call(PACK_RULES, "--db", s.db, "--source", PACK, "--merge", key, "--file", text, "--word",
                       f"владелец, чат {OWNER} {clock(at)}, {words}", "--actor", OWNER, "--apply", *more, folder=home)
+    before = kit.fingerprint(s.db)
     merge_alien = merge(WORDS, s.asked)
-    merge_kept = source() == taken
+    merge_kept = kit.unchanged(s.db, before)
     merge_spoken = merge(NEVER, s.answer, *VOICE)
     merged = source()
 
-    def locked(word: str):
-        return s.call(PACK_RULES, "--db", s.db, "--source", PACK, "--adopt", "questions-via-interface", "--word", word, "--actor", OWNER, folder=home)
-    named, nameless = locked(f"владелец, чат {OWNER} {clock(s.answer)}, {WORDS}"), locked(f"чат {OWNER} {clock(s.answer)}, {WORDS}")
-    return told([(f"час вопроса: код {alien.code}", alien.code != 0 and untouched and "это час вопроса" in alien.out + alien.err),
+    def locked(word: str, *how):
+        return s.call(PACK_RULES, "--db", s.db, "--source", PACK, *how, "--word", word, "--actor", OWNER, folder=home)
+    key, here = "questions-via-interface", f"чат {OWNER} {clock(s.answer)}, {WORDS}"
+    named, nameless = [locked(who + here, "--adopt", key) for who in ("владелец, ", "")]
+    merge_named, merge_nameless = [locked(who + here, "--merge", key, "--file", text) for who in ("владелец, ", "")]
+    vouched, unvouched = "ИМЕННО владельца; его слова в «ёлочках» и час set-rule.py сверяет", "иначе слово с записью чата не сверяется"
+    return told([(f"час вопроса: код {alien.code}", alien.code == 1 and "это час вопроса" in alien.out + alien.err),
+                 (f"слов в записях нет, причины нет: код {absent.code}", absent.code == 1 and REASON in absent.out + absent.err),
+                 ("после двух отказов база прежняя", untouched),
                  ("команда холостого прогона несёт причину", shown.code == 0 and f"{REASON} \"" in shown.out),
                  (f"причина: код {spoken.code}, «{marked[-80:]}»", spoken.code == 0 and KEPT in marked),
                  (f"час ответа: код {right.code}, «{taken[-80:]}»", right.code == 0 and WORDS in taken and "час " not in taken),
-                 (f"--merge, час вопроса: код {merge_alien.code}", merge_alien.code != 0 and merge_kept
+                 (f"--merge, час вопроса: код {merge_alien.code}", merge_alien.code == 1 and merge_kept
                   and "это час вопроса" in merge_alien.out + merge_alien.err),
                  (f"--merge, причина: код {merge_spoken.code}, «{merged[-80:]}»", merge_spoken.code == 0 and KEPT in merged),
-                 ("замок владельца, он назван", "ИМЕННО владельца; его слова и час set-rule.py сверяет" in named.out),
-                 ("замок владельца, он не назван", "иначе слово с записью чата не сверяется" in nameless.out)],
-                alien, shown, spoken, right, merge_alien, merge_spoken, named, nameless)
+                 ("замок владельца, он назван", vouched in named.out and vouched in merge_named.out),
+                 ("замок владельца, он не назван", unvouched in nameless.out and unvouched in merge_nameless.out)],
+                alien, absent, shown, spoken, right, merge_alien, merge_spoken, named, nameless, merge_named, merge_nameless)
 
 
 def case_second_folder(run) -> tuple:
@@ -429,34 +444,45 @@ def case_second_folder(run) -> tuple:
                  (f"час вопроса: код {alien.code}", alien.code == 1 and "это час вопроса" in alien.out and s.old.is_dir())], lost, right, alien)
 
 
-def case_key(run) -> tuple:
-    s = Spot(run, "key")
-    q, a, day = clock(s.asked), clock(s.answer), f"{s.answer:%Y-%m-%d}"
-    far, bare = clock(s.answer - 30 * 60 * MINUTE), f"{s.answer:%Y-%m-%d %H:%M}"
-    table = [
-        (f"чат A {a}, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS} {a}", None, 0, "сошлось 1"),
-        (f"чат A, «сузить до»", a, 0, "сошлось 1"), (f"чат A, {WORDS}", bare, 0, "сошлось 1"),
-        (f"чат A {q}, {WORDS}", a, 0, "сошлось 1"), (f"чат A {a}, {WORDS}", q, 1, "это час вопроса"),
-        (f"чат A {q}, {WORDS}", None, 1, "это час вопроса"), (f"чат A,\n{WORDS}", q, 1, "это час вопроса"),
-        (f"чат A {clock(s.answer + 600 * MINUTE)}, {WORDS}", None, 1, "час не сошёлся"),
-        (f"чат A {a}, {WORDS}, {NEVER}", None, 0, "сошлось 1"), (f"чат A, {WORDS}, «Да»", q, 1, "это час вопроса"),
-        (f"чат A {far}, {WORDS}", None, 3, "нет в записях чатов"), (f"чат A {a}, {NEVER}", None, 3, "просмотрено файлов 1"),
-        (f"чат A, {WORDS}", None, 4, "нет часа с датой"), (f"чат A, {WORDS}", day, 4, "нет часа с датой"),
-        (f"чат A {s.answer:%H:%M} UTC, {WORDS}", None, 4, "нет часа с датой"),
-        (f"чат A, «Сузить до одной {a}»", None, 4, "нет часа с датой"),
-        (f"чат A {a}, Сузить до одной", None, 4, "нет слов владельца в «кавычках»"),
-        ("", None, 4, "нет слов владельца в «кавычках» и нет часа с датой")]
-    checks, wrong, file = [], [], s.where / "key.txt"
+def judged(s: Spot, table: list, file: Path) -> tuple:
+    """Таблица «значение, --at, код, слова ответа» → (проверки, чем не сошлось)."""
+    checks, wrong = [], []
     for text, at, code, said in table:
         file.write_text(text, encoding="utf-8", newline="\n")
         r = s.call(JUDGE, "--key", file, *(["--at", at] if at else []))
         checks.append((f"«{text}» и «{at}»: код {r.code}, ждали {code} и «{said}»", r.code == code and said in r.out))
         wrong += [] if checks[-1][1] else [r]
+    return checks, wrong
+
+
+def case_key(run) -> tuple:
+    s = Spot(run, "key")
+    q, a, day = clock(s.asked), clock(s.answer), f"{s.answer:%Y-%m-%d}"
+    far, bare, alone, no_hour = clock(s.answer - 30 * 60 * MINUTE), f"{s.answer:%Y-%m-%d %H:%M}", f"{s.answer:%H:%M}", "нет часа"
+    table = [
+        (f"чат A {a}, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS} {a}", None, 0, "сошлось 1"), (f"чат A, {WORDS}", bare, 0, "сошлось 1"),
+        (f"чат A {s.answer:%Y-%m-%dT%H:%M:%S}.120Z, {WORDS}", None, 0, "сошлось 1"), (f"чат A {a.lower()}, {WORDS} · {a}", None, 0, "сошлось 1"),
+        (f"чат A {s.answer:%d.%m %H:%M} UTC, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS}", f"{s.answer:%d.%m.%Y в %H:%M:%S} UTC", 0, "сошлось 1"),
+        (f"чат A {s.answer + 2 * 1440 * MINUTE:%d.%m %H:%M} UTC, {WORDS}", None, 3, "нет в записях чатов"),
+        (f"чат A {clock(s.answer + MINUTE)}, {WORDS}", None, 0, "сошлось 1"), (f"чат A {clock(s.answer - MINUTE)}, {WORDS}", None, 1, "не сошёлся"),
+        (f"чат A {q}, {WORDS}", a, 0, "сошлось 1"), (f"чат A {a}, {WORDS}", q, 1, "это час вопроса"),
+        (f"чат A {q}, {WORDS}", None, 1, "это час вопроса"), (f"чат A,\n{WORDS}", q, 1, "это час вопроса"),
+        (f"чат A {clock(s.asked - 300 * MINUTE)}, {WORDS}", None, 1, "час не сошёлся"),
+        (f"чат A {clock(s.answer + 600 * MINUTE)}, {WORDS}", None, 1, "ещё не наступил"),
+        (f"чат A {far}, {WORDS}", None, 3, "нет в записях чатов"), (f"чат A {a}, {NEVER}", None, 3, "просмотрено файлов 1"),
+        (f"чат A, {WORDS}", None, 4, no_hour), (f"чат A, {WORDS}", day, 4, no_hour), (f"чат A, «Сузить до одной {a}»", None, 4, no_hour),
+        (f"чат A {a}, Сузить до одной", None, 4, "нет слов владельца в «ёлочках»"),
+        ("", None, 4, "нет слов владельца в «ёлочках» и нет часа"),
+        *((f"чат A {sign}{a}, {WORDS}", None, 5, f"названо: {sign}{a}") for sign in
+          ("≈", "~", "<=", "около ", "примерно ", "до ", "к ", "после ", "не позже ", "не позднее ", "верхняя граница ")),
+        (f"чат A {a} (верхняя граница), {WORDS}", None, 5, a), (f"чат A, {WORDS}", f"≈{q}", 5, f"≈{q}"),
+        (f"чат A {bare}–{s.answer + MINUTE:%H:%M} UTC, {WORDS}", None, 5, alone), (f"чат A {alone} UTC, {WORDS}", None, 5, alone),
+        (f"чат A {a}, {WORDS}, вопрос {s.asked:%H:%M} UTC", None, 5, f"{a} · {s.asked:%H:%M}"),
+        (f"чат A {q}, {WORDS}, действует до {a}", None, 5, f"{q} · до {a}")]
+    file = s.where / "key.txt"
+    checks, wrong = judged(s, table, file)
     note = s.call(JUDGE, "--key", file, "--file", file)
     checks.append((f"вместе с --file: код {note.code}", note.code == 2 and "отказ" in note.err))
-    file.write_text(f"чат A {q}, {WORDS}", encoding="utf-8")
-    asked = s.call(JUDGE, "--key", file)
-    checks.append(("совета записке в отказе нет", "Тогда допиши рядом" not in asked.out))
     twice = Spot(run, "key-twice", talk=False)
     first = s.answer - 300 * MINUTE
     hour_kit.chats(twice.where, opened=twice.where, alpha=[hour_kit.typed(at, WORDS[1:-1], **hour_kit.HUMAN) for at in (first, s.answer)])
@@ -466,7 +492,30 @@ def case_key(run) -> tuple:
                    and f"{s.answer:%H:%M:%S} UTC" not in near.out))
     mute = Spot(run, "key-mute", talk=False).call(JUDGE, "--key", file)
     checks.append((f"записей нет: код {mute.code}", mute.code == 2 and "не проверен" in mute.out))
-    return told(checks, *wrong[:3], *([] if checks[-2][1] else [near]), *([] if checks[-1][1] else [mute]))
+    hasty = s.where / "hasty"
+    shutil.copytree(s.tools, hasty)
+    text, n = re.subn(r"\bSAID_LIMIT_S = \d+", "SAID_LIMIT_S = 0.01", (hasty / JUDGE).read_text(encoding="utf-8"))
+    (hasty / JUDGE).write_text(text, encoding="utf-8", newline="\n")
+    slow = s.call(JUDGE, "--key", file, folder=hasty)
+    checks.append((f"срок вышел: код {slow.code}, замен {n}", n == 1 and slow.code == 2 and "не прочитаны за 0.01 с" in slow.out))
+    return told(checks, *wrong[:3], *(r for r, (_what, ok) in zip((note, near, mute, slow), checks[-4:]) if not ok))
+
+
+def case_words(run) -> tuple:
+    s = Spot(run, "words", talk=False)
+    a = clock(s.answer)
+    hour_kit.chats(s.where, opened=s.where, alpha=[
+        hour_kit.typed(s.answer, "Берём **вариант** «А», а кнопку «Готово» оставить ещё: 1,3,6 и 8", **hour_kit.HUMAN),
+        hour_kit.typed(s.answer + 5 * MINUTE, "1,3", **hour_kit.HUMAN)])
+    b = clock(s.answer + 5 * MINUTE)
+    table = [(f"чат A {hour}, {words}", None, code, "сошлось 1" if code == 0 else "нет в записях чатов") for hour, words, code in (
+        (a, "«Берём вариант «А»»", 0), (a, '«БЕРЕМ вариант "А" (рекомендую)»', 0), (a, "«вариант А · а кнопку»", 0), (a, "«1, 3, 6 и 8»", 0),
+        (a, "«Берём … оставить ещё»", 0), (a, f"{NEVER} и «оставить ещё»", 0), (a, "запрос «название» и «оставить ещё", 3),
+        (a, "«Убрать кнопку «Готово» и прод»", 3), (a, "«Берём … снести прод»", 3), (a, "«оставить ещё … Берём»", 3), (a, "«ерём вариант»", 3),
+        (a, "«1, 3»", 3), (b, "«1, 3»", 0), (b, "«1»", 3))]
+    table += [(f"чат A {a}, «…» и «?!»", None, 4, "нет слов владельца в «ёлочках»")]
+    checks, wrong = judged(s, table, s.where / "words.txt")
+    return told(checks, *wrong[:4])
 
 
 def case_reason(run) -> tuple:
@@ -480,10 +529,53 @@ def case_reason(run) -> tuple:
                   and f"{REASON} не понадобился" in spare.out)], empty, spare)
 
 
+def case_form(run) -> tuple:
+    s = Spot(run, "form")
+    checks, bad = [], []
+
+    def fill(form: str) -> str:
+        for blank, value in (("чат РОЛЬ", f"чат {OWNER}"), ("чат <РОЛЬ>", f"чат {OWNER}"), ("«слова владельца дословно»", WORDS),
+                             ("ГГГГ-ММ-ДД ЧЧ:ММ UTC", clock(s.answer))):
+            form = form.replace(blank, value)
+        return form
+
+    def right(source: str, at: str):
+        return s.call(RIGHTS, "--db", s.db, "grant", "--role", OWNER, "--right", f"форма-{s.number()}", "--kind", "standing", "--scope", "проба",
+                      "--authorized-by", "владелец", "--source-ref", source, "--granted-at", at)
+
+    def judged(what: str, form, r) -> None:
+        ok = form is not None and r.code == 0 and UNSURE not in r.out and "не сверялось" not in r.out
+        checks.append((f"{what}: форма {form!r}, код {r.code if r else 'нет'}", ok))
+        bad.extend([] if ok or r is None else [r])
+
+    def found(pattern: str, text: str):
+        m = re.search(pattern, text)
+        return [fill(x) for x in m.groups()] if m else None
+
+    refused = right("из памяти", clock(s.answer))
+    form = found(r'--source-ref "([^"]+)" --granted-at "([^"]+)"', refused.err)
+    judged("отказ role-rights.py", form, right(*form) if form else None)
+    annex = (PACK / "rules" / "annex" / "right-to-registry-same-move.md").read_text(encoding="utf-8")
+    form = found(r'--source-ref "([^"]+)"', annex)
+    judged("приложение правила", form, right(*form, clock(s.answer)) if form else None)
+    hint = s.call(RIGHTS, "--db", s.db, "grant", "--role", OWNER, "--right", "без источника", "--kind", "standing", "--scope", "проба")
+    form = found(r"ГДЕ сказано \((чат <РОЛЬ>[^·]*?) ·", hint.out)
+    judged("подсказка службы о праве", form, right(*form, clock(s.answer)) if form else None)
+
+    def seat(word: str):
+        return s.call(RIGHTS, "--db", s.db, "coordinator", "--set", OTHER, "--actor", OWNER, "--word", word)
+    form = found(r'--word "([^"]+)"', seat("из памяти").err)
+    judged("отказ coordinator", form, seat(*form) if form else None)
+    form = found(r'Форма: --word "([^"]+)"', s.call(PACK_RULES, "--db", s.db, "--source", PACK, "--adopt", "questions-via-interface", "--word",
+                 "решено", "--actor", OWNER, folder=s.settle(s.where / ".mezosync" / "scripts")).out)
+    judged("замок владельца в rules-from-pack.py", form, seat(*form) if form else None)
+    return told(checks, *bad)
+
+
 CASES = {"①": lambda run: outcomes(run, "grant"), "②": lambda run: outcomes(run, "amend"), "③": lambda run: outcomes(run, "coordinator"),
          "④": lambda run: outcomes(run, "track"), "⑤": lambda run: outcomes(run, "folders"), "⑥": lambda run: outcomes(run, "rule"),
          "⑦": case_no_records, "⑧": case_short, "⑨": case_not_judged, "⑩": case_amend_source, "⑪": case_rule_named, "⑫": case_home,
-         "⑬": case_other_base, "⑭": case_pack, "⑮": case_second_folder, "⑯": case_key, "⑰": case_reason}
+         "⑬": case_other_base, "⑭": case_pack, "⑮": case_second_folder, "⑯": case_key, "⑰": case_reason, "⑱": case_form, "⑲": case_words}
 CONTROL = "⑯⑨④"      # берётся первый, которого поломка не касается
 
 # ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случаи) ═════════════════════════════════════════
@@ -496,15 +588,25 @@ BREAKS = {
     "rule-unjudged": (RULE, "if named and not (args.show", "if False and not (args.show", set("⑥⑦⑪⑬⑭")),
     "same-values-judged": (RIGHTS, "if (new_at, new_source) != (at, source) and owner_hour", "if owner_hour", set("⑩")),
     "prose-judged": (RIGHTS, ' and declared != "backfill":', ":", set("⑩")),
-    "elder-service-ignored": (RIGHTS, "    except sqlite3.Error as e:\n", "    except SystemExit:\n        return owner_hour.UNSURE\n"
-                              "    except sqlite3.Error as e:\n", set("⑩")),
+    "elder-service-ignored": (RIGHTS, "    except (sqlite3.Error, OverflowError) as e:\n", "    except SystemExit:\n        return owner_hour.UNSURE\n"
+                              "    except (sqlite3.Error, OverflowError) as e:\n", set("⑩")),
     "role-right-judged": (RIGHTS, 'owner_hour.names_owner(a.authorized_by)', "True", set("⑨")),
     "rule-source-not-asked": (RULE, "names_owner(words, args.revoked_by", "names_owner(args.authorized, args.revoked_by", set("⑪")),
     "rule-words-from-source": (RULE, "mark_of(words, db", 'mark_of(args.source_ref or "", db', set("⑪")),
     "revoke-mark-lost": (RULE, ' else "reason" if args.revoke else ', " else ", set("⑪")),
     "merge-reason-lost": (PACK_RULES, "needs_expiry_kind(conn, key), hour_reason=hour_reason)", "needs_expiry_kind(conn, key))", set("⑭")),
-    "farthest-answer": (JUDGE, "min(((abs(apart(", "max(((abs(apart(", set("⑯")),
+    "farthest-answer": (JUDGE, "word = min(asked or others", "word = max(asked or others", set("⑯")),
     "unjudged-passes": (JUDGE, 'return NOT_JUDGED if counts["нет"]', 'return OK if counts["нет"]', set("⑯")),
+    "about-is-hour": (JUDGE, " and not any(before or after for before, _m, after in named)", "", set("①②③④⑤⑥⑯")),
+    "second-hour-ignored": (JUDGE, "len(moments) == 1 and not spare", "len(moments) == 1", set("⑯")),
+    "future-hour-searched": (JUDGE, 'if said["said"] > dt.datetime.now(UTC)', 'if False and said["said"] > dt.datetime.now(UTC)', set("⑯")),
+    "minute-before-taken": (JUDGE, "return 0 <= at.timestamp() // 60", "return -1 <= at.timestamp() // 60", set("⑯")),
+    "inner-quote-judged": (JUDGE, "for start, end in reversed(pairs):\n        if end <= edge:", "for start, end in reversed(pairs):\n        if True:", set("⑲")),
+    "signs-judged": (JUDGE, 'SIGNS.sub(" ", norm(RECOMMENDED.sub(" ", text)))', "norm(text)", set("⑲")),
+    "part-of-word-taken": (JUDGE, 'text.find(f" {part} ", place)', "text.find(part, place)", set("⑲")),
+    "any-piece-enough": (JUDGE, "        if place < 0:\n            return False\n", "        if place < 0:\n            return part != quote['parts'][0]\n", set("⑲")),
+    "short-as-part": (JUDGE, '    if quote["short"]:\n', "    if False:\n", set("⑧⑲")),
+    "form-without-words": (RIGHTS, 'OWNER_SOURCE = "чат РОЛЬ, «слова владельца дословно»"', 'OWNER_SOURCE = "чат РОЛЬ"', set("①②⑱")),
     "reason-opens-all": (ASKER, "    if code == ALIEN:\n", "    if code == ALIEN and not reason:\n", set("①②③④⑤⑥⑧")),
 }
 

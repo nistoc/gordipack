@@ -130,7 +130,7 @@ BREAKS = {
     "signature-judged": (JUDGE, 'SIGNATURE.sub("", text)', "text", {"㉝"}),
     "label-judged": (JUDGE, 'LABEL.sub(" ", ', "str(", {"㉝"}),
     "ellipsis-kept": (JUDGE, 'max(re.split(r"…|\\.\\.\\.", q), key=len)', "q", {"㉗"}),
-    "short-quote-judged": (JUDGE, "if len(norm(q)) >= least:", "if len(norm(q)) >= 1:", {"⑯"}),
+    "short-quote-judged": (JUDGE, "if len(norm(q)) >= 4:", "if len(norm(q)) >= 1:", {"⑯"}),
     "commas-not-tried": (JUDGE, 'text += " | " + re.sub(r"\\n+", ", ", text)', "pass", {"㉘"}),
     "question-as-word": (JUDGE, 'text = window["answer_text"]', 'text = window["match"]', {"⑮"}),
     "alarm-as-word": (JUDGE, "or text.lstrip().startswith(finder.OLD_ALARM_WRAPPER)", "or False", {"⑮"}),
