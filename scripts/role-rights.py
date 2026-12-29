@@ -45,6 +45,7 @@ mezo_wall.py (файл wall-origin.txt рядом со скриптом · сб�
     role-rights.py coordinator --help        как назначить (по слову владельца)
 """
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -80,25 +81,29 @@ COORDINATOR_HELP_EPILOG = f"""\
 """
 
 
+OWNER_SOURCE = "чат РОЛЬ, «слова владельца дословно»"
+
+
 def checked(a, words, at="") -> str:
     """Пометка о слове владельца для записи; пусто — сошлось. Не принято — owner_hour.NotAccepted."""
     return owner_hour.mark_of(words or "", at or "", db=a.db, script_file=__file__, reason=a.word_hour_reason,
-                              sample='--source-ref "чат РОЛЬ, «слова владельца дословно»" --granted-at "ГГГГ-ММ-ДД ЧЧ:ММ UTC"'
+                              sample=f'--source-ref "{OWNER_SOURCE}" --granted-at "ГГГГ-ММ-ДД ЧЧ:ММ UTC"'
                               if a.cmd != "coordinator" else f'--word "{owner_hour.FORM}"')
 
 
 def amend_mark(a) -> str:
-    """То же у правки: судится то, что станет в записи, — новое значение или прежнее."""
+    """То же у правки: судится то, что станет в записи, — новое значение или прежнее. Право не прочитано — правки нет:
+    службы нет или она старше этой программы — код 69 и причина от mezo_read, прочее — отказ здесь."""
+    import mezo_read
     try:
-        import mezo_read
-        rows = mezo_read.connect(a.db, __file__, quiet=True).named("right-by-id", id=a.id).fetchall()
-    except (Exception, SystemExit) as e:      # noqa: BLE001 — причину отказа скажет тело, а час остался несверенным
-        print(f"⚠️ слово владельца не сверено: запись права не прочитана — {e}")
-        return owner_hour.UNSURE
+        rows = mezo_read.connect(a.db, __file__).named("right-by-id", id=a.id).fetchall()
+    except sqlite3.Error as e:
+        raise owner_hour.NotAccepted(f"⛔ НИЧЕГО НЕ ИЗМЕНЕНО: запись права #{a.id} не прочитана — {e}") from None
     for _role, _key, by, at, source, declared in rows:
-        if owner_hour.names_owner(by) and declared != "backfill":
-            return checked(a, a.source_ref or source, a.granted_at or at)
-    return ""
+        new_at, new_source = at if a.granted_at is None else a.granted_at, source if a.source_ref is None else a.source_ref
+        if (new_at, new_source) != (at, source) and owner_hour.names_owner(by) and declared != "backfill":
+            return checked(a, new_source, new_at)
+    return ""       # те же значения — не правка: об этом скажет тело, и пометке взяться неоткуда
 
 
 def joined(*parts) -> str | None:
@@ -115,9 +120,9 @@ def main() -> int:
     g.add_argument("--right", required=True, help="короткий ключ: push · service-start · migrate")
     g.add_argument("--scope", help="ОБЛАСТЬ: репозиторий, база, зона. Без неё право расползается")
     g.add_argument("--kind", choices=["standing", "once"], required=True)
-    g.add_argument("--authorized-by", dest="authorized_by")
-    g.add_argument("--granted-at", dest="granted_at")
-    g.add_argument("--source-ref", dest="source_ref")
+    g.add_argument("--authorized-by", dest="authorized_by", help="кто дал право: владелец или имя роли")
+    g.add_argument("--granted-at", dest="granted_at", help="когда дано; у слова владельца — час ответа, ГГГГ-ММ-ДД ЧЧ:ММ UTC")
+    g.add_argument("--source-ref", dest="source_ref", help="где сказано: записка #7, а у слова владельца — " + OWNER_SOURCE)
     g.add_argument("--declared-by", dest="declared_by", default="field",
                    choices=["field", "backfill"],
                    help="'backfill' — разобрано из прозы, а не сказано человеком. Смешивать нельзя")
@@ -142,7 +147,7 @@ def main() -> int:
     am.add_argument("--by", help="КТО правит: роль. Правка без руки неотличима от «так и было»")
     am.add_argument("--why", help="ЧЕМ старое значение опровергнуто (замер, запись разговора)")
     am.add_argument("--granted-at", dest="granted_at", help="верный час — из записи разговора")
-    am.add_argument("--source-ref", dest="source_ref", help="верный источник")
+    am.add_argument("--source-ref", dest="source_ref", help="верный источник; у слова владельца — " + OWNER_SOURCE)
     am.add_argument("--revoked-why", dest="revoked_why",
                     help="верная причина отзыва — ТОЛЬКО у отозванной записи")
     am.add_argument("--note-append", dest="note_append", help="дописать в примечание")
@@ -164,7 +169,7 @@ def main() -> int:
     c.add_argument("--actor", metavar="КТО",
                    help="чья рука назначает: имя роли (или owner). Обязателен вместе с --set")
     c.add_argument("--word", metavar="СЛОВО",
-                   help="слово владельца ДОСЛОВНО, час UTC и чат. Обязателен вместе с --set")
+                   help=f"слово владельца дословно в «кавычках», час UTC и чат: {owner_hour.FORM}. Обязателен вместе с --set")
     owner_hour.add_reason(c)
     c.add_argument("--apply", action="store_true",
                    help="записать (без него ничего не пишется)")
@@ -183,7 +188,7 @@ def main() -> int:
             if (a.declared_by == "field" and owner_hour.names_owner(a.authorized_by)
                     and all((x or "").strip() for x in (a.granted_at, a.source_ref))):
                 a.note = joined(a.note, checked(a, a.source_ref, a.granted_at))
-        elif a.cmd == "amend" and (a.granted_at or a.source_ref):
+        elif a.cmd == "amend" and (a.granted_at is not None or a.source_ref is not None):
             if all((x or "").strip() for x in (a.by, a.why)):
                 a.note_append = joined(a.note_append, amend_mark(a))
         elif a.cmd in ("amend", "revoke"):
