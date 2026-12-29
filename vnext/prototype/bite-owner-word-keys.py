@@ -231,7 +231,7 @@ def outcomes(run, name: str) -> tuple:
     else:
         refuses("слова без кавычек", "нет слов владельца в «ёлочках»", sample, words='"Сузить до одной"', at=s.answer)
         refuses("дата без часа", *(("нет часа", sample) if name != "folders" else ("НЕТ ЧАСА UTC",)), at=day, code=1 if name != "folders" else 2)
-        takes("слова без кавычек, причина названа", KEPT, "⚠️ судить нечего", words='"Сузить до одной"', more=VOICE)
+    takes("слова без кавычек, причина названа", KEPT, "⚠️ судить нечего", words='"Сузить до одной"', more=VOICE)
     takes("час неточный, причина названа", KEPT, "⚠️ час не сверить", at=about, more=VOICE)
     takes("слов нет в записях, причина названа", KEPT, "⚠️ слов владельца", words=NEVER, more=VOICE)
     takes("час ответа", "")
@@ -639,7 +639,7 @@ def case_edges(run) -> tuple:
     def called(what: str, r, code: int, said: str) -> None:
         checks.append((f"{what}: код {r.code}", r.code == code and said in r.out + r.err))
         calls.extend([] if checks[-1][1] else [r])
-    for spare in (("--said", file), ("--dir", s.where), ("--day", "2026-01-02")):
+    for spare in (("--file", file), ("--said", file), ("--dir", s.where), ("--day", "2026-01-02")):
         called(f"вместе с {spare[0]}", s.call(JUDGE, "--key", file, *spare), 2, "отказ")
     torn = Spot(run, "edges-torn", talk=False)
     hour_kit.chats(torn.where, opened=torn.where, alpha=[hour_kit.typed(torn.answer, "Другое слово", **hour_kit.HUMAN),
@@ -779,6 +779,8 @@ BREAKS = {
     "every-pick-asked": (JUDGE, "return any(in_order(", "return all(in_order(", set("⑳")),
     "last-word-cut": (JUDGE, "outer[after] = lone, outer[after][1]", "outer[after] = lone, outer[after][0]", set("⑳")),
     "spare-text-taken": (JUDGE, "a.said or a.file or a.dir or a.day, a.key", "a.file, a.key", set("⑳")),
+    "file-beside-key": (JUDGE, "a.said or a.file or a.dir or a.day, a.key", "a.said or a.dir or a.day, a.key", set("⑯⑳")),
+    "rule-reason-lost": (ASKER, "if code == NO_FORM and not reason:", "if code == NO_FORM and (not reason or not must):", set("⑥")),
     "inner-quote-judged": (JUDGE, "for start, end in reversed(pairs):\n        if end <= edge:", "for start, end in reversed(pairs):\n        if True:", set("⑲")),
     "signs-judged": (JUDGE, 'SIGNS.sub(" ", norm(RECOMMENDED.sub(" ", text)))', "norm(text)", set("⑲⑳")),
     "part-of-word-taken": (JUDGE, 'text.find(f" {part} ", place)', "text.find(part, place)", set("⑲")),
