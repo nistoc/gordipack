@@ -68,6 +68,7 @@ LEFT = {
     "urgency.py": ({"urgency_state": 1}, "рабочие программы не зовут: счёт ведёт служба, модуль держит приёмка показа срочности"),
     "scratch-folders.py": ({"has_messages_table": 1}, "спрашивает чужой файл, база это контура или нет"),
     "read-messages.py": ({"_touch_check_cmd": 1, "main": 1}, COMMAND),
+    "write-message.py": ({"card_state": 1}, "состояние одной карточки, в том числе закрытой: в запросах службы такого нет, а служба этого выпуска прежняя"),
     "machine_layer.py": ({"_own_notes_command": 1}, COMMAND),
 }
 

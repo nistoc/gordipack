@@ -54,13 +54,15 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
                    <корень>\s\<12 цифр>\scratchpad. Путь вне корня, другая раскладка, папки нет, в
                    пути ссылка — отказ кодом 2 (у --brief — словами в его строке, код 0). Чья это
                    папка, проверить нечем: инструмент верит названному пути. С --contour не сочетается.
-  --apply [--owner-word "<дословно и час UTC вида 2026-10-03 09:00 UTC>"]
+  --apply [--owner-word "«слова владельца дословно» 2026-10-03 09:00 UTC" [--word-hour-reason "ПРИЧИНА"]]
                    подпапки с решением «убрать» — В КОРЗИНУ. Только своя папка, только живая
                    база контура (без --db или --db, равный живой). Без --owner-word — только
                    если свод контура несёт оба правила уборки; иначе отказ кодом 2 с именами
                    недостающих, а свод не прочитался — отказ кодом 2 «прочитать не удалось».
                    Слово дано — уборка идёт в любом контуре, как прежде, и слово повторяется в
-                   выводе. До уборки — план, после — строка итога. Код 0 — всё убрано; 1 —
+                   выводе. Слова в «кавычках» и час сверяются с записью чата (owner_hour.py): чужой
+                   час — отказ кодом 1; слов в записях нет — тоже, пока не названа причина
+                   (--word-hour-reason), и она печатается рядом со словом. До уборки — план, после — строка итога. Код 0 — всё убрано; 1 —
                    были отказы или уборку остановил отказ среды.
   --contour        сводка по папкам контура (для COORD, раз в неделю): размер, чья
                    (роль по transcript_id или «закрытый чат, роли нет»), старые копии базы.
@@ -1167,12 +1169,36 @@ NO_ROLE_WORDS = (f"роль не названа: нет --role, нет MEZO_ROLE
                  f"в role_sessions не найден")
 
 
+def owner_hour_module():
+    """owner_hour.py лежит среди скриптов контура, а эта программа бывает и во втором каталоге установки. → None — его нет."""
+    for folder in (SELF.parent, container_path() / ".mezosync" / "scripts", SELF.parents[2] / "scripts"):
+        if (folder / "owner_hour.py").exists():
+            if str(folder) not in sys.path:
+                sys.path.append(str(folder))        # в конец: соседи этой программы главнее
+            import owner_hour
+            return owner_hour
+    return None
+
+
+def owner_word_mark(word, reason, db) -> str:
+    """Сверка слова владельца с записью чата: пометка рядом со словом; пусто — сошлось. Не принято — ValueError со словами отказа."""
+    judge = owner_hour_module()
+    if judge is None:
+        print("⚠️ час слова владельца не проверен: owner_hour.py не найден")
+        return "час с записью чата не сверен"
+    try:
+        return judge.mark_of(word, db=db, script_file=__file__, reason=reason,
+                             sample='--owner-word "«слова владельца дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC"')
+    except judge.NotAccepted as e:
+        raise ValueError(f"{e}\n   Ничего не тронуто.") from None
+
+
 def owner_word_refusal(word):
     """→ None — слово владельца годно; иначе слова отказа. Зовётся, только когда слово ДАНО: без слова
     уборку разрешает или запрещает свод правил контура (cleanup_gate)."""
     word = (word or "").strip()
     if not OWNER_WORD_TIME.search(word):
-        return (f"⛔ В СЛОВЕ ВЛАДЕЛЬЦА НЕТ ЧАСА UTC: «{word}». Нужны дословный текст И час вида "
+        return (f"⛔ В СЛОВЕ ВЛАДЕЛЬЦА НЕТ ЧАСА UTC: «{word}». Нужны дословный текст в «кавычках» И час вида "
                 f"«2026-10-03 09:00 UTC» — по нему слово сверяется с записью разговора. "
                 f"Ничего не тронуто.")
     return None
@@ -1420,6 +1446,13 @@ def run_folder(args) -> int:
         if refusal:
             print(refusal)
             return 2
+    args.word_mark = ""
+    if args.apply and word:
+        try:
+            args.word_mark = owner_word_mark(word, args.word_hour_reason, db)
+        except ValueError as e:
+            print(e)
+            return 1
     con = open_db(db)
     try:
         role, source, env_role, session_role, roles_err = role_sources(args.role, con)
@@ -1607,7 +1640,7 @@ def apply_cleanup(args, reports, folders, now: float) -> int:
     print(trash.words)
     word = (args.owner_word or "").strip()
     # основание печатается отдельно от плана: слово владельца дано — оно повторено дословно
-    print("   основание: " + (f"слово владельца «{word}»" if word
+    print("   основание: " + (f"слово владельца «{word}»" + (f" ({args.word_mark})" if args.word_mark else "") if word
                                else f"свод контура — действуют {RULE_KEYS_WORDS} (уборка без слова владельца)"))
     print_plan(reports, trash)
     room = trash.room
@@ -1686,6 +1719,8 @@ def main() -> int:
     ap.add_argument("--owner-word", help="дословно и час UTC (вида 2026-10-03 09:00 UTC) слова "
                                          "владельца в своём чате; нужен там, где свод контура правил "
                                          "уборки не несёт, а дан — печатается основанием уборки")
+    ap.add_argument("--word-hour-reason", metavar="ПРИЧИНА",
+                    help="почему слово владельца не сверить с записью чата: печатается рядом с ним; чужой час ключ не открывает")
     ap.add_argument("--folder", metavar="ПУТЬ",
                     help="своя черновая папка, в пути которой нет номера чата (<корень>/s/<12 цифр>/scratchpad): "
                          "путь стоит в инструкциях чата, строка «Scratchpad directory»; с замером, --apply и --brief")

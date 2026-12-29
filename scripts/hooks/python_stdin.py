@@ -29,6 +29,7 @@ WRAPPER_ARGUMENT = re.compile(r"-.*|\d+(\.\d+)?[smhd]?")                    # `t
 WRAPPER_VALUE_FLAGS = {"-s", "--signal", "-u", "--unset", "-C", "--chdir"}  # `timeout -s KILL 5 python …`, `env -u ИМЯ python …`
 REDIRECT = re.compile(r"(\d*|&)(<<<|<<-?|<>|>>|>\||[<>]&?)(.*)", re.S)
 NOTHING = {"/dev/null", "nul"}
+FUSED = re.compile(r"((?:(?<=[<>])&|[^\s<>&;|()\d])\d*)(?=[<>]|&>)")       # `-<<EOF`, `done<a.txt`; одно число перед знаком — номер потока
 HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([\w.-]+)")
 # строка в кавычках или знак после «\» · комментарий · любой другой знак
 PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|((?<![^\s;&|()])#[^\n]*)|.""", re.S)
@@ -94,7 +95,7 @@ def waits_for_program(link: str) -> str:
         redirect = REDIRECT.fullmatch(word)
         if redirect:
             target = redirect[3] or next(rest, "")
-            if redirect[2].startswith("<") and target.lower() not in NOTHING:
+            if redirect[1].strip("0") == "" and redirect[2].startswith("<") and target.lower() not in NOTHING:
                 return ""
         elif named:         # после «-» идут аргументы программы
             continue
@@ -128,6 +129,7 @@ def waits_for_program(link: str) -> str:
 def handle(event: dict, contour) -> dict | None:
     cmd = without_heredocs(str((event.get("tool_input") or {}).get("command") or ""))
     cmd = re.sub(r"\\\r?\n|(?<=\|)(?:&|\s*\n)", " ", outside_brackets(cmd))        # команда продолжается на следующей строке
+    cmd = FUSED.sub(r"\1 ", cmd)      # знак ввода вплотную к слову shell отделяет сам: `python -<<EOF` — это `python - <<EOF`
     depth = 0
     for links in pipelines(cmd):
         if EXEC_INPUT.match(cmd[slice(*links[0])]):

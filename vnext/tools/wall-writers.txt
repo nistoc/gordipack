@@ -94,6 +94,7 @@ vnext/prototype/bite-rule-status.py · стенд
 vnext/prototype/bite-rules-annex.py · стенд
 vnext/prototype/bite-rules-from-pack.py · стенд
 vnext/prototype/bite-rules-mirror-search.py · стенд
+vnext/prototype/bite-rules-named.py · стенд
 vnext/prototype/bite-scratch-folders.py · стенд
 vnext/prototype/bite-seed-rules.py · стенд
 vnext/prototype/bite-send-ban-pause.py · стенд

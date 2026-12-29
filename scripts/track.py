@@ -17,6 +17,8 @@ track.py — ПУЛ КАК РАБОЧАЯ ЕДИНИЦА (П③ плана «Р�
 ГРАНИЦЫ, НАЗВАННЫЕ ВСЛУХ:
   · триаж НИЧЕГО НЕ МЕНЯЕТ — он печатает корзины и ГОТОВЫЕ команды; решение
     исполняет РУКА РОЛИ-ХОЗЯИНА (слово владельца: заморозка/закрытие — не скопом);
+  · слово владельца из open --word сверяется с записью чата (owner_hour.py): слова в «кавычках»
+    и час; чужой час — отказ. Запрос прямо в службу эту сверку минует;
   · план пула ПИШЕТ роль-инициатор, СУДИТ координатор — инструмент записывает
     и журналирует, оценки не выносит;
   · закрытие требует вердикты у КАЖДОГО участника (состав — ЗАМЕРОМ по карточкам
@@ -33,6 +35,7 @@ import os
 import sys
 from pathlib import Path
 
+import owner_hour
 from mezo_paths import resolve_db
 
 S = Path(__file__).resolve().parent
@@ -49,7 +52,8 @@ def main():
     p.add_argument("--actor", required=True)
     p.add_argument("--plan-file")
     p.add_argument("--skills", help="скиллы под задачу (П⑥, стартовая сводка)")
-    p.add_argument("--word", help="слово владельца, которым пул открыт, С ЧАСОМ UTC")
+    p.add_argument("--word", help="слово владельца, которым пул открыт: " + owner_hour.FORM)
+    owner_hour.add_reason(p)
     p.add_argument("--dry-run", action="store_true")
 
     p = sub.add_parser("plan", help="записать словесный слой плана")
@@ -80,6 +84,15 @@ def main():
 
     a = ap.parse_args()
     db = resolve_db(a.db, __file__)
+
+    if a.cmd == "open" and (a.word or "").strip():
+        try:
+            mark = owner_hour.mark_of(a.word, db=db, script_file=__file__, reason=a.word_hour_reason,
+                                      sample=f'--word "{owner_hour.FORM}"')
+        except owner_hour.NotAccepted as e:
+            print(e, file=sys.stderr)
+            return 1
+        a.word += f" ({mark})" if mark else ""
 
     # Пути файлов — абсолютными: тело не знает, из какого каталога позван скрипт. Пустая строка остаётся
     # пустой (у прежнего скрипта она значила «файл не назван»).

@@ -109,7 +109,7 @@ check	bite-guard-skip.py	файл=scripts/guard-all.py	не-прочитано=1
 check	bite-guard-verify-line.py	файл=scripts/guard-all.py	мимо=apply
 # мимо: breaks — ставит поломки из таблицы BREAKS, их читает «поля=»; clockless — заменяет часы в значениях таблиц перед сличением;
 # judge и swapped — случаи ⑫, ⑭ и ㉑ зовут отметку, тело или службу, которых нет: swapped отказывает, если образец не ровно один
-check	bite-house-marks.py	файл=BREAKS@scripts/stats.py,SERVICE_BREAKS@vnext/service/GordiWall/ReadSession.cs	мимо=breaks,clockless,judge,swapped	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
+check	bite-house-marks.py	файл=BREAKS@scripts/stats.py,SERVICE_BREAKS@vnext/service/GordiWall/ReadSession.cs	мимо=accept,breaks,clockless,judge,swapped	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
 check	bite-improve-baseline.py	файл=vnext/prototype/measure-improve-baseline.py
 # мимо: plain — значки исхода в чужом выводе заменяются словами перед печатью
 # мимо: normalized — метки путей и часа в выводе заменяются перед сличением
@@ -236,7 +236,7 @@ check	bite-rules-annex.py	файл=scripts/rules-from-pack.py
 # не-прочитано: patch_show_duplicate_pack_text — функция по признаку 3 без замены: вставляет две строки по строке-якорю комментария (что якорь один, сверяет сама приёмка)
 check	bite-rules-from-pack.py	файл=scripts/rules-from-pack.py,patch_common_like@scripts/mezo_paths.py,patch_common_first@scripts/mezo_paths.py,patch_common_literal@scripts/mezo_paths.py,ROOT_BREAKS@vnext/prototype/bite-rules-from-pack.py	мимо=RETIRE_FILL	не-прочитано=1	поля=ROOT_BREAKS:2,3
 check	bite-rules-mirror-search.py	файл=vnext/prototype/check-rules-mirror.py
-check	bite-rules-named.py	файл=scripts/rebirth-mark.py,scripts/new-bridge-letter.py,scripts/rule_status.py,vnext/service/GordiWall/ReadQueries.Rules.cs,vnext/service/GordiWall/ReadQueries.Roles.cs,vnext/service/GordiWall/RuleStatus.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
+check	bite-rules-named.py	файл=scripts/rebirth-mark.py,scripts/new-bridge-letter.py,scripts/rule_status.py,vnext/service/GordiWall/ReadQueries.Rules.cs,vnext/service/GordiWall/ReadQueries.Roles.cs,vnext/service/GordiWall/RuleStatus.cs,vnext/service/GordiWall/RulesTransferBody.cs,vnext/service/GordiWall/SetRuleBody.cs	поля=BREAKS:3,4,2;SERVICE_BREAKS:3,4,2
 check	bite-save-phoenix-dryrun-lease.py	файл=scripts/save-phoenix.py
 check	bite-schema-step-wal-tail.py	файл=scripts/migrations/20260808-schema-journal-fingerprint.py
 # мимо: BREAK_TARGET — словарь «поломка → файл» (mezo_stand.py; его пути стоят в «файл=» поимённо)
@@ -365,7 +365,7 @@ ci	bite-memory-keep.py	поломки службы вкладываются в �
 ci	bite-memory-lost.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; образцы всех поломок сверяются до первого случая
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-answer.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки обработчика — замена в копии scripts; anchored сверяет образцы всех поломок до первого случая
-ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
+ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py, scripts/owner_hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
 ci	bite-read-guard.py	поломки — замены в копиях программ контура, двух программ пакета и двух файлов службы; main() сверяет образцы всех поломок до первого случая, прогон без ключа тоже; образец не ровно один — отказ, код 2
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
 ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
@@ -376,6 +376,6 @@ service	bite-memory-keep.py	не-прочитано=2	правки службы 
 service	bite-feed-named.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-memory-read.py	не-прочитано=1	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
 service	bite-read-session.py	не-прочитано=3	правки службы собирает breaks() из таблицы SERVICE_BREAKS; её образцы сверяет строка check этой приёмки (поля=)
-service	bite-house-marks.py	не-прочитано=3	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)
+service	bite-house-marks.py	не-прочитано=4	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)
 service	bite-tool-lease.py	не-прочитано=1	правки службы собирает включение из реестра SERVICE_BREAKS; его образцы сверяет строка check этой приёмки (поля=)
 service	bite-bridge-layouts.py	не-прочитано=1	служебные правки собирает включение из реестра GROUPS_BREAKS; его образцы сверяет строка check этой приёмки (поля=)

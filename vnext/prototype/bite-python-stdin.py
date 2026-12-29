@@ -10,11 +10,12 @@ r"""ПРИЁМКА: вызов Python без программы получает
   ④ отказ называет вызов с его ключами, кроме -i, и печатает три формы; каждая из них проходит
   ⑤ команды во входе нет — молчит
   ⑦ границы, названные в документе: вызов в кавычках, скобках, if, цикле и функции, «$PY -», «python -i файл» — проходит
+  ⑧ перебор форм со знаком ввода или вывода: обработчик судит их так же, как настоящий bash, где вместо Python стоит функция
   ⑥ через entry.py: отказ приходит ответом Claude Code; вызов с программой и та же команда в PowerShell — без ответа
 
     python bite-python-stdin.py [--break]       --break — после случаев нарочные поломки в копии обработчика
 
-⛔ Живого контура не касается: команды — только текст, ни одна не выполняется.
+⛔ Живого контура не касается: команды — только текст. Bash исполняет одни формы ⑧, в каталоге стенда и без Python.
 """
 from __future__ import annotations
 
@@ -47,6 +48,8 @@ WAITS = (
     "cat > a.py <<EOF\nprint(1)\nEOF\npython -", "python \\\n -X utf8 -", "cat > a.txt <<-EOF\n\tтекст\n\tEOF\npython -",
     "env X=1 python -", "MEZO_PIPE_GUARD=off python -", "timeout -s KILL 5 python -", "env -u PYTHONPATH python -",
     "cd x  # don't wait\npython -", "python  # пояснение", "x=$(date); python -", "for x in a b; do ls; done; python -", "exec python -", "exec > a.txt; python -",
+    "python -< /dev/null", "python</dev/null", '"C:/Program Files/py.exe"</dev/null', "python ->o.txt", "python&>o.txt", "python 2> err.txt",
+    "ls;2>err.txt python -", "while read x; do ls; done<a.txt; python -",
 )
 GIVEN = (
     "python a.py", "python -X utf8 -W ignore a.py -", "python -c 1", "python -Ic ''", "python -m pytest", "python -X importtime -c 1",
@@ -55,6 +58,9 @@ GIVEN = (
     "./gen.sh |& python -", "cat a.py | (cd x && python -)", "cat a.py | { cd x; python -; }", "cat a.py | while read x; do cd $x; python -; done",
     'cat a.py | bash -c "sh -c \\"cd x; python -\\""', 'x="$(cat a.py | ssh host "cd x && python -")"',
     "python - \"$(cygpath -w \"$X\")\" <<'EOF'\nprint(1)\nEOF", "exec < a.py; python -",
+    "python -<<'EOF'\nprint(1)\nEOF", "python -<<EOF 2>&1 | tail\n1\nEOF", "python -X utf8 -<<-EOF\n\t1\n\tEOF", "py -3.12 -<<EOF\n1\nEOF",
+    "python -<<<'print(1)'", "python -<a.py", 'python -<"$F"', "python -u<a.py", "python -u -<a.py > out.txt", "python3.12<a.py", "python -O<a.py",
+    "env -u HTTP_PROXY python -<a.py", "timeout 60 python -<a.py", "python 2>err.txt<a.py", "python >&2<a.py", "python &>o.txt<a.py", "exec<a.py; python -",
 )
 NOT_RUN = (
     "which python", "command -v python", "echo python -", "grep -n python a.txt", "pip install python", "python-config --libs", "python/build.sh -",
@@ -69,9 +75,27 @@ UNSEEN = (
     "(cd x && python -)", "x=$( python - )", "x=`cd y; python -`", "for x in a b\ndo\n  cd $x\n  python -\ndone",
     "for x in a b; do if ls; then ls; fi; python -; done", "f() { cd x; python -; }", "f(){ cd x; python -; }",
     "case $x in\n  a) if ls; then ls; fi; python -;;\nesac", "case $x in a) if ls; then ls; fi; python -;; esac",
-    "command python -", "uv run python -", "! python -", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
+    "command python -", "uv run python -", "! python -", "python - <a.py </dev/null", "python - {fd}<a.py", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
 )
 FORMS = "Повтори одной из этих форм:\n"
+# ⑧: вызов × знак × с пробелом и без. Список команд автора полон ровно настолько, насколько он догадлив; что сделает команда, знает bash
+CALLS = ("python", "python -", "python -u", "python -u -", "python -X utf8 -", "python3.12 -", "py -3 -", "python a.py", "python -c 1")
+SIGNS = ("<a.py", "<'a.py'", '<"$F"', "<<<1", "<<EOF", "<<'EOF'", "<<-EOF", "</dev/null", ">o.txt", ">>o.txt", ">|o.txt", "2>&1", ">&2", "&>o.txt",
+         "0<a.py", "00<a.py", "3<a.py", "3<a.py <a.py", "<>a.py", "<a.py>o.txt", ">o.txt<a.py", "2>&1<a.py", ">&2<a.py", "2>o.txt<a.py", "</dev/null>o.txt")
+SHELL = r"""
+F=a.py
+python() {
+  local word value=
+  for word in "$@"; do
+    if [ "$value" ]; then value=; continue; fi
+    case "$word" in -) break ;; -X) value=1 ;; -c) echo given >&9; return ;; -*) ;; *) echo given >&9; return ;; esac
+  done
+  read -r word; case "$word" in ''|NOTHING) echo waits >&9 ;; *) echo given >&9 ;; esac
+}
+python3.12() { python "$@"; }
+py() { python "$@"; }
+while IFS= read -r -d '' form <&8; do echo "#" >&9; eval "$form" < nothing > /dev/null 2>&1; done 8< forms 9> verdicts
+"""
 
 FAILED: list[str] = []
 SHOW = True             # на копии с поломкой случаи не печатаются: их провал — то, чего там ждут
@@ -82,6 +106,33 @@ def case(mark: str, title: str, ok: bool, detail: str) -> None:
         FAILED.append(mark)
     if SHOW:
         print(f"{'✅' if ok else '🔴'} {mark} {title}\n   {detail}")
+
+
+def bash() -> str:
+    """Настоящий bash. В Windows первым в PATH бывает bash подсистемы Linux, поэтому там берём тот, что пришёл с git."""
+    if os.name != "nt":
+        return shutil.which("bash") or ""
+    near_git = Path(shutil.which("git") or "").parents
+    return next((str(up / at) for up in near_git for at in ("bin/bash.exe", "usr/bin/bash.exe") if (up / at).is_file()), "")
+
+
+def ask_bash(stand: Path) -> dict[str, bool]:
+    """Форма команды → ждёт ли в ней Python программу, по ответу bash. Форм, где имя слилось с числом (`python2>&1`), в ответе нет."""
+    shell = bash()
+    if not shell:
+        mezo_stand.refuse("⛔ НЕ ЗАПУСТИЛАСЬ: на машине нет bash, случай ⑧ сличать не с чем")
+    box = stand / "bash"
+    box.mkdir()
+    forms = [call + gap + sign + ("\n1\nEOF" if "EOF" in sign else "") for call in CALLS for sign in SIGNS for gap in ("", " ")]
+    (box / "a.py").write_text("1\n", encoding="utf-8", newline="\n")
+    (box / "nothing").write_text("NOTHING\n", encoding="utf-8", newline="\n")
+    (box / "forms").write_bytes(b"".join(form.encode() + b"\0" for form in forms))
+    (box / "ask.sh").write_text(SHELL, encoding="utf-8", newline="\n")
+    subprocess.run([shell, "--noprofile", "--norc", "ask.sh"], cwd=box, check=True, timeout=300, stdin=subprocess.DEVNULL)
+    said = [part.split() for part in (box / "verdicts").read_text(encoding="utf-8").split("#")[1:]]
+    if len(said) != len(forms):
+        mezo_stand.refuse(f"⛔ НЕ ИЗМЕРЕНО: bash ответил о {len(said)} формах из {len(forms)}")
+    return {form: words == ["waits"] for form, words in zip(forms, said) if words}
 
 
 def through_entry(contour: Path, handler: Path, cmd: str, tool: str = "Bash") -> dict:
@@ -96,7 +147,7 @@ def through_entry(contour: Path, handler: Path, cmd: str, tool: str = "Bash") ->
     return json.loads(r.stdout or b"{}").get("hookSpecificOutput", {}) if r.returncode == 0 else {"код": r.returncode}
 
 
-def judge(handler: Path, stand: Path, entry: bool = True) -> list[str]:
+def judge(handler: Path, stand: Path, truth: dict[str, bool], entry: bool = True) -> list[str]:
     """Случаи на одном файле обработчика; отдаёт метки непрошедших. ⑥ запускает три программы, поломкам прочих случаев он не нужен."""
     FAILED.clear()
     module = runpy.run_path(str(handler))
@@ -132,6 +183,10 @@ def judge(handler: Path, stand: Path, entry: bool = True) -> list[str]:
     held = [cmd for cmd in UNSEEN if ask(cmd)]
     case("⑦", "границы, названные в документе, верны: такой вызов проходит", not held, f"команд {len(UNSEEN)}; остановлены: {shown(held)}")
 
+    wrong = [cmd for cmd, waits in truth.items() if bool(ask(cmd)) != waits]
+    case("⑧", "формы со знаком ввода и вывода судятся так же, как их исполняет bash", bool(truth) and not wrong,
+         f"форм {len(truth)}, без программы {sum(truth.values())}; судит иначе: {shown(wrong[:6])}")
+
     if not entry:
         return list(FAILED)
     contour = stand / "contour"
@@ -157,6 +212,16 @@ BREAKS = (
     ("номер версии в имени не узнан", r"w?[\d.]*(?:", "w?(?:", "①"),
     ("аргументы после «-» приняты за программу", "        elif named:         # после «-» идут аргументы программы\n            continue\n", "", "①"),
     ("ключи без значения приняты за программу", "elif OWN_FLAGS.fullmatch(word):", "elif False:", "①"),
+    ("знак ввода вплотную к ключу принят за ключ", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "②"),
+    ("ввод в другой поток принят за программу", 'redirect[1].strip("0") == "" and ', "", "⑧"),
+    ("ввод в поток 0 не узнан", 'redirect[1].strip("0") == ""', 'redirect[1] == ""', "⑧"),
+    ("поток 0, записанный двумя нулями, принят за другой", 'redirect[1].strip("0") == ""', 'redirect[1] in ("", "0")', "⑧"),
+    ("команда делится на слова только по пробелам", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "⑧"),
+    ("пустое устройство вплотную к ключу принято за программу", 'cmd = FUSED.sub(r"\\1 ", cmd)', "pass", "①"),
+    ("номер потока отделён от знака и принят за программу", r"[^\s<>&;|()\d])\d*)", r"[^\s<>&;|()])\d*)", "①"),
+    ("номер потока сразу после «;» принят за слово", r"[^\s<>&;|()\d]", r"[^\s<>&|()\d]", "①"),
+    ("«&>» вплотную к слову не отделено", "(?=[<>]|&>)", "(?=[<>])", "①"),
+    ("ввод сразу после «>&2» не прочтён", r"(?:(?<=[<>])&|[^\s<>&;|()\d])", r"(?:[^\s<>&;|()\d])", "②"),
     ("совет повторяет ключ -i, и напечатанная форма висит", 'word.replace("i", "")', "word", "④"),
     ("значение ключа обёртки принято за чужую программу", "elif wrapped and word in WRAPPER_VALUE_FLAGS:", "elif False:", "①"),
     ("присваивание после env прячет вызов", "if ASSIGNMENT.match(word):", "if not wrapped and ASSIGNMENT.match(word):", "①"),
@@ -204,7 +269,7 @@ BREAKS = (
 )
 
 
-def breaks(handler: Path, stand: Path) -> int:
+def breaks(handler: Path, stand: Path, truth: dict[str, bool]) -> int:
     global SHOW
     SHOW = False
     text, survived = handler.read_text(encoding="utf-8"), []
@@ -217,7 +282,7 @@ def breaks(handler: Path, stand: Path) -> int:
         folder.mkdir()
         (folder / handler.name).write_text(text.replace(old, new), encoding="utf-8")
         try:
-            failed = judge(folder / handler.name, folder, entry=expected == "⑥")
+            failed = judge(folder / handler.name, folder, truth, entry=expected == "⑥")
         except (KeyError, TypeError) as e:      # так падает обработчик, которому подали вход без команды; иное падение — беда приёмки
             failed = [expected] if expected == "⑤" else [f"упал: {type(e).__name__}"]
         if expected not in failed:
@@ -239,10 +304,11 @@ def main() -> int:
             mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет механизма — {need}")
     print(f"⚖️ испытуется: {handler}")
     stand = mezo_stand.new("bite-python-stdin-")
-    failed = judge(handler, stand)
+    truth = ask_bash(stand)
+    failed = judge(handler, stand, truth)
     print("-" * 76)
     print(f"🔴 НЕ ПРИНЯТО — не прошли случаи: {', '.join(failed)}" if failed else "✅ ПРИНЯТО: вызов Python без программы не запускается")
-    return 1 if failed else breaks(handler, stand) if args.broken else 0
+    return 1 if failed else breaks(handler, stand, truth) if args.broken else 0
 
 
 if __name__ == "__main__":
