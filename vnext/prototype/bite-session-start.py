@@ -2,26 +2,36 @@
 # -*- coding: utf-8 -*-
 r"""ПРИЁМКА: открытый чат сразу видит, что ждёт его роль, и команды в этой сводке исполнимы как напечатаны.
 
-Испытуются scripts/hooks/session_start.py и scripts/last_run.py на стенде: база по схеме пакета, настоящая служба, подложное
+Испытуются scripts/hooks/session_start.py, scripts/last_run.py и scripts/drafts_cleanup.py на стенде: база по схеме пакета, настоящая служба, подложное
 хранилище сессий. Обработчик зовётся через entry.py, как его зовёт Claude Code.
 
-  ① чат ни за кем не записан — одна строка с командой записи и ничего о чужих делах; сессия та же, что у роли, — команда с ролью
-  ② роль, которой ничего не ждёт, — одна строка «ничего не ждёт»
+  ① чат ни за кем не записан — одна строка с командой записи и ничего о чужих делах; без слова владельца команда не
+     исполнится, со словом записывает; сессия та же, что у роли, — команда с ролью
+  ② роль, которой ничего не ждёт, — одна строка «ничего не ждёт» с часом и командой сводки; помощнику — ни слова
   ③ лента: чужие записки за отметкой и сколько из них читать целиком — адресованное, копия, объявление и записка без адресата;
-     своё не в счёт
+     своё не в счёт; число то же, что у сводки непрочитанного
   ④ долгий сон — больше 200 целиком или больше 1000 всего; ровно 200 и ровно 1000 — ещё обычная строка
-  ⑤ куски долгого сна: вместе — весь долг без последних 20, каждый не больше 50, без повторов; предел в команде
-     считает и свои записки: чужих после прохода остаётся ровно 20
+  ⑤ куски долгого сна: вместе — весь долг без последних 20, без повторов, по 50, а помощников не больше 10;
+     предел в команде считает и свои записки: чужих после прохода остаётся ровно 20
   ⑥ объявления с меткой CTA: только чужие и неподтверждённые; напечатанная команда подтверждения исполняется, и строка уходит
-  ⑦ общий прогон: отметки нет · 24 ч назад — молчит · старше суток — сказано, с непрошедшими · отметка испорчена — сказано
+  ⑦ общий прогон: отметки нет · 24 ч назад — молчит · старше суток — сказано, с непрошедшими · отметка испорчена — сказано;
+     чужая отметка за свою не принята
   ⑧ адрес: чат тот же, номер сессии новый — записан, прежний в истории; имя другое — команда, запись не тронута
-  ⑨ адрес: номер верный, хранилища нет, оно чужое или запись в архиве — ни слова и ни правки
+  ⑨ адрес: номер верный, хранилища нет, оно чужое или запись в архиве — ни слова и ни правки; записей две — названы обе
   ⑩ роль перешла в другой чат — прежний чат слышит об этом одну строку, адрес роли не тронут
-  ⑪ чат за двумя ролями — сводка обеих, общий прогон назван один раз, адреса не тронуты
+  ⑪ чат за двумя ролями — сводка обеих, у каждой своя отметка прогона, адреса не тронуты
   ⑫ сводка не двигает отметку прочитанного и не подтверждает объявлений
   ⑬ службы нет или она зависла — причина словами, код 0, чат ждёт не дольше срока
   ⑭ guard-all.py ставит отметку прогона в конце; отметка читается той же программой; место занято — причина, а не падение
   ⑮ напечатанные команды чтения исполняются в той же записи
+  ⑯ уборка черновиков начинается сама: свод несёт оба правила, чат записан за одной ролью, с прошлой прошло больше суток; старт
+     чата её не ждёт, из двух стартов разом убирает один
+  ⑰ итог уборки доходит до своего чата со следующим сообщением человека: перенесённое, отказ, падение — с папкой; нечего
+     убирать или отказ прежний — молчит; оборванная уборка названа один раз
+  ⑱ настоящая scratch-folders.py: старое уехало в подменную корзину, свежее осталось; папка не больше порога — не тронута
+  ⑲ закрытая карточка (done, failed) называет временные каталоги, сохранённые проверками этого чата больше часа назад;
+     напечатанная команда уносит в корзину только их. Подсказка о приёмщике — полная команда, она исполняется как напечатана
+  ⑳ сводка роли называет объявления без подтверждения всем, а папки закрытых чатов — только координатору
 
     python bite-session-start.py [--break]       --break — после случаев нарочные поломки в копиях испытуемых файлов
 
@@ -56,9 +66,10 @@ SCHEMAS = [] if os.environ.get("MEZO_SCRIPTS_ROOT") else sorted(
     (PACK / "schema").glob("mezosync_v*.sql"), key=lambda p: int(p.stem.rpartition("_v")[2]))
 SCRIPTS = PACK / "scripts" if SCHEMAS else mezo_target.scripts_root()
 ME, OTHER, THIRD = "ALPHA", "BETA", "GAMMA"
-CHAT, OLD_CHAT, NEW_CHAT = "aaaa-1111", "bbbb-2222", "cccc-3333"
+CHAT, OLD_CHAT, NEW_CHAT = (f"{letter * 8}-1111-4111-8111-{letter * 12}" for letter in "abc")
 SESSION, STALE = "local_alpha-now", "local_alpha-before"
 START = "🧭 MEZO, старт чата"
+HEAD = r" \(на (\d\d:\d\d) UTC, сводка — (python \S+ --role \w+)\)"
 FEED, SLEEP, CALLS, RUN = "· лента: ", "· лента после долгого сна: ", "· объявлений ждут", "· общий прогон"
 STAMP = "%Y-%m-%d %H:%M:%S"
 
@@ -87,10 +98,12 @@ class Stand:
         self.scripts = root / ".mezosync" / "scripts"
         self.db = root / ".mezosync" / "mezosync.db"
         self.store = root / "sessions"
-        self.mark = root / ".mezosync" / "local" / "guard-all-last.json"
+        self.mark = root / ".mezosync" / "local" / f"guard-all-last.{ME}.json"
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns("__pycache__", "bite-*", "wall-origin.txt"))
-        mezo_stand.copy_tool(HERE / "signal-templates.py" if (HERE / "signal-templates.py").is_file()
-                             else SCRIPTS / "signal-templates.py", root / "vnext-tools")
+        for tool in ("signal-templates.py", "scratch-folders.py", "janitor-stands.py"):
+            mezo_stand.copy_tool(HERE / tool if (HERE / tool).is_file() else SCRIPTS / tool, root / "vnext-tools")
+        self.cleaner = root / "vnext-tools" / "scratch-folders.py"
+        self.marks, self.state = root / ".mezosync" / "local" / "drafts-cleanup", root / ".mezosync" / ".hook-state"
         self.exe = str(mezo_wall.locate(SCRIPTS / "mezo_wall.py"))
         self.service(self.exe)
         self.build()
@@ -120,7 +133,8 @@ class Stand:
         """Роль ALPHA в своём чате, ничего не ждёт: отметка на месте, прогон был только что, адрес верен."""
         self.db.write_bytes(self.seeded)
         self.service(self.exe)
-        shutil.rmtree(self.store, ignore_errors=True)
+        for folder in (self.store, self.marks, self.state):
+            shutil.rmtree(folder, ignore_errors=True)
         self.home(ME, "alpha чат [a1]", SESSION, CHAT)
         self.session(SESSION, CHAT, "alpha чат")
         self.ran(0)
@@ -165,8 +179,9 @@ class Stand:
             con.commit()
 
     def env(self, **extra) -> dict:
-        env = mezo_stand.stand_env(self.root, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", MEZO_SESSION_STORE=str(self.store),
-                                   MEZO_ROLE=ME, **extra)
+        env = mezo_stand.stand_env(self.root, **{
+            "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "MEZO_SESSION_STORE": str(self.store), "MEZO_ROLE": ME,
+            "MEZO_SCRATCH_ROOT": str(self.root / "scratch"), "MEZO_TRASH_DIR": str(self.root / "trash"), **extra})
         env.pop("MEZO_SCRIPTS_ROOT", None)
         return env
 
@@ -174,18 +189,19 @@ class Stand:
         return subprocess.run([sys.executable, str(program), *map(str, args)], input=said, env=self.env(**extra), cwd=self.root,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
-    def start(self, chat: str = CHAT, **extra) -> str:
-        """Что услышал чат: событие «чат начался» — на вход entry.py."""
-        event = {"hook_event_name": "SessionStart", "session_id": chat, "source": "startup", "cwd": str(self.root)}
+    def start(self, chat: str = CHAT, name: str = "SessionStart", more: dict | None = None, **extra) -> str:
+        """Что услышал чат: событие — на вход entry.py. Час и команда сводки в заголовке — в self.heads, а не в ответе."""
+        event = {"hook_event_name": name, "session_id": chat, "source": "startup", "cwd": str(self.root), **(more or {})}
         done = self.run(self.scripts / "hooks" / "entry.py", said=json.dumps(event), **extra)
         self.code = done.returncode
-        out = json.loads(done.stdout or "{}").get("hookSpecificOutput", {})
-        return "\n".join(line for line in out.get("additionalContext", "").splitlines())
+        said = json.loads(done.stdout or "{}").get("hookSpecificOutput", {}).get("additionalContext", "")
+        self.heads = re.findall(HEAD, said)
+        return re.sub(HEAD, "", said)
 
-    def said_command(self, text: str, program: str) -> subprocess.CompletedProcess:
+    def said_command(self, text: str, program: str, **extra) -> subprocess.CompletedProcess:
         """Напечатанная команда, исполненная в той же записи: всё после имени программы до знака препинания."""
-        found = re.search(rf"python (\S*{re.escape(program)})((?: (?:\"[^\"]*\"|[^\s;,—\"]+))*)", text)
-        return self.run(found[1], *shlex.split(found[2])) if found else subprocess.CompletedProcess([], -1, "", "команды нет")
+        found = re.search(rf"python \"?(\S*{re.escape(program)})\"?((?: (?:\"[^\"]*\"|[^\s;,—\"]+))*)", text)
+        return self.run(found[1], *shlex.split(found[2].replace("\\", "/")), **extra) if found else subprocess.CompletedProcess([], -1, "", "команды нет")
 
     def address(self) -> tuple:
         return self.sql("SELECT address, session_id, transcript_id FROM role_sessions WHERE role = ?", ME)[0]
@@ -199,18 +215,36 @@ def nobody(s: Stand) -> None:
     (s.store / "local_new.json").unlink()
     cleared = s.start(NEW_CHAT)
     done = s.said_command(cleared, "signal-templates.py")
+    recorded = s.start(NEW_CHAT)
+    s.fresh()
+    s.session("local_new", NEW_CHAT, "новый чат")
+    take = ["--role", ME, "--set-address", "новый чат [a1b2c3]", "--session-id", "local_new"]
+    before = s.address()
+    alone = s.run(s.root / "vnext-tools" / "signal-templates.py", *take, CLAUDE_CODE_SESSION_ID=NEW_CHAT)
+    kept = s.address() == before
+    word = s.run(s.root / "vnext-tools" / "signal-templates.py", *take, "--owner-word", f"«ты — {ME}» {ago(0)[:16]} UTC",
+                 "--word-hour-reason", "записей чатов на стенде нет", CLAUDE_CODE_SESSION_ID=NEW_CHAT)
     case("①", "чат ни за кем не записан — одна строка с командой записи; сессия роли — команда с ролью", {
         "одна строка": len(unknown.splitlines()) == 1 and unknown.startswith(START),
-        "роль назначает владелец": "Роль назначает владелец" in unknown and "--role <РОЛЬ>" in unknown,
+        "роль назначает владелец": "Роль назначает владелец" in unknown and "--role <РОЛЬ>" in unknown and "--owner-word" in unknown,
+        "без его слова чат роль не берёт": alone.returncode == 2 and kept and "Роль чату назначает владелец" in alone.stdout,
+        "со словом — записан": word.returncode == 0 and s.address() == ("новый чат [a1b2c3]", "local_new", NEW_CHAT),
         "имя и номер сессии чата в команде": '"новый чат [' in unknown and "--session-id local_new" in unknown,
         "чужих дел не названо": "лента" not in unknown,
         "после очистки в команде стоит роль": f"--role {ME} --session-id {SESSION}" in cleared and len(cleared.splitlines()) == 1,
-        "команда исполнилась, и чат узнан": done.returncode == 0 and s.start(NEW_CHAT).startswith(f"{START} роли {ME}")})
+        "команда исполнилась, и чат узнан": done.returncode == 0 and recorded.startswith(f"{START} роли {ME}")})
 
 
 def quiet(s: Stand) -> None:
     said = s.start()
+    heads, now = s.heads, datetime.now(timezone.utc)
+    brief = s.said_command(heads[0][1] if heads else "", "role-brief.py")
+    s.note(to=ME)
+    helper = s.start(more={"agent_id": "a1"})
+    s.sql("UPDATE read_cursors SET last_read_id = (SELECT max(id) FROM messages) WHERE reader_role = ?", ME)
     case("②", "роль, которой ничего не ждёт, — одна строка", {
+        "час — сейчас": bool(heads) and heads[0][0] in {f"{now - timedelta(minutes=m):%H:%M}" for m in (0, 1)},
+        "команда сводки исполнилась": brief.returncode == 0 and ME in brief.stdout, "помощнику — ни слова": helper == "",
         "ровно она": said == f"{START} роли {ME}: ничего не ждёт", "код 0": s.code == 0,
         "номер чата узнан и заглавными": s.start(CHAT.upper()) == said})
 
@@ -221,9 +255,10 @@ def feed(s: Stand) -> None:
     headers = s.start()
     for arguments in ({"to": ME}, {"to": ME, "kind": "cc"}, {"to": OTHER, "broadcast": 1}, {"to": OTHER, "tags": '["ALL"]'}, {"to": "ВСЕМ"}, {}):
         s.note(**arguments)
-    said = s.start()
+    said, digest = s.start(), s.start(name="UserPromptSubmit")
     s.sql("UPDATE read_cursors SET last_read_id = (SELECT max(id) FROM messages) WHERE reader_role = ?", ME)
     case("③", "лента: чужие записки и сколько читать целиком", {
+        "число то же, что у сводки непрочитанного": re.search(rf"{ME}\D+7\b", digest) is not None,
         "чужое другой роли — не целиком": "чужих записок за отметкой 1, целиком читать 0" in headers,
         "адресованное, копия, объявления и без адресата — целиком": "чужих записок за отметкой 7, целиком читать 6" in said,
         "после отметки строки нет": FEED not in s.start()})
@@ -241,6 +276,12 @@ def sleep_bounds(s: Stand) -> None:
 
 
 def pieces(s: Stand) -> None:
+    counts = {}
+    for count in (520, 521, 1500):
+        s.fresh()
+        s.notes(count, ME)
+        counts[count] = [int(b) - int(a) for a, b in re.findall(r"(\d+)–(\d+)", s.start())]
+    s.fresh()
     s.notes(231, ME)
     foreign = [row[0] for row in s.sql("SELECT id FROM messages WHERE writer_role <> ? ORDER BY id", ME)]
     said = s.start()
@@ -248,7 +289,8 @@ def pieces(s: Stand) -> None:
     taken = [[n for n in foreign if first <= n <= last] for first, last in ranges]
     passed = s.said_command(said, "read-messages.py")
     mark = s.sql("SELECT last_read_id FROM read_cursors WHERE reader_role = ?", ME)[0][0]
-    case("⑤", "куски долгого сна: весь долг без последних 20, каждый не больше 50", {
+    case("⑤", "куски долгого сна: весь долг без последних 20, по 50, помощников не больше 10", {
+        "помощников не больше 10": [len(counts[n]) for n in (520, 521, 1500)] == [10, 10, 10],
         "вместе — всё, кроме последних 20": [n for piece in taken for n in piece] == foreign[:-20],
         "по 50, последний — остаток": [len(piece) for piece in taken] == [50, 50, 50, 50, 11],
         "счёт кусков назван": "Кусков 5: " in said and "кусков 5, отмечено" in said,
@@ -280,11 +322,15 @@ def general_run(s: Stand) -> None:
     clean = line()
     s.mark.write_text('{"at": "вчера"}', encoding="utf-8")
     spoiled = line()
-    s.mark.unlink()
+    s.mark.rename(s.mark.with_name(f"guard-all-last.{OTHER}.json"))
+    s.mark.with_name(f"guard-all-last.{OTHER}.json").write_text(json.dumps({"at": ago(1), "total": 48, "failed": []}), encoding="utf-8")
+    foreign = line()
+    s.mark.with_name(f"guard-all-last.{OTHER}.json").unlink()
     case("⑦", "общий прогон: нет отметки, свежая, старше суток, испорченная", {
         "суток не прошло — молчит": day == "", "старше суток — час и непрошедшие": "24 ч назад, не прошли 2: чистые деревья, лента" in old,
         "непрошедших не было — сказано": "прошли все" in clean, "испорченная названа": "отметка не читается" in spoiled,
-        "отметки нет — сказано": "отметки нет" in line(), "команда названа": "guard-all.py" in old})
+        "чужая за свою не принята": "твоей отметки нет" in foreign,
+        "отметки нет — сказано": "твоей отметки нет" in line(), "команда названа": "guard-all.py" in old})
 
 
 def new_number(s: Stand) -> None:
@@ -295,7 +341,7 @@ def new_number(s: Stand) -> None:
     s.home(ME, "другое имя [a1]", STALE, CHAT)
     named = s.start()
     case("⑧", "чат тот же, номер сессии новый — записан; имя другое — команда", {
-        "номер записан, адрес и чат прежние": written == ("alpha чат [a1]", SESSION, CHAT), "сказано об этом": f"записан новый: {SESSION}" in said,
+        "номер записан, адрес и чат прежние": written == ("alpha чат [a1]", SESSION, CHAT), "сказано об этом": f"был {STALE}, стал {SESSION}" in said,
         "прежний номер в истории": kept == [(STALE,)], "второй раз молчит": again == f"{START} роли {ME}: ничего не ждёт",
         "имя другое — запись не тронута": s.address() == ("другое имя [a1]", STALE, CHAT),
         "команда с именем и номером": f'--set-address "alpha чат [' in named and f"--session-id {SESSION}" in named})
@@ -314,7 +360,7 @@ def silent_address(s: Stand) -> None:
     shutil.rmtree(s.store)
     case("⑨", "адрес сверить не с чем или он верен — ни слова и ни правки", {
         "номер верный": right == empty, "хранилище чужое": foreign == empty, "запись в архиве": archived == empty,
-        "записей две": twins == empty, "хранилища нет": s.start() == empty, "запись не тронута": s.address()[1] == STALE})
+        "записей две — названы обе": "local_twin-1" in twins and "local_twin-2" in twins, "хранилища нет": s.start() == empty, "запись не тронута": s.address()[1] == STALE})
 
 
 def moved(s: Stand) -> None:
@@ -331,11 +377,10 @@ def moved(s: Stand) -> None:
 def two_roles(s: Stand) -> None:
     s.home(OTHER, "beta чат [b1]", STALE, CHAT)
     s.note(writer=THIRD, to=OTHER)
-    s.mark.unlink()
     said = s.start()
     case("⑪", "чат за двумя ролями — сводка обеих", {
         "сказано, что их две": f"сразу за ролями {ME}, {OTHER}" in said, "сводка каждой": all(f"{START} роли {r}: " in said for r in (ME, OTHER)),
-        "общий прогон — один раз": said.count(RUN) == 1, "адреса не тронуты": s.sql("SELECT count(*) FROM role_sessions_history")[0][0] == 0
+        "отметка прогона у каждой своя": said.count(RUN) == 1 and said.index(RUN) > said.index(f"роли {OTHER}: "), "адреса не тронуты": s.sql("SELECT count(*) FROM role_sessions_history")[0][0] == 0
         and s.sql("SELECT session_id FROM role_sessions WHERE role = ?", OTHER) == [(STALE,)]})
 
 
@@ -365,17 +410,21 @@ def no_service(s: Stand) -> None:
 def mark_of_run(s: Stand) -> None:
     probe = s.root / "probe.py"
     probe.write_text("import json, sys\nsys.path.insert(0, sys.argv[1])\nimport last_run\n"
-                     "print(json.dumps([last_run.write(sys.argv[2], 3, ['а'], ['б'], {'в'}), *last_run.read(sys.argv[2])]))\n", encoding="utf-8")
-    refused, mark, trouble = json.loads(s.run(probe, s.scripts, s.db, CLAUDE_CODE_SESSION_ID="ЧАТ-1").stdout)
+                     "role = last_run.role_here(sys.argv[2])\n"
+                     "print(json.dumps([last_run.write(sys.argv[2], role, 3, ['а'], ['б'], {'в'}), *last_run.read(sys.argv[2], role), role]))\n", encoding="utf-8")
+    refused, mark, trouble, role = json.loads(s.run(probe, s.scripts, s.db, CLAUDE_CODE_SESSION_ID="ЧАТ-1").stdout)
+    by_chat = json.loads(s.run(probe, s.scripts, s.db, CLAUDE_CODE_SESSION_ID=CHAT, MEZO_ROLE="").stdout)[3]
+    unknown = json.loads(s.run(probe, s.scripts, s.db, CLAUDE_CODE_SESSION_ID=NEW_CHAT, MEZO_ROLE="").stdout)[3]
     left = [p.name for p in s.mark.parent.iterdir() if p.name.endswith(".tmp")]
     s.mark.unlink()
     s.mark.mkdir()                      # место отметки занято каталогом — записать нельзя
-    busy, _mark, unread = json.loads(s.run(probe, s.scripts, s.db).stdout or '["", null, ""]')
+    busy, _mark, unread, _role = json.loads(s.run(probe, s.scripts, s.db).stdout or '["", null, "", ""]')
     s.mark.rmdir()
     tail = (s.scripts / "guard-all.py").read_text(encoding="utf-8").rsplit("last_run.write(", 1)
     case("⑭", "отметка прогона: записана целиком, читается, отказ — словами", {
         "записана и прочитана": not refused and not trouble and {k: v for k, v in mark.items() if k != "at"} == {
             "chat": "чат-1", "total": 3, "failed": ["а"], "unchecked": ["б"], "skipped": ["в"]},
+        "роль — из среды, иначе по чату, иначе ничья": [role, by_chat, unknown] == [ME, ME, ""],
         "час — сейчас": mark and abs((datetime.now(timezone.utc) - datetime.strptime(mark["at"], STAMP).replace(tzinfo=timezone.utc))
                                      .total_seconds()) < 60,
         "черновиков не осталось": not left, "место занято — причина, и чтение её называет": bool(busy) and bool(unread),
@@ -394,10 +443,268 @@ def commands(s: Stand) -> None:
         "set-rule.py знает этот ключ": "unrecognized" not in order.stderr and order.returncode in (0, 1)})
 
 
+FAKE = """import json, os, pathlib, sys, time
+here = pathlib.Path(__file__).parent
+with open(here / "calls.txt", "a", encoding="utf-8") as f:
+    f.write(json.dumps([os.environ.get("MEZO_ROLE"), os.environ.get("CLAUDE_CODE_SESSION_ID"), sys.argv[1:]]) + "\\n")
+until = time.monotonic() + 30
+while (here / "hold").exists() and time.monotonic() < until:
+    time.sleep(0.05)
+code, text = json.loads((here / "answer.json").read_text(encoding="utf-8"))
+sys.stdout.reconfigure(encoding="utf-8")
+print(text)
+sys.exit(code)
+"""
+QUIET = (0, "ИТОГ УБОРКИ: перенесено 0 папок")
+
+
+class Cleaner:
+    """Подставная scratch-folders.py: пишет, как её позвали, и отвечает заданным. Настоящая возвращается на выходе."""
+
+    def __init__(self, s: Stand):
+        self.s, self.real = s, s.cleaner.read_bytes()
+        self.calls, self.hold = s.cleaner.with_name("calls.txt"), s.cleaner.with_name("hold")
+
+    def __enter__(self):
+        self.s.cleaner.write_text(FAKE, encoding="utf-8")
+        self.answer(*QUIET)
+        with closing(sqlite3.connect(self.s.db)) as con:
+            for key in ("stand-lives-while-needed", "own-scratch-folders"):
+                con.execute("INSERT INTO rules (rule_key, body, locked_by, status) VALUES (?, 'текст', 'coord', 'active')", (key,))
+            con.commit()
+        return self
+
+    def __exit__(self, *_):
+        self.hold.unlink(missing_ok=True)
+        self.settle()
+        self.s.cleaner.write_bytes(self.real)
+        self.calls.unlink(missing_ok=True)
+
+    def answer(self, code: int, text: str) -> None:
+        self.s.cleaner.with_name("answer.json").write_text(json.dumps([code, text]), encoding="utf-8")
+
+    def settle(self) -> list:
+        settle(self.s)
+        return [json.loads(line) for line in self.calls.read_text(encoding="utf-8").splitlines()] if self.calls.exists() else []
+
+    def count(self, **start) -> int:
+        """Сколько уборок начал один старт чата."""
+        before = len(self.settle())
+        self.s.start(**start)
+        return len(self.settle()) - before
+
+
+def settle(s: Stand) -> None:
+    """Дождаться конца начатых уборок."""
+    until = time.monotonic() + 60
+    while time.monotonic() < until and any(not json.loads(p.read_text(encoding="utf-8"))["ended"] for p in s.marks.glob("*.json")):
+        time.sleep(0.05)
+
+
+def aged(s: Stand, hours: float, **more) -> None:
+    """Последняя уборка роли будто началась столько часов назад."""
+    last = max(s.marks.glob(f"{ME}-*.json"), key=lambda p: int(p.stem.rpartition("-")[2]))
+    last.write_text(json.dumps({**json.loads(last.read_text(encoding="utf-8")), "at": ago(hours), **more}), encoding="utf-8")
+
+
+def cleaning_starts(s: Stand) -> None:
+    rule = " WHERE rule_key = 'own-scratch-folders'"
+    plain = s.start()
+    unruled = plain == f"{START} роли {ME}: ничего не ждёт" and not s.marks.exists()
+    with Cleaner(s) as cleaner:
+        s.sql(f"UPDATE rules SET status = 'revoked', revoked_at = ?, revoked_by = 'coord', revoked_reason = 'проба'{rule}", ago(1))
+        revoked = cleaner.count()
+        s.sql(f"UPDATE rules SET status = 'active', revoked_at = NULL, revoked_by = NULL, revoked_reason = NULL{rule}")
+        unknown = cleaner.count(chat=NEW_CHAT)
+        s.home(OTHER, "beta чат [b1]", STALE, CHAT)
+        two = cleaner.count()
+        s.sql("DELETE FROM role_sessions WHERE role = ?", OTHER)
+        cleaner.hold.touch()
+        s.start(more={"source": "compact"}, MEZO_ROLE="")
+        waited = [json.loads(p.read_text(encoding="utf-8"))["ended"] for p in s.marks.glob("*.json")]
+        cleaner.hold.unlink()
+        calls, again = cleaner.settle(), cleaner.count()
+        aged(s, 23.9)
+        same_day = cleaner.count()
+        aged(s, 24.1)
+        next_day = cleaner.count(more={"source": "resume"})
+        aged(s, 25)
+        third, left = cleaner.count(), len(list(s.marks.glob("*.json")))
+        probe = s.root / "twice.py"
+        probe.write_text("import pathlib, sys\nsys.path.insert(0, sys.argv[1])\nimport drafts_cleanup as d, mezo_read\n"
+                         "d.marks, started = (lambda *a: []), []\nd.launch = lambda *a: started.append(a)\n"
+                         f"con = mezo_read.connect(sys.argv[2], mezo_read.__file__, quiet=True)\n"
+                         f"[d.at_start(con, pathlib.Path(sys.argv[2]), '{THIRD}', '{NEW_CHAT}') for _ in 'аб']\nprint(len(started))\n",
+                         encoding="utf-8")
+        raced = s.run(probe, s.scripts, s.db).stdout.strip()
+        for mark in s.marks.glob(f"{THIRD}-*.json"):
+            mark.unlink()
+    case("⑯", "уборка черновиков начинается сама, раз в сутки, и чат её не ждёт", {
+        "правил в своде нет — не начата": unruled, "одно снято — не начата": revoked == 0, "чат ничей — не начата": unknown == 0,
+        "чат за двумя ролями — не начата": two == 0, "после сжатия начата одна, старт её не ждал": len(calls) == 1 and waited == [""],
+        "роль, чат и порог переданы": calls[:1] == [[ME, CHAT, ["--role", ME, "--apply", "--over-gb", "2"]]],
+        "второй старт и 23,9 ч — нет": again == same_day == 0, "24,1 ч — да": next_day == 1 == third, "прежние отметки не копятся": left == 2,
+        "из двух стартов разом убирает один": raced == "1"})
+
+
+def cleaning_told(s: Stand) -> None:
+    folder = "   📂 новая раскладка: C:/папка/черновиков"
+    refusal = f"{folder}\nИТОГ УБОРКИ: перенесено 1 папок · отказов 1\n⛔ отказы:\n   старьё · не влезает в корзину"
+    heard = {}
+
+    def day(name: str, *answer) -> None:
+        cleaner.answer(*answer)
+        aged(s, 25) if s.marks.exists() else None
+        s.start()
+        cleaner.settle()
+        heard[name] = s.start(name="UserPromptSubmit")
+    with Cleaner(s) as cleaner:
+        day("нечего убирать", *QUIET)
+        day("отказ", 1, refusal)
+        day("тот же отказ", 1, refusal)
+        day("перенесено", 0, f"{folder}\nИТОГ УБОРКИ: перенесено 3 папок")
+        day("не начата", 2, "⛔ УБОРКА НЕ НАЧАТА: корзина не проверена")
+        day("упала", 1, "Traceback\nValueError: беда")
+        day("своей папки не нашла", 0, "папок короткой раскладки 2\n👉 команда: scratch-folders.py --folder <ПУТЬ>")
+        day("длинный итог", 1, "\n".join([f"{folder}", "ИТОГ УБОРКИ: перенесено 1 папок", *(f"   папка {n}" for n in range(30))]))
+        s.start(OLD_CHAT, name="UserPromptSubmit")
+        aged(s, 1, ended="", pid=0)
+        broken_off, once = s.start(), s.start()
+        aged(s, 1, ended="", pid=os.getpid())
+        alive = s.start()
+        aged(s, 0.5 / 60, ended="", pid=0)
+        fresh = s.start()
+        aged(s, 0, ended="да", pid=0)
+    clean = f"{START} роли {ME}: ничего не ждёт"
+    case("⑰", "итог уборки доходит до чата со следующим сообщением человека", {
+        "нечего убирать — молчит": "🧹" not in heard["нечего убирать"], "отказ — с папкой и причиной": all(
+            x in heard["отказ"] for x in ("🧹 MEZO, черновики роли", "C:/папка/черновиков", "не влезает в корзину")),
+        "отказ прежний — молчит": "🧹" not in heard["тот же отказ"], "перенесённое названо": "перенесено 3 папок" in heard["перенесено"],
+        "не начата — причина": "корзина не проверена" in heard["не начата"], "упала — код и последняя строка": "код 1: ValueError: беда" in heard["упала"],
+        "папку без номера чата назовёт чат": "--folder <ПУТЬ>" in heard["своей папки не нашла"],
+        "длинный итог обрезан, остаток назван": "папка 12" in heard["длинный итог"] and "папка 13" not in heard["длинный итог"]
+        and "ещё строк 17" in heard["длинный итог"],
+        "оборванная названа один раз": "уборка черновиков оборвалась: начата " in broken_off and "scratch-folders.py" in broken_off and once == clean,
+        "идущая и только что начатая — молчит": alive == clean == fresh})
+
+
+def cleaning_real(s: Stand) -> None:
+    drafts, trash = s.root / "scratch" / "0123456789abcdef" / CHAT / "scratchpad", s.root / "trash"
+    old, new = "o", "n"                 # коротко: путь длиннее 260 знаков настоящая программа не трогает
+
+    def fill() -> None:
+        for folder in (drafts, trash):
+            shutil.rmtree(folder, ignore_errors=True)
+        trash.mkdir()
+        for name in (old, new):
+            (drafts / name).mkdir(parents=True)
+            (drafts / name / "x").write_bytes(b"x" * (3 * 2 ** 20 if name == old else 0))
+        for path in (drafts / old / "x", drafts / old):
+            os.utime(path, (time.time() - 5 * 3600,) * 2)
+
+    def moved(limit: float) -> bool:
+        fill()
+        done = s.run(s.cleaner, "--role", ME, "--apply", "--over-gb", limit, CLAUDE_CODE_SESSION_ID=CHAT)
+        return done.returncode == 0 and (trash / old).is_dir() and not (drafts / old).exists() and (drafts / new).is_dir()
+    with Cleaner(s) as cleaner:
+        s.cleaner.write_bytes(cleaner.real)
+        above, equal = moved(2.9 / 1024), moved(3 / 1024)
+        kept = (drafts / old).is_dir()
+        alone = s.run(s.cleaner, "--role", ME, "--over-gb", 1)
+        fill()
+        program = s.scripts / "drafts_cleanup.py"
+        text = program.read_text(encoding="utf-8")
+        program.write_text(text.replace("OVER_GB = 2\n", "OVER_GB = 0.001\n"), encoding="utf-8")
+        try:
+            s.start(more={"source": "compact"}, MEZO_ROLE="")
+            settle(s)
+        finally:
+            program.write_text(text, encoding="utf-8")
+        said = s.start(name="UserPromptSubmit")
+    case("⑱", "настоящая уборка: старое — в подменной корзине, свежее на месте, малая папка не тронута", {
+        "папка больше порога — старое уехало, свежее осталось": above, "ровно порог — не тронута": not equal and kept,
+        "порог без --apply — отказ": alone.returncode == 2 and "--over-gb" in alone.stdout,
+        "со старта чата — то же": (trash / old).is_dir() and (drafts / new).is_dir(),
+        "чат об этом услышал": "перенесено 1 папок" in said and drafts.name in said})
+
+
+def card_closed(s: Stand) -> None:
+    temp, trash, backlog = s.root / "t", s.root / "b", s.scripts / "backlog.py"
+    for folder in (temp, trash):
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+    probe = s.root / "vnext-tools" / "keep-probe.py"
+    probe.write_text('import mezo_stand\nfolder = mezo_stand.new("keep-probe-")\n(folder / "x").write_text("x")\nprint(folder)\n'
+                     "raise SystemExit(mezo_stand.finish(1))\n", encoding="utf-8")
+    place = {"TMP": str(temp), "TEMP": str(temp), "TMPDIR": str(temp), "MEZO_STAND_TEST_BIN": str(trash), "CLAUDE_CODE_SESSION_ID": CHAT}
+
+    def keep(chat: str, hours: float) -> Path:
+        """Каталог, который сохранила провалившаяся проверка чата."""
+        folder = Path(s.run(probe, chat, hours, **{**place, "CLAUDE_CODE_SESSION_ID": chat}).stdout.splitlines()[0])
+        label, at = folder / ".mezo_stand_kept", time.time() - hours * 3600
+        label.write_text(re.sub(r"at_ts=.*", f"at_ts={at}", label.read_text(encoding="utf-8")), encoding="utf-8")
+        for path in (folder / "x", label, folder):
+            os.utime(path, (at, at))
+        return folder
+
+    def card(status: str, *more, db=None) -> subprocess.CompletedProcess:
+        where = ["--db", db] if db else []
+        s.run(backlog, *where, "add", "--role", ME, "--actor", ME, "--title", "проба", "--body", "тело", "--done-when", "сделано")
+        with closing(sqlite3.connect(db or s.db)) as con:
+            number = con.execute("SELECT max(id) FROM backlog").fetchone()[0]
+        return s.run(backlog, *where, "status", number, status, "--actor", ME, *more, **place)
+    closed = ("--events", "none", "--note", "проба")
+    old, young, foreign = keep(CHAT, 1.1), keep(CHAT, 0.9), keep(OLD_CHAT, 3)
+    done, failed, handed = card("done", *closed), card("failed", *closed), card("in_review")
+    beside = s.root / "beside.db"
+    shutil.copyfile(s.db, beside)
+    other = card("in_review", db=beside)
+    swept = s.said_command(done.stdout, "janitor-stands.py", **place)
+    named = s.said_command(handed.stdout, "backlog.py")
+    case("⑲", "закрытая карточка называет свои временные каталоги, команда уносит только их", {
+        "done и failed: назван один каталог": all("временных каталогов: 1." in x.stdout and x.returncode == 0 for x in (done, failed)),
+        "сдача на приёмку — молчит": "🧹" not in handed.stdout and handed.returncode == 0,
+        "команда унесла свой старый": swept.returncode == 0 and not old.exists() and len(list(trash.iterdir())) == 1,
+        "свежий и чужой на месте": young.is_dir() and foreign.is_dir(),
+        "подсказка о приёмщике — полной командой": f"python {backlog.resolve().as_posix()} status" in handed.stdout and "--db" not in handed.stdout,
+        "она исполнилась": named.returncode == 0 and "приёмщик: любая, не писавшая правку" in named.stdout,
+        "база названа, когда она не своя": f"backlog.py --db {beside.as_posix()} status" in other.stdout})
+
+
+def brief(s: Stand) -> None:
+    def said(role: str = ME) -> str:
+        return s.run(s.scripts / "role-brief.py", "--role", role).stdout
+    calls, folders = "📢 ОБЪЯВЛЕНИЯ БЕЗ ТВОЕГО ПОДТВЕРЖДЕНИЯ: ", "🧹 ЧЕРНОВЫЕ ПАПКИ ЗАКРЫТЫХ ЧАТОВ: "
+    calm = said()
+    s.note(tags='["CTA"]'), s.note(writer=THIRD, tags='["CTA"]')
+    waiting = said()
+    done = s.said_command(waiting.partition("подтверди: ")[2], "read-broadcasts.py")
+    after = said()
+    shutil.rmtree(s.root / "scratch", ignore_errors=True)
+    s.sql("UPDATE roles SET lifecycle_reason = 'координатор контура' WHERE role = ?", ME)
+    for chat in (OLD_CHAT, NEW_CHAT):
+        s.sql("INSERT INTO role_sessions_history (role, address, noted_at, noted_by, source, superseded_by, transcript_id) "
+              "VALUES (?, 'прежний', ?, ?, 'self', ?, ?)", OTHER, ago(5), OTHER, OTHER, chat)
+    for chat in (CHAT, OLD_CHAT, NEW_CHAT, CHAT.replace("a", "d")):
+        (s.root / "scratch" / "0123456789abcdef" / chat / "scratchpad").mkdir(parents=True)
+        if chat != NEW_CHAT:
+            (s.root / "scratch" / "0123456789abcdef" / chat / "scratchpad" / "x").write_text("x")
+    mine, theirs = said(), said(OTHER)
+    listed = s.said_command(mine, "scratch-folders.py")
+    case("⑳", "сводка роли: объявления — всем, папки закрытых чатов — координатору", {
+        "ждать нечего — строк нет": calls not in calm and folders not in calm and "НЕ ПРОЧИТАН" not in calm + waiting + mine + theirs,
+        "объявления названы": f"{calls}2," in waiting, "подтвердила — строка ушла": done.returncode == 0 and calls not in after,
+        "координатору — одна папка": f"{folders}1 " in mine, "остальным — ни слова": folders not in theirs,
+        "команда показывает её размер": listed.returncode == 0 and OLD_CHAT in listed.stdout})
+
+
 CASES = {"①": nobody, "②": quiet, "③": feed, "④": sleep_bounds, "⑤": pieces, "⑥": broadcasts, "⑦": general_run, "⑧": new_number,
-         "⑨": silent_address, "⑩": moved, "⑪": two_roles, "⑫": untouched, "⑬": no_service, "⑭": mark_of_run, "⑮": commands}
+         "⑨": silent_address, "⑩": moved, "⑪": two_roles, "⑫": untouched, "⑬": no_service, "⑭": mark_of_run, "⑮": commands, "⑯": cleaning_starts,
+         "⑰": cleaning_told, "⑱": cleaning_real,
+         "⑲": card_closed, "⑳": brief}
 
 HANDLER, MARK, ENTRY = "hooks/session_start.py", "last_run.py", "guard-all.py"
+TAKE, CLEAN, FOLDERS = "../../vnext-tools/signal-templates.py", "drafts_cleanup.py", "../../vnext-tools/scratch-folders.py"
 # что сломано · файл · образец · замена · случай, который обязан не пройти
 BREAKS = (
     ("незаписанному чату показаны дела первой роли", HANDLER, "        if not roles:\n", "        roles = roles or [min(home)]\n        if not roles:\n", "①"),
@@ -420,18 +727,64 @@ BREAKS = (
     ("номер сессии не записан", HANDLER, "    con.mark(", "    (lambda *a, **k: None)(", "⑧"),
     ("чужое хранилище принято за своё", HANDLER, "mezo_sessions.trusted(mezo_sessions.read_store())", "mezo_sessions.read_store()", "⑨"),
     ("архивная запись принята за живую", HANDLER, " and not s.archived]", "]", "⑨"),
-    ("из двух записей взята первая", HANDLER, "here[0] if len(here) == 1", "here[0] if here", "⑨"),
+    ("из двух записей взята первая", HANDLER, "    if len(here) > 1:", "    if len(here) > 9:", "⑨"),
     ("прежний чат роли считается её чатом", HANDLER, '.strip().lower() != chat:', '.strip().lower() == "":', "⑩"),
     ("о двух ролях не сказано", HANDLER, "if len(roles) > 1:", "if len(roles) > 2:", "⑪"),
-    ("общий прогон назван каждой роли", HANDLER, "            if role == roles[0]:\n", "            if True:\n", "⑪"),
-    ("у двух ролей адрес правится", HANDLER, "            if len(roles) == 1:\n", "            if True:\n", "⑪"),
+    ("чужая отметка прогона принята за свою", MARK, "guard-all-last.{role or NOBODY}.json", "guard-all-last.json", "⑦"),
+    ("у двух ролей адрес правится", HANDLER, "        if len(roles) == 1:\n", "        if True:\n", "⑪"),
+    ("помощник слышит сводку роли", HANDLER, ' or event.get("agent_id")', "", "②"),
+    ("команда сводки без роли", HANDLER, "{tool('role-brief.py')} --role {role})", "{tool('role-brief.py')} --role НИКТО)", "②"),
+    ("помощников сколько выйдет", HANDLER, "HELPERS = 10 ", "HELPERS = 99 ", "⑤"),
+    ("роль берётся без слова владельца", TAKE, '    if not (a.owner_word or "").strip():', "    if False:", "①"),
+    ("прогон чата без MEZO_ROLE остался ничьим", MARK, "    return roles[0] if len(roles) == 1", "    return roles[0] if len(roles) == 9", "⑭"),
     ("сводка сама подтверждает объявления", HANDLER, "    waiting = con.named(\"feed-calls-waiting\", role=role).fetchall()\n",
      "    waiting = con.named(\"feed-calls-waiting\", role=role).fetchall()\n    con.execute(\"DELETE FROM chat_seen\")\n", "⑫"),
     ("зависшую службу ждут без срока", HANDLER, "done.wait(LIMIT_S)", "done.wait(60)", "⑬"),
     ("без службы чат слышит «ничего не ждёт»", HANDLER, 'f"🧭 MEZO, старт чата: сводка не снята — {e}"', '"🧭 MEZO, старт чата: ничего не ждёт"', "⑬"),
     ("отказ записи отметки роняет прогон", MARK, "    except OSError as error:\n        draft", "    except ZeroDivisionError as error:\n        draft", "⑭"),
     ("непрошедшие в отметку не попали", MARK, '"failed": list(failed)', '"failed": []', "⑭"),
-    ("общий прогон отметки не ставит", ENTRY, "    refused = last_run.write(DB, len(RESULTS), bad,", "    refused = (lambda *a: '')(DB, len(RESULTS), bad,", "⑭"),
+    ("общий прогон отметки не ставит", ENTRY, "    refused = last_run.write(DB, last_run.role_here(DB), len(RESULTS), bad,", "    refused = (lambda *a: '')(DB, len(RESULTS), bad,", "⑭"),
+    ("уборка идёт и без правил свода", CLEAN, "    if any(con.named(", "    if False and any(con.named(", "⑯"),
+    ("уборка у чата с двумя ролями", HANDLER, "        if len(roles) == 1:\n            yield from address(con, roles[0], chat, home[roles[0]])\n",
+     "        if len(roles) == 1:\n            yield from address(con, roles[0], chat, home[roles[0]])\n        if roles:\n", "⑯"),
+    ("уборка чаще раза в сутки", CLEAN, "EVERY_H = 24\n", "EVERY_H = 23\n", "⑯"),
+    ("уборка реже раза в сутки", CLEAN, "EVERY_H = 24\n", "EVERY_H = 25\n", "⑯"),
+    ("два старта разом — две уборки", CLEAN, 'open(place, "x", encoding', 'open(place, "w", encoding', "⑯"),
+    ("роль уборке не передана", CLEAN, "env = dict(os.environ, MEZO_ROLE=role, CLAUDE_CODE_SESSION_ID=chat, ", "env = dict(os.environ, ", "⑯"),
+    ("порог уборке не передан", CLEAN, ',\n                           "--over-gb", str(OVER_GB)]', "]", "⑯"),
+    ("прежние отметки копятся", CLEAN, "        old.unlink(missing_ok=True)", "        pass", "⑯"),
+    ("старт чата ждёт конца уборки", CLEAN, "        subprocess.Popen(command, creationflags=APART | OUT_OF_JOB, **quiet)\n        return\n" if os.name == "nt"
+     else "        subprocess.Popen(command, start_new_session=True, **quiet)\n        return\n",
+     "        subprocess.run(command, **quiet)\n        return\n", "⑯"),
+    ("итог до чата не дошёл", CLEAN, "    if said and said != before:", "    if said and said == before:", "⑰"),
+    ("прежний отказ повторён", CLEAN, "    if said and said != before:", "    if said:", "⑰"),
+    ("папка в итоге не названа", CLEAN, "else folders + lines[start:]", "else lines[start:]", "⑰"),
+    ("итог «нечего убирать» назван", CLEAN, 'if done.returncode == 0 and "перенесено 0 " in lines[start] else', "if False else", "⑰"),
+    ("оборванная уборка не названа", CLEAN, '    if mark and not mark["ended"]:', "    if False:", "⑰"),
+    ("только что начатая принята за оборванную", CLEAN, "STARTING_S = 60 ", "STARTING_S = 1 ", "⑰"),
+    ("идущая принята за оборванную", CLEAN, "mezo_stand._pid_alive(mark[\"pid\"])", "False", "⑰"),
+    ("причина падения не названа", CLEAN, "return folders + (refusals or [", "return folders + (refusals or [][:0] and [", "⑰"),
+    ("длинный итог целиком", CLEAN, "LINES = 15 ", "LINES = 99 ", "⑰"),
+    ("ровно порог — уже уборка", FOLDERS, "total_disk <= args.over_gb * GB", "total_disk < args.over_gb * GB", "⑱"),
+    ("порог забыт", FOLDERS, "    if args.over_gb is not None and total_disk", "    if False and total_disk", "⑱"),
+    ("порог без --apply молчит", FOLDERS, "    if args.over_gb is not None and not args.apply:", "    if False:", "⑱"),
+    ("чат в метку каталога не записан", "../../vnext-tools/mezo_stand.py", 'chat=os.environ.get("CLAUDE_CODE_SESSION_ID", ""))', 'chat="")', "⑲"),
+    ("названы и каталоги моложе часа", "mezo_stand.py", 'float(fields["at_ts"]) > SIGN_FRESH_S:', 'float(fields["at_ts"]) > 0:', "⑲"),
+    ("каталог старше часа не назван", "mezo_stand.py", 'float(fields["at_ts"]) > SIGN_FRESH_S:', 'float(fields["at_ts"]) > 2 * SIGN_FRESH_S:', "⑲"),
+    ("названы каталоги чужих чатов", "mezo_stand.py", '(fields.get("chat"), fields.get("stand")) == (chat, _real(temp / name))',
+     'fields.get("stand") == _real(temp / name)', "⑲"),
+    ("провал карточки закрытием не считается", "backlog.py", 'None) in ("done", "failed"):', 'None) in ("done",):', "⑲"),
+    ("каталоги названы и при сдаче на приёмку", "backlog.py", 'None) in ("done", "failed"):', "None):", "⑲"),
+    ("команда уносит и чужие каталоги", "../../vnext-tools/janitor-stands.py", " or (own is not None and d not in own):", ":", "⑲"),
+    ("свой каталог ждёт общего срока", "../../vnext-tools/janitor-stands.py", "a.all = a.all or own is not None", "a.all = a.all", "⑲"),
+    ("подсказка о приёмщике — коротким именем", "backlog.py", '        "tool": f"python', '        "tools": f"python', "⑲"),
+    ("в подсказке не названа чужая база", "backlog.py", 'f" --db {Path(a.db).as_posix()}"),', '""),', "⑲"),
+    ("сводка молчит об объявлениях", "role-brief.py", '    section("объявления", broadcasts, out)', "    pass", "⑳"),
+    ("папки закрытых чатов названы всем", "role-brief.py", "        if find_coordinator(conn)[0] != role:", "        if False:", "⑳"),
+    ("координатор о папках не узнал", "role-brief.py", '    section("папки закрытых чатов", closed_folders, out)', "    pass", "⑳"),
+    ("папка живого чата среди закрытых", FOLDERS, "if chat.lower() not in owners and (", "if (", "⑳"),
+    ("чат чужого контура среди закрытых", FOLDERS, "(name == contour or chat.lower() in known) and not linked", "not linked", "⑳"),
+    ("пустая папка среди закрытых", FOLDERS, "sp.is_dir() and any(sp.iterdir()):", "sp.is_dir():", "⑳"),
     ("ключ приложения в команде неверен", HANDLER, "--annex, раздел", "--приложение, раздел", "⑮"),
 )
 

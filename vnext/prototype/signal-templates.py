@@ -62,6 +62,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import io
 import os
@@ -87,6 +88,7 @@ import mezo_sessions  # noqa: E402 — сверка адреса/session_id с �
 # проверить по session_id (его нет, нет хранилища сессий или сессии в нём нет). Живой
 # session_id делает адрес годным при любом возрасте — см. check_session ниже.
 VALID_HOURS = 24
+OWNER_WORD_FORM = '--owner-word "«слова владельца дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC"'
 
 # 🔴 АДРЕС БЕЗ РАЗЛИЧИТЕЛЯ В СКОБКАХ УКАЗЫВАЕТ НА НЕСКОЛЬКО РАЗГОВОРОВ СРАЗУ.
 # Находка COORD при первом же взгляде на перечень сессий (05.09 18:15 UTC): имя «atlas-17»
@@ -330,6 +332,38 @@ def absent_words(session_id, session: SessionCheck) -> str:
     return (f"в хранилище сессий этой машины сессии {session_id} нет — "
             f"возможно, хранилище другой установки приложения (заявка пакета #34); "
             f"годность адреса судится по возрасту записи, как раньше")
+
+
+def owner_hour_module():
+    """owner_hour.py лежит среди скриптов контура, а эта программа бывает и во втором каталоге установки."""
+    with contextlib.suppress(SystemExit):       # каталога контура отсюда не видно — остаётся сам пакет
+        sys.path.append(str(mezo_paths.container_root(__file__) / ".mezosync" / "scripts"))
+    sys.path.append(os.path.join(HERE, "..", "..", "scripts"))
+    import owner_hour
+    return owner_hour
+
+
+def foreign_chat_refusal(a, role: str, previous, new_sid, db_path) -> str:
+    """Чат берёт себе роль, которая записана не за ним: без слова владельца — отказ. Пусто — писать можно.
+
+    Судится только чат, пишущий о себе (путь «self»): в терминале номера чата нет, адрес соседа пишут путём «listing». Чат
+    тот же, если совпал номер записи разговора или номер сессии: после очистки чата запись разговора новая, сессия прежняя."""
+    chat = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip().lower()
+    if not chat or a.source != "self":
+        return ""
+    if previous is not None and ((previous[6] or "").strip().lower() == chat or (previous[1] and previous[1] == new_sid)):
+        return ""
+    if not (a.owner_word or "").strip():
+        where = f"записана за другим чатом — «{previous[0]}»" if previous is not None else "ещё ни за каким чатом не записана"
+        return (f"⛔ РОЛЬ {role} {where}. Роль чату назначает владелец. Он назначил — добавь "
+                f"{OWNER_WORD_FORM}; не назначал — не записывайся. Ничего не записано.")
+    owner_hour = owner_hour_module()
+    try:
+        mark = owner_hour.mark_of(a.owner_word, db=db_path, script_file=__file__, reason=a.word_hour_reason, sample=OWNER_WORD_FORM)
+    except owner_hour.NotAccepted as e:
+        return str(e)
+    print(f"основание: слово владельца {a.owner_word.strip()}" + (f" ({mark})" if mark else ""))
+    return ""
 
 
 def last_note_of(conn, from_role: str, to_role: str):
@@ -594,6 +628,10 @@ def main() -> int:
                     help="ЧЕМ добыт адрес: self — роль назвала свой сама (надёжно) · "
                          "listing — взят из перечня сессий чужой рукой (роль не подтверждала) · "
                          "owner — сказан владельцем")
+    ap.add_argument("--owner-word", metavar="СЛОВО", help=f"слово владельца, которым он дал роль этому чату: {OWNER_WORD_FORM}; нужно, "
+                    "когда роль ещё ни за кем не записана или записана за другим чатом; сверяется с записью чата")
+    ap.add_argument("--word-hour-reason", metavar="ПРИЧИНА",
+                    help="почему слово владельца не сверить с записью чата; отказа из-за чужого часа ключ не отменяет")
     ap.add_argument("--list", action="store_true", help="показать реестр адресов с их возрастом и живостью по session_id (сверка с хранилищем сессий приложения)")
     ap.add_argument("--db")
     a = ap.parse_args()
@@ -744,6 +782,10 @@ def main() -> int:
         new_address = a.set_address.strip() if a.set_address else previous[0]
         new_sid = a.session_id.strip() if a.session_id is not None else (previous[1] if previous else None)
         new_tid = previous[6] if previous else None   # переносится, пока сверка не даст своего
+        refusal = foreign_chat_refusal(a, role, previous, new_sid, db_path)
+        if refusal:
+            print(refusal)
+            return 2
 
         # ═══ 🌉 СВЕРКА С ХРАНИЛИЩЕМ СЕССИЙ ПРИЛОЖЕНИЯ (карточка #649) ═══════════════════
         # До этой правки валидатор проверял только ФОРМУ адреса (различитель в скобках) —

@@ -11,13 +11,15 @@
   · чат записан за ролью — её непрочитанное; объявления, которых она не подтвердила; давность общего прогона, если он
     старше суток или не был; что стало с её адресом. Чего ждать нечего, о том строки нет;
   · чат записан за двумя ролями — сводка обеих и просьба оставить одну;
-  · чат ни за кем не записан — одна строка с командой записи: роль назначает владелец. Номер записи разговора у роли прежний,
-    а сессия та же (чат очищен) — в команде уже стоит роль;
+  · чат ни за кем не записан — одна строка с командой записи: роль назначает владелец, и без его слова команда не исполнится.
+    Номер записи разговора у роли прежний, а сессия та же (чат очищен) — в команде уже стоит роль;
   · роль перешла в другой чат — одна строка: здесь за неё не работают без слова владельца.
-Долг больше порога долгого сна печатается с кусками для помощников.
+Долг больше порога долгого сна печатается с кусками для помощников. Помощнику не печатает ничего.
 
-ЧТО МЕНЯЕТ. Одно: номер сессии в адресе роли, когда чат тот же и имя его то же, а номер в реестре прежний. Прежняя строка
-остаётся в истории. Имя другое — печатает команду, а не пишет.
+ЧТО МЕНЯЕТ
+  · номер сессии в адресе роли, когда чат тот же и имя его то же, а номер в реестре прежний. Прежняя строка остаётся в
+    истории. Имя другое или записей об этом чате две — печатает, а не пишет;
+  · раз в сутки запускает уборку черновиков роли (drafts_cleanup.py), отдельным процессом.
 
 ЧЕГО НЕ ДЕЛАЕТ. Отметку прочитанного не двигает, объявлений не подтверждает, общий прогон не запускает.
 Не успела за срок — печатает, что успела, и называет остаток.
@@ -27,7 +29,9 @@ from __future__ import annotations
 import contextlib
 import pathlib
 import threading
+import time
 
+import drafts_cleanup
 import last_run
 import mezo_memory
 import mezo_read
@@ -39,11 +43,12 @@ LIMIT_S = 5                             # срок entry.py втрое боль�
 RUN_STALE_H = 24
 WHOLE_MANY, DEBT_MANY = 200, 1000       # долгий сон: столько к чтению целиком или во всём долге — «больше», а не «от»
 PIECE, TAIL = 50, 20                    # кусок ленты помощнику; последние записки роль читает сама
+HELPERS = 10                            # больше помощников роль не зовёт: долг длиннее — куски крупнее
 
 
 def handle(event: dict, contour: pathlib.Path) -> dict | None:
     chat = str(event.get("session_id") or "").strip().lower()
-    if not chat:
+    if not chat or event.get("agent_id"):       # помощник работает от имени чата, который его запустил
         return None
     lines: list[str] = []
     done = threading.Event()
@@ -72,7 +77,8 @@ def greeting(contour: pathlib.Path, chat: str):
         roles = read_mark.owners_of_chat(con, chat)
         home = {row[0].upper(): row[1:] for row in con.execute("SELECT role, address, session_id, transcript_id FROM role_sessions")}
         if not roles:
-            yield nobody(home, own_session(chat))
+            here = own_sessions(chat)
+            yield nobody(home, here[0] if len(here) == 1 else None)
             return
         if (home.get(roles[0], ("", "", ""))[2] or "").strip().lower() != chat:      # роль чата — из истории адресов
             yield (f"🧭 MEZO, старт чата: этот чат вёл роль {roles[0]}, теперь она записана за чатом "
@@ -82,13 +88,13 @@ def greeting(contour: pathlib.Path, chat: str):
             yield (f"🧭 MEZO, старт чата: чат записан сразу за ролями {', '.join(roles)} — оставь одну: у другой запиши её "
                    f"чат, python {tool('signal-templates.py')} --list")
         for role in roles:
-            waiting = [*debt(con, role, scripts), *calls(con, role, scripts)]
-            if role == roles[0]:
-                waiting += run(db, scripts)
-            yield f"🧭 MEZO, старт чата роли {role}: " + ("ждёт —" if waiting else "ничего не ждёт")
+            waiting = [*debt(con, role, scripts), *calls(con, role, scripts), *run(db, role, scripts)]
+            yield (f"🧭 MEZO, старт чата роли {role} (на {time.strftime('%H:%M', time.gmtime())} UTC, сводка — python "
+                   f"{tool('role-brief.py')} --role {role}): " + ("ждёт —" if waiting else "ничего не ждёт"))
             yield from waiting
-            if len(roles) == 1:
-                yield from address(con, role, chat, home[role])
+        if len(roles) == 1:
+            yield from address(con, roles[0], chat, home[roles[0]])
+            yield from drafts_cleanup.at_start(con, db, roles[0], chat)
 
 
 def tool(name: str) -> str:
@@ -104,7 +110,8 @@ def debt(con, role: str, scripts: pathlib.Path) -> list[str]:
     read = f"python {(scripts / 'read-messages.py').as_posix()} --role {role}"
     if whole <= WHOLE_MANY and notes <= DEBT_MANY:
         return [f"   · лента: чужих записок за отметкой {notes}, целиком читать {whole} — {read}"]
-    pieces = con.named("feed-debt-pieces", role=role, after=after, piece=PIECE, tail=TAIL).fetchall()
+    size = max(PIECE, -(-(notes - TAIL) // HELPERS))
+    pieces = con.named("feed-debt-pieces", role=role, after=after, piece=size, tail=TAIL).fetchall()
     return [f"   · лента после долгого сна: чужих записок за отметкой {notes}, целиком читать {whole}. Старую часть раздай "
             f"помощникам на дешёвой модели, последние {TAIL} прочти сама. Кусков {len(pieces)}: "
             + " · ".join(f"{first}–{last}" for first, last, _through in pieces),
@@ -123,13 +130,13 @@ def calls(con, role: str, scripts: pathlib.Path) -> list[str]:
             f"подтверди: {read} --ack {' '.join(str(row[0]) for row in waiting)}"]
 
 
-def run(db: pathlib.Path, scripts: pathlib.Path) -> list[str]:
-    mark, trouble = last_run.read(db)
+def run(db: pathlib.Path, role: str, scripts: pathlib.Path) -> list[str]:
+    mark, trouble = last_run.read(db, role)
     command = f"python {(scripts / 'guard-all.py').as_posix()}"
     if trouble:
         return [f"   · общий прогон проверок: отметка не читается ({trouble}) — {command}"]
     if mark is None:
-        return [f"   · общий прогон проверок: отметки нет — {command}"]
+        return [f"   · общий прогон проверок: твоей отметки нет — {command}"]
     age = last_run.age_hours(mark)
     if age <= RUN_STALE_H:
         return []
@@ -137,11 +144,10 @@ def run(db: pathlib.Path, scripts: pathlib.Path) -> list[str]:
     return [f"   · общий прогон проверок был {mark['at'][:16]} UTC, {age:.0f} ч назад{failed} — {command}"]
 
 
-def own_session(chat: str):
-    """Запись приложения об этом чате. Хранилища нет (терминал), оно чужое или записей не одна — None: сверить не с чем."""
+def own_sessions(chat: str) -> list:
+    """Записи приложения об этом чате. Хранилища нет (терминал) или оно чужое — пусто: сверить не с чем."""
     store = mezo_sessions.trusted(mezo_sessions.read_store())
-    here = [s for s in store.sessions if (s.transcript_id or "").lower() == chat and not s.archived]
-    return here[0] if len(here) == 1 else None
+    return [s for s in store.sessions if (s.transcript_id or "").lower() == chat and not s.archived]
 
 
 def nobody(home: dict, session) -> str:
@@ -151,16 +157,21 @@ def nobody(home: dict, session) -> str:
     if len(known) == 1:
         return (f"🧭 MEZO, старт чата: сессия та же, что у роли {known[0]}, а запись разговора новая — чат очищен или продолжен "
                 f"копией. Подтверди владельцу роль и запиши: {write} {known[0]} --session-id {session.session_id}")
-    return (f"🧭 MEZO, старт чата: этот чат ни за одной ролью не записан. Роль назначает владелец; записать: {write} <РОЛЬ> "
-            f"--set-address \"{(session and session.title) or '<имя чата>'} [<различитель из ListAgents>]\" "
-            f"--session-id {session.session_id if session else '<local_…>'}")
+    return (f"🧭 MEZO, старт чата: этот чат ни за одной ролью не записан. Роль назначает владелец словом в этом чате; нет его слова — "
+            f"не записывайся. Записать: {write} <РОЛЬ> --set-address \"{(session and session.title) or '<имя чата>'} "
+            f"[<различитель из ListAgents>]\" --session-id {session.session_id if session else '<local_…>'} "
+            f"--owner-word \"«<его слова>» <ГГГГ-ММ-ДД ЧЧ:ММ> UTC\"")
 
 
 def address(con, role: str, chat: str, row: tuple) -> list[str]:
     """Номер сессии приложения у роли прежний, а чат тот же — записать новый; имя другое — сказать команду."""
-    session = own_session(chat)
-    if session is None or session.session_id == row[1]:
+    here = own_sessions(chat)
+    if not here or row[1] in [s.session_id for s in here]:
         return []
+    if len(here) > 1:
+        return [f"   · адрес роли не обновлён: у приложения об этом чате записей {len(here)} — "
+                + ", ".join(f"{s.session_id} «{s.title}»" for s in here)]
+    session = here[0]
     name = (row[0] or "").split(" [")[0].strip()
     if (session.title or "") != name:
         return [f"   · адрес роли записан на чат «{name}», а этот зовётся «{session.title}» — запиши: python "
@@ -168,4 +179,4 @@ def address(con, role: str, chat: str, row: tuple) -> list[str]:
                 f"--session-id {session.session_id}"]
     con.mark("session-address", role=role, address=row[0], session=session.session_id, actor=role, source="listing",
              transcript=chat)
-    return [f"   · номер сессии в твоём адресе был прежний — записан новый: {session.session_id}"]
+    return [f"   · адрес роли обновлён: номер сессии был {row[1] or 'не записан'}, стал {session.session_id}"]

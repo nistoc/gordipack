@@ -2410,7 +2410,7 @@ def main():
     bad = [n for n, ok, _ in RESULTS if not ok]
     print(f"\n{'⛔ НЕ ПРОШЛИ: ' + str(len(bad)) + ' — ' + ', '.join(bad) if bad else '✅ ВСЕ ПРОВЕРКИ ПРОШЛИ'}"
           f" ({len(RESULTS)} проверок)")
-    refused = last_run.write(DB, len(RESULTS), bad, [n for n, _ in NOT_CHECKED], skip)
+    refused = last_run.write(DB, last_run.role_here(DB), len(RESULTS), bad, [n for n, _ in NOT_CHECKED], skip)
     if refused:
         print(f"⚠️ отметка «прогон был» не записана — {refused}; на итог прогона это не влияет")
     sys.exit(1 if bad else 0)

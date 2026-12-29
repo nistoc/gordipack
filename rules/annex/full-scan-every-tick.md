@@ -33,7 +33,7 @@
     python <s>/db-q.py "SELECT count(*) AS vsego, sum(broadcast=1 OR instr(tags,'ALL')>0 OR id IN (SELECT message_id FROM message_addressee WHERE role='ВЫ') OR id NOT IN (SELECT message_id FROM message_addressee)) AS celikom FROM messages WHERE id > (SELECT last_read_id FROM read_cursors WHERE reader_role='ВЫ') AND writer_role <> 'ВЫ'"
 
 1. Старая часть — весь долг без последних 20 записок. Делится на куски по ≈50 записок, на каждый — помощник на
-   дешёвой модели. Он видит тела того, что положено читать целиком, и первые 240 знаков остального:
+   дешёвой модели; помощников не больше 10, долг длиннее — куски крупнее. Он видит тела того, что положено читать целиком, и первые 240 знаков остального:
 
        python <s>/db-q.py "SELECT id, writer_role, timestamp, CASE WHEN broadcast=1 OR instr(tags,'ALL')>0 OR id IN (SELECT message_id FROM message_addressee WHERE role='ВЫ') OR id NOT IN (SELECT message_id FROM message_addressee) THEN body_md ELSE substr(body_md,1,240) END AS tekst FROM messages WHERE id BETWEEN <от> AND <до> AND writer_role <> 'ВЫ' ORDER BY id"
 
