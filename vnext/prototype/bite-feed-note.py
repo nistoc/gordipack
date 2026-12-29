@@ -28,7 +28,7 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
 нет: для признака «адресат не подавал признаков жизни» она спит. В ленте — корень треда (BETA) и ответ на него (GAMMA)
 со строкой message_thread; в архиве по возрасту (messages_archive) — объявление под номером ARCHIVED_ID.
 
-Случаи (строка итога на каждый, всего 17). Пишет роль ALPHA:
+Случаи (строка итога на каждый, всего 18). Пишет роль ALPHA:
   ①  записка с --to BETA --cc GAMMA --tags — код 0; одна строка ленты (автор, приоритет, addressed_by=field, время строки
      = время подписи); адресаты to/cc в message_addressee; статус роли вторым шагом — «записка #N: первая строка»;
      скрипт напечатал число адресатов и «OK #N» с тегами строки
@@ -60,6 +60,9 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
      адресата — предупреждения нет
   ⑰  разбор кода write-message.py, без запуска: в main вызов службы один, и прямо перед ним стоит закрытие
      соединения без условия — во время записи скрипт базу не держит
+  ⑱  --task называет состояние карточки: карточка есть — «состояние карточки она не меняет — open» и команда смены,
+     само состояние в базе прежнее; холостой прогон — «привязалась бы»; карточки нет — «в базе нет», записка легла.
+     Строка стоит выше числа адресатов: «OK #N» остаётся на прежнем месте от конца вывода
 
 Нарочные поломки (BREAKS) — каждая обязана провалить ровно названные случаи:
   addressee-kind-swapped ..... служба: адресат «to» пишется как «cc» и наоборот                     → ①
@@ -80,6 +83,8 @@ r"""bite-feed-note.py — приёмка переноса записи запи�
   any-70-refused ............. write-message.py: любой код 70 принят за отказ службы                  → ⑮
   addressees-before-write .... write-message.py: молчащие адресаты посчитаны до записи                → ⑯
   dry-read-held .............. write-message.py: чтение закрывается только при настоящей отправке     → ⑰
+  card-state-silent .......... write-message.py: строка о карточке из --task не печатается            → ⑱
+  missing-card-as-usual ...... write-message.py: карточки нет, а строка говорит о ней как о живой     → ⑱
 
 ПОЛОМКИ СЛУЖБЫ — ОДНОЙ СБОРКОЙ, как у bite-feed-broadcast.py: копию исходников с поломками собирает
 mezo_stand.build_broken_service, копии клиента её подставляет mezo_stand.point_client_to. Все поломки службы вложены в
@@ -286,6 +291,12 @@ CLIENT_BREAKS = {
         "    conn.close()\n    _answer = _write_by_service(_request)\n",
         "    if not args.dry_run:  # нарочная поломка: чтение закрывается только при настоящей отправке\n"
         "        conn.close()\n    _answer = _write_by_service(_request)\n", {"⑰"}),
+    "card-state-silent": (
+        "    if msg_id is not None and _card_line:\n",
+        "    if False:  # нарочная поломка: строка о карточке не печатается\n", {"⑱"}),
+    "missing-card-as-usual": (
+        "    if state is None:\n        return f\"⚠️ карточки #",
+        "    if False:  # нарочная поломка: карточки нет, а сказано как о живой\n        return f\"⚠️ карточки #", {"⑱"}),
 }
 BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
@@ -307,6 +318,7 @@ CASE_NAMES = {
     "⑮": "код 70 без строки отказа службы — исход неизвестен, код 6; со строкой отказа — код 70 как есть",
     "⑯": "холостой прогон: адресаты проверены после записи и по живому файлу",
     "⑰": "разбор кода: перед вызовом службы соединение закрывается без условия",
+    "⑱": "--task называет состояние карточки и говорит, что записка его не меняет; карточки нет — предупреждение",
 }
 
 
@@ -902,6 +914,36 @@ def case_status_failure(run: Run) -> tuple:
     }, f"предупреждение {said(warning in r.err)}")
 
 
+def case_card_state(run: Run) -> tuple:
+    where, db = run.base("card-state")
+    con = sqlite3.connect(str(db))
+    try:
+        con.execute("INSERT INTO backlog (id, role, title, status) VALUES (?, ?, 'карточка приёмки', 'open')",
+                    (TASK_ID, PEER))
+        con.commit()
+    finally:
+        con.close()
+    before = last_id(db)
+    r = run.write(where, db, "--body", "проба: карточка есть", "--to", PEER, "--task", TASK_ID)
+    dry = run.write(where, db, "--body", "проба: карточка есть, холостой прогон", "--to", PEER, "--task", TASK_ID, "--dry-run")
+    miss = run.write(where, db, "--body", "проба: карточки нет", "--to", PEER, "--task", MISSING_ID)
+    added = new_rows(db, before)
+    lines = r.out.splitlines()
+    named = [i for i, line in enumerate(lines) if line.startswith(f"карточка #{TASK_ID}: записка привязана, ")]
+    count_at = [i for i, line in enumerate(lines) if line.startswith("адресатов: ")]
+    both = Ran(miss.code, r.out + dry.out + miss.out, r.err + dry.err + miss.err)
+    return judged(both, {
+        "коды 0, 0, 0": (r.code, dry.code, miss.code) == (0, 0, 0),
+        "состояние названо": len(named) == 1 and "состояние карточки она не меняет — open. " in lines[named[0]],
+        "команда смены": len(named) == 1 and f"/backlog.py status {TASK_ID} <СОСТОЯНИЕ> --actor {ROLE}" in lines[named[0]],
+        "строка сразу над числом адресатов": bool(named) and count_at == [named[0] + 1],
+        "состояние в базе прежнее": read_rows(db, "SELECT status FROM backlog WHERE id = ?", TASK_ID) == [("open",)],
+        "холостой прогон: «привязалась бы»": f"карточка #{TASK_ID}: записка привязалась бы, " in dry.out,
+        "карточки нет: предупреждение": f"⚠️ карточки #{MISSING_ID} в базе нет — проверь номер в --task" in miss.out,
+        "записок легло две": len(added) == 2,
+    }, f"записок прибавилось {len(added)}")
+
+
 @dataclass
 class Part:
     case: str
@@ -914,7 +956,8 @@ PARTS = [Part("①", True, case_note), Part("②", True, case_resolves_archive),
          Part("⑦", True, case_poll), Part("⑧", True, case_ack), Part("⑨", True, case_one_transaction),
          Part("⑩", False, case_unknown), Part("⑪", False, case_no_service), Part("⑫", True, case_dry),
          Part("⑬", True, case_self), Part("⑭", True, case_status_failure), Part("⑮", False, case_code_70),
-         Part("⑯", False, case_addressees_after_write), Part("⑰", False, case_read_closed_by_code)]
+         Part("⑯", False, case_addressees_after_write), Part("⑰", False, case_read_closed_by_code),
+         Part("⑱", True, case_card_state)]
 
 
 def run_part(part: Part, run: Run) -> tuple:
