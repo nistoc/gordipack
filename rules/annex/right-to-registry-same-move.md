@@ -45,8 +45,9 @@
 ```
 ① записать в реестр ...... python <КОНТУР>/.mezosync/scripts/role-rights.py grant --role <РОЛЬ>
                            --right <ключ> --scope <область словами> --kind standing|once
-                           --authorized-by owner --granted-at <час UTC> --source-ref <чат и час>
-                           --declared-by field
+                           --authorized-by owner --granted-at "<ГГГГ-ММ-ДД ЧЧ:ММ UTC>"
+                           --source-ref "чат <РОЛЬ>, «слова владельца дословно»" --declared-by field
+                           Слова и час программа сверит с записью чата; чужой час — отказ
 ② час — из записи ....... не из подсказки хода: find-owner-word.py по слову ответа; для выбора
                            интерфейсом час — верхняя граница, так и писать
 ③ в память .............. строка таблицы прав раздела «кто я» несёт «запись #N реестра», а не

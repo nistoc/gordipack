@@ -577,7 +577,7 @@ def patch_merge_dry_run_label(src: str):
     --merge снова показывает подпись-заглушку «<сведённый текст из --file>» вместо
     настоящего пути из --file — тот самый прежний дефект (роль не видела, какой именно
     файл set-rule.py возьмёт)."""
-    old = 'body_file_label=str(file_path)))\n'
+    old = 'body_file_label=str(file_path), hour_reason=hour_reason))\n'
     new = 'body_file_label="<сведённый текст из --file>"))  # ПОЛОМКА (Л)\n'
     return src.replace(old, new), src.count(old)
 

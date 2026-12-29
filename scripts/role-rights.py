@@ -31,6 +31,12 @@ mezo_wall.py (файл wall-origin.txt рядом со скриптом · сб�
 найдена — одна строка в stderr и код 69. Где прежний скрипт падал трассировкой Python, служба отвечает одной
 строкой «тело role-rights: <причина>» и кодом 70.
 
+⚡ СЛОВО ВЛАДЕЛЬЦА СВЕРЯЕТСЯ С ЗАПИСЬЮ ЧАТА (owner_hour.py) до записи. У grant и amend, когда разрешил владелец, это слова в
+«кавычках» из --source-ref и час из --granted-at; у coordinator — слова и час из --word. Час вопроса и час, в который этих слов
+не было, — отказ; слов в записях нет — отказ, пока не названа причина (--word-hour-reason). Причина и пометка «час с записью чата
+не сверен» ложатся в примечание права или рядом со словом. Право из старой прозы (--declared-by backfill), отзыв и правка, где
+ни час, ни источник не меняются, не сверяются. Запрос прямо в службу эту сверку минует: она в этой программе.
+
 📌 Читать так:
     role-rights.py list                      всё живое, по ролям
     role-rights.py list --role PROTO         только своё
@@ -43,6 +49,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owner_hour  # noqa: E402
 
 DEFAULT_DB = str(Path(__file__).resolve().parent.parent / "mezosync.db")
 # Путь этого файла для примера в справке: ВЫВОДИТСЯ от расположения файла, не вписан в код.
@@ -63,14 +70,39 @@ COORDINATOR_HELP_EPILOG = f"""\
                  след уходит в журнал изменений; после записи поиск координатора обязан
                  вернуть именно РОЛЬ, иначе всё откатывается
 
-⚠️ Инструмент подлинность слова владельца НЕ проверяет: слово записывается так, как его
-   назвали. Назначать — только по живому слову владельца, назвав его дословно.
+⚠️ Слова в «кавычках» и их час сверяются с записью чата. Про назначение ли они, инструмент
+   не судит. Назначать — только по живому слову владельца, назвав его дословно.
 
 Пример вызова:
   python {SELF_PATH} coordinator
-  python {SELF_PATH} coordinator --set ИМЯ_РОЛИ --actor ИМЯ_РУКИ --word "слово владельца дословно, час UTC, чат"
+  python {SELF_PATH} coordinator --set ИМЯ_РОЛИ --actor ИМЯ_РУКИ --word "{owner_hour.FORM}"
   то же с --apply — запись
 """
+
+
+def checked(a, words, at="") -> str:
+    """Пометка о слове владельца для записи; пусто — сошлось. Не принято — owner_hour.NotAccepted."""
+    return owner_hour.mark_of(words or "", at or "", db=a.db, script_file=__file__, reason=a.word_hour_reason,
+                              sample='--source-ref "чат РОЛЬ, «слова владельца дословно»" --granted-at "ГГГГ-ММ-ДД ЧЧ:ММ UTC"'
+                              if a.cmd != "coordinator" else f'--word "{owner_hour.FORM}"')
+
+
+def amend_mark(a) -> str:
+    """То же у правки: судится то, что станет в записи, — новое значение или прежнее."""
+    try:
+        import mezo_read
+        rows = mezo_read.connect(a.db, __file__, quiet=True).named("right-by-id", id=a.id).fetchall()
+    except (Exception, SystemExit) as e:      # noqa: BLE001 — причину отказа скажет тело, а час остался несверенным
+        print(f"⚠️ слово владельца не сверено: запись права не прочитана — {e}")
+        return owner_hour.UNSURE
+    for _role, _key, by, at, source, declared in rows:
+        if owner_hour.names_owner(by) and declared != "backfill":
+            return checked(a, a.source_ref or source, a.granted_at or at)
+    return ""
+
+
+def joined(*parts) -> str | None:
+    return " · ".join(p for p in parts if p) or None
 
 
 def main() -> int:
@@ -90,6 +122,7 @@ def main() -> int:
                    choices=["field", "backfill"],
                    help="'backfill' — разобрано из прозы, а не сказано человеком. Смешивать нельзя")
     g.add_argument("--note")
+    owner_hour.add_reason(g)
     g.add_argument("--force", action="store_true")
 
     s = sub.add_parser("spend", help="потратить РАЗОВОЕ право")
@@ -113,6 +146,7 @@ def main() -> int:
     am.add_argument("--revoked-why", dest="revoked_why",
                     help="верная причина отзыва — ТОЛЬКО у отозванной записи")
     am.add_argument("--note-append", dest="note_append", help="дописать в примечание")
+    owner_hour.add_reason(am)
 
     l = sub.add_parser("list", help="показать права")
     l.add_argument("--role")
@@ -131,6 +165,7 @@ def main() -> int:
                    help="чья рука назначает: имя роли (или owner). Обязателен вместе с --set")
     c.add_argument("--word", metavar="СЛОВО",
                    help="слово владельца ДОСЛОВНО, час UTC и чат. Обязателен вместе с --set")
+    owner_hour.add_reason(c)
     c.add_argument("--apply", action="store_true",
                    help="записать (без него ничего не пишется)")
     # заголовок группы флагов по-русски: по умолчанию библиотека печатает английское слово
@@ -142,6 +177,23 @@ def main() -> int:
 
     # Запрос — по подкоманде, ПРЯМЫМ обращением к её аргументам: флаг, переименованный в разборщике, роняет
     # скрипт здесь же, а не уходит в тело молчаливым null (на этом стоит проверка форм вызова из промптов запуска).
+    # Сверка — только у полной команды: чего не хватает, скажет тело.
+    try:
+        if a.cmd == "grant":
+            if (a.declared_by == "field" and owner_hour.names_owner(a.authorized_by)
+                    and all((x or "").strip() for x in (a.granted_at, a.source_ref))):
+                a.note = joined(a.note, checked(a, a.source_ref, a.granted_at))
+        elif a.cmd == "amend" and (a.granted_at or a.source_ref):
+            if all((x or "").strip() for x in (a.by, a.why)):
+                a.note_append = joined(a.note_append, amend_mark(a))
+        elif a.cmd in ("amend", "revoke"):
+            print("ℹ️ слово, по которому право дано, с записью чата не сверялось: ни час, ни источник не меняются")
+        elif a.cmd == "coordinator" and all((x or "").strip() for x in (a.set_role, a.actor, a.word)):
+            mark = checked(a, a.word)
+            a.word += f" ({mark})" if mark else ""
+    except owner_hour.NotAccepted as e:
+        print(e, file=sys.stderr)
+        return 1
     request = dict.fromkeys(REQUEST_KEYS)
     request.update(cmd=a.cmd, db=a.db)
     if a.cmd == "grant":

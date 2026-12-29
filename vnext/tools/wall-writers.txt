@@ -48,6 +48,7 @@ tests/test_memory_rules.py · стенд
 vnext/prototype/bite-backup-shrink.py · стенд
 vnext/prototype/bite-brief-views.py · стенд
 vnext/prototype/bite-card-close-answer.py · стенд
+vnext/prototype/bite-owner-word-keys.py · стенд
 vnext/prototype/bite-check-rules-mirror.py · стенд
 vnext/prototype/bite-checks-read.py · стенд
 vnext/prototype/bite-clean-words.py · стенд

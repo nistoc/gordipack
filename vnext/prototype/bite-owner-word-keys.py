@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""bite-owner-word-keys.py — приёмка сверки слова владельца, которое программе дают ключом.
+
+    python vnext/prototype/bite-owner-word-keys.py                  # все случаи и все нарочные поломки
+    python vnext/prototype/bite-owner-word-keys.py --break <имя>    # все случаи под одной нарочной поломкой
+
+ЧТО СУДИТСЯ. Шесть мест, где слово владельца ложится в базу или разрешает уборку: role-rights.py (grant, amend, coordinator),
+track.py open, set-rule.py и scratch-folders.py; rules-from-pack.py, который зовёт set-rule.py; общая часть — owner_hour.py и
+check-owner-word-hour.py --key. Ту же проверку для записок и ответов целиком судит bite-owner-word-hour.py.
+
+Каждый случай — свой контур во временной папке: база, записи чатов в своей домашней папке, настоящая служба. Живой базы и
+настоящих записей чатов приёмка не касается. Службы нет — отказ, код 2: судить нечем.
+
+Случаи — в CASE_NAMES, нарочные поломки и случаи, которые каждая обязана провалить, — в BREAKS. Под поломкой повторяются
+её случаи и один контрольный (CONTROL): упади программа целиком — провалился бы и он.
+
+⚖️ ГРАНИЦЫ: запрос прямо в службу мимо программ эту сверку минует — приёмка этого не судит; цена чтения записей не меряется.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import os
+import shutil
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mezo_stand  # noqa: E402
+import mezo_wall  # noqa: E402
+
+kit = importlib.import_module("bite-card-close-answer")   # база, копии scripts и среда случая — одним устройством
+hour_kit = importlib.import_module("bite-owner-word-hour")   # строки записей чата
+told = hour_kit.told
+OWNER, OTHER = kit.OWNER, kit.OTHER
+JUDGE, FINDER, ASKER = hour_kit.JUDGE, hour_kit.FINDER, hour_kit.ASKER
+RIGHTS, TRACK, RULE, PACK_RULES, FOLDERS = "role-rights.py", "track.py", "set-rule.py", "rules-from-pack.py", "scratch-folders.py"
+PACK = HERE.parents[1]
+MINUTE = timedelta(minutes=1)
+WORDS, NEVER = "«Сузить до одной»", "«Расширить до трёх»"
+REASON = "--word-hour-reason"
+UNSURE, KEPT = "час с записью чата не сверен", "час оставлен как есть: сказано 'голосом'"
+VOICE = (REASON, 'сказано "голосом"')
+REFUSED = "СЛОВО ВЛАДЕЛЬЦА НЕ ПРИНЯТО"
+
+CASE_NAMES = {
+    "①": "role-rights.py grant: час ответа — записано; час вопроса, другой час, слова не из чата и слова без кавычек — код 1",
+    "②": "role-rights.py amend: то же у нового часа при прежнем источнике",
+    "③": "role-rights.py coordinator: то же у --word, пробный прогон отказывает так же",
+    "④": "track.py open: то же у --word",
+    "⑤": "scratch-folders.py --apply: то же у --owner-word, папка остаётся на месте",
+    "⑥": "set-rule.py: то же, а без слов в кавычках — одна строка, и правило записано",
+    "⑦": "записей чатов нет — принято у всех шести, сказано вслух, пометка рядом со словом",
+    "⑧": "короткий ответ «1», «Да»: минута ответа — код 0; час вопроса, другой час и слово без часа — код 1",
+    "⑨": "отзыв права, правка без нового часа и право из старой прозы не сверяются",
+    "⑩": "amend: новый источник при прежнем часе судится, право не от владельца — нет",
+    "⑪": "set-rule.py: владелец назван в любом регистре и в --revoked-by; не назван — не сверяется",
+    "⑫": "слова есть в чужой домашней папке — не найдены, прочитанный каталог назван",
+    "⑬": "база не этого контура: слово не сверяется, об этом сказано и помечено",
+    "⑭": "rules-from-pack.py --adopt: чужой час не записан, верный час и причина дошли до правила",
+    "⑮": "scratch-folders.py из второго каталога установки находит owner_hour.py; нет его — сказано и помечено",
+    "⑯": "check-owner-word-hour.py --key: коды 0, 1, 3 и 4 у каждого вида значения",
+    "⑰": "пустая причина — отказ, лишняя — не вписана",
+}
+
+
+# ═══ КОНТУР СЛУЧАЯ ══════════════════════════════════════════════════════════════════════════════════
+def clock(at: datetime) -> str:
+    return f"{at:%Y-%m-%d %H:%M} UTC"
+
+
+class Spot:
+    """Контур случая: живая база, домашняя папка, копии программ; часы вопроса и ответа."""
+
+    def __init__(self, run, tag: str, *, talk: bool = True):
+        self.run = run
+        where, copy = run.base(tag)
+        self.where = where.resolve()
+        self.db = self.where / ".mezosync" / "mezosync.db"
+        self.db.parent.mkdir()
+        shutil.move(str(copy), str(self.db))
+        now = datetime.now(timezone.utc)
+        self.asked, self.answer = now - 50 * MINUTE, now - 30 * MINUTE
+        self.n = 0
+        self.tools = run.scripts("real")
+        for name in (FINDER, JUDGE, FOLDERS):
+            if not (self.tools / name).exists():
+                shutil.copyfile(HERE / name, self.tools / name)
+        kit.write_rows(self.db, "INSERT INTO role_sessions (role, address, noted_by, transcript_id) VALUES (?, 'проба', ?, ?)", OWNER, OWNER,
+                       "11111111-2222-3333-4444-555555555555")
+        self.seat = OTHER           # кого назначает следующий вызов coordinator
+        if talk:
+            hour_kit.chats(self.where, opened=self.where, alpha=hour_kit.window(self.asked, self.answer, WORDS[1:-1]))
+
+    def call(self, tool: str, *args, folder: Path | None = None, **env):
+        return kit.run_py((folder or self.tools) / tool, args, cwd=self.where, env=self.run.env(self.where, **env))
+
+    def settle(self, folder: Path) -> Path:
+        """Программы — в каталог самого контура: там их ставит пакет."""
+        shutil.copytree(self.tools, folder, ignore=shutil.ignore_patterns(mezo_wall.ORIGIN_NAME), dirs_exist_ok=True)
+        mezo_wall.write_origin(folder, self.run.exe)
+        return folder
+
+    def number(self) -> int:
+        self.n += 1
+        return self.n
+
+    def last(self, sql: str) -> str:
+        rows = kit.read_rows(self.db, sql)
+        return str(rows[-1][0] or "") if rows else ""
+
+    def right(self, source: str = f"чат {OWNER}, {WORDS}", by: str = "owner", at: str = "2026-01-02", declared: str = "field") -> int:
+        return kit.write_rows(self.db, "INSERT INTO role_rights (role, right_key, scope, kind, authorized_by, granted_at, source_ref,"
+                              " declared_by) VALUES (?, ?, 'проба', 'standing', ?, ?, ?, ?)", OWNER, f"посев-{self.number()}", by, at,
+                              source, declared)
+
+
+# ── шесть мест: вызов со словами и часом · где искать записанное ──
+def grant(s: Spot, words: str, at: str, *more):
+    return s.call(RIGHTS, "--db", s.db, "grant", "--role", OWNER, "--right", f"проба-{s.number()}", "--kind", "standing", "--scope", "проба",
+                  "--authorized-by", "Владелец", "--source-ref", f"чат {OWNER}, {words}", "--granted-at", at, *more)
+
+
+def amend(s: Spot, words: str, at: str, *more):
+    number = s.right(f"чат {OWNER}, {words}")
+    s.seeded = kit.fingerprint(s.db)
+    return s.call(RIGHTS, "--db", s.db, "amend", "--id", number, "--granted-at", at, "--by", OWNER, "--why", "час перемерен", *more)
+
+
+def coordinator(s: Spot, words: str, at: str, *more, go: tuple = ("--apply",)):
+    r = s.call(RIGHTS, "--db", s.db, "coordinator", "--set", s.seat, "--actor", OWNER, "--word", f"чат {OWNER} {at}, {words}", *go, *more)
+    if go and r.code == 0:
+        s.seat = OWNER if s.seat == OTHER else OTHER
+    return r
+
+
+def track(s: Spot, words: str, at: str, *more):
+    return s.call(TRACK, "--db", s.db, "open", "--id", f"TRACK-WORD-{s.number()}", "--title", "проба", "--actor", OWNER,
+                  "--word", f"чат {OWNER} {at}, {words}", *more)
+
+
+def folders(s: Spot, words: str, at: str, *more, folder: Path | None = None):
+    scratch = s.where / "root" / "s" / "123456789012" / "scratchpad"
+    old = scratch / f"old-{s.number()}"
+    old.mkdir(parents=True)
+    (old / "a.txt").write_text("черновик", encoding="utf-8")
+    past = time.time() - 5 * 86400
+    for path in (old / "a.txt", old):
+        os.utime(path, (past, past))
+    (s.where / "trash").mkdir(exist_ok=True)
+    s.old = old
+    return s.call(FOLDERS, "--role", OWNER, "--apply", "--folder", scratch, "--owner-word", f"{words} {at}", *more, folder=folder,
+                  MEZO_SCRATCH_ROOT=s.where / "root", MEZO_TRASH_DIR=s.where / "trash", MEZO_ROLE=OWNER)
+
+
+def rule(s: Spot, words: str, at: str, *more, by: str = "владелец"):
+    return s.call(RULE, "--db", s.db, "--key", f"proba-{s.number()}", "--body", "текст правила", "--basis", "проба", "--authorized-by", by,
+                  "--source-ref", f"чат {OWNER} {at}, {words}", "--expiry-kind", "forever", "--actor", OWNER, "--apply", *more)
+
+
+NOTE = "SELECT note FROM role_rights ORDER BY id"
+SOURCE = "SELECT source_ref FROM rules ORDER BY id"
+PLACES = {      # имя → (вызов, где записанное, образец формы в отказе)
+    "grant": (grant, NOTE, '--source-ref "чат РОЛЬ, «слова владельца дословно»"'),
+    "amend": (amend, NOTE, '--source-ref "чат РОЛЬ, «слова владельца дословно»"'),
+    "coordinator": (coordinator, "SELECT diff_md FROM audit_log ORDER BY id", '--word "чат РОЛЬ ГГГГ-ММ-ДД ЧЧ:ММ UTC, «слова'),
+    "track": (track, "SELECT owner_decision FROM tracks ORDER BY rowid", '--word "чат РОЛЬ ГГГГ-ММ-ДД ЧЧ:ММ UTC, «слова'),
+    "folders": (folders, None, '--owner-word "«слова владельца дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC"'),
+    "rule": (rule, SOURCE, None),
+}
+
+
+def written(s: Spot, sql: str | None, r) -> str:
+    """Что легло рядом со словом: поле базы, а у уборки — строка «основание»."""
+    return s.last(sql) if sql else next((x for x in r.out.splitlines() if "основание:" in x), "")
+
+
+# ═══ СЛУЧАИ ═════════════════════════════════════════════════════════════════════════════════════════
+def outcomes(run, name: str) -> tuple:
+    """Одна таблица исходов для всех шести мест."""
+    call, sql, sample = PLACES[name]
+    s = Spot(run, name)
+    checks, runs = [], []
+
+    def refuses(what: str, *said, words=WORDS, at=s.asked, more=(), **k):
+        s.seeded = kit.fingerprint(s.db)
+        r = call(s, words, clock(at), *more, **k)
+        text = r.out + r.err
+        stays = kit.unchanged(s.db, s.seeded) and (sql is not None or s.old.is_dir())
+        missing = [x for x in (REFUSED, *said) if x not in text]
+        checks.append((f"{what}: код {r.code}, {'цело' if stays else 'ИЗМЕНИЛОСЬ'}, нет слов {missing}", r.code == 1 and stays and not missing))
+        runs.append(r)
+
+    def takes(what: str, mark: str, *said, words=WORDS, at=s.answer, more=()):
+        r = call(s, words, clock(at), *more)
+        left = written(s, sql, r)
+        missing = [x for x in said if x not in r.out]
+        fine = r.code == 0 and not missing and (mark in left if mark else UNSURE not in left and "оставлен" not in left)
+        checks.append((f"{what}: код {r.code}, рядом со словом «{left[-90:]}», нет слов {missing}", fine))
+        runs.append(r)
+
+    turn = f"{s.answer:%H:%M:%S} UTC"
+    refuses("час вопроса", "это час вопроса", f"Замена: {turn}")
+    refuses("час вопроса с причиной", "это час вопроса", "чужой час не открывает", more=VOICE)
+    refuses("другой час", "час не сошёлся", turn, at=s.asked - 300 * MINUTE)
+    refuses("другой час с причиной", "час не сошёлся", at=s.asked - 300 * MINUTE, more=VOICE)
+    refuses("слов нет в записях", "нет в записях чатов", REASON, words=NEVER, at=s.answer)
+    if name == "coordinator":
+        refuses("пробный прогон, час вопроса", "это час вопроса", go=())
+    if sample:
+        refuses("слова без кавычек", "нет слов владельца в «кавычках»", sample, words='"Сузить до одной"', at=s.answer)
+    else:
+        takes("слова без кавычек", "", "ℹ️ слово владельца с записью чата не сверялось — нет слов владельца", words="записка #7")
+    takes("слов нет в записях, причина названа", KEPT, "⚠️ слов владельца", words=NEVER, more=VOICE)
+    takes("час ответа", "")
+    return told(checks, *(r for r, (_name, ok) in zip(runs, checks) if not ok))
+
+
+def case_no_records(run) -> tuple:
+    checks, bad = [], []
+    for name, (call, sql, _sample) in PLACES.items():
+        s = Spot(run, f"silent-{name}", talk=False)
+        r = call(s, WORDS, clock(s.asked))
+        left = written(s, sql, r)
+        ok = r.code == 0 and UNSURE in left and "⚠️ час слова владельца не проверен" in r.out
+        checks.append((f"{name}: код {r.code}, рядом со словом «{left[-90:]}»", ok))
+        bad += [] if ok else [r]
+    return told(checks, *bad)
+
+
+def case_short(run) -> tuple:
+    s = Spot(run, "short", talk=False)
+    long_ago = s.asked - 200 * MINUTE
+    hour_kit.chats(s.where, opened=s.where, alpha=[
+        hour_kit.typed(long_ago, "1 и 2", **hour_kit.HUMAN), *hour_kit.window(s.asked, s.answer, "Да"),
+        hour_kit.typed(s.answer + 5 * MINUTE, "1", **hour_kit.HUMAN)])
+    one = s.answer + 5 * MINUTE
+
+    def dry(words: str, hour: str, *more):
+        return coordinator(s, words, hour, *more, go=())
+
+    runs = {"«1», минута ответа": (dry("«1»", clock(one)), 0, "ПРОБНЫЙ ПРОГОН"),
+            "«Да», минута ответа": (dry("«Да»", clock(s.answer)), 0, "ПРОБНЫЙ ПРОГОН"),
+            "«Да», час вопроса": (dry("«Да»", clock(s.asked)), 1, "это час вопроса"),
+            "«Да», час вопроса с причиной": (dry("«Да»", clock(s.asked), *VOICE), 1, "это час вопроса"),
+            "«1», другой час": (dry("«1»", clock(one - 90 * MINUTE)), 1, "ответа владельца «1» в названную минуту нет"),
+            "«1» — часть ответа": (dry("«1»", clock(long_ago)), 1, "ответа владельца «1» в названную минуту нет"),
+            "«1» без часа": (dry("«1»", ""), 1, "нет часа с датой"),
+            "«1», другой час, причина": (dry("«1»", clock(one - 90 * MINUTE), *VOICE), 0, KEPT)}
+    return told([(f"{what}: код {r.code}, ждали {code} и «{text}»", r.code == code and text in r.out + r.err)
+                 for what, (r, code, text) in runs.items()], *(r for r, code, text in runs.values() if r.code != code or text not in r.out + r.err))
+
+
+def case_not_judged(run) -> tuple:
+    s = Spot(run, "not-judged")
+    old = s.right("из памяти роли, дословных слов нет", at="2026-01-02")
+    before = "SELECT coalesce(note, '') || '|' || (revoked_at IS NOT NULL) FROM role_rights WHERE id = "
+    noted = s.call(RIGHTS, "--db", s.db, "amend", "--id", old, "--note-append", "дописано", "--by", OWNER, "--why", "проба")
+    after_note = s.last(before + str(old))
+    gone = s.call(RIGHTS, "--db", s.db, "revoke", "--id", old, "--by", OWNER, "--why", "больше не нужно")
+    after_revoke = s.last(before + str(old))
+    prose = s.call(RIGHTS, "--db", s.db, "grant", "--role", OWNER, "--right", "старое", "--kind", "standing", "--authorized-by", "владелец",
+                   "--source-ref", f"чат {OWNER}, {WORDS}", "--granted-at", clock(s.asked), "--declared-by", "backfill")
+    told_so = "ℹ️ слово, по которому право дано, с записью чата не сверялось"
+    return told([(f"правка примечания: код {noted.code}, «{after_note}»", noted.code == 0 and told_so in noted.out and after_note.endswith("| дописано|0")),
+                 (f"отзыв: код {gone.code}, «{after_revoke}»", gone.code == 0 and told_so in gone.out and after_revoke.endswith("| дописано|1")),
+                 (f"старая проза: код {prose.code}", prose.code == 0 and UNSURE not in s.last(NOTE))], noted, gone, prose)
+
+
+def case_amend_source(run) -> tuple:
+    s = Spot(run, "amend-source")
+    held, team = s.right("из памяти", at=clock(s.answer)), s.right("записка #7", by=OTHER, at="2026-01-02")
+    wrong = s.right("из памяти", at=clock(s.asked))
+
+    def new(number: int, *more):
+        return s.call(RIGHTS, "--db", s.db, "amend", "--id", number, *more, "--by", OWNER, "--why", "источник найден")
+    source = ("--source-ref", f"чат {OWNER}, {WORDS}")
+    good, bad, other = new(held, *source), new(wrong, *source), new(team, "--granted-at", clock(s.asked), "--source-ref", f"чат, {WORDS}")
+    return told([(f"новые слова, прежний час ответа: код {good.code}", good.code == 0 and "не свер" not in good.out),
+                 (f"новые слова, прежний час вопроса: код {bad.code}", bad.code == 1 and "это час вопроса" in bad.err),
+                 (f"право не от владельца: код {other.code}", other.code == 0 and "владельца" not in other.out)], good, bad, other)
+
+
+def case_rule_named(run) -> tuple:
+    s = Spot(run, "rule-named")
+    hour = clock(s.asked)
+    loud, inflected = rule(s, WORDS, hour, by="OWNER"), rule(s, WORDS, hour, by="выбор владельца")
+    team = rule(s, WORDS, hour, by="COORD")
+    kept = s.last("SELECT rule_key FROM rules ORDER BY id")
+    gone = s.call(RULE, "--db", s.db, "--key", kept, "--revoke", "--reason", "проба", "--revoked-by", "owner", "--source-ref",
+                  f"чат {OWNER} {hour}, {WORDS}", "--actor", OWNER, "--apply")
+    return told([(f"«OWNER»: код {loud.code}", loud.code == 1 and "это час вопроса" in loud.err),
+                 (f"«выбор владельца»: код {inflected.code}", inflected.code == 1 and "это час вопроса" in inflected.err),
+                 (f"владелец не назван: код {team.code}", team.code == 0 and UNSURE not in s.last(SOURCE) and "владельца" not in team.out),
+                 (f"снятие правила: код {gone.code}", gone.code == 1 and "это час вопроса" in gone.err)], loud, inflected, team, gone)
+
+
+def case_home(run) -> tuple:
+    s = Spot(run, "home", talk=False)
+    real = s.where / "elsewhere"
+    hour_kit.chats(real, opened=s.where, alpha=hour_kit.window(s.asked, s.answer, WORDS[1:-1]))
+    root = (s.where / "home" / ".claude" / "projects").as_posix()
+    empty = grant(s, WORDS, clock(s.answer))
+    hour_kit.chats(s.where, opened=s.where, alpha=[hour_kit.typed(s.answer, "другая речь", **hour_kit.HUMAN)])
+    absent = grant(s, WORDS, clock(s.answer))
+    return told([(f"своих записей нет: код {empty.code}", empty.code == 0 and "не проверен" in empty.out and UNSURE in s.last(NOTE)),
+                 ("каталог назван", root in empty.out.replace("\\", "/")),
+                 (f"в своих записях слов нет: код {absent.code}", absent.code == 1 and "нет в записях чатов" in absent.err),
+                 ("каталог назван и в отказе", root in absent.err)], empty, absent)
+
+
+def case_other_base(run) -> tuple:
+    s = Spot(run, "other-base")
+    mine, s.db = s.db, s.where / "copy" / "mezosync.db"
+    shutil.copyfile(mine, s.db)
+    r, plain, note = grant(s, WORDS, clock(s.asked)), rule(s, WORDS, clock(s.asked)), rule(s, "записка #7", "")
+    return told([(f"право: код {r.code}, «{s.last(NOTE)}»", r.code == 0 and "база не этого контура" in r.out and UNSURE in s.last(NOTE)),
+                 (f"правило: код {plain.code}", plain.code == 0 and "база не этого контура" in plain.out),
+                 (f"правило без слов: код {note.code}, «{s.last(SOURCE)}»", note.code == 0 and "база не этого" not in note.out
+                  and UNSURE not in s.last(SOURCE))], r, plain, note)
+
+
+def case_pack(run) -> tuple:
+    s = Spot(run, "pack")
+    key = "bytes-are-not-content"
+
+    home = s.settle(s.where / ".mezosync" / "scripts")      # set-rule.py ищет контур от своего места
+
+    def adopt(words: str, at: datetime, *more):
+        return s.call(PACK_RULES, "--db", s.db, "--source", PACK, "--adopt", key, "--word", f"владелец, чат {OWNER} {clock(at)}, {words}",
+                      "--actor", OWNER, *more, folder=home)
+
+    def source() -> str:
+        return s.last(f"SELECT source_ref FROM rules WHERE rule_key = '{key}'")
+    alien = adopt(WORDS, s.asked, "--apply")
+    untouched = not source()
+    shown = adopt(NEVER, s.answer, *VOICE)
+    spoken = adopt(NEVER, s.answer, "--apply", *VOICE)
+    marked = source()
+    kit.write_rows(s.db, "UPDATE rules SET body = 'прежний текст' WHERE rule_key = ?", key)
+    right = adopt(WORDS, s.answer, "--apply")
+    return told([(f"час вопроса: код {alien.code}", alien.code != 0 and untouched and "это час вопроса" in alien.out + alien.err),
+                 ("команда холостого прогона несёт причину", shown.code == 0 and f"{REASON} \"" in shown.out),
+                 (f"причина: код {spoken.code}, «{marked[-80:]}»", spoken.code == 0 and KEPT in marked),
+                 (f"час ответа: код {right.code}, «{source()[-80:]}»", right.code == 0 and WORDS in source() and "час " not in source())],
+                alien, shown, spoken, right)
+
+
+def case_second_folder(run) -> tuple:
+    s = Spot(run, "second-folder")
+    second = s.where / "vnext-tools"
+    second.mkdir()
+    for name in [p.name for p in HERE.glob("mezo_*.py")] + [FINDER, JUDGE, FOLDERS]:
+        shutil.copyfile(s.tools / name if (s.tools / name).exists() else HERE / name, second / name)
+    mezo_wall.write_origin(second, run.exe)
+    lost = folders(s, WORDS, clock(s.answer), folder=second)
+    s.settle(s.where / ".mezosync" / "scripts")
+    right, alien = folders(s, WORDS, clock(s.answer), folder=second), folders(s, WORDS, clock(s.asked), folder=second)
+    return told([(f"owner_hour.py нет: код {lost.code}", lost.code == 0 and "owner_hour.py не найден" in lost.out and UNSURE in written(s, None, lost)),
+                 (f"час ответа: код {right.code}", right.code == 0 and "не проверен" not in right.out and UNSURE not in right.out),
+                 (f"час вопроса: код {alien.code}", alien.code == 1 and "это час вопроса" in alien.out and s.old.is_dir())], lost, right, alien)
+
+
+def case_key(run) -> tuple:
+    s = Spot(run, "key")
+    q, a, day = clock(s.asked), clock(s.answer), f"{s.answer:%Y-%m-%d}"
+    far, bare = clock(s.answer - 30 * 60 * MINUTE), f"{s.answer:%Y-%m-%d %H:%M}"
+    table = [
+        (f"чат A {a}, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS} {a}", None, 0, "сошлось 1"),
+        (f"чат A, «сузить до»", a, 0, "сошлось 1"), (f"чат A, {WORDS}", bare, 0, "сошлось 1"),
+        (f"чат A {q}, {WORDS}", a, 0, "сошлось 1"), (f"чат A {a}, {WORDS}", q, 1, "это час вопроса"),
+        (f"чат A {q}, {WORDS}", None, 1, "это час вопроса"), (f"чат A,\n{WORDS}", q, 1, "это час вопроса"),
+        (f"чат A {clock(s.answer + 600 * MINUTE)}, {WORDS}", None, 1, "час не сошёлся"),
+        (f"чат A {far}, {WORDS}", None, 3, "нет в записях чатов"), (f"чат A {a}, {NEVER}", None, 3, "просмотрено файлов 1"),
+        (f"чат A, {WORDS}", None, 4, "нет часа с датой"), (f"чат A, {WORDS}", day, 4, "нет часа с датой"),
+        (f"чат A {s.answer:%H:%M} UTC, {WORDS}", None, 4, "нет часа с датой"),
+        (f"чат A, «Сузить до одной {a}»", None, 4, "нет часа с датой"),
+        (f"чат A {a}, Сузить до одной", None, 4, "нет слов владельца в «кавычках»"),
+        ("", None, 4, "нет слов владельца в «кавычках» и нет часа с датой")]
+    checks, wrong, file = [], [], s.where / "key.txt"
+    for text, at, code, said in table:
+        file.write_text(text, encoding="utf-8", newline="\n")
+        r = s.call(JUDGE, "--key", file, *(["--at", at] if at else []))
+        checks.append((f"«{text}» и «{at}»: код {r.code}, ждали {code} и «{said}»", r.code == code and said in r.out))
+        wrong += [] if checks[-1][1] else [r]
+    note = s.call(JUDGE, "--key", file, "--file", file)
+    checks.append((f"вместе с --file: код {note.code}", note.code == 2 and "отказ" in note.err))
+    file.write_text(f"чат A {q}, {WORDS}", encoding="utf-8")
+    asked = s.call(JUDGE, "--key", file)
+    checks.append(("совета записке в отказе нет", "Тогда допиши рядом" not in asked.out))
+    return told(checks, *wrong[:3])
+
+
+def case_reason(run) -> tuple:
+    s = Spot(run, "reason")
+    before = kit.fingerprint(s.db)
+    empty = grant(s, WORDS, clock(s.answer), REASON, "  ")
+    same = kit.unchanged(s.db, before)
+    spare = grant(s, WORDS, clock(s.answer), REASON, "лишняя", "--note", "до пятницы")
+    return told([(f"пустая: код {empty.code}", empty.code == 1 and same and "пустая" in empty.err),
+                 (f"лишняя: код {spare.code}, примечание «{s.last(NOTE)}»", spare.code == 0 and s.last(NOTE) == "до пятницы"
+                  and f"{REASON} не понадобился" in spare.out)], empty, spare)
+
+
+CASES = {"①": lambda run: outcomes(run, "grant"), "②": lambda run: outcomes(run, "amend"), "③": lambda run: outcomes(run, "coordinator"),
+         "④": lambda run: outcomes(run, "track"), "⑤": lambda run: outcomes(run, "folders"), "⑥": lambda run: outcomes(run, "rule"),
+         "⑦": case_no_records, "⑧": case_short, "⑨": case_not_judged, "⑩": case_amend_source, "⑪": case_rule_named, "⑫": case_home,
+         "⑬": case_other_base, "⑭": case_pack, "⑮": case_second_folder, "⑯": case_key, "⑰": case_reason}
+CONTROL = "⑯⑨④"      # берётся первый, которого поломка не касается
+
+# ═══ НАРОЧНЫЕ ПОЛОМКИ: имя → (файл, образец, замена, случаи) ═════════════════════════════════════════
+BREAKS = {
+    "grant-unjudged": (RIGHTS, "a.note = joined(a.note, checked(a, a.source_ref, a.granted_at))", "pass", set("①⑦⑫⑬⑰")),
+    "amend-unjudged": (RIGHTS, "a.note_append = joined(a.note_append, amend_mark(a))", "pass", set("②⑦⑩")),
+    "coordinator-unjudged": (RIGHTS, "            mark = checked(a, a.word)\n", '            mark = ""\n', set("③⑦⑧")),
+    "track-unjudged": (TRACK, 'if a.cmd == "open" and (a.word or "").strip():', "if False:", set("④⑦")),
+    "folders-unjudged": (FOLDERS, 'mark = owner_word_mark(word, args.word_hour_reason, db) if word else ""', 'mark = ""', set("⑤⑦⑮")),
+    "rule-unjudged": (RULE, "if words and not (args.show", "if False and not (args.show", set("⑥⑦⑪⑬⑭")),
+    "reason-opens-all": (ASKER, "    if code == ALIEN:\n", "    if code == ALIEN and not reason:\n", set("①②③④⑤⑥⑧")),
+}
+
+
+def tools_of(name: str) -> Path:
+    return (HERE if name in (JUDGE, FOLDERS) else kit.SCRIPTS) / name
+
+
+def source_of(name: str) -> str:
+    return tools_of(name).read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+
+def run_all(run, only=None) -> dict:
+    """Случай → (прошёл ли, подробность); сбой самого случая — его провал, а не трасса."""
+    results = {}
+    for case, func in CASES.items():
+        if only is not None and case not in only:
+            continue
+        try:
+            results[case] = func(run)
+        except Exception as e:  # noqa: BLE001
+            results[case] = False, f"сбой случая: {e.__class__.__name__}: {str(e)[:200]}"
+    return results
+
+
+def anchored() -> None:
+    """Образец каждой поломки обязан встретиться в своём файле ровно один раз — иначе ломать нечего."""
+    for name, (file, anchor, _replacement, _cases) in BREAKS.items():
+        n = source_of(file).count(anchor)
+        if n != 1:
+            raise kit.Refused(f"поломку «{name}» вложить некуда: образец встретился в {file} {n} раз, а нужно ровно 1 — "
+                              f"{anchor.strip()[:90]!r}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="приёмка сверки слова владельца, данного ключом")
+    ap.add_argument("--break", dest="break_name", choices=list(BREAKS),
+                    help="все случаи под одной нарочной поломкой (без ключа — все случаи и все поломки)")
+    a = ap.parse_args()
+    names = [a.break_name] if a.break_name else list(BREAKS)
+    print(f"⚖️ испытуются: {kit.SCRIPTS / ASKER} и программы, которые его зовут")
+    try:
+        exe = Path(mezo_wall.locate(kit.SCRIPTS / kit.CLIENT))
+        anchored()
+        stand = kit.Stand(mezo_stand.new("bite-owner-word-keys-"), exe, "")
+        stand.build_bases()
+        mezo_stand.seed_roles(stand.full_db, [OWNER, OTHER])
+    except mezo_wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: настоящей службы нет: {e}. Это не «провал» и не «принята».")
+    except kit.Refused as e:
+        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {kit.plain(str(e))[:400]}. Это не «провал» и не «принята».")
+
+    results = run_all(kit.Run(stand, "clean", {}, exe))
+    for case, (ok, detail) in results.items():
+        print(f"{'✅' if ok else '🔴'} {case} {CASE_NAMES[case]}\n   {kit.plain(detail)}")
+    failed = [case for case, (ok, _d) in results.items() if not ok]
+
+    caught = 0
+    for name in names:
+        file, anchor, replacement, expected = BREAKS[name]
+        run = kit.Run(stand, f"break-{name}", {file: source_of(file).replace(anchor, replacement)}, exe)
+        control = next(case for case in CONTROL if case not in expected)
+        broken = run_all(run, None if a.break_name else expected | {control})
+        fell = {case for case, (ok, _d) in broken.items() if not ok}
+        caught += fell == expected
+        print(f"{'✅' if fell == expected else '🔴'} нарочная поломка «{name}»: провалились {' '.join(sorted(fell)) or 'никто'} · "
+              f"ждали ровно {' '.join(sorted(expected))}")
+        if fell != expected:
+            for case in sorted(fell ^ expected):
+                print(f"   {case}: {kit.plain(broken[case][1])}")
+
+    good = not failed and caught == len(names)
+    print(f"\n{'✅ ПРИНЯТА' if good else '🔴 НЕ ПРИНЯТА'} — ИТОГ: случаев пройдено "
+          f"{sum(ok for ok, _d in results.values())} из {len(CASES)}" + (f", провалено {' '.join(failed)}" if failed else "")
+          + f" · нарочных поломок провалили свои случаи и не задели прочих повторенных {caught} из {len(names)}")
+    return mezo_stand.finish(0 if good else 1)
+
+
+if __name__ == "__main__":
+    started = time.monotonic()
+    code = main()
+    print(f"   время прогона: {time.monotonic() - started:.0f} с")
+    sys.exit(code)

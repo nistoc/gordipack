@@ -522,6 +522,13 @@ jobs:
         if: matrix.part == 3
         run: python pack/vnext/prototype/bite-owner-word-hour.py
 
+      # То же слово, данное ключом: права (role-rights.py), дорожки (track.py), правила (set-rule.py, rules-from-pack.py) и
+      # уборка черновых папок (scratch-folders.py) не пишут час вопроса вместо часа ответа. Каждый случай — свой контур
+      # с записями чатов в своей домашней папке; поломки — замена в копии. Без службы — отказ, код 2.
+      - name: Приёмка сверки слова владельца, данного ключом (bite-owner-word-keys.py)
+        if: matrix.part == 3
+        run: python pack/vnext/prototype/bite-owner-word-keys.py
+
       # План 16, этап 3: первая оценка класса событий — improve.py assess (--skip с причиной или мера: карточка с
       # меткой improve, способ проверки, срок, строка improve_measures) и отказ backlog.py add по метке improv*; с
       # выпуска 19.12 — слово о цене разбора (ровно один из --tokens N и --own-hand) и шаг 20261219-improve-cost-kind.
