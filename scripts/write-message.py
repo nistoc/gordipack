@@ -65,6 +65,7 @@ import mezo_wall
 import mezo_refusals   # счёт отказов, которые даёт сам скрипт
 import dryrun          # холостой прогон: посмотреть, не сделав (13.08)
 import bridge_letter   # признак «письмо написали мы» — общее место с guard-all.py (карточка #590)
+import owner_hour      # сверка часа слова владельца с записями чатов — общая с clean-words.py
 import mezo_refs       # ОДНО место разрешения номера «#N»: живая лента · архив по возрасту · ретро-импорт (карточка #538 шаг ③)
 # ⚠️ Импорт ОБЁРНУТ намеренно — правка @TAXO (её замер живой эксплуатации 13:18:06 UTC):
 # она поймала этот файл в 15-секундном окне между записью вызова и записью модуля и получила
@@ -135,53 +136,16 @@ def warn_dangling(text, label="", *, role=None, full=False, db=None):
                 pass
 
 
-WORD_HOUR_CHECK = "check-owner-word-hour.py"
-WORD_HOUR_LIMIT_S = 45      # своё чтение записей проверка обрывает через 30 с; сверх того — запуск её процессов
-
-
 def word_hour_is_question(body: str) -> bool:
     """Часом слова владельца в записке назван час вопроса, а не ответа? Находка сверки печатается здесь же.
 
-    Час слова — доказательство права: по нему ищут запись чата. Отправленную записку не правят, поэтому сверка до
-    записи и с отказом. «Не проверено» записку не держит, но сказано вслух: записей чата может не быть вовсе
-    (другая машина, CI), а непроверенное не должно выглядеть проверенным. Лежит проверка там же, где проверка ссылок.
-    """
+    Отправленную записку не правят, поэтому сверка до записи и с отказом. «Не проверено» записку не держит."""
     if not ("«" in body and "UTC" in body and "владел" in body.lower()):
         return False                # судить нечего — и платить за запуск проверки незачем
-    checker = next((p for p in (c.with_name(WORD_HOUR_CHECK) for c in (refs_check.CANDIDATES if refs_check else []))
-                    if p.exists()), None)
-    if checker is None:
-        print(f"⚠️ час слова владельца не проверен: {WORD_HOUR_CHECK} не найден", file=sys.stderr)
-        return False
-    import subprocess
-    import tempfile
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8", delete=False) as f:
-            tmp = Path(f.name)
-            f.write(body)
-        r = subprocess.run([sys.executable, str(checker), "--file", str(tmp)], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=WORD_HOUR_LIMIT_S)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"⚠️ час слова владельца не проверен: {type(e).__name__}: {e}", file=sys.stderr)
-        return False
-    finally:
-        if tmp is not None:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-    # код 1 бывает и у проверки, упавшей на старте: находку от падения отличает её строка
-    if r.returncode == 1 and "🔴" in r.stdout:
-        print(r.stdout.strip(), file=sys.stderr)
-        return True
-    said = [line for line in r.stdout.splitlines() if line.startswith("⚠️")]
-    if r.returncode and not said:
-        tail = (r.stderr or r.stdout).strip().splitlines() or ["без слов"]
-        said = [f"⚠️ час слова владельца не проверен: {WORD_HOUR_CHECK} — код {r.returncode}, {tail[-1][:200]}"]
+    wrong, said = owner_hour.ask(body)
     if said:
-        print("\n".join(said), file=sys.stderr)
-    return False
+        print(said, file=sys.stderr)
+    return wrong
 
 
 # `[STUD POLL] 🕐 ПОСЛ. ПРОВЕРКА …` — heartbeat-строка роли. Ловим ЛЮБУЮ роль (не только свою):
@@ -599,28 +563,6 @@ def parse_names(s):
                 if x not in names_list:
                     names_list.append(x)
     return names_list
-
-
-def card_state(conn, number):
-    """→ ((состояние, чья), None) · (None, None) — карточки с таким номером нет · (None, причина) — прочитать не вышло."""
-    try:
-        return conn.execute("SELECT status, role FROM backlog WHERE id = ?", (number,)).fetchone(), None
-    except sqlite3.OperationalError as e:
-        return None, str(e)
-
-
-def card_line(number, card, why, role, dry):
-    """Строка о карточке из --task. Записка карточку не двигает, и до этой строки роль узнавала об этом не здесь:
-    связала записку «сделано» — и считала, что карточка закрыта (предложил контур-сосед, 2026-12-28)."""
-    link = "записка привязалась бы" if dry else "записка привязана"
-    if why:
-        return f"⚠️ карточка #{number}: {link}, но состояние карточки не прочитано — {why}"
-    if card is None:
-        return f"⚠️ карточки #{number} в базе нет — проверь номер в --task; {link} к нему как есть"
-    state, owner = card
-    foreign = "" if (owner or "").upper() == role.upper() else f" --foreign {owner}"   # без него чужую карточку не сменить
-    return (f"карточка #{number}: {link}, состояние карточки она не меняет — {state}. Сменить: "
-            f"python {Path(__file__).resolve().parent.as_posix()}/backlog.py status {number} <СОСТОЯНИЕ> --actor {role}{foreign}")
 
 
 def check_addressees(conn, to, cc):
@@ -1344,7 +1286,6 @@ def main():
     _stamped = None
     _hdr_warns, _hdr_checked = [], 0
     _shift_min, _shift_times = None, []
-    _card_line = None                    # строка о карточке из --task
     if has_note:
         _shift_min, _shift_times = times_on_signature_shift(args.body, _now_utc)
         args.body, _stamped = stamp_signature(args.body, args.role, _now_utc)
@@ -1451,10 +1392,6 @@ def main():
         # ⇒ Схему читать, а не угадывать по имени, даже когда имя выглядит однозначным.
         # Связь с тредом (kind='answer', linked_by='field') и с задачей пишет служба тем же текстом запроса.
         _note["task"] = args.task or None
-        # Состояние карточки читается ДО записи, пока соединение открыто: записка его не меняет, второй запуск
-        # службы ради одной строки не нужен.
-        if args.task:
-            _card_line = card_line(args.task, *card_state(conn, args.task), args.role, dry)
         # ── АДРЕСАТЫ ИМЕНАМИ (слово владельца 2026-08-08 11:50 UTC) ──────────────
         # linked_by='field' — ОБЪЯВЛЕНО ручкой. Разбор прозы обязан помечаться 'backfill'
         # и живёт в отдельном ходе: смешать их значило бы выдать догадку за объявленное,
@@ -1583,9 +1520,6 @@ def main():
     if msg_id is not None and not dry:
         _print_quenched(db_path, msg_id, args.body)
 
-    # Строка о карточке — ВЫШЕ числа адресатов: «OK #NNNN» остаётся на прежнем месте от конца вывода.
-    if msg_id is not None and _card_line:
-        print(_card_line)
     if msg_id is not None and dry:
         # Номер из копии в памяти — не номер записки: без решётки, чтобы его не переписали ссылкой.
         print(f"⟨ХОЛОСТОЙ ПРОГОН⟩ записка НЕ записана — в копии получила бы номер {msg_id} "

@@ -110,7 +110,6 @@ LEFT = (
     ("через службу, но таблица другого предмета: объявления о правке, показанные подсказки, пересоздания, счёт тишины", {
         "lease.py": ("_cli", "_live", "_waiters"), "mezo_hints.py": ("подсказка", "забыть"), "rebirth-mark.py": ("main", "recent"),
         "role-brief.py": ("released",), "signal-templates.py": ("current_lease",), "sync_backoff.py": ("_saved",)}),
-    ("через службу, но таблица другого предмета: состояние карточки", {"write-message.py": ("card_state",)}),
     ("через службу, но таблица другого предмета: счёт по памяти среди прочего", {
         "phoenix_lag.py": ("_look", "_roles", "memory_lag", "seen_at"), "role-prompts.py": ("counts",), "sieve-role-memory.py": ("sieve",),
         "stats.py": ("collect",)}),
