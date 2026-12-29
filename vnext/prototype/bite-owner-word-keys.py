@@ -68,7 +68,7 @@ CASE_NAMES = {
     "⑭": "rules-from-pack.py --adopt и --merge: чужой час и слова не из чата не записаны, причина дошла до правила; о замке владельца сказано верно",
     "⑮": "scratch-folders.py из второго каталога установки находит owner_hour.py; нет его — сказано и помечено",
     "⑯": "check-owner-word-hour.py --key, час: коды 0–5; неточный, второй и будущий час — отказ; из двух таких ответов назван ближайший",
-    "⑰": "пустая причина — отказ, лишняя — не вписана",
+    "⑰": "причина: пустая — отказ, лишняя — не вписана, ненаступивший час не открывает",
     "⑱": "форму слова, которую печатают отказы, подсказки службы о праве и о правиле и приложение правила, программа принимает",
     "⑲": "check-owner-word-hour.py --key, слова: знаки и регистр не в счёт, «ёлочки» внутри, пропуск «…», целые слова; короткие — целиком",
 }
@@ -218,7 +218,8 @@ def outcomes(run, name: str) -> tuple:
     if name == "coordinator":
         refuses("пробный прогон, час вопроса", "это час вопроса", go=())
     if name == "folders":
-        refuses("час без даты", "НЕТ ЧАСА UTC", at=f"{s.answer:%H:%M} UTC", code=2)
+        for what, form in (("час без даты", "%H:%M UTC"), ("дата «ДД.ММ»", "%d.%m %H:%M UTC")):
+            refuses(what, "НЕТ ЧАСА UTC", at=f"{s.answer:{form}}", code=2)
     about, day = f"≈{clock(s.answer)}", f"{s.answer:%Y-%m-%d}"
     refuses("час неточный", f"названо: ≈ · {clock(s.answer)}", *([sample] if sample else []), at=about)
     if not sample:
@@ -261,6 +262,7 @@ def case_short(run) -> tuple:
     runs = {"«1», минута ответа": (dry("«1»", clock(one)), 0, "ПРОБНЫЙ ПРОГОН"),
             "«Да», минута ответа": (dry("«Да»", clock(s.answer)), 0, "ПРОБНЫЙ ПРОГОН"),
             "«Да», час вопроса": (dry("«Да»", clock(s.asked)), 1, "это час вопроса"),
+            "«Да», минута после вопроса": (dry("«Да»", clock(s.asked + MINUTE)), 1, "это час вопроса"),
             "«Да», час вопроса с причиной": (dry("«Да»", clock(s.asked), *VOICE), 1, "это час вопроса"),
             "«1», другой час": (dry("«1»", clock(one - 90 * MINUTE)), 1, "ответа владельца «1» в названную минуту нет"),
             "«1» — часть ответа": (dry("«1»", clock(long_ago)), 1, "ответа владельца «1» в названную минуту нет"),
@@ -492,9 +494,10 @@ def case_key(run) -> tuple:
         (f"чат A, {WORDS}", f"≈{q}", 5, f"≈ · {q}"), (f"чат A, примерно так, {WORDS}", None, 4, no_hour),
         *((f"чат A {before} {a}, {WORDS}", None, 5, f"названо: {before} {a}") for before in ("<", ">", "не позже, чем")),
         *((f"чат A {a}, {WORDS}, {after}", None, 5, f"названо: {named} · {a}")
-          for after, named in (("или раньше", "или раньше"), ("≤15 слов", "≤"), ("_примерно_", "примерно"))),
+          for after, named in (("или раньше", "или раньше"), ("или позже", "или позже"), ("≤15 слов", "≤"), ("_примерно_", "примерно"))),
         *((line, None, 0, "сошлось 1") for line in (f"чат A -> {a}, {WORDS}", f"> {a}, {WORDS}", f"чат A <{a}>, {WORDS} -> принято")),
-        *((f"чат A {a}{shift}, {WORDS}", None, 5, alone) for shift in ("−5", "–5", " + 1")),
+        (f"чат A, {WORDS}", f"> {a}", 5, f"названо: > {a}"), (f"{WORDS} — > {a}", None, 5, f"названо: > {a}"),
+        *((f"чат A {a}{shift}, {WORDS}", None, 5, alone) for shift in ("-5", "−5", "–5", " + 1")),
         (f"чат A {a}+1, {WORDS}", None, 5, alone), (f"чат A {a}, {WORDS}, вопрос:{s.asked:%H:%M}", None, 5, f"{a} · {s.asked:%H:%M}"),
         (f"чат A:{a}, {WORDS}, ~/x и N~1", None, 0, "сошлось 1"), (f"чат A {day}, {alone} UTC, {WORDS}", None, 0, "сошлось 1"),
         (f"чат A {bare}, {WORDS}", None, 5, f"названо: {alone}"),
@@ -641,7 +644,7 @@ BREAKS = {
     "unjudged-passes": (JUDGE, 'return NOT_JUDGED if counts["нет"]', 'return OK if counts["нет"]', set("⑯")),
     "about-is-hour": (JUDGE, " and not vague and not any(bounds)", "", set("①②③④⑤⑥⑯")),
     "second-hour-ignored": (JUDGE, "len(moments) == 1 and not spare", "len(moments) == 1", set("⑯")),
-    "future-hour-searched": (JUDGE, 'if said["said"] > dt.datetime.now(UTC)', 'if False and said["said"] > dt.datetime.now(UTC)', set("⑯")),
+    "future-hour-searched": (JUDGE, 'if said["said"] > dt.datetime.now(UTC)', 'if False and said["said"] > dt.datetime.now(UTC)', set("⑯⑰")),
     "minute-before-taken": (JUDGE, "return 0 <= at.timestamp() // 60", "return -1 <= at.timestamp() // 60", set("⑯")),
     "inner-quote-judged": (JUDGE, "for start, end in reversed(pairs):\n        if end <= edge:", "for start, end in reversed(pairs):\n        if True:", set("⑲")),
     "signs-judged": (JUDGE, 'SIGNS.sub(" ", norm(RECOMMENDED.sub(" ", text)))', "norm(text)", set("⑲")),
@@ -662,8 +665,9 @@ BREAKS = {
     "unread-as-alien": (JUDGE, 'if unread := found["unread"]:', "if unread := []:", set("⑯")),
     "hour-without-utc": (JUDGE, "(?:\\s?UTC|Z)(?!", "(?:\\s?UTC|Z|(?=,))(?!", set("⑯")),
     "signs-forgotten": (JUDGE, "[≈≤≥±]|", "[≈]|", set("⑯")),
-    "less-is-hour": (JUDGE, "|(?<![=-])<|(?<=[^\\s>=—–-])\\s*>)", ")", set("⑯")),
-    "arrow-is-more": (JUDGE, "(?<=[^\\s>=—–-])\\s*>)", ">)", set("⑯")),
+    "less-is-hour": (JUDGE, "|(?<![=-])<|(?<![=—–-])>)", ")", set("⑯")),
+    "arrow-is-more": (JUDGE, "(?<![=—–-])>)", ">)", set("⑯")),
+    "markdown-is-more": (JUDGE, '.lstrip("> ")', "", set("⑯")),
     "brackets-are-less": (JUDGE, 'text = PAIRED.sub(r" \\1 ", text)', "text = str(text)", set("⑯")),
     "comma-than-lost": (JUDGE, "(?:,?\\s+чем)?", "(?:\\s+чем)?", set("⑯")),
     "or-earlier-lost": (JUDGE, "|или\\s+(?:раньше|ранее|позже|позднее))", ")", set("⑯")),
@@ -671,7 +675,7 @@ BREAKS = {
     "undated-folder-hour": (FOLDERS, 'OWNER_WORD_TIME = re.compile(r"\\d{4}-\\d{2}-\\d{2}[ T]', 'OWNER_WORD_TIME = re.compile(r"(?:\\d{4}-\\d{2}-\\d{2}[ T])?', set("⑤")),
     "repo-owner-is-owner": (ASKER, "(?<![\\w-])owner", "owner", set("⑪")),
     "other-chat-always": (ASKER, ' if "Замена: " in told else ""', "", set("⑰")),
-    "reason-opens-all": (ASKER, "    if code == ALIEN:\n", "    if code == ALIEN and not reason:\n", set("①②③④⑤⑥⑧")),
+    "reason-opens-all": (ASKER, "    if code == ALIEN:\n", "    if code == ALIEN and not reason:\n", set("①②③④⑤⑥⑧⑰")),
 }
 
 
