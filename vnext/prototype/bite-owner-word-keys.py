@@ -59,14 +59,14 @@ CASE_NAMES = {
     "⑥": "set-rule.py: то же, а без слов в кавычках — одна строка, и правило записано",
     "⑦": "записей чатов нет — принято у всех шести, сказано вслух, пометка рядом со словом",
     "⑧": "короткий ответ «1», «Да»: минута ответа — код 0; час вопроса, другой час и слово без часа — код 1",
-    "⑨": "отзыв права, правка без нового часа и право из старой прозы не сверяются",
-    "⑩": "amend: новый источник при прежнем часе судится, право не от владельца — нет",
-    "⑪": "set-rule.py: владелец назван в любом регистре и в --revoked-by; не назван — не сверяется",
+    "⑨": "отзыв права, правка без нового часа, право из старой прозы и право не от владельца не сверяются",
+    "⑩": "amend: судится то, что станет в записи; те же значения — не правка; служба старше программы — ничего не записано",
+    "⑪": "set-rule.py: владелец назван в любом ключе и регистре; при снятии пометка стоит у причины; не назван — не сверяется",
     "⑫": "слова есть в чужой домашней папке — не найдены, прочитанный каталог назван",
     "⑬": "база не этого контура: слово не сверяется, об этом сказано и помечено",
-    "⑭": "rules-from-pack.py --adopt: чужой час не записан, верный час и причина дошли до правила",
+    "⑭": "rules-from-pack.py --adopt и --merge: чужой час не записан, верный час и причина дошли до правила; о замке владельца сказано верно",
     "⑮": "scratch-folders.py из второго каталога установки находит owner_hour.py; нет его — сказано и помечено",
-    "⑯": "check-owner-word-hour.py --key: коды 0, 1, 3 и 4 у каждого вида значения",
+    "⑯": "check-owner-word-hour.py --key: коды 0–4 у каждого вида значения; из двух таких ответов назван ближайший",
     "⑰": "пустая причина — отказ, лишняя — не вписана",
 }
 
@@ -123,9 +123,9 @@ class Spot:
 
 
 # ── шесть мест: вызов со словами и часом · где искать записанное ──
-def grant(s: Spot, words: str, at: str, *more):
+def grant(s: Spot, words: str, at: str, *more, by: str = "Владелец"):
     return s.call(RIGHTS, "--db", s.db, "grant", "--role", OWNER, "--right", f"проба-{s.number()}", "--kind", "standing", "--scope", "проба",
-                  "--authorized-by", "Владелец", "--source-ref", f"чат {OWNER}, {words}", "--granted-at", at, *more)
+                  "--authorized-by", by, "--source-ref", f"чат {OWNER}, {words}", "--granted-at", at, *more)
 
 
 def amend(s: Spot, words: str, at: str, *more):
@@ -268,10 +268,15 @@ def case_not_judged(run) -> tuple:
     after_revoke = s.last(before + str(old))
     prose = s.call(RIGHTS, "--db", s.db, "grant", "--role", OWNER, "--right", "старое", "--kind", "standing", "--authorized-by", "владелец",
                    "--source-ref", f"чат {OWNER}, {WORDS}", "--granted-at", clock(s.asked), "--declared-by", "backfill")
+    prose_note = s.last(NOTE)
+    team = grant(s, WORDS, clock(s.asked), by=OTHER)
+    team_note = s.last(NOTE)
     told_so = "ℹ️ слово, по которому право дано, с записью чата не сверялось"
     return told([(f"правка примечания: код {noted.code}, «{after_note}»", noted.code == 0 and told_so in noted.out and after_note.endswith("| дописано|0")),
                  (f"отзыв: код {gone.code}, «{after_revoke}»", gone.code == 0 and told_so in gone.out and after_revoke.endswith("| дописано|1")),
-                 (f"старая проза: код {prose.code}", prose.code == 0 and UNSURE not in s.last(NOTE))], noted, gone, prose)
+                 (f"старая проза: код {prose.code}", prose.code == 0 and prose_note == ""),
+                 (f"право от роли: код {team.code}, примечание «{team_note}»", team.code == 0 and team_note == "" and "владельца" not in team.out)],
+                noted, gone, prose, team)
 
 
 def case_amend_source(run) -> tuple:
@@ -283,9 +288,24 @@ def case_amend_source(run) -> tuple:
         return s.call(RIGHTS, "--db", s.db, "amend", "--id", number, *more, "--by", OWNER, "--why", "источник найден")
     source = ("--source-ref", f"чат {OWNER}, {WORDS}")
     good, bad, other = new(held, *source), new(wrong, *source), new(team, "--granted-at", clock(s.asked), "--source-ref", f"чат, {WORDS}")
+    prose = new(s.right(declared="backfill"), "--granted-at", clock(s.asked))
+    prose_note = s.last(NOTE)
+    old = s.right(at=clock(s.asked))        # записано раньше: слова верны, час — час вопроса
+    # служба, которая этого запроса ещё не знает, отвечает так же, как нынешняя — на имя, которого у неё нет
+    elder = s.tools / f"elder-{RIGHTS}"
+    elder.write_bytes((s.tools / RIGHTS).read_bytes().replace(b'"right-by-id"', b'"right-by-id-later"'))
+    before = kit.fingerprint(s.db)
+    again, erased = new(old, "--granted-at", clock(s.asked), *source), new(old, "--granted-at", "")
+    late = s.call(elder.name, "--db", s.db, "amend", "--id", old, "--granted-at", clock(s.answer), "--by", OWNER, "--why", "проба")
+    same = kit.unchanged(s.db, before)
     return told([(f"новые слова, прежний час ответа: код {good.code}", good.code == 0 and "не свер" not in good.out),
                  (f"новые слова, прежний час вопроса: код {bad.code}", bad.code == 1 and "это час вопроса" in bad.err),
-                 (f"право не от владельца: код {other.code}", other.code == 0 and "владельца" not in other.out)], good, bad, other)
+                 (f"право не от владельца: код {other.code}", other.code == 0 and "владельца" not in other.out),
+                 (f"право из старой прозы: код {prose.code}, «{prose_note}»", prose.code == 0 and "не свер" not in prose_note),
+                 (f"те же час и источник: код {again.code}", again.code == 1 and "НИЧЕГО НЕ ИЗМЕНЕНО" in again.out and REFUSED not in again.err),
+                 (f"пустой час: код {erased.code}", erased.code == 1 and "нет часа с датой" in erased.err),
+                 (f"служба старше: код {late.code}", late.code == 69 and "служба старше этой программы" in late.err),
+                 ("после трёх отказов база прежняя", same)], good, bad, other, prose, again, erased, late)
 
 
 def case_rule_named(run) -> tuple:
@@ -293,13 +313,32 @@ def case_rule_named(run) -> tuple:
     hour = clock(s.asked)
     loud, inflected = rule(s, WORDS, hour, by="OWNER"), rule(s, WORDS, hour, by="выбор владельца")
     team = rule(s, WORDS, hour, by="COORD")
+    team_source = s.last(SOURCE)
     kept = s.last("SELECT rule_key FROM rules ORDER BY id")
-    gone = s.call(RULE, "--db", s.db, "--key", kept, "--revoke", "--reason", "проба", "--revoked-by", "owner", "--source-ref",
-                  f"чат {OWNER} {hour}, {WORDS}", "--actor", OWNER, "--apply")
+    in_source = rule(s, f"выбор владельца {WORDS}", hour, by="COORD")
+
+    def edit(words: str, at: str, *more):
+        return s.call(RULE, "--db", s.db, "--key", kept, "--body", "другой текст", "--authorized-by", f"владелец, чат {OWNER} {at}, {words}",
+                      "--actor", OWNER, "--apply", *more)
+    in_by, in_by_reason = edit(WORDS, hour), edit(NEVER, hour, *VOICE)
+    by = s.last("SELECT authorized FROM rules ORDER BY id")
+
+    def revoke(*more):
+        return s.call(RULE, "--db", s.db, "--key", kept, "--revoke", "--reason", "проба", "--revoked-by", "owner", "--actor", OWNER, *more)
+    gone = revoke("--source-ref", f"чат {OWNER} {hour}, {WORDS}", "--apply")
+    silent = revoke()
+    told_why = revoke("--authorized-by", f"владелец, чат {OWNER} {hour}, {NEVER}", "--apply", *VOICE)
+    why = s.last("SELECT revoked_reason FROM rules ORDER BY id")
     return told([(f"«OWNER»: код {loud.code}", loud.code == 1 and "это час вопроса" in loud.err),
                  (f"«выбор владельца»: код {inflected.code}", inflected.code == 1 and "это час вопроса" in inflected.err),
-                 (f"владелец не назван: код {team.code}", team.code == 0 and UNSURE not in s.last(SOURCE) and "владельца" not in team.out),
-                 (f"снятие правила: код {gone.code}", gone.code == 1 and "это час вопроса" in gone.err)], loud, inflected, team, gone)
+                 (f"владелец не назван: код {team.code}", team.code == 0 and UNSURE not in team_source and "владельца" not in team.out),
+                 (f"владелец только в источнике: код {in_source.code}", in_source.code == 1 and "это час вопроса" in in_source.err),
+                 (f"слова только в --authorized-by: код {in_by.code}", in_by.code == 1 and "это час вопроса" in in_by.err),
+                 (f"то же с причиной: код {in_by_reason.code}, «{by[-80:]}»", in_by_reason.code == 0 and KEPT in by),
+                 (f"снятие правила: код {gone.code}", gone.code == 1 and "это час вопроса" in gone.err),
+                 (f"снятие без источника: код {silent.code}", silent.code == 0 and "ℹ️ слово владельца с записью чата не сверялось" in silent.out),
+                 (f"снятие с причиной: код {told_why.code}, «{why}»", told_why.code == 0 and why == f"проба ({KEPT})")],
+                loud, inflected, team, in_source, in_by, in_by_reason, gone, silent, told_why)
 
 
 def case_home(run) -> tuple:
@@ -320,9 +359,11 @@ def case_other_base(run) -> tuple:
     s = Spot(run, "other-base")
     mine, s.db = s.db, s.where / "copy" / "mezosync.db"
     shutil.copyfile(mine, s.db)
-    r, plain, note = grant(s, WORDS, clock(s.asked)), rule(s, WORDS, clock(s.asked)), rule(s, "записка #7", "")
+    r, plain = grant(s, WORDS, clock(s.asked)), rule(s, WORDS, clock(s.asked))
+    marked = s.last(SOURCE)
+    note = rule(s, "записка #7", "")
     return told([(f"право: код {r.code}, «{s.last(NOTE)}»", r.code == 0 and "база не этого контура" in r.out and UNSURE in s.last(NOTE)),
-                 (f"правило: код {plain.code}", plain.code == 0 and "база не этого контура" in plain.out),
+                 (f"правило: код {plain.code}, «{marked}»", plain.code == 0 and "база не этого контура" in plain.out and UNSURE in marked),
                  (f"правило без слов: код {note.code}, «{s.last(SOURCE)}»", note.code == 0 and "база не этого" not in note.out
                   and UNSURE not in s.last(SOURCE))], r, plain, note)
 
@@ -346,11 +387,31 @@ def case_pack(run) -> tuple:
     marked = source()
     kit.write_rows(s.db, "UPDATE rules SET body = 'прежний текст' WHERE rule_key = ?", key)
     right = adopt(WORDS, s.answer, "--apply")
+    taken = source()
+    text = s.where / "merged.txt"
+    text.write_text("сведённый текст", encoding="utf-8")
+
+    def merge(words: str, at: datetime, *more):
+        return s.call(PACK_RULES, "--db", s.db, "--source", PACK, "--merge", key, "--file", text, "--word",
+                      f"владелец, чат {OWNER} {clock(at)}, {words}", "--actor", OWNER, "--apply", *more, folder=home)
+    merge_alien = merge(WORDS, s.asked)
+    merge_kept = source() == taken
+    merge_spoken = merge(NEVER, s.answer, *VOICE)
+    merged = source()
+
+    def locked(word: str):
+        return s.call(PACK_RULES, "--db", s.db, "--source", PACK, "--adopt", "questions-via-interface", "--word", word, "--actor", OWNER, folder=home)
+    named, nameless = locked(f"владелец, чат {OWNER} {clock(s.answer)}, {WORDS}"), locked(f"чат {OWNER} {clock(s.answer)}, {WORDS}")
     return told([(f"час вопроса: код {alien.code}", alien.code != 0 and untouched and "это час вопроса" in alien.out + alien.err),
                  ("команда холостого прогона несёт причину", shown.code == 0 and f"{REASON} \"" in shown.out),
                  (f"причина: код {spoken.code}, «{marked[-80:]}»", spoken.code == 0 and KEPT in marked),
-                 (f"час ответа: код {right.code}, «{source()[-80:]}»", right.code == 0 and WORDS in source() and "час " not in source())],
-                alien, shown, spoken, right)
+                 (f"час ответа: код {right.code}, «{taken[-80:]}»", right.code == 0 and WORDS in taken and "час " not in taken),
+                 (f"--merge, час вопроса: код {merge_alien.code}", merge_alien.code != 0 and merge_kept
+                  and "это час вопроса" in merge_alien.out + merge_alien.err),
+                 (f"--merge, причина: код {merge_spoken.code}, «{merged[-80:]}»", merge_spoken.code == 0 and KEPT in merged),
+                 ("замок владельца, он назван", "ИМЕННО владельца; его слова и час set-rule.py сверяет" in named.out),
+                 ("замок владельца, он не назван", "иначе слово с записью чата не сверяется" in nameless.out)],
+                alien, shown, spoken, right, merge_alien, merge_spoken, named, nameless)
 
 
 def case_second_folder(run) -> tuple:
@@ -396,7 +457,16 @@ def case_key(run) -> tuple:
     file.write_text(f"чат A {q}, {WORDS}", encoding="utf-8")
     asked = s.call(JUDGE, "--key", file)
     checks.append(("совета записке в отказе нет", "Тогда допиши рядом" not in asked.out))
-    return told(checks, *wrong[:3])
+    twice = Spot(run, "key-twice", talk=False)
+    first = s.answer - 300 * MINUTE
+    hour_kit.chats(twice.where, opened=twice.where, alpha=[hour_kit.typed(at, WORDS[1:-1], **hour_kit.HUMAN) for at in (first, s.answer)])
+    file.write_text(f"чат A {clock(first + 100 * MINUTE)}, {WORDS}", encoding="utf-8")
+    near = twice.call(JUDGE, "--key", file)
+    checks.append((f"два таких ответа: код {near.code}", near.code == 1 and f"{first:%H:%M:%S} UTC" in near.out
+                   and f"{s.answer:%H:%M:%S} UTC" not in near.out))
+    mute = Spot(run, "key-mute", talk=False).call(JUDGE, "--key", file)
+    checks.append((f"записей нет: код {mute.code}", mute.code == 2 and "не проверен" in mute.out))
+    return told(checks, *wrong[:3], *([] if checks[-2][1] else [near]), *([] if checks[-1][1] else [mute]))
 
 
 def case_reason(run) -> tuple:
@@ -423,7 +493,18 @@ BREAKS = {
     "coordinator-unjudged": (RIGHTS, "            mark = checked(a, a.word)\n", '            mark = ""\n', set("③⑦⑧")),
     "track-unjudged": (TRACK, 'if a.cmd == "open" and (a.word or "").strip():', "if False:", set("④⑦")),
     "folders-unjudged": (FOLDERS, 'mark = owner_word_mark(word, args.word_hour_reason, db) if word else ""', 'mark = ""', set("⑤⑦⑮")),
-    "rule-unjudged": (RULE, "if words and not (args.show", "if False and not (args.show", set("⑥⑦⑪⑬⑭")),
+    "rule-unjudged": (RULE, "if named and not (args.show", "if False and not (args.show", set("⑥⑦⑪⑬⑭")),
+    "same-values-judged": (RIGHTS, "if (new_at, new_source) != (at, source) and owner_hour", "if owner_hour", set("⑩")),
+    "prose-judged": (RIGHTS, ' and declared != "backfill":', ":", set("⑩")),
+    "elder-service-ignored": (RIGHTS, "    except sqlite3.Error as e:\n", "    except SystemExit:\n        return owner_hour.UNSURE\n"
+                              "    except sqlite3.Error as e:\n", set("⑩")),
+    "role-right-judged": (RIGHTS, 'owner_hour.names_owner(a.authorized_by)', "True", set("⑨")),
+    "rule-source-not-asked": (RULE, "names_owner(words, args.revoked_by", "names_owner(args.authorized, args.revoked_by", set("⑪")),
+    "rule-words-from-source": (RULE, "mark_of(words, db", 'mark_of(args.source_ref or "", db', set("⑪")),
+    "revoke-mark-lost": (RULE, ' else "reason" if args.revoke else ', " else ", set("⑪")),
+    "merge-reason-lost": (PACK_RULES, "needs_expiry_kind(conn, key), hour_reason=hour_reason)", "needs_expiry_kind(conn, key))", set("⑭")),
+    "farthest-answer": (JUDGE, "min(((abs(apart(", "max(((abs(apart(", set("⑯")),
+    "unjudged-passes": (JUDGE, 'return NOT_JUDGED if counts["нет"]', 'return OK if counts["нет"]', set("⑯")),
     "reason-opens-all": (ASKER, "    if code == ALIEN:\n", "    if code == ALIEN and not reason:\n", set("①②③④⑤⑥⑧")),
 }
 

@@ -366,7 +366,7 @@ ci	bite-memory-lost.py	поломки службы вкладываются в �
 ci	bite-memory-write.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки клиентов — замена в копии scripts; anchored сверяет образцы всех поломок до сборки
 ci	bite-owner-answer.py	поломки службы вкладываются в одну копию и включаются переменной среды, поломки обработчика — замена в копии scripts; anchored сверяет образцы всех поломок до первого случая
 ci	bite-owner-word-hour.py	поломки — замена в копии check-owner-word-hour.py, scripts/owner_hour.py или scripts/write-message.py; anchored сверяет образцы всех поломок до первого случая
-ci	bite-owner-word-keys.py	поломки — замена в копии role-rights.py, track.py, set-rule.py, scripts/owner_hour.py или scratch-folders.py; anchored сверяет образцы всех поломок до первого случая
+ci	bite-owner-word-keys.py	поломки — замена в копии role-rights.py, track.py, set-rule.py, rules-from-pack.py, scripts/owner_hour.py, check-owner-word-hour.py или scratch-folders.py; anchored сверяет образцы всех поломок до первого случая
 ci	bite-read-guard.py	поломки — замены в копиях программ контура, двух программ пакета и двух файлов службы; main() сверяет образцы всех поломок до первого случая, прогон без ключа тоже; образец не ровно один — отказ, код 2
 ci	bite-update-tools-back.py	поломки — замены в копии scripts/update-tools.py, копия идёт в учебный пакет; broken() сверяет образцы всех поломок до первого случая, прогон без ключа гоняет все; без неё — отказ, код 2
 ci	bite-wall-guard.py	поломки записаны функциями p1–p27 и break_p6/p11/p22; прогон без ключа гоняет все, edit_copy отказывает, если образец не ровно один
