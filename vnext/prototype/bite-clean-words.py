@@ -156,7 +156,7 @@ BREAKS = {
                     f.flush()
                     os.fsync(f.fileno())
 """, {"㉒"}),
-    "hour-unchecked": (TOOL, "    wrong, told = owner_hour.ask(word, at)\n", '    wrong, told = False, ""\n', {"Ⓗ"}),
+    "hour-unchecked": (TOOL, "    wrong, told = owner_hour.ask(word, at)\n", '    wrong, told = False, ""\n', {"Ⓗ", "㊾"}),
     "hour-refusal-not-held": (TOOL, "    if wrong and not reason:\n", "    if False:\n", {"Ⓗ"}),
     "hour-word-file-unread": (TOOL, "owner_hour.ask(word, at)", 'owner_hour.ask(a.word or "", at)', {"Ⓗ"}),
     "hour-lost-in-write": (TOOL, "{when(said)}, план {", "{said['at']}, план {", {"Ⓗ", "㊾"}),
@@ -164,7 +164,7 @@ BREAKS = {
     "hour-reason-not-in-command": (TOOL, "        if reason:                                # час", "        if False:  # час", {"Ⓗ"}),
     "hour-lost-at-finish": (TOOL, '("word", "at", "role", "hour") if k in write', '("word", "at", "role") if k in write', {"㊾"}),
     "hour-spare-reason-silent": (TOOL, "    if reason and not told:\n", "    if False:\n", {"Ⓗ"}),
-    "hour-note-lost": (TOOL, """(f" ({said['hour']})" if "hour" in said else "")""", '""', {"Ⓗ"}),
+    "hour-note-lost": (TOOL, """(f" ({said['hour']})" if "hour" in said else "")""", '""', {"Ⓗ", "㊾"}),
     "no-word-needed": (TOOL, """    if not re.search(r"\\w", word) or re.fullmatch(r"<.*>", word):\n""", "    if False:\n", {"④"}),
     "plan-unchecked": (TOOL, """    if sha(raw) != plan["print"]:\n""", "    if False:\n", {"⑬"}),
     "old-word-taken": (TOOL, """    if said["at"] < since:\n""", "    if False:\n", {"⑭"}),
@@ -2089,15 +2089,15 @@ def hour_told(p: Pass) -> tuple:
     untouched = not saved(at[1]) and not journal(at)
     right = first(at, answered, "--word-hour-reason", "на всякий случай")
     plan = planned(at)
-    now = datetime.datetime.now(datetime.timezone.utc)      # второй ответ дан после плана
-    hour_kit.chats(at[0], alpha=[*told_first, *hour_kit.window(now - 9 * minute, now, SECOND, "call-2")])
+    agreed = datetime.datetime.now(datetime.timezone.utc)      # второй ответ дан после плана
+    hour_kit.chats(at[0], alpha=[*told_first, *hour_kit.window(agreed - 9 * minute, agreed, SECOND, "call-2")])
     before = mezo_stand.content_digest(at[1])
 
     def second(at, when, *more, word=SECOND):
         return tool(at, "apply", "--plan", folder(at).name, *by_file(at, word), "--at", hour(when), "--role", "HELM", "--go", *more)
-    late, never = second(at, now - 9 * minute), second(at, now, word="Удаляйте базу целиком")
+    late, never = second(at, agreed - 9 * minute), second(at, agreed, word="Удаляйте базу целиком")
     kept = mezo_stand.content_digest(at[1]) == before
-    done = second(at, now)
+    done = second(at, agreed)
     aloud, bare = p.base("hour-aloud", note(1, "Поставил новый прибор у входа.")), p.base("hour-bare", note(1, "Поставил новый прибор у входа."))
     hour_kit.chats(aloud[0], alpha=told_first)
     voice = "--word-hour-reason", 'ответ дан "голосом"'
@@ -2116,7 +2116,7 @@ def hour_told(p: Pass) -> tuple:
                  ("верный час принят, журнал как прежде", right.code == 0 and f"«{FIRST}», {hour(answered)}, мест 1" in journal(at)),
                  ("лишняя причина: сказано", "не понадобился" in right.out),
                  ("запись, час вопроса: отказ с верным часом, база прежняя", plan.code == 0 and late.code == 1 and kept
-                  and f'--at "{hour(now)}"' in late.out),
+                  and f'--at "{hour(agreed)}"' in late.out),
                  ("запись, таких слов не было: отказ", never.code == 1 and "нет в записях чатов" in never.out),
                  ("запись, верный час: записано", done.code == 0 and body(at[1], 1) == "Поставил новый инструмент у входа."),
                  ("причина принята и лежит в журнале", reason.code == 0

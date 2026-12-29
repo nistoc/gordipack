@@ -186,17 +186,17 @@ def places_of(text: str, day: dt.date, source: str = "") -> list:
 
 # ── готовый ответ и час ────────────────────────────────────────────────────────────────────────────────────
 RECOMMENDED = re.compile(r"\*\*|\((?:рекомендую|recommended)\)", re.I)
-FINDER_NOTE = re.compile(r"⟨[^⟨⟩]*⟩\s*$")         # приписка искателя: «пришло посреди хода», «косая команда»
+FINDER_NOTE = re.compile(r"⟨[^⟨⟩]*⟩(?=\W{0,9}$)")         # приписка искателя: «пришло посреди хода», «косая команда»
 # «Вопрос: … Ответ владельца …: …». Двоеточие часа — не конец подписи; пределы держат время на длинном файле
 ASKED_AND_SAID = re.compile(
-    r"\s*[^\w«]{0,9}(?:Вопрос\w{0,3}\b(?:[^«»:\n]|\d:\d){0,120}:.*?[\n»?.!][^\w«]{0,9})?"
+    r"\s*[^\w«]{0,9}(?:Вопрос\w{0,3}\b(?:«[^«»]*»|[^«»:\n]|\d:\d){0,120}:.*?[\n»?.!;…)—–-][^\w«]{0,9})?"
     r"Ответ\w{0,3}\b(?:«[^«»]*»|[^«»:\n]|\d:\d){0,120}(?:(?<!\d):|:(?!\d))", re.I | re.S)
 AROUND = ("«»", "“”", "„“", "„”", '""')
 
 
 def bare(text: str) -> str:
     """Слова без жирного, пометки «рекомендую» и приписки искателя."""
-    return RECOMMENDED.sub("", FINDER_NOTE.sub("", text))
+    return FINDER_NOTE.sub("", RECOMMENDED.sub("", text).rstrip())
 
 
 def whole(text: str) -> str:
@@ -583,7 +583,7 @@ def judge_said(place: dict, found: dict, address) -> tuple:
     seen = f"просмотрено файлов {found['files']}, строк {found['lines']}, за {at - SAID_NEAR:%Y-%m-%d %H:%M} … {at + SAID_NEAR:%Y-%m-%d %H:%M} UTC"
     if found["damaged"]:
         return "нет", f"⚠️ час слова владельца не проверен: ответа {given} нет в записях чатов, {seen}; не разобрано повреждённых строк: {found['damaged']}"
-    part = next((w for w in words if any(len(f) > 3 and f in w["text"] for f in forms)), None)
+    part = next((w for w in words if any(len(f) > 3 and f in whole(w["text"]) for f in forms)), None)
     if part:
         return "мимо", (f"🔴 {given} — только часть слов владельца от {stamp(part['at'])} UTC. Нужен его ответ целиком: {shown(part)}")
     return "мимо", (f"🔴 ответа владельца {given} нет в записях чатов{' своего контура' if found['own'] else ''}: {seen}. Нужен его ответ целиком, "
