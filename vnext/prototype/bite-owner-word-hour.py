@@ -179,19 +179,29 @@ BREAKS = {
                          "    except OSError as e:\n        return False, f\"⚠️ час", {"㊵"}),
     "said-other-hour-passes": (JUDGE, 'if counts["вопрос"] or said and counts["мимо"]:', 'if counts["вопрос"]:', {"㊸", "㊹"}),
     "said-minute-before": (JUDGE, "-60 <= (moment - at).total_seconds() < 60 ", "-61 <= (moment - at).total_seconds() < 61 ", {"㊹"}),
+    "said-not-before": (JUDGE, '(s - SAID_NEAR, e + SAID_NEAR) if "said" in p', '(s, e + SAID_NEAR) if "said" in p', {"㊸"}),
     "said-near-short": (JUDGE, "SAID_NEAR = dt.timedelta(hours=25)", "SAID_NEAR = dt.timedelta(hours=6)", {"㊸"}),
     "said-other-chat-answer": (JUDGE, "(asked or same)[0]", "same[0]", {"㊸"}),
     "said-farthest": (JUDGE, 'key=lambda w: abs(w["at"] - at))', 'key=lambda w: -abs(w["at"] - at))', {"㊸", "㊹"}),
     "said-as-piece": (JUDGE, 'if not forms.isdisjoint(w["whole"])]', 'if any(f in w["text"] for f in forms)]', {"㊹"}),
-    "said-mark-kept": (JUDGE, 'RECOMMENDED.sub("", FINDER_NOTE.sub("", text)).strip()', 'FINDER_NOTE.sub("", text).strip()', {"㊹"}),
+    "said-mark-kept": (JUDGE, 'RECOMMENDED.sub("", FINDER_NOTE.sub("", text))', 'FINDER_NOTE.sub("", text)', {"㊹"}),
+    "said-bold-kept": (JUDGE, r'RECOMMENDED = re.compile(r"\*\*|\(', r'RECOMMENDED = re.compile(r"\(', {"㊹"}),
+    "said-sign-kept": (JUDGE, 'text = norm(bare(text)).strip(" .…,!")', "text = norm(bare(text))", {"㊹"}),
     "said-finder-note-kept": (JUDGE, 'FINDER_NOTE.sub("", text)', "text", {"㊹"}),
     "said-quotes-kept": (JUDGE, "[-1:] in AROUND:", "[-1:] in ():", {"㊹"}),
-    "said-comma-as-is": (JUDGE, r'return re.sub(r"\s*,\s*", ", ", norm(text))', "return norm(text)", {"㊹"}),
+    "said-comma-as-is": (JUDGE, r'return re.sub(r"\s*,\s*", ", ", text)', "return text", {"㊹"}),
     "said-answer-not-cut": (JUDGE, 'text[asked.end():] if asked else ""', '""', {"㊹"}),
-    "said-asked-not-needed": (JUDGE, r'r"\s*(?:Вопрос.*?[\n»][ \t]*)?Ответ', r'r"(?:.*?)Ответ', {"㊹"}),
-    "said-parts-not-tried": (JUDGE, '(*parts, window["note"]', '(window["note"]', {"㊹"}),
-    "said-lies-not-tried": (JUDGE, 'if parts and window["source"] == "поле записи" else ""', 'if False else ""', {"㊹"}),
+    "said-asked-not-needed": (JUDGE, r'r"\s*[^\w«]{0,9}(?:Вопрос', r'r".*?(?:Вопрос', {"㊹"}),
+    "said-question-no-colon": (JUDGE, r'Вопрос\w{0,3}\b(?:[^«»:\n]|\d:\d){0,120}:.*?', "Вопрос.*?", {"㊹"}),
+    "said-any-answer-word": (JUDGE, r'r"Ответ\w{0,3}\b', r'r"Ответ\w*', {"㊹"}),
+    "said-answer-to-quote": (JUDGE, "(?:«[^«»]*»|[^«»:", "(?:[^«»:", {"㊹"}),
+    "said-place-not-bare": (JUDGE, "    text = bare(text)\n", "", {"㊹"}),
+    "said-parts-not-tried": (JUDGE, '(*parts, " · "', '(" · "', {"㊹"}),
+    "said-dots-not-tried": (JUDGE, '" · ".join(parts), ', "", {"㊹"}),
+    "said-one-choice-split": (JUDGE, 'asked.get("multiSelect") is False', "False", {"㊹"}),
+    "said-lies-not-tried": (JUDGE, 'lies = tool["answers"].get(window["question"], "")', 'lies = ""', {"㊹"}),
     "said-own-note-not-tried": (JUDGE, 'window["note"] or ""', '""', {"㊹"}),
+    "said-part-no-place": (JUDGE, "Нужен его ответ целиком: {shown(part)}", "Нужен его ответ целиком", {"㊹"}),
     "said-part-not-named": (JUDGE, "    if part:\n", "    if False:\n", {"㊹"}),
     "said-damaged-as-absent": (JUDGE, '    if found["damaged"]:\n        return', "    if False:\n        return", {"㊺"}),
     "said-unread-as-absent": (JUDGE, '    if found["unread"]:\n        return "нет", f"⚠️ час', '    if False:\n        return "нет", f"⚠️ час', {"㊺"}),
@@ -815,21 +825,24 @@ def said(run, where: Path, words: str, at: str, *more, **k):
 def case_said(run) -> tuple:
     where = place(run, "said")
     # тот же ответ в другом чате ближе к часу вопроса, чем свой
-    chats(where, alpha=window("09:28:42", "09:34:46"), beta=window("09:20:00", "09:25:00", call="call-2"))
+    later = [typed(f"10:{m:02}:00", f"Строка номер {m}", **HUMAN) for m in range(60)]
+    chats(where, alpha=[*window("09:28:42", "09:34:46"), *later], beta=window("09:20:00", "09:25:00", call="call-2"))
     label, ready, absent = "Сузить до одной", f'Замена: --at "{DAY} 09:34 UTC", чат alpha', "🔴 ответа владельца «"
     want = {"минута ответа": (label, "09:34", 0, "сошлось 1"), "следующая минута": (label, "09:35", 0, "сошлось 1"),
-            "минута раньше": (label, "09:33", 1, ready), "час вопроса": (label, "09:28", 1, "это час вопроса"),
-            "час вопроса, замена": (label, "09:28", 1, ready), "на два часа позже": (label, "11:34", 1, ready),
+            "минута раньше": (label, "09:33", 1, ready), "час вопроса": (label, "09:28", 1, "это час вопроса", ready, "alpha-0000-1111.jsonl:2"),
+            "на два часа позже": (label, "11:34", 1, ready),
             "дата на сутки позже": (label, "2026-03-11 09:34", 1, ready), "дата на сутки раньше": (label, "2026-03-09 09:28", 1, "Замена: --at"),
             "за пять дней": (label, "2026-03-05 09:34", 1, absent), "такого не говорил": ("Расширить до трёх", "09:34", 1, absent)}
-    return said_all(run, where, want)
+    big = said(run, where, label, "11:34", folder=altered(run, "judge-said-tight", r"\bPIECE = 8 \* 1024 \* 1024", "PIECE = 512"))
+    return said_all(run, where, want, big, (f"запись больше куска чтения, на два часа позже: код {big.code}", big.code == 1 and ready in big.out))
 
 
-def said_all(run, where: Path, want: dict) -> tuple:
-    """Случаи одной записи чата: имя → (слова, час, код, строка в печати)."""
+def said_all(run, where: Path, want: dict, other=None, *checked) -> tuple:
+    """Случаи одной записи чата: имя → (слова, час, код, строки в печати); other — вызов со своей проверкой checked."""
     runs = {name: said(run, where, words, at) for name, (words, at, *_rest) in want.items()}
-    checks = {name: r.code == want[name][2] and want[name][3] in r.out for name, r in runs.items()}
-    return told([(f"{name}: код {runs[name].code}", ok) for name, ok in checks.items()], *(runs[name] for name, ok in checks.items() if not ok))
+    checks = {name: r.code == want[name][2] and all(x in r.out for x in want[name][3:]) for name, r in runs.items()}
+    return told([*((f"{name}: код {runs[name].code}", ok) for name, ok in checks.items()), *checked],
+                *(runs[name] for name, ok in checks.items() if not ok), *([other] if other else []))
 
 
 def case_said_words(run) -> tuple:
@@ -838,12 +851,14 @@ def case_said_words(run) -> tuple:
         "type": "queued_command", "prompt": "бери вторую", "commandMode": "prompt", **HUMAN}}
     noted = json.loads(chosen("21:00:05", "call-5", "Да, записать"))
     noted["toolUseResult"]["annotations"] = {ASKED: {"notes": "только записки"}}
+    one = json.loads(chosen("22:00:05", "call-6", "Сначала память, и без удалений", "Сначала память"))     # выбрать можно одно, а набрано своё
+    one["toolUseResult"]["questions"][0]["multiSelect"] = False
     halves = ("Первую половину (Рекомендую)", "Вторую половину")
     chats(where, alpha=[*window("09:28:42", "09:34:46"), typed("10:00:00", "Пишите.\nИ давайте быстрее", **HUMAN),
                         typed("12:00:00", "Да", **HUMAN), typed("13:00:00", "Когда дадите ответ?", **HUMAN),
                         typed("15:00:00", "Берите «Сузить до одной», и всё", **HUMAN), chosen("16:00:05", "call-2", "Да (Рекомендую)"),
                         line(queued), chosen("18:00:05", "call-3", ",".join(halves), *halves),
-                        chosen("19:00:05", "call-4", "не 1, 2", "1", "2"), line(noted)])
+                        chosen("19:00:05", "call-4", "не 1, 2", "1", "2"), line(noted), line(one)])
     asked, yes, no, absent = "Вопрос: «Что делаем с окнами?»", "сошлось 1", "🔴", "🔴 ответа владельца «"
     want = {"в две строки": ("Пишите.\r\nИ давайте быстрее\r\n", "10:00", 0, yes),
             "ответ в 10:00:00, минута раньше": ("Пишите. И давайте быстрее", "09:59", 1, 'Замена: --at "2026-03-10 10:00 UTC"'),
@@ -853,12 +868,22 @@ def case_said_words(run) -> tuple:
             "за «Ответ:»": (f"{asked}\nОтвет владельца дословно: «Сузить до одной (Рекомендую)»", "09:34", 0, yes),
             "за «Ответ:», «Да» и час": (f"{asked} Ответ владельца в 16:00 UTC: «Да»", "16:00", 0, yes),
             "за «Ответ:», час вопроса": (f"{asked}\nОтвет: «Сузить до одной»", "09:28", 1, "это час вопроса"),
-            "посреди хода": ("бери вторую", "17:00", 0, yes), "оба выбранных": ("Первую половину, Вторую половину", "18:00", 0, yes),
+            "вопрос без кавычек": ("Вопрос: Записать замены? Ответ владельца дословно: «Да»", "16:00", 0, yes),
+            "жирные подписи и точка": ("**Вопрос:** «Записать?».\n**Ответ владельца дословно:** «Да».", "16:00", 0, yes),
+            "«Ответ:» и внутри вопроса": ("Вопрос: что значит «Ответ: позже»? Ответ: Да", "16:00", 0, yes),
+            "ответ на «вопрос»": ("Ответ владельца на «Что делаем с окнами?»: Сузить до одной", "09:34", 0, yes),
+            "кавычки и «!»": ("«Да»!", "16:00", 0, yes), "строкой списка": ("- **Ответ:** Да", "16:00", 0, yes), "ответственный": ("Ответственный за базу: Да", "16:00", 1, absent),
+            "с припиской искателя": ("бери вторую   ⟨косая команда, набрана владельцем⟩", "17:00", 0, yes),
+            "оба через точку": ("Первую половину · Вторую половину", "18:00", 0, yes),
+            "своё, начатое с подписи": ("Сначала память, и без удалений", "22:00", 0, yes), "только подпись из него": ("Сначала память", "22:00", 1, "только часть слов"),
+            "жирное": ("**Сузить до одной**", "09:34", 0, yes), "посреди хода": ("бери вторую", "17:00", 0, yes), "оба выбранных": ("Первую половину, Вторую половину", "18:00", 0, yes),
             "один из двух": ("Вторую половину", "18:00", 0, yes), "как лежит в записи": ("не 1, 2", "19:00", 0, yes),
             "пометка к выбору": ("только записки", "21:00", 0, yes),
-            "часть слов": ("Берите", "15:00", 1, "только часть слов владельца"), "«Да» внутри слова": ("Да", "13:00", 1, no),
+            "часть слов": ("Берите", "15:00", 1, "только часть слов владельца", "alpha-0000-1111.jsonl:6"), "«Да» внутри слова": ("Да", "13:00", 1, no),
             "чужие слова рядом": ("«Сузить до одной» и «Удаляйте базу целиком»", "09:34", 1, absent),
             "чужие слова до ответа": ("Удаляйте базу целиком.\nОтвет: «Сузить до одной»", "09:34", 1, absent),
+            "чужие слова с «вопрос»": ("Вопрос решён, удаляйте базу целиком.\nОтвет: «Сузить до одной»", "09:34", 1, absent),
+            "чужой ответ между": ("Вопрос: что берём? Ответ: удаляйте базу. Ответ: «Да»", "16:00", 1, absent),
             "цитата внутри слов": ("Берите «Сузить до одной», и всё", "09:34", 1, no)}
     return said_all(run, where, want)
 

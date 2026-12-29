@@ -159,9 +159,10 @@ BREAKS = {
     "hour-unchecked": (TOOL, "    wrong, told = owner_hour.ask(word, at)\n", '    wrong, told = False, ""\n', {"Ⓗ"}),
     "hour-refusal-not-held": (TOOL, "    if wrong and not reason:\n", "    if False:\n", {"Ⓗ"}),
     "hour-word-file-unread": (TOOL, "owner_hour.ask(word, at)", 'owner_hour.ask(a.word or "", at)', {"Ⓗ"}),
-    "hour-lost-in-write": (TOOL, "{when(said)}, план {", "{said['at']}, план {", {"Ⓗ"}),
+    "hour-lost-in-write": (TOOL, "{when(said)}, план {", "{said['at']}, план {", {"Ⓗ", "㊾"}),
     "hour-lost-in-letter": (TOOL, "{when(said)}. План", "{said['at']}. План", {"Ⓗ"}),
     "hour-reason-not-in-command": (TOOL, "        if reason:                                # час", "        if False:  # час", {"Ⓗ"}),
+    "hour-lost-at-finish": (TOOL, '("word", "at", "role", "hour") if k in write', '("word", "at", "role") if k in write', {"㊾"}),
     "hour-spare-reason-silent": (TOOL, "    if reason and not told:\n", "    if False:\n", {"Ⓗ"}),
     "hour-note-lost": (TOOL, """(f" ({said['hour']})" if "hour" in said else "")""", '""', {"Ⓗ"}),
     "no-word-needed": (TOOL, """    if not re.search(r"\\w", word) or re.fullmatch(r"<.*>", word):\n""", "    if False:\n", {"④"}),
@@ -1782,6 +1783,8 @@ def case_no_extra_question(p: Pass) -> tuple:
                                                         and "question" not in x.out for x in (check, remind))),
                  ("дописана без нового слова", finish.code == 0 and body(at[1], 1) == "Поставил новый инструмент у входа."
                   and saved(at[1])["write"]["word"] == SECOND),
+                 ("пометка о часе — и в последней строке журнала", "(час с записью чата не сверен), план " in stand_kit.read_rows(
+                     at[1], "SELECT diff_md FROM audit_log WHERE target LIKE 'meta:%' ORDER BY rowid DESC LIMIT 1")[0][0]),
                  ("модель молчит — шаг plan", none.code == 1 and "запусти plan" not in ask_.out and " plan --db" in after.out
                   and "Замен 0" not in ask_.out),
                  ("только правила и память: не спрашивать", "спрашивать владельца нечего" in only.out and "правит координатор"
