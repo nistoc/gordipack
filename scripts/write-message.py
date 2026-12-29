@@ -601,6 +601,28 @@ def parse_names(s):
     return names_list
 
 
+def card_state(conn, number):
+    """→ ((состояние, чья), None) · (None, None) — карточки с таким номером нет · (None, причина) — прочитать не вышло."""
+    try:
+        return conn.execute("SELECT status, role FROM backlog WHERE id = ?", (number,)).fetchone(), None
+    except sqlite3.OperationalError as e:
+        return None, str(e)
+
+
+def card_line(number, card, why, role, dry):
+    """Строка о карточке из --task. Записка карточку не двигает, и до этой строки роль узнавала об этом не здесь:
+    связала записку «сделано» — и считала, что карточка закрыта (предложил контур-сосед, 2026-12-28)."""
+    link = "записка привязалась бы" if dry else "записка привязана"
+    if why:
+        return f"⚠️ карточка #{number}: {link}, но состояние карточки не прочитано — {why}"
+    if card is None:
+        return f"⚠️ карточки #{number} в базе нет — проверь номер в --task; {link} к нему как есть"
+    state, owner = card
+    foreign = "" if (owner or "").upper() == role.upper() else f" --foreign {owner}"   # без него чужую карточку не сменить
+    return (f"карточка #{number}: {link}, состояние карточки она не меняет — {state}. Сменить: "
+            f"python {Path(__file__).resolve().parent.as_posix()}/backlog.py status {number} <СОСТОЯНИЕ> --actor {role}{foreign}")
+
+
 def check_addressees(conn, to, cc):
     """→ (to, cc, всем, отказ). Отказ — ДО записи: нота-призрак хуже ненаписанной.
 
@@ -1322,6 +1344,7 @@ def main():
     _stamped = None
     _hdr_warns, _hdr_checked = [], 0
     _shift_min, _shift_times = None, []
+    _card_line = None                    # строка о карточке из --task
     if has_note:
         _shift_min, _shift_times = times_on_signature_shift(args.body, _now_utc)
         args.body, _stamped = stamp_signature(args.body, args.role, _now_utc)
@@ -1428,6 +1451,10 @@ def main():
         # ⇒ Схему читать, а не угадывать по имени, даже когда имя выглядит однозначным.
         # Связь с тредом (kind='answer', linked_by='field') и с задачей пишет служба тем же текстом запроса.
         _note["task"] = args.task or None
+        # Состояние карточки читается ДО записи, пока соединение открыто: записка его не меняет, второй запуск
+        # службы ради одной строки не нужен.
+        if args.task:
+            _card_line = card_line(args.task, *card_state(conn, args.task), args.role, dry)
         # ── АДРЕСАТЫ ИМЕНАМИ (слово владельца 2026-08-08 11:50 UTC) ──────────────
         # linked_by='field' — ОБЪЯВЛЕНО ручкой. Разбор прозы обязан помечаться 'backfill'
         # и живёт в отдельном ходе: смешать их значило бы выдать догадку за объявленное,
@@ -1556,6 +1583,9 @@ def main():
     if msg_id is not None and not dry:
         _print_quenched(db_path, msg_id, args.body)
 
+    # Строка о карточке — ВЫШЕ числа адресатов: «OK #NNNN» остаётся на прежнем месте от конца вывода.
+    if msg_id is not None and _card_line:
+        print(_card_line)
     if msg_id is not None and dry:
         # Номер из копии в памяти — не номер записки: без решётки, чтобы его не переписали ссылкой.
         print(f"⟨ХОЛОСТОЙ ПРОГОН⟩ записка НЕ записана — в копии получила бы номер {msg_id} "

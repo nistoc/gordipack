@@ -38,7 +38,7 @@ def case(title, verdict, detail, differ=False):
     return verdict
 
 
-def stand(tmp, name, body, open_cards=3):
+def stand(tmp, name, body, open_cards=3, check=CHECK):
     db = os.path.join(tmp, f"{name}.db")
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE phoenix (role TEXT, section TEXT, saved_at TEXT, body TEXT)")
@@ -55,7 +55,7 @@ def stand(tmp, name, body, open_cards=3):
         con.execute("INSERT INTO schema_migrations VALUES (?)", (f"s{i}",))
     con.commit()
     con.close()
-    r = subprocess.run([sys.executable, CHECK, "--db", db],
+    r = subprocess.run([sys.executable, str(check), "--db", db],
                        capture_output=True, text=True, encoding="utf-8",
                        env=mezo_stand.stand_env(tmp))  # карточка #613: env закреплён за стендом
     return (r.stdout or "") + (r.stderr or ""), r.returncode
@@ -232,6 +232,56 @@ def main() -> int:
         ok &= case("⑱ ОБРАТНЫЙ ХОД: без гасителя строка ⑯ даёт ошибку",
                    r18.returncode == 1 and "правил 122" in (r18.stdout or ""),
                    f"код редакции без гасителя {r18.returncode} против 0 у нынешней", differ=True)
+
+    # ⑲ ДАТА И ВРЕМЯ — НЕ ЧИСЛО РОЛЕЙ. Первые три строки — дословно из письма контура-соседа 2026-12-28, дальше
+    #    остальные записи даты, обещанные описанием проверки, и даты слева от слова.
+    dates = ["ДВЕ РОЛИ — 30.08", "обе роли — 27.08 закрыли", "у роли 3 обязательства",
+             "обе роли — 27 августа", "роли: 3 мая", "роли — 2026-08-30 сданы", "роли — 30.08.2026",
+             "роли — 14:25", "отметка роли: 14:25:07", "2026-08-30 роли сданы", "26.07 ролей стало больше",
+             "роли — 27–30.08", "роли — 27–30 августа", "память роли 21 КБ", "08.08 правил право, 24.08 правил чужой",
+             "роли 8/8", "памяти роли 7/7", "правил 14:25", "2026-08-30 правил тексты",
+             "открытых карточек: 14:25 разобрал", "шагов схемы: 14:25 сверил",
+             "2026-08-30T14:25 роли сверены", "_30.08 роли сданы_", "правил 122 606.5 КБ", "память роли — 42 173 знака"]
+    out, code = stand(tmp, "s", "\n".join(dates))
+    ok &= case(f"⑲ дата, время и «роли N» без знака — молчит, строк {len(dates)}",
+               code == 0, f"код {code}" + ("" if code == 0 else f": {out[:300]}"), differ=True)
+
+    # ⑳ ВСТРЕЧНЫЙ к ⑲: число ролей рядом с датой и во всех обещанных записях остаётся ошибкой.
+    counts = ["ролей 9", "в контуре 9 ролей", "ролей: 9", "роли — 9", "роли - 5", "роли: 7", "28.12 ролей 9",
+              "ролей 9, замер 28.12 в 14:25", "ролей: 9, 10 спит", "на 27 августа 9 ролей", "8/9 ролей", "ролей 5 живых",
+              "2026-08-30 — ролей 9", "28.12:9 ролей", "ролей 9:5 живых", "_ролей 9_"]
+    out, code = stand(tmp, "t", "\n".join(counts))
+    seen = [i for i in range(1, len(counts) + 1) if f"[T·state:{i}]" in out]
+    ok &= case(f"⑳ ВСТРЕЧНЫЙ: число ролей рядом с датой осталось ошибкой, строк {len(counts)}",
+               code == 1 and len(seen) == len(counts),
+               f"код {code}, названо строк {len(seen)}"
+               + "".join(f" · пропущена «{counts[i - 1]}»" for i in range(1, len(counts) + 1) if i not in seen),
+               differ=True)
+
+    # ㉑ ㉒ ОБРАТНЫЙ ХОД к ⑲: без каждой из двух правок свои строки снова краснеют.
+    copy21 = mezo_stand.copy_tool(pathlib.Path(CHECK), mezo_stand.new("bite-retold-dates-"))
+    text21 = copy21.read_text(encoding="utf-8")
+    old21 = 'bare = WHEN.sub("…", line.replace("_", " "))'
+    if text21.count(old21) != 1:
+        ok &= case("㉑ ОБРАТНЫЙ ХОД: даты не вынуты", False,
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: место правки найдено {text21.count(old21)} раз — проверка менялась, правь приёмку")
+    else:
+        copy21.write_text(text21.replace(old21, "bare = line"), encoding="utf-8")
+        out, code = stand(tmp, "u21", "\n".join(dates), check=copy21)
+        ok &= case("㉑ ОБРАТНЫЙ ХОД: даты не вынуты — строки ⑲ снова дают ошибку",
+                   code == 1 and "ЧИСЛО РОЛЕЙ ТЕКСТОМ (30)" in out, f"код {code} против 0 у нынешней", differ=True)
+
+    copy22 = mezo_stand.copy_tool(pathlib.Path(CHECK), mezo_stand.new("bite-retold-dates-"))
+    text22 = copy22.read_text(encoding="utf-8")
+    old22 = r"\bроли\b\s*[—:\-]\s*"
+    if text22.count(old22) != 1:
+        ok &= case("㉒ ОБРАТНЫЙ ХОД: «роли N» читается без знака", False,
+                   f"⛔ НЕ ЗАПУСТИЛСЯ: место правки найдено {text22.count(old22)} раз — проверка менялась, правь приёмку")
+    else:
+        copy22.write_text(text22.replace(old22, r"\bроли\b{ADJ}"), encoding="utf-8")
+        out, code = stand(tmp, "u22", "\n".join(dates), check=copy22)
+        ok &= case("㉒ ОБРАТНЫЙ ХОД: «роли N» читается без знака — строки ⑲ снова дают ошибку",
+                   code == 1 and "ЧИСЛО РОЛЕЙ ТЕКСТОМ (3)" in out, f"код {code} против 0 у нынешней", differ=True)
 
     print()
     print(f"{'✅ ПРИЗНАК ПРИНЯТ' if ok else '🔴 ПРИЗНАК НЕ ПРИНЯТ'} — случаев {CASES}, "
