@@ -31,6 +31,8 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
   ㉒ точная команда, напечатанная отказом, проходит
   ㉓ ВСТРЕЧНЫЙ к ㉒: слово обхода в кавычках, с другим значением, у другой команды или после → ОТКАЗ   РАЗЛИЧАЮЩИЙ
   ㉔ через entry.py: отказ приходит ответом Claude Code; команда без обрезки и та же обрезка в PowerShell — без ответа   РАЗЛИЧАЮЩИЙ
+  ㉕ путь инструмента — аргумент чужой команды внутри $( … ), обратных кавычек или скобок → молчит   РАЗЛИЧАЮЩИЙ
+  ㉖ ВСТРЕЧНЫЙ к ㉕: внутри них или после закрытых вызван сам инструмент → ОТКАЗ   РАЗЛИЧАЮЩИЙ
 
     python bite-pipe-hook.py [--break]       --break — после случаев нарочные поломки в копии обработчика
 
@@ -283,6 +285,7 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
             f"{tool} > a.txt; {SWITCH}=off {tool} | head -1\n{SWITCH}=off {path} | grep x",
         f"time {tool} | tail -1": f"time {SWITCH}=off {tool} | tail -1",
         f"X=1 {tool} | tail -1": f"{SWITCH}=off X=1 {tool} | tail -1",
+        f"W=$({tool} | head -1); ls": f"W=$({SWITCH}=off {tool} | head -1); ls",
     }
     wrong = [line for line, want in lines.items() if retry_of(ask(line)) != want or ask(want)]
     case("㉒ точная команда, напечатанная отказом, проходит", not wrong,
@@ -308,6 +311,21 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
          and retry_of(refused.get("permissionDecisionReason", "")) == f"{SWITCH}=off {tool} | head -5",
          f"обрезанная — {refused.get('permissionDecision', 'пропущена')}, целая — {silent.get('permissionDecision', 'пропущена')}, "
          f"обрезанная в PowerShell — {other.get('permissionDecision', 'пропущена')}", differ=True)
+
+    # ㉕ ЖИВОЙ ЛОЖНЫЙ ОТКАЗ 29.12.2026: программу искали через ls, а «W=$(ls» прочлось присваиванием.
+    read = (f"W=$(ls {path} {ROOT}/vnext-tools/a.py 2>/dev/null | head -1); python -X utf8 $W", f"W=$( grep -n def {path} | tail -1 )",
+            f"W=`ls {path} | head -1`", f"(ls {path} | head -1)", f"echo $(wc -l {path} | tail -1)")
+    refused_read = [line for line in read if ask(line)]
+    case("㉕ путь инструмента — аргумент чужой команды внутри подстановки или скобок — молчит", not refused_read,
+         f"строк {len(read)}; отказано зря: {' · '.join(refused_read) or 'таких нет'}", differ=True)
+
+    # ㉖ ВСТРЕЧНЫЙ к ㉕: подстановка не прячет настоящий вызов, закрытая — не мешает увидеть вызов после неё.
+    called = (f"W=$({tool} | head -1)", f"echo $({tool} | tail -2)", f"W=`{tool} | head -1`", f"({tool} | head -3)",
+              f"A=$(date) {tool} | head -3", f"A=`date` {tool} | head -3", f"W=$(ls $(date) | wc -l); {tool} | head -3",
+              f"{tool} --body 'a (b' | head -5")
+    passed_calls = [line for line in called if not ask(line)]
+    case("㉖ ВСТРЕЧНЫЙ: внутри подстановки или после закрытой вызван сам инструмент — ОТКАЗ", not passed_calls,
+         f"строк {len(called)}; прошли зря: {' · '.join(passed_calls) or 'таких нет'}", differ=True)
     return list(dict.fromkeys(FAILED))
 
 
@@ -318,7 +336,13 @@ BREAKS = (
      "            return True\n        if TOOL.search(link):\n            return True\n        if word.lower()", "⑬"),
     ("слово обхода из команды не читается", "            if name == SWITCH and switched_off(value):", "            if False:", "㉒"),
     ("слово обхода вписано в начало строки, а не перед вызовом",
-     "places.append(links[i][0] + LEAD.match(text).end())", "places.append(0)", "㉒"),
+     "places.append(links[i][0] + at + LEAD.match(text).end())", "places.append(0)", "㉒"),
+    ("слово обхода вписано перед подстановкой, а не перед вызовом",
+     "places.append(links[i][0] + at + LEAD.match(text).end())", "places.append(links[i][0] + LEAD.match(link).end())", "㉒"),
+    ("подстановка не открывает команду", "return opened[-1][1] if opened else 0", "return 0", "㉕"),
+    ("закрытая подстановка считается открытой", "            opened.pop()\n", "            pass\n", "㉖"),
+    ("обратные кавычки не открывают команду", 'elif ch in "(`":', 'elif ch == "(":', "㉕"),
+    ("кавычки не прячут скобку", """        elif ch in "\\"'":\n            quote = ch\n        elif opened""", "        elif opened", "㉖"),
     ("слово обхода отпускает, где бы ни стояло", "    if not places:\n", '    if not places or f"{SWITCH}={OFF}" in cmd:\n', "㉓"),
     ("обработчик не объявляет событие", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PostToolUse": "Bash"}', "㉔"),
     ("останавливают и в PowerShell", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PreToolUse": "Bash|PowerShell"}', "㉔"),

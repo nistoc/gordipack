@@ -26,12 +26,13 @@ except ImportError:
 CHECK = "check-owner-word-hour.py"
 TEXT_LIMIT_S = 45       # своё чтение записей проверка обрывает через 30 с; сверх того — запуск её процессов
 SAID_LIMIT_S = 105      # у слов и часа из ключей — через 90 с
-ALIEN, UNCHECKED, NO_WORDS, NO_FORM = 1, 2, 3, 4    # коды проверки: чужой час · не судила · у ключа: слов нет · нет слов или часа
+ALIEN, UNCHECKED, NO_WORDS, NO_FORM, NO_EXACT = range(1, 6)     # коды проверки; три последних — у ключа: в записях слов нет ·
+#                         в значении нет слов или часа · час назван, но не один точный
 REASON_KEY = "--word-hour-reason"
 UNSURE = "час с записью чата не сверен"             # пометки ложатся в запись рядом со словом
 KEPT = "час оставлен как есть"
 FORM = 'чат РОЛЬ ГГГГ-ММ-ДД ЧЧ:ММ UTC, «слова владельца дословно»'
-OWNER = re.compile(r"владел[еь]ц|\bowner\b", re.I)
+OWNER = re.compile(r"(?<!\w)владел[еь]ц|(?<![\w-])owner\b", re.I)
 
 
 class NotAccepted(Exception):
@@ -49,7 +50,7 @@ def ask(text: str, at: str = "") -> tuple[bool, str]:
 
 
 def _run(form: str, text: str, at: str = "") -> tuple[int, str]:
-    """Запуск проверки: (её код, её слова для человека). Код 1, 3 и 4 — только вместе со строкой находки: упавшая проверка — не находка."""
+    """Запуск проверки: (её код, её слова для человека). Находка — только вместе со строкой находки: упавшая проверка — не находка."""
     checker = next((p for p in (c.with_name(CHECK) for c in (refs_check.CANDIDATES if refs_check else [])) if p.exists()), None)
     if checker is None:
         return UNCHECKED, f"⚠️ час слова владельца не проверен: {CHECK} не найден"
@@ -69,7 +70,7 @@ def _run(form: str, text: str, at: str = "") -> tuple[int, str]:
             except OSError:
                 pass
     # код 1 бывает и у проверки, упавшей на старте: находку от падения отличает её строка
-    if r.returncode in (ALIEN, NO_WORDS) and "🔴" in r.stdout or r.returncode == NO_FORM and "⛔" in r.stdout:
+    if r.returncode in (ALIEN, NO_WORDS) and "🔴" in r.stdout or r.returncode in (NO_FORM, NO_EXACT) and "⛔" in r.stdout:
         return r.returncode, r.stdout.partition("\nИТОГО: ")[0].strip()
     said = [line for line in r.stdout.splitlines() if line.startswith("⚠️")]
     if r.returncode and not said:
@@ -80,12 +81,14 @@ def _run(form: str, text: str, at: str = "") -> tuple[int, str]:
 
 def add_reason(parser) -> None:
     """Ключ с причиной — один у всех программ, где слово владельца даётся ключом."""
-    parser.add_argument(REASON_KEY, metavar="ПРИЧИНА", help="почему слово владельца не сверить с записью чата: она ляжет рядом "
-                        "со словом; отказа, где назван верный час, ключ не отменяет")
+    parser.add_argument(REASON_KEY, metavar="ПРИЧИНА", help="почему слово владельца не сверить с записью чата: у слова, "
+                        "которое сверяется, она ляжет рядом; отказа из-за чужого часа ключ не отменяет")
 
 
 def names_owner(*texts) -> bool:
-    """Назван ли владелец в значениях ключей: «владелец», «владельца», «owner» — в любом регистре."""
+    """Назван ли владелец в значениях ключей: «владелец», «владельца», «owner» — в любом регистре.
+
+    Узнаётся слово, а не смысл: «без владельца» и «владелец карточки» — тоже он; «совладелец» и «repo-owner» — нет."""
     return any(OWNER.search(text or "") for text in texts)
 
 
@@ -93,9 +96,9 @@ def mark_of(words: str, at: str = "", *, db, script_file, reason: str | None = N
     """Пометка, которая ляжет в запись рядом со словом владельца; пусто — слова и час сошлись с записью чата.
 
     words — значение ключа, где слова стоят в «кавычках», at — их час, если он дан другим ключом; sample — готовая форма для
-    отказа. must=False — слов и часа может не быть вовсе: тогда одна строка вместо отказа. Причина — для слов, которых в записях
-    чатов этого контура нет, и для короткого ответа, которого нет в названную минуту; отказа, где назван верный час, она не
-    отменяет. Сверяется только запись в живую базу контура: слово для копии или чужого контура в чатах этого не лежит."""
+    отказа. must=False — слов или часа может не быть вовсе: тогда одна строка вместо отказа. Причина — для слов, которых в записях
+    чатов этого контура нет, для короткого ответа, которого нет в названную минуту, и когда нет дословных слов или точного часа;
+    отказа из-за чужого часа она не отменяет. Сверяется только запись в живую базу контура: слово для копии или чужого контура в чатах этого не лежит."""
     if reason is not None:
         reason = " ".join(reason.replace('"', "'").split())
         if not reason:
@@ -109,10 +112,10 @@ def mark_of(words: str, at: str = "", *, db, script_file, reason: str | None = N
     code, told = _run("--key", words, at)
     if code == ALIEN:
         raise NotAccepted(f"⛔ СЛОВО ВЛАДЕЛЬЦА НЕ ПРИНЯТО, ничего не записано.\n{told}\n   Поставь час ответа из записи чата. {REASON_KEY} "
-                          "чужой час не открывает; эти же слова сказаны и в другом чате — назови их кусок длиннее")
-    if code == NO_FORM and must and not reason:
-        raise NotAccepted(f"⛔ СЛОВО ВЛАДЕЛЬЦА НЕ ПРИНЯТО, ничего не записано.\n{told}\n   Нужны его слова в «ёлочках» и час: {sample}\n"
-                          f"   Дословных слов нет — добавь {REASON_KEY} \"ПРИЧИНА\": она ляжет в запись")
+                          "чужой час не открывает" + ("; эти же слова сказаны и в другом чате — назови их кусок длиннее" if "Замена: " in told else ""))
+    if (code == NO_EXACT or code == NO_FORM and must) and not reason:
+        raise NotAccepted(f"⛔ СЛОВО ВЛАДЕЛЬЦА НЕ ПРИНЯТО, ничего не записано.\n{told}\n   Нужны его слова в «ёлочках» и минута ответа: {sample}\n"
+                          f"   Дословных слов или точного часа нет — добавь {REASON_KEY} \"ПРИЧИНА\": она ляжет в запись")
     if code == NO_WORDS and not reason:
         raise NotAccepted(f"⛔ СЛОВО ВЛАДЕЛЬЦА НЕ ПРИНЯТО, ничего не записано.\n{told}\n   Слова — дословно, как в записи чата. Сказаны они не в "
                           f"чатах этого контура, или запись удалена — добавь {REASON_KEY} \"ПРИЧИНА\": она ляжет в запись")

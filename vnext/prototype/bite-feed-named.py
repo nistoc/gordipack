@@ -82,9 +82,9 @@ LONG = "объявление " + "ё" * 300
 # Порядка строк эти запросы не обещают: они перечисляют, что в базе есть, и отдают это, как хранит база. Ответ — множество
 UNORDERED = ("feed-parts", "memory-parts", "memory-archive-origins")
 # Без ORDER BY, но больше одной строки у них не бывает: ответ — счёт либо строка, названная ключом
-SINGLE = ("feed-batch", "feed-chat-seen", "feed-last-live", "feed-last-to", "feed-unread", "feed-unread-addressed", "feed-recent-count",
+SINGLE = ("feed-batch", "feed-chat-seen", "feed-last-live", "feed-last-to", "feed-unread", "feed-unread-addressed", "feed-debt", "feed-recent-count",
           "memory-section", "memory-last-version", "memory-section-version", "memory-record", "memory-work-since-save",
-          "rule-status", "rule-one", "rule-terms", "rule-pack-text", "meta-value", "meta-audit-next")
+          "rule-status", "rule-one", "rule-terms", "rule-pack-text", "meta-value", "meta-audit-next", "right-by-id")
 QUERY = re.compile(r'^ +\["([^"]+)"\] = \$?(?:"""(.*?)"""|"([^"\n]*)")', re.M | re.S)
 
 

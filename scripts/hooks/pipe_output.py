@@ -187,6 +187,24 @@ def words(link: str) -> list[str]:
     return found
 
 
+def opened_at(link: str) -> int:
+    """Где в звене начинается команда, чей вывод уходит в трубу: после последней незакрытой подстановки или скобки.
+
+    🩸 `W=$(ls .mezosync/scripts/guard-all.py | head -1)` — запускают ls, а «W=$(ls» читалось присваиванием, и путь за ним —
+    вызовом. Ложный отказ 29.12.2026, случай ㉕."""
+    opened, quote = [], ""
+    for i, ch in enumerate(link):
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif opened and opened[-1][0] == ch:
+            opened.pop()
+        elif ch in "(`":
+            opened.append((")" if ch == "(" else ch, i + 1))
+    return opened[-1][1] if opened else 0
+
+
 def switched_off(value: str) -> bool:
     return value.strip().lower() == OFF
 
@@ -234,13 +252,15 @@ def find_cuts(cmd: str) -> tuple[str, list[int]]:
     cutter, places = "", []
     for links in pipelines(cmd):
         texts = [cmd[start:end] for start, end in links]
-        for i, text in enumerate(texts):
+        for i, link in enumerate(texts):
+            at = opened_at(link)
+            text = link[at:]
             if not invoked(text):
                 continue
             cuts = [m.group(0).strip("| ;&") for m in (CUTTING.search("|" + tail) for tail in texts[i + 1:]) if m]
             if cuts:
                 cutter = cutter or cuts[0]
-                places.append(links[i][0] + LEAD.match(text).end())
+                places.append(links[i][0] + at + LEAD.match(text).end())
     return cutter, places
 
 

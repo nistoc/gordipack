@@ -94,6 +94,30 @@ internal static partial class ReadQueries
               FROM messages m WHERE m.id > :after AND m.writer_role <> :role
             """,
 
+        // долг роли: чужих живых записок после after и сколько из них читают целиком — записанные ей или ей копией, всем (столбец,
+        // метка ALL или CTA, слово в адресатах) и без адресата вовсе; остальное читают заголовками (нужна таблица адресатов)
+        ["feed-debt"] = $"""
+            SELECT count(*) AS notes, count(*) FILTER (WHERE m.tags LIKE '%"ALL"%' OR m.tags LIKE '%"CTA"%' OR {Broadcast} = 1
+                       OR EXISTS (SELECT 1 FROM message_addressee a WHERE a.message_id = m.id AND a.role IN (:role, 'ALL', 'ВСЕ', 'ВСЕМ'))
+                       OR NOT EXISTS (SELECT 1 FROM message_addressee a WHERE a.message_id = m.id)) AS whole
+              FROM messages m WHERE m.id > :after AND m.writer_role <> :role
+            """,
+
+        // тот же долг кусками по piece записок, без последних tail: первый номер куска, последний и сколько в нём чужих записок
+        ["feed-debt-pieces"] = """
+            SELECT min(id) AS first, max(id) AS last, count(*) AS notes
+              FROM (SELECT id, row_number() OVER (ORDER BY id) AS place, count(*) OVER () AS total
+                      FROM messages WHERE id > :after AND writer_role <> :role)
+             WHERE place <= total - :tail GROUP BY (place - 1) / :piece ORDER BY first
+            """,
+
+        // объявления с меткой CTA по всей ленте, которых роль ещё не подтвердила; свои не в счёт
+        ["feed-calls-waiting"] = """
+            SELECT m.id, m.writer_role, m.timestamp FROM messages_all m
+             WHERE m.tags LIKE '%"CTA"%' AND upper(m.writer_role) <> :role
+               AND NOT EXISTS (SELECT 1 FROM broadcast_acks a WHERE a.message_id = m.id AND a.role = :role) ORDER BY m.id
+            """,
+
         // сколько во всей ленте записок с номером больше after и до upto (NULL — до конца) и сколько в них байт: по строке на source
         ["feed-size"] = """
             SELECT source, count(*) AS notes, sum(length(CAST(body_md AS BLOB))) AS bytes

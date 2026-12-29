@@ -63,7 +63,7 @@ SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since
            "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
            "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
            "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "days": 7, "open": 1, "card": None, "tag": "заявка #1",
-           "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
+           "tail": 1, "piece": 2, "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-

@@ -733,7 +733,7 @@ def _adopt_commands(pairs: list, db_path, extra: str) -> None:
     for rule_set in sorted({s for s, _k in pairs}):
         keys = " ".join(k for s, k in pairs if s == rule_set)
         print(f"   python {Path(__file__).resolve()} --db {db_path} --adopt {keys} "
-              f"--rule-set {rule_set}{extra} --word \"<дословно: кто разрешил·когда·где>\" "
+              f"--rule-set {rule_set}{extra} --word \"<кто разрешил>, {owner_hour.FORM}\" "
               f"--actor <роль> --apply")
 
 
@@ -1036,7 +1036,7 @@ def require_word(word, why) -> None:
     if not (word or "").strip():
         sys.exit(
             f"⛔ ЗАПИСЬ НЕ СДЕЛАНА — нужен --word «дословно: кто разрешил · когда · где» "
-            f"({why}). Слово владельца — в «ёлочках» и с часом: set-rule.py сверит его с записью чата. "
+            f"({why}). Слово владельца — в «ёлочках» и с часом: set-rule.py сверит его с записью чата (у --skip — нет). "
             f"Про это ли решение слово, инструмент проверить не может."
         )
 

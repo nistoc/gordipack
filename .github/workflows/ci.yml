@@ -522,7 +522,7 @@ jobs:
         if: matrix.part == 3
         run: python pack/vnext/prototype/bite-owner-word-hour.py
 
-      # То же слово, данное ключом: права (role-rights.py), дорожки (track.py), правила (set-rule.py, rules-from-pack.py) и
+      # То же слово, данное ключом: права (role-rights.py), пулы задач (track.py), правила (set-rule.py, rules-from-pack.py) и
       # уборка черновых папок (scratch-folders.py) не пишут час вопроса вместо часа ответа. Каждый случай — свой контур
       # с записями чатов в своей домашней папке; поломки — замена в копии. Без службы — отказ, код 2.
       - name: Приёмка сверки слова владельца, данного ключом (bite-owner-word-keys.py)
