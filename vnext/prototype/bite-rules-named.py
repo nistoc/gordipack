@@ -136,6 +136,7 @@ PACK = "rule_set rule_key body locked_by text_sha pack_updated_at pack_commit re
 ROLES = "role lifecycle lifecycle_at lifecycle_reason zone"
 SKILLS = "skill evidence measured_at until_cond written_by expired_at"
 RIGHTS = "role right_key scope kind authorized_by granted_at source_ref note"
+HELD_BY = "role right_key authorized_by granted_at source_ref declared_by"
 MINE = (ME, "alive", D1, "Координатор стенда", "проверки")
 SHARED = ("ALL", "общее", "всем", "standing", "owner", D1, "чат", None)
 # Право, где в отметке об отзыве или о трате стоит пустая строка, живое
@@ -165,6 +166,9 @@ ANSWERS = (
                                            ("читать базу", "записка", D1, "до смены службы", ME, None)]),
     ("right-live", {"role": ME}, RIGHTS, [SHARED, (ME, "своё", "стенд", "once", "owner", D2, "чат", "до вечера"), *BLANK]),
     ("right-live", {"role": OTHER}, RIGHTS, [SHARED, (OTHER, "чужое", None, "standing", "owner", D1, "чат", None)]),
+    ("right-by-id", {"id": 3}, HELD_BY, [(ME, "отозванное", "owner", D1, "чат", "field")]),
+    ("right-by-id", {"id": 4}, HELD_BY, [(ME, "потраченное", "owner", D1, "чат", "field")]),
+    ("right-by-id", {"id": 99}, HELD_BY, []),
     ("meta-value", {"key": "проба"}, "value", [("значение",)]),
     ("meta-value", {"key": "такого нет"}, "value", []),
     ("meta-audit-next", {}, "id", [(42,)]),

@@ -615,10 +615,10 @@ def main() -> int:
                         "--word", WORD)
     snap_after = snapshot(db_d)
     ok &= case("㉒ --set без --apply ничего не пишет: таблицы до и после равны, а печать говорит, "
-               "что изменится и что подлинность слова не проверяется",
+               "что изменится и что про это ли назначение слово, не проверяется",
                code_d == 0 and snap_before == snap_after and "ничего не записано" in out_d
                and "COORD-B" in out_d and "COORD-A" in out_d
-               and "подлинность слова владельца НЕ проверяет" in out_d,
+               and "инструмент НЕ проверяет" in out_d,
                f"код {code_d} · таблицы {'равны' if snap_before == snap_after else 'РАЗЛИЧАЮТСЯ'}"
                f" · в печати «ничего не записано»: {'ничего не записано' in out_d}",
                differ=True)

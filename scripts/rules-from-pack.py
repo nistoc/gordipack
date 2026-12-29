@@ -66,7 +66,7 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
     python <инструменты контура>/rules-from-pack.py --state pack-changed
     python <инструменты контура>/rules-from-pack.py --show acceptance-e2e
     python <инструменты контура>/rules-from-pack.py --adopt acceptance-e2e --word \
-        "владелец, чат PROTO 2026-09-14 03:31:16 UTC" --apply
+        "владелец, чат PROTO 2026-09-14 03:31 UTC, «слова владельца дословно»" --apply
     python <инструменты контура>/rules-from-pack.py --merge acceptance-e2e \
         --file merged.txt --word "координатор, записка #608" --apply
     python <инструменты контура>/rules-from-pack.py --skip acceptance-e2e --word "..." --apply
@@ -84,11 +84,12 @@ rules) — инструмент судил их по ТЕКСТУ пакета, 
 
 --word «дословно: кто разрешил · когда · где» ОБЯЗАТЕЛЕН при ЛЮБОЙ настоящей записи
 (--apply у --adopt/--merge/--skip): решение взять/свести/отказаться от чужого текста —
-решение владельца или координатора контура, а не самого инструмента. Инструмент НЕ МОЖЕТ
-проверить, что слово подлинное, — и говорит об этом прямо, а не притворяется, что проверил.
+решение владельца или координатора контура, а не самого инструмента. Назван владелец — его
+слова в «кавычках» и час set-rule.py сверяет с записью чата (не сверить — причина ключом
+--word-hour-reason; у --skip сверки нет). Про это ли решение слово, инструмент проверить НЕ МОЖЕТ.
 Если правило залочено владельцем (locked_by='owner' — у контура ИЛИ у пакета), это
-называется отдельной строкой: --word здесь обязан быть словом ИМЕННО владельца, а
-подлинность инструмент по-прежнему проверить не может. --record-base --word НЕ спрашивает
+называется отдельной строкой: --word здесь обязан быть словом ИМЕННО владельца. Не назван он в самом --word — сверки не
+будет, и это сказано там же. --record-base --word НЕ спрашивает
 (объяснение — в шапке над `record_base`): совпавший текст ничьего решения не меняет.
 
 --actor <имя роли> ОБЯЗАТЕЛЕН вместе с --apply у --adopt/--merge/--record-base/--annexes —
@@ -163,6 +164,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
 import mezo_read  # noqa: E402 — базы контура и пакета через службу
+import owner_hour  # noqa: E402 — назван ли в --word владелец
 import rule_status  # noqa: E402 — действует ли правило
 import mezo_stand  # noqa: E402 — временный клон источника (карточка #614) убирается штатно:
                     # решает finish() внизу файла, как у update-tools.py
@@ -1023,12 +1025,19 @@ def apply_gate(apply: bool) -> bool:
     return not apply
 
 
+def owner_lock_words(word) -> str:
+    """Чего правило под замком владельца требует от --word, и будет ли оно сверено: сверяет set-rule.py, когда владелец назван."""
+    return ("--word обязан быть словом ИМЕННО владельца" + ("; его слова в «ёлочках» и час set-rule.py сверяет с записью чата."
+            if owner_hour.names_owner(word) else ", и владелец в нём должен быть назван: иначе слово с записью чата не сверяется. "
+            f"Форма: --word \"владелец, {owner_hour.FORM}\""))
+
+
 def require_word(word, why) -> None:
     if not (word or "").strip():
         sys.exit(
             f"⛔ ЗАПИСЬ НЕ СДЕЛАНА — нужен --word «дословно: кто разрешил · когда · где» "
-            f"({why}). Инструмент не может проверить, что слово подлинное, — это остаётся "
-            f"на совести вызывающего."
+            f"({why}). Слово владельца — в «ёлочках» и с часом: set-rule.py сверит его с записью чата (у --skip — нет). "
+            f"Про это ли решение слово, инструмент проверить не может."
         )
 
 
@@ -1128,7 +1137,7 @@ def pick_removed_rule_set(rows_for_key: list, key: str, rule_set_hint):
 
 def render_set_rule_preview(db_path, key, basis, word, actor, needs_expiry: bool,
                             body_file_label: str = "<тело правила пакета>",
-                            expiry_args=None) -> str:
+                            expiry_args=None, hour_reason=None) -> str:
     """body_file_label — ЧТО именно ляжет в --body-file: у --adopt это текст пакета, у
     --merge — сведённый ВРУЧНУЮ текст из --file (возврат PROTO, замечание 2: холостой
     --merge звал его «телом правила пакета», хотя пишет он совсем не пакетный текст).
@@ -1142,11 +1151,12 @@ def render_set_rule_preview(db_path, key, basis, word, actor, needs_expiry: bool
         expiry = " --expiry-kind forever" if needs_expiry else ""
     return (f'python {SET_RULE_PY} --db {db_path} --key {key} --body-file {body_file_label} '
             f'--basis "{basis}" --authorized-by "{word_display}" --source-ref "{word_display}"'
-            f'{expiry} --actor "{actor_display}" --apply')
+            f'{expiry}' + (f' --word-hour-reason "{hour_reason}"' if hour_reason is not None else "")
+            + f' --actor "{actor_display}" --apply')
 
 
 def run_set_rule(db_path, key, body_file, basis, word, actor, needs_expiry: bool,
-                 expiry_args=None):
+                 expiry_args=None, hour_reason=None):
     """needs_expiry=True — set-rule.py потребует условие отмены явно (нечего наследовать:
     ключа у контура ещё нет, либо поле у него пустое) — ставим «бессрочно», самое
     нейтральное. needs_expiry=False — условие отмены НЕ трогаем, оно наследуется само
@@ -1160,6 +1170,8 @@ def run_set_rule(db_path, key, body_file, basis, word, actor, needs_expiry: bool
         cmd += list(expiry_args)
     elif needs_expiry:
         cmd += ["--expiry-kind", "forever"]
+    if hour_reason is not None:
+        cmd += ["--word-hour-reason", hour_reason]
     cmd += ["--apply"]
     cp = subprocess.run(cmd, env=subprocess_env(), capture_output=True, text=True,
                         encoding="utf-8")
@@ -1255,7 +1267,7 @@ def cmd_show(conn, pack_conn, key, base_map, rule_set_hint, source: Path | None 
 
 def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, apply, actor,
                source: Path | None = None, annex_force: bool = False,
-               expiry_from_pack: bool = False) -> int:
+               expiry_from_pack: bool = False, hour_reason=None) -> int:
     by_key: dict = {}
     for row in load_pack_rows(pack_conn):
         by_key.setdefault(row["rule_key"], []).append(row)
@@ -1293,14 +1305,14 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
         if apply_gate(apply):
             print("   " + render_set_rule_preview(db_path, key, basis, word, actor,
                                                    needs_expiry=needs_expiry_kind(conn, key),
-                                                   expiry_args=expiry_args))
+                                                   expiry_args=expiry_args, hour_reason=hour_reason))
             if source is not None:
                 msg = place_annex(source, db_path, key, apply=False, force=annex_force)
                 if msg:
                     print("   " + msg)
     if owner_locked:
         print(f"⚠️ ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ (в пакете или у контура): {', '.join(owner_locked)} — "
-              f"--word обязан быть словом ИМЕННО владельца; инструмент подлинность не проверяет.")
+              + owner_lock_words(word))
     if retired_here:
         print(f"⚠️ У ВАС СНЯТО: {', '.join(retired_here)} — правило было отключено в контуре "
               f"самим контуром, пакет его по-прежнему держит; --word обязан явно подтверждать "
@@ -1323,7 +1335,7 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
                 f.write(row["body"])
             run_set_rule(db_path, key, body_file, basis, word, actor,
                         needs_expiry=needs_expiry_kind(conn, key),
-                        expiry_args=expiry_plan[key][0])
+                        expiry_args=expiry_plan[key][0], hour_reason=hour_reason)
         finally:
             os.unlink(body_file)
         if source is not None:
@@ -1342,7 +1354,7 @@ def adopt_keys(conn, db_path, pack_conn, base_map, keys, rule_set_hint, word, ap
 # ── --merge ──────────────────────────────────────────────────────────────────────────
 
 def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path, word, apply,
-              actor, source: Path | None = None, annex_force: bool = False) -> int:
+              actor, source: Path | None = None, annex_force: bool = False, hour_reason=None) -> int:
     rows = [r for r in load_pack_rows(pack_conn) if r["rule_key"] == key]
     if not rows:
         sys.exit(f"⛔ ключа «{key}» нет в пакете вовсе — сводить не с чем")
@@ -1370,14 +1382,13 @@ def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path,
         # значение --body-file у НАСТОЯЩЕГО вызова set-rule.py (run_set_rule ниже).
         print("   " + render_set_rule_preview(db_path, key, basis, word, actor,
                                                needs_expiry=needs_expiry_kind(conn, key),
-                                               body_file_label=str(file_path)))
+                                               body_file_label=str(file_path), hour_reason=hour_reason))
         if source is not None:
             msg = place_annex(source, db_path, key, apply=False, force=annex_force)
             if msg:
                 print("   " + msg)
     if owner_locked:
-        print("⚠️ ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ — --word обязан быть словом ИМЕННО владельца; "
-              "инструмент подлинность не проверяет.")
+        print("⚠️ ЗАЛОЧЕНО ВЛАДЕЛЬЦЕМ — " + owner_lock_words(word))
 
     if apply_gate(apply):
         print("\n[ХОЛОСТОЙ ПРОГОН] Не записано. Для записи — флаг --apply (и --word).")
@@ -1386,7 +1397,7 @@ def merge_key(conn, db_path, pack_conn, base_map, key, rule_set_hint, file_path,
     require_word(word, "правило залочено владельцем" if owner_locked else
                         "любая запись правила требует --word")
     run_set_rule(db_path, key, file_path, basis, word, actor,
-                needs_expiry=needs_expiry_kind(conn, key))
+                needs_expiry=needs_expiry_kind(conn, key), hour_reason=hour_reason)
     if source is not None:
         msg = place_annex(source, db_path, key, apply=True, force=annex_force)
         if msg:
@@ -1731,7 +1742,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="какой набор пакета брать, если ключ есть в нескольких с разным текстом")
     ap.add_argument("--word", default=None,
                     help="дословно: кто разрешил · когда · где — обязателен при записи "
-                         "(--adopt/--merge/--skip)")
+                         "(--adopt/--merge/--skip); слово владельца — в «ёлочках» и с часом")
+    ap.add_argument("--word-hour-reason", metavar="ПРИЧИНА", help="передать set-rule.py: почему слово владельца не сверить с "
+                    "записью чата (у --adopt и --merge)")
     ap.add_argument("--actor", default=None,
                     help="кто пишет в audit_log контура — своё имя роли; ОБЯЗАТЕЛЕН вместе "
                          "с --apply у --adopt/--merge/--record-base/--annexes, без --apply "
@@ -1786,11 +1799,11 @@ def main() -> int:
         return adopt_keys(conn, db_path, pack_conn, load_meta_map(conn, "pack_rules_base"),
                           args.adopt, args.rule_set, args.word, args.apply, args.actor,
                           source=source, annex_force=args.annex_force,
-                          expiry_from_pack=args.expiry_from_pack)
+                          expiry_from_pack=args.expiry_from_pack, hour_reason=args.word_hour_reason)
     if args.merge:
         return merge_key(conn, db_path, pack_conn, load_meta_map(conn, "pack_rules_base"),
                          args.merge, args.rule_set, args.file, args.word, args.apply, args.actor,
-                         source=source, annex_force=args.annex_force)
+                         source=source, annex_force=args.annex_force, hour_reason=args.word_hour_reason)
     if args.skip:
         return skip_key(conn, pack_conn, load_meta_map(conn, "pack_rules_skipped"),
                         args.skip, args.rule_set, args.word, args.apply)

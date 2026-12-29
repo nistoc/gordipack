@@ -30,6 +30,9 @@ internal static partial class ReadQueries
              WHERE role IN (:role, 'ALL') AND coalesce(revoked_at, '') = '' AND coalesce(spent_at, '') = '' ORDER BY id
             """,
 
+        // одно право по номеру, отозванное и потраченное тоже: чем оно держится
+        ["right-by-id"] = "SELECT role, right_key, authorized_by, granted_at, source_ref, declared_by FROM role_rights WHERE id = :id",
+
         // запись контура о себе: имя группы, откуда поставлен пакет, опоры сверки правил
         ["meta-value"] = "SELECT value FROM meta WHERE key = :key",
 

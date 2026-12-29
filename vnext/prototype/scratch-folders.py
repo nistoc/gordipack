@@ -54,14 +54,17 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
                    <корень>\s\<12 цифр>\scratchpad. Путь вне корня, другая раскладка, папки нет, в
                    пути ссылка — отказ кодом 2 (у --brief — словами в его строке, код 0). Чья это
                    папка, проверить нечем: инструмент верит названному пути. С --contour не сочетается.
-  --apply [--owner-word "<дословно и час UTC вида 2026-10-03 09:00 UTC>"]
+  --apply [--owner-word "«слова владельца дословно» 2026-10-03 09:00 UTC" [--word-hour-reason "ПРИЧИНА"]]
                    подпапки с решением «убрать» — В КОРЗИНУ. Только своя папка, только живая
                    база контура (без --db или --db, равный живой). Без --owner-word — только
                    если свод контура несёт оба правила уборки; иначе отказ кодом 2 с именами
                    недостающих, а свод не прочитался — отказ кодом 2 «прочитать не удалось».
                    Слово дано — уборка идёт в любом контуре, как прежде, и слово повторяется в
-                   выводе. До уборки — план, после — строка итога. Код 0 — всё убрано; 1 —
-                   были отказы или уборку остановил отказ среды.
+                   выводе. Слова в «кавычках» и час сверяются с записью чата (owner_hour.py): чужой
+                   час — отказ кодом 1; слов в записях нет — тоже, пока не названа причина
+                   (--word-hour-reason), и она печатается рядом со словом; часа с датой нет —
+                   отказ кодом 2. До уборки — план, после — строка итога. Код 0 — всё убрано;
+                   1 — были отказы или уборку остановил отказ среды.
   --contour        сводка по папкам контура (для COORD, раз в неделю): размер, чья
                    (роль по transcript_id или «закрытый чат, роли нет»), старые копии базы.
                    Каталог прежней раскладки — ВСЕ чаты. Каталоги из 16 знаков — только
@@ -1167,13 +1170,40 @@ NO_ROLE_WORDS = (f"роль не названа: нет --role, нет MEZO_ROLE
                  f"в role_sessions не найден")
 
 
+WORD_FORM = '"«слова владельца дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC"'
+
+
+def owner_hour_module():
+    """owner_hour.py лежит среди скриптов контура, а эта программа бывает и во втором каталоге установки. → None — его нет."""
+    for folder in (SELF.parent, container_path() / ".mezosync" / "scripts", SELF.parents[2] / "scripts"):
+        if (folder / "owner_hour.py").exists():
+            if str(folder) not in sys.path:
+                sys.path.append(str(folder))        # в конец: соседи этой программы главнее
+            import owner_hour
+            return owner_hour
+    return None
+
+
+def owner_word_mark(word, reason, db) -> str:
+    """Сверка слова владельца с записью чата: пометка рядом со словом; пусто — сошлось. Не принято — ValueError со словами отказа."""
+    judge = owner_hour_module()
+    if judge is None:
+        print("⚠️ час слова владельца не проверен: owner_hour.py не найден")
+        return "час с записью чата не сверен"
+    try:
+        return judge.mark_of(word, db=db, script_file=__file__, reason=reason,
+                             sample=f"--owner-word {WORD_FORM}")
+    except judge.NotAccepted as e:
+        raise ValueError(f"{e}\n   Ничего не тронуто.") from None
+
+
 def owner_word_refusal(word):
     """→ None — слово владельца годно; иначе слова отказа. Зовётся, только когда слово ДАНО: без слова
     уборку разрешает или запрещает свод правил контура (cleanup_gate)."""
     word = (word or "").strip()
     if not OWNER_WORD_TIME.search(word):
-        return (f"⛔ В СЛОВЕ ВЛАДЕЛЬЦА НЕТ ЧАСА UTC: «{word}». Нужны дословный текст И час вида "
-                f"«2026-10-03 09:00 UTC» — по нему слово сверяется с записью разговора. "
+        return (f"⛔ В СЛОВЕ ВЛАДЕЛЬЦА НЕТ ЧАСА UTC: «{word}». Нужны дословный текст в «кавычках» И час вида "
+                f"«2026-10-03 09:00 UTC» — по нему слово сверяется с записью разговора: --owner-word {WORD_FORM}. "
                 f"Ничего не тронуто.")
     return None
 
@@ -1201,7 +1231,7 @@ def cleanup_gate(db: Path):
         return (f"⛔ УБОРКА БЕЗ СЛОВА ВЛАДЕЛЬЦА В ЭТОМ КОНТУРЕ НЕ ДЕЛАЕТСЯ: в своде правил контура нет "
                 f"действующего порядка «ненужное убирается без слова» ({RULE_KEYS_WORDS}) — {why}. В этом "
                 f"контуре уборка пока только по слову владельца (--owner-word): --apply --owner-word "
-                f"\"<дословно и час UTC>\". "
+                f"{WORD_FORM}. "
                 f"Правила пакета: python {rfp} --state new (ключи, которых у контура нет) · python {rfp} "
                 f"--show <ключ> (текст и сравнение); взять в контур — python {rfp} --adopt <ключ> "
                 f"--word \"<кто разрешил · когда · где>\" --actor <РОЛЬ> --apply. Ничего не тронуто.")
@@ -1214,8 +1244,8 @@ def cleanup_hint(db: Path) -> str:
     if allowed:
         return f"--apply (без слова владельца: в своде контура действуют {RULE_KEYS_WORDS})"
     if allowed is None:
-        return f"--apply --owner-word \"<дословно и час UTC>\" (свод правил прочитать не удалось: {why})"
-    return (f"--apply --owner-word \"<дословно и час UTC>\" (уборка без слова владельца — там, где свод "
+        return f"--apply --owner-word {WORD_FORM} (свод правил прочитать не удалось: {why})"
+    return (f"--apply --owner-word {WORD_FORM} (уборка без слова владельца — там, где свод "
             f"контура несёт правила {RULE_KEYS_WORDS}; здесь {why})")
 
 
@@ -1553,7 +1583,7 @@ def run_folder(args) -> int:
                   f"оставляю и почему), после — строку итога")
         print(f"   замер {time.monotonic() - t0:.1f} с")
         return 0
-    return apply_cleanup(args, reports, [f.folder for f in found], now)
+    return apply_cleanup(args, reports, [f.folder for f in found], now, db)
 
 
 def trash_where(trash: Trash) -> str:
@@ -1593,7 +1623,13 @@ def folders_off_volume(folders) -> list:
     return [f for f in folders if device_of(f) != home]
 
 
-def apply_cleanup(args, reports, folders, now: float) -> int:
+def apply_cleanup(args, reports, folders, now: float, db: Path) -> int:
+    word = (args.owner_word or "").strip()
+    try:
+        mark = owner_word_mark(word, args.word_hour_reason, db) if word else ""
+    except ValueError as e:
+        print(e)
+        return 1
     away = folders_off_volume(folders)
     if away:
         print(f"⛔ УБОРКА НЕ НАЧАТА: не на своём томе лежит {', '.join(str(f) for f in away)} — каталог выше ведёт "
@@ -1605,9 +1641,8 @@ def apply_cleanup(args, reports, folders, now: float) -> int:
         return 2
     print("")
     print(trash.words)
-    word = (args.owner_word or "").strip()
     # основание печатается отдельно от плана: слово владельца дано — оно повторено дословно
-    print("   основание: " + (f"слово владельца «{word}»" if word
+    print("   основание: " + (f"слово владельца «{word}»" + (f" ({mark})" if mark else "") if word
                                else f"свод контура — действуют {RULE_KEYS_WORDS} (уборка без слова владельца)"))
     print_plan(reports, trash)
     room = trash.room
@@ -1683,9 +1718,10 @@ def main() -> int:
                     help="убрать подпапки с решением «убрать» в корзину: до переноса — план, после — "
                          "строка итога; без --owner-word — только если свод контура несёт оба правила "
                          "уборки")
-    ap.add_argument("--owner-word", help="дословно и час UTC (вида 2026-10-03 09:00 UTC) слова "
-                                         "владельца в своём чате; нужен там, где свод контура правил "
+    ap.add_argument("--owner-word", help=f"слово владельца в своём чате и его час UTC: {WORD_FORM}; нужен там, где свод контура правил "
                                          "уборки не несёт, а дан — печатается основанием уборки")
+    ap.add_argument("--word-hour-reason", metavar="ПРИЧИНА",
+                    help="почему слово владельца не сверить с записью чата: печатается рядом с ним; отказа, где назван верный час, ключ не отменяет")
     ap.add_argument("--folder", metavar="ПУТЬ",
                     help="своя черновая папка, в пути которой нет номера чата (<корень>/s/<12 цифр>/scratchpad): "
                          "путь стоит в инструкциях чата, строка «Scratchpad directory»; с замером, --apply и --brief")
