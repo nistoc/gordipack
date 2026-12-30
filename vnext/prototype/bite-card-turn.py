@@ -239,8 +239,8 @@ def told(checks: list, *runs) -> tuple:
 
 
 def turns(run, where: Path, db: Path) -> dict:
-    """«ход: …» у каждой карточки из list — номер → чей."""
-    r = run.backlog(where, db, "list", "--status", "all")
+    """«ход: …» у каждой карточки хозяина из list — номер → чей."""
+    r = run.backlog(where, db, "list", "--role", OWNER, "--status", "all")
     found = (re.match(r"  \S*#(\d+) .*· ход: (.+)$", line) for line in r.out.splitlines())
     return {int(m[1]): m[2].removesuffix(" (ты)") for m in found if m}
 
@@ -251,12 +251,14 @@ def turn_line(run, where: Path, db: Path, cid: int, reader: str = "") -> str:
 
 
 def table(run, tag: str, rows: list) -> tuple:
-    """Строка: название · чей ход по list · слова события по show (None — не сверять) · карточка (события и поля)."""
+    """Строка: название · чей ход по list · слова события по show (None — не сверять) · карточка (события и поля).
+    Карточку без хозяина list не покажет: он спрашивает роль. Её ход судим по show."""
     where, db = run.base(tag)
     cards = [(name, who, what, card(db, name, *events, **fields)) for name, who, what, events, fields in rows]
     seen, checks = turns(run, where, db), []
     for name, who, what, cid in cards:
-        checks.append((f"{name}: {seen.get(cid)}" + ("" if seen.get(cid) == who else f", ждали {who}"), seen.get(cid) == who))
+        if who != UNOWNED:
+            checks.append((f"{name}: {seen.get(cid)}" + ("" if seen.get(cid) == who else f", ждали {who}"), seen.get(cid) == who))
         if what is not None:
             line = turn_line(run, where, db, cid)
             checks.append((f"«{line}»", line.startswith(f"ход: {who}, {what}")))
@@ -282,7 +284,7 @@ def case_states(run) -> tuple:
         ("заморожена", "нет", None, moved("frozen"), {"status": "frozen"}),
         ("закрыта", "нет", None, [*moved("done"), claim(200, OTHER, -60)], {"status": "done"}),
         ("хозяина нет", UNOWNED, "заведена, с ", [], {"owner": ""}),
-        ("хозяина нет, на приёмке", UNOWNED, None, [SENT], {"status": "in_review", "owner": ""}),
+        ("хозяина нет, на приёмке", UNOWNED, "сдана на приёмку", [SENT], {"status": "in_review", "owner": ""}),
     ])
 
 

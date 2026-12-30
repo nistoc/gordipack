@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-stand-pressure.py --break;vnext/prototype/bite-stand-sweep-notice.py;vnext/prototype/bite-signal-templates.py --break;vnext/prototype/bite-local-dir.py;vnext/prototype/bite-stamp-signature.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-stand-cleanup.py --break;vnext/prototype/bite-recycle-bin-checks.py;vnext/prototype/bite-role-sessions.py --break;vnext/prototype/bite-pool-brief.py;vnext/prototype/bite-coordination-scope.py"}, {"n": 3, "calls": "vnext/prototype/bite-stand-keep-last.py --break;vnext/prototype/bite-unreadable-base.py;vnext/prototype/bite-actor-role-hint.py;vnext/prototype/bite-interview-gates.py;vnext/prototype/bite-checks-read.py --break"}, {"n": 4, "calls": "vnext/prototype/bite-stand-needed-signs.py --break;vnext/prototype/bite-copy-tool-origin.py;vnext/prototype/bite-guard-skip.py;vnext/prototype/bite-unreachable-addressee.py --break"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-card-turn.py"}, {"n": 2, "calls": "vnext/prototype/bite-session-start.py --break"}]
     defaults:
       run:
         shell: bash

@@ -364,6 +364,7 @@ def general_run(s: Stand) -> None:
     foreign = line()
     s.mark.with_name(f"guard-all-last.{OTHER}.json").unlink()
     absent = line()
+    named = [Path(x.rpartition(" — python ")[2]) for x in (old, partly, spoiled, absent)]   # на Windows путь бывает и коротким: сличаем файл
     case("⑦", "общий прогон: нет отметки, свежая, старше суток, испорченная", {
         "суток не прошло — молчит": day == "", "старше суток — час и непрошедшие": "24 ч назад, не прошли 2: чистые деревья, лента" in old,
         "сам час прогона": f"был {at} UTC, " in old,
@@ -372,7 +373,7 @@ def general_run(s: Stand) -> None:
         and "прошли все" not in partly,
         "чужая за свою не принята": "твоей отметки нет" in foreign,
         "отметки нет — сказано": "твоей отметки нет" in absent,
-        "команда названа всегда": all(x.endswith(f" — python {(s.scripts / 'guard-all.py').as_posix()}") for x in (old, partly, spoiled, absent))})
+        "команда названа всегда": all(p.is_absolute() and p.is_file() and p.samefile(s.scripts / "guard-all.py") for p in named)})
 
 
 def new_number(s: Stand) -> None:
