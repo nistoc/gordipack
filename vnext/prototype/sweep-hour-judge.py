@@ -203,6 +203,8 @@ else:
         orig = getattr(mod, name); p = orig.pattern; vs = {}; stack = []; inside = False
         # конец предложения записан в _ENDED один раз: его поломки судит SENTENCE_CUT, у SENTENCE_END — только своё
         ended = p.find(mod._ENDED) if name == "SENTENCE_END" else -1; shared = range(ended, ended + len(mod._ENDED)) if ended >= 0 else range(0)
+        # и знаки за точкой — один раз, в _TAIL: второе его место в образце отдельно не меняется
+        if name == "SENTENCE_CUT": again = p.find(mod._TAIL, p.find(mod._TAIL) + 1); shared = range(again, again + len(mod._TAIL))
         toks = [m.span() for m in re.finditer(r"\\.|.", p, re.S)]
         for a, z in toks:
             c = p[a:z]
