@@ -27,7 +27,8 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
   1. делает рядом с деревом полную копию: клон с историей, сборка службы, файл путей. Правок сверх commit в дереве быть не должно;
   2. ставит правку на копию и сличает строки приёмки длиной от 25 знаков с изменёнными файлами: число вхождений строки кода
      поменялось — правка задела образец поломки самой приёмки, и та отказалась бы мерить. Это отказ до запуска. Задетые
-     образцы других приёмок только называются. Строка, стоящая внутри строкового литерала, — ожидаемый текст, а не образец;
+     образцы других приёмок только называются. Строка, стоящая внутри строкового литерала, — ожидаемый текст, а не образец; код в
+     поле {…} f-строки и литерал вместе с кавычками — образец. Слова, которых до правки в файле не было, не считаются;
   3. гонит приёмку на копии без правки и с правкой, из каталога контура, и печатает рядом строки, которые разошлись: не больше 40,
      от каждой 300 знаков. Оба вывода целиком лежат рядом с правкой: <правка>.before.txt и <правка>.after.txt;
   4. убирает копию.
@@ -35,7 +36,8 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
 программа её не делает.
 
 КОДЫ. Без ключей: 0 — стенд годен · 2 — нет либо проверить не удалось. С --break: 0 — поломку заметила: без правки приёмка прошла, с правкой
-провалила случай (код 1 и строка о провале, которой без правки не было) · 1 — не заметила: прошла и с правкой · 2 — не
+провалила случай (код 1 и строка о провале, которой без правки не было; отказ приёмки поставить СВОЮ нарочную поломку — не
+провал случая) · 1 — не заметила: прошла и с правкой · 2 — не
 доказано, причина названа (стенд негоден, отказ до запуска, приёмка не прошла без правки, с правкой отказалась мерить, упала
 сама или оставила без проверки больше случаев, чем без правки; сбой самой программы). «Прошла» — как её читает общий набор (bite-all.py: outside_ci_outcome).
 Прерванный прогон оставляет рядом с деревом папку check-stand-…: удалите её сами. Два прогона приёмки и копия идут минуты.
@@ -46,7 +48,7 @@ HOMEDRIVE и HOMEPATH. Не видит: строк приёмки короче
 25 знаков; образцов, собранных из частей во время прогона, и образцов в соседних файлах, которые приёмка подключает; испытуемого, которого
 приёмка берёт из каталогов контура, а не из дерева, — правка до него не дойдёт, и исходом будет «не заметила» (у приёмки с live_scripts об этом
 напечатана строка). Разошедшиеся строки сличаются без имён временных папок, часов, длительностей и номеров процессов: разница только в них
-не показана. Строка о провале — это «🔴»,
+не показана; имя папки без единой цифры от слова не отличить, и оно покажется разницей. Строка о провале — это «🔴»,
 «❌», «ПРОВАЛ» или «FAIL», приёмка с другим знаком получит «не доказано».
 """
 from __future__ import annotations
@@ -81,7 +83,9 @@ LONGEST_PLACE = 150        # дальше git и приёмки упираютс
 SHORTEST_SAMPLE = 25       # строка приёмки короче — не образец: такие встречаются в файле случайно
 SHOWN_DIFFERENCES = 40     # разошедшихся строк на экране; целиком — в файлах вывода
 GOOD, NOTE, BAD = "✅", "⚠️", "⛔"
-FAILED_LINE = re.compile("🔴|❌|ПРОВАЛ|FAIL")
+FAILED_LINE = re.compile("🔴|❌|ПРОВАЛ(?!ОВ:? 0)|FAIL")
+# строка о том, что приёмка не поставила СВОЮ нарочную поломку, — не провал случая
+OWN_BREAK = re.compile("(?i)не поставлен|не построена|не применилась|не лег|(образец|якорь).*(найден|встреч)|поломок поймано")
 
 
 def git(*args, cwd=None) -> subprocess.CompletedProcess:
@@ -433,21 +437,32 @@ def read_text(path: Path) -> str | None:
 
 
 def literal_spans(text: str) -> list:
-    """Места строковых литералов в тексте на Python → [(начало, конец)]; не разбирается — пусто."""
+    """Где в тексте на Python стоит содержимое строковых литералов — без кавычек, приставки и полей {…} f-строки, там код →
+    [(начало, конец)]; не разбирается — пусто."""
     starts = [0]
     for line in text.split("\n"):
         starts.append(starts[-1] + len(line) + 1)
-    spans, opened = [], []
-    f_start, f_end = getattr(tokenize, "FSTRING_START", None), getattr(tokenize, "FSTRING_END", None)
+    spans, opened = [], []             # opened — начатые f-строки: [откуда идёт текст, сколько скобок поля открыто]
+    f_start, f_end = ([getattr(tokenize, kind + side, -1) for kind in ("FSTRING_", "TSTRING_")] for side in ("START", "END"))
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             begin, end = starts[token.start[0] - 1] + token.start[1], starts[token.end[0] - 1] + token.end[1]
             if token.type == tokenize.STRING:
-                spans.append((begin, end))
-            elif token.type == f_start:
-                opened.append(begin)
-            elif token.type == f_end:
-                spans.append((opened.pop(), end))
+                quoted = token.string.lstrip("rRbBuUfF")
+                quote = 3 if quoted[:3] in ('"""', "'''") else 1
+                spans.append((end - len(quoted) + quote, end - quote))
+            elif token.type in f_start:
+                opened.append([end, 0])
+            elif token.type in f_end:
+                spans.append((opened.pop()[0], begin))
+            elif opened and token.type == tokenize.OP and token.string == "{":
+                if not opened[-1][1]:
+                    spans.append((opened[-1][0], begin))
+                opened[-1][1] += 1
+            elif opened and token.type == tokenize.OP and token.string == "}":
+                opened[-1][1] -= 1
+                if not opened[-1][1]:
+                    opened[-1][0] = end
     except (tokenize.TokenError, SyntaxError, IndexError):
         return []
     return spans
@@ -463,7 +478,7 @@ def is_expected_text(value: str, text: str, spans: list) -> bool:
 
 
 def touched_samples(texts: list, bite: str) -> dict:
-    """Строки приёмок, чьё число вхождений в изменённые файлы поменялось. texts — [(файл, до, после)], bite — испытуемая приёмка.
+    """Строки приёмок, которые стояли в изменённых файлах, а число их вхождений поменялось. texts — [(файл, до, после)], bite — испытуемая приёмка.
     → {приёмка: [(строка приёмки, файл, было, стало, образец ли кода, начало строки)]}."""
     found = {}
     spans = {name: literal_spans(before) if name.endswith(".py") else [] for name, before, _after in texts}
@@ -482,7 +497,7 @@ def touched_samples(texts: list, bite: str) -> dict:
                 continue
             for name, before, after in texts:
                 was, now = before.count(value), after.count(value)
-                if was != now:
+                if was and was != now:
                     code = not is_expected_text(value, before, spans[name])
                     found.setdefault(path.relative_to(TREE).as_posix(), []).append((node.lineno, name, was, now, code, value[:60]))
     return found
@@ -521,17 +536,18 @@ def outcome(code: int, text: str) -> tuple[str, int]:
 
 
 def fell_itself(bite: str, text: str) -> bool:
-    """Упала ли сама приёмка: трассировка с начала строки, первый её шаг — файл приёмки."""
-    steps = re.findall(r'^Traceback \(most recent call last\):\n  File "([^"]+)", line \d+, in <module>', text, re.MULTILINE)
+    """Упала ли сама приёмка: трассировка без отступа — или группа исключений, — первый её шаг — файл приёмки."""
+    steps = re.findall(r'(?:^|[^ ] ?)Traceback \(most recent call last\):\n[ |]+File "([^"]+)", line \d+, in <module>',
+                       re.sub(r"\x1b\[[\d;]*m", "", text), re.MULTILINE)
     return any(Path(step).name == Path(bite).name for step in steps)
 
 
 def plain_line(line: str) -> str:
     """Строка вывода без того, что меняется от прогона к прогону: имён временных папок, часов, длительностей, номеров процессов."""
-    line = re.sub(r"([\w-]+-)[a-z0-9_]{8}(?=$|[\\/\s\"'»),:])", r"\1*", line)
-    line = re.sub(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+)?|\b\d\d:\d\d:\d\d(\.\d+)?", "*", line)
-    line = re.sub(r"\d+([.,]\d+)?\s?(мс|с|сек|мин|ms|s)\b", "*", line)
-    return re.sub(r"\bpid\s?=?\s?\d+", "pid *", line)
+    line = re.sub(r"([-_.]|\btmp)(?=[a-z_]*\d)[a-z0-9_]{8}(?![a-z0-9_])", r"\1*", line)
+    line = re.sub(r"(\d{4}-\d\d-\d\d[ T]|\d\d\.\d\d(\.\d{4})? )?(?<![\d:])\d{1,2}:\d\d(:\d\d)?(\.\d+)?(?![\d:])|\d{4}-?\d\d-?\d\d-\d{6}", "*", line)
+    line = re.sub(r"\d+([.,]\d+)?(e-?\d+)?\s?(мс|с(?!\s+\w)|сек(унд\w*)?|мин(ут\w*)?|ч|ms|s)\b", "*", line)
+    return re.sub(r"(?i)(\bpid|процесса?|потомка)\s?[:=]?\s?\d+", "pid *", line)
 
 
 def differences(before: str, after: str) -> list:
@@ -595,7 +611,7 @@ def try_break(patch: Path, words: list, container: Path, exe: Path) -> int:
     for edited, line in rows[:SHOWN_DIFFERENCES]:
         print(f"   {'с правкой: ' if edited else 'без правки:'} {line[:300]}")
     outcome_after, skipped_after = outcome(code_after, after)
-    if outcome_after == "partial" and (outcome_before == "passed" or skipped_after > skipped_before):
+    if outcome_after in ("passed", "partial") and (skipped_after > skipped_before or (outcome_before, outcome_after) == ("passed", "partial")):
         raise NotProven(f"с правкой приёмка принята, но без проверки осталось случаев {skipped_after or 'больше'}, а без правки — {skipped_before}: "
                         "заметила бы она поломку в них — неизвестно")
     if outcome_after in ("passed", "partial"):
@@ -609,8 +625,11 @@ def try_break(patch: Path, words: list, container: Path, exe: Path) -> int:
         raise NotProven(f"с правкой приёмка не судила (код {code_after})" + (f"; её строки, задетые правкой: {sample_words(touched_text)}" if touched_text else ""))
     if fell_itself(bite, after):
         raise NotProven("с правкой упала сама приёмка (трассировка в её выводе), а не случай")
-    if not any(edited and FAILED_LINE.search(line) for edited, line in rows):
-        raise NotProven("с правкой код 1, но среди разошедшихся строк нет ни одной о провалившемся случае")
+    known = {plain_line(line) for line in before.splitlines()}
+    fell = [line for edited, line in rows if edited and FAILED_LINE.search(line) and plain_line(line) not in known]
+    if all(OWN_BREAK.search(line) for line in fell):
+        raise NotProven("с правкой код 1, но " + ("приёмка не поставила свои нарочные поломки, а о провалившемся случае строк нет: " + fell[0].strip()[:200]
+                                                 if fell else "среди разошедшихся строк нет ни одной о провалившемся случае"))
     print(f"ИТОГ: ПОЛОМКУ ЗАМЕТИЛА — без правки приёмка {bite} прошла, с правкой провалилась. Сверьте по строкам выше, что провал — "
           "от этой правки")
     return 0

@@ -55,8 +55,16 @@ def answer():
     return "верный ответ испытуемой программы"
 
 
+FOLDER, COUNT = "archived", 3
+QUOTED = "строка вместе со своими кавычками"
+
+
 def label(number):
     return f"подпись испытуемой программы номер {number}"
+
+
+def total(value_of_the_probe_tool):
+    return f"итог {value_of_the_probe_tool + 1} штук"
 
 
 def spare(value):  # запасной путь испытуемой программы
@@ -73,6 +81,8 @@ LABEL = "подпись испытуемой программы номер "
 SIGNS = {"крест": "❌ ①", "слово": "① ПРОВАЛ:", "латиница": "FAIL ①"}
 OWN_BREAK = "def spare(value):  # запасной путь испытуемой программы"
 SHORT_24, LONG_25 = "кромка кромка кромка кро", "грань грань грань грань г"
+IN_FIELD, IN_QUOTES = "value_of_the_probe_tool + 1", '"строка вместе со своими кавычками"'
+LEGEND = "легенда: FAIL — случай не прошёл"
 keys = sys.argv[1:]
 named = [k.partition("=")[2] for k in keys if k.startswith("--tool=")] + ([keys[keys.index("--tool") + 1]] if "--tool" in keys else [])
 tool = pathlib.Path(named[0] if named else os.path.join(os.environ["MEZO_SCRIPTS_ROOT"], "probe_tool.py"))
@@ -83,6 +93,8 @@ print(f"стенд /x/bite-probe-{os.urandom(4).hex()}")
 print(f"прогон {time.time_ns() // 100 % 100000 / 100} с")
 print(f"процесс pid {os.getpid()}")
 print(f"час 2026-12-{os.urandom(1)[0] % 20 + 10} {os.urandom(1)[0] % 14 + 10}:{os.urandom(1)[0] % 50 + 10}:{os.urandom(1)[0] % 50 + 10}")
+print(f"снято {os.urandom(1)[0] % 14 + 10}:{os.urandom(1)[0] % 50 + 10} · {os.urandom(1)[0] % 50 + 10} мин · процесс {os.getpid()}")
+print(f"каталог bite-{module.FOLDER} · случаев {module.COUNT} с ошибкой")
 print("кэш программ выключен:", sys.dont_write_bytecode, "· каталог:", pathlib.Path.cwd().name, "· концы строк CRLF:", b"\\r\\n" in tool.read_bytes())
 if "--refs" in keys:
     here = pathlib.Path(__file__).resolve().parents[2]
@@ -96,6 +108,33 @@ if "--fail" in keys:
     print("🔴 ② случай, который не проходит никогда")
     sys.exit(1)
 said = module.answer()
+if said == "перестановка":
+    print("подготовка\\nслучаи\\nитог")
+print(LEGEND)
+if said == "перестановка":
+    sys.exit(1)
+print("подготовка\\nслучаи\\nитог")
+if said == "без поломки":
+    print("🔴 НЕ ПОСТАВЛЕНА: образец найден 0 раз")
+    sys.exit(1)
+if said == "ноль":
+    print("ПРОВАЛОВ: 0")
+    sys.exit(1)
+if said == "пропуск":
+    print("✅ ПРИНЯТА — пройдено 1, пропущено 2")
+    sys.exit(0)
+if said == "фраза":
+    print("приёмка принята, часть случаев не проверена — для уборки это не отказ")
+    sys.exit(2)
+if said == "посреди":
+    print("меряю…", end=" ", flush=True)
+    int(said)
+if said == "группой":
+    raise ExceptionGroup("беда", [ValueError(said)])
+if said == "цветом":
+    print(f'Traceback (most recent call last):\\n  File \\x1b[35m"{__file__}"\\x1b[0m, line \\x1b[35m1\\x1b[0m, in \\x1b[35m<module>\\x1b[0m\\nValueError: беда')
+    print("FAIL ① до случая")
+    sys.exit(1)
 if said == "нечем" or "--refuse" in keys:
     print("⛔ НЕ ЗАПУСТИЛАСЬ: мерить нечем")
     sys.exit(2)
@@ -697,6 +736,29 @@ BREAK_CASES = {
     "partial-more": ("без проверки осталось больше случаев, чем без правки", edit('"две"'), "bite-probe.py --partial", 2,
                      [OPEN + "с правкой приёмка принята, но без проверки осталось случаев 2, а без правки — 1"], RAN),
     "partial-both": ("часть случаев не проверена и без правки — это «прошла»", edit("правка", "вторая", "docs/заметка.md"), "bite-probe.py --partial", 1, [MISSED], RAN),
+    "skipped-zero": ("код 0, но случаев пропущено больше", edit('"пропуск"'), "bite-probe.py", 2,
+                     [OPEN + "с правкой приёмка принята, но без проверки осталось случаев 2, а без правки — 0"], RAN),
+    "partial-phrase": ("часть не проверена, а числа нет", edit('"фраза"'), "bite-probe.py", 2,
+                       [OPEN + "с правкой приёмка принята, но без проверки осталось случаев больше, а без правки — 0"], RAN),
+    "own-break-not-set": ("приёмка не поставила свою нарочную поломку — это не провал случая", edit('"без поломки"'), "bite-probe.py", 2,
+                          [OPEN + "с правкой код 1, но приёмка не поставила свои нарочные поломки, а о провалившемся случае строк нет: 🔴 НЕ ПОСТАВЛЕНА"], RAN),
+    "moved-line": ("строка со словом FAIL была и без правки, только на другом месте", edit('"перестановка"'), "bite-probe.py", 2,
+                   ["с правкой:  легенда: FAIL", OPEN + "с правкой код 1, но среди разошедшихся строк нет ни одной о провалившемся случае"], RAN),
+    "zero-count": ("«ПРОВАЛОВ: 0» — не строка о провале", edit('"ноль"'), "bite-probe.py", 2,
+                   ["с правкой:  ПРОВАЛОВ: 0", OPEN + "с правкой код 1, но среди разошедшихся строк нет ни одной о провалившемся случае"], RAN),
+    "fell-middle": ("упала сама приёмка посреди строки", edit('"посреди"'), "bite-probe.py", 2, [OPEN + "с правкой упала сама приёмка"], RAN),
+    "fell-group": ("приёмка упала группой исключений", edit('"группой"'), "bite-probe.py", 2, [OPEN + "с правкой упала сама приёмка"], RAN),
+    "fell-colour": ("трассировка приёмки цветная", edit('"цветом"'), "bite-probe.py", 2, [OPEN + "с правкой упала сама приёмка"], RAN),
+    "word-not-temp": ("слово из восьми букв после чёрточки — не имя временной папки", edit('"restored"', '"archived"'), "bite-probe.py", 1,
+                      [MISSED, "Строк разошлось 2", "с правкой:  каталог bite-restored"], RAN),
+    "count-with": ("«3 с ошибкой» — счёт, а не секунды", edit('"archived", 5', '"archived", 3'), "bite-probe.py", 1,
+                   [MISSED, "Строк разошлось 2", "случаев 5 с ошибкой"], RAN),
+    "field-sample": ("код в поле f-строки — образец", edit("value_of_the_probe_tool + 2", "value_of_the_probe_tool + 1"), "bite-probe.py", 2,
+                     [OPEN + "правка задела образцы поломок самой приёмки", "было 1, стало 0 — 'value_of_the_probe_tool + 1'"], NOT_RAN),
+    "quotes-sample": ("строка кода вместе с кавычками — образец", edit('"иная строка"', '"строка вместе со своими кавычками"'), "bite-probe.py", 2,
+                      [OPEN + "правка задела образцы поломок самой приёмки", "было 1, стало 0 — '\"строка вместе"], NOT_RAN),
+    "text-appears": ("правка впервые вносит слова, которые есть в приёмке, — не образец", edit("⛔ НЕ ЗАПУСТИЛАСЬ: мерить нечем", "вторая", "docs/заметка.md"),
+                     "bite-probe.py", 1, [MISSED, "!правка задевает"], RAN),
     "silent-one": ("код 1 без строки о провале", edit('"молча"'), "bite-probe.py", 2, [OPEN + "с правкой код 1, но среди разошедшихся строк нет ни одной о провалившемся случае"], RAN),
     "fell": ("упала сама приёмка", edit('"сама"'), "bite-probe.py", 2, [OPEN + "с правкой упала сама приёмка"], RAN),
     "tool-fell": ("трассировка испытуемого внутри провалившегося случая — это провал случая", edit('"внутри"'), "bite-probe.py", 0, [NOTICED], RAN),
@@ -802,7 +864,10 @@ BREAKS = {
     "правка службы годна": ("    if service:\n", "    if False:\n", ["edits-service"]),
     "образцы не сличаются": ("        if own:\n", "        if False:\n", ["own-sample", "sample-25"]),
     "ожидаемый текст — образец": ("code = not is_expected_text(value, before, spans[name])", "code = True", ["noticed", "f-string"]),
-    "f-строка — код": ("            elif token.type == f_start:", "            elif token.type == -1:", ["f-string"]),
+    "f-строка — код": ("            elif token.type in f_start:", "            elif token.type in ():", ["f-string"]),
+    "поле f-строки — текст": ('token.type == tokenize.OP and token.string == "{":', "False:", ["field-sample"]),
+    "кавычки — часть текста": ("spans.append((end - len(quoted) + quote, end - quote))", "spans.append((begin, end))", ["quotes-sample"]),
+    "новые слова — образец": ("                if was and was != now:", "                if was != now:", ["text-appears"]),
     "граница образца 26": ("SHORTEST_SAMPLE = 25 ", "SHORTEST_SAMPLE = 26 ", ["sample-25"]),
     "граница образца 24": ("SHORTEST_SAMPLE = 25 ", "SHORTEST_SAMPLE = 24 ", ["sample-24"]),
     "приёмки vnext/tools не смотрятся": ('(PROTOTYPE, SCRIPTS, TREE / "vnext" / "tools")', "(PROTOTYPE, SCRIPTS)", ["other-sample", "bytes-sample"]),
@@ -829,22 +894,33 @@ BREAKS = {
     "окончания строк копии другие": ('"-c", f"core.autocrlf={crlf}", str(TREE)', '"-c", "core.autocrlf=false", str(TREE)', ["noticed-crlf"]),
     "провал без правки годен": ('        if outcome_before not in ("passed", "partial"):', "        if False:", ["fails-before"]),
     "отказ мерить без правки годен": ('        if outcome_before not in ("passed", "partial"):', '        if outcome_before == "dead":', ["refused-before"]),
-    "часть без проверки — не заметила": ('    if outcome_after == "partial" and (', "    if False and (", ["partial-after", "partial-more"]),
-    "больше случаев без проверки — не заметила": ('(outcome_before == "passed" or skipped_after > skipped_before)', '(outcome_before == "passed")', ["partial-more"]),
-    "знак провала один": ('re.compile("🔴|❌|ПРОВАЛ|FAIL")', 're.compile("🔴")', ["sign-крест", "sign-слово", "sign-латиница"]),
+    "часть без проверки — не заметила": ('    if outcome_after in ("passed", "partial") and (', "    if False and (",
+                                         ["partial-after", "partial-more", "skipped-zero", "partial-phrase"]),
+    "больше случаев без проверки — не заметила": ("(skipped_after > skipped_before or ", "(", ["partial-more", "skipped-zero"]),
+    "часть без числа — не заметила": (' or (outcome_before, outcome_after) == ("passed", "partial")', "", ["partial-phrase"]),
+    "знак провала один": ('re.compile("🔴|❌|ПРОВАЛ(?!ОВ:? 0)|FAIL")', 're.compile("🔴")', ["sign-крест", "sign-слово", "sign-латиница"]),
+    "«ПРОВАЛОВ: 0» — провал": ("ПРОВАЛ(?!ОВ:? 0)|FAIL", "ПРОВАЛ|FAIL", ["zero-count"]),
+    "отказ поставить свою поломку — провал случая": ("    if all(OWN_BREAK.search(line) for line in fell):", "    if not fell:", ["own-break-not-set"]),
+    "прежняя строка о провале — новая": (" and plain_line(line) not in known]", "]", ["moved-line"]),
     "показано на строку больше": ("SHOWN_DIFFERENCES = 40 ", "SHOWN_DIFFERENCES = 41 ", ["many"]),
     "длинные строки целиком": ("{line[:300]}", "{line}", ["many"]),
     "вывод с правкой не записан": ("    log.write_text(text, encoding", '    log.write_text(text if "before" in log.name else "", encoding', ["noticed"]),
     "копия не рядом": ("dir=TREE.parent))", "dir=None))", ["noticed"]),
     "отказ мерить — провал случая": ("    if code_after != 1:", "    if False:", ["refused-after"]),
     "падение приёмки — провал случая": ("    if fell_itself(bite, after):", "    if False:", ["fell"]),
+    "падение узнаётся только с начала строки": ("(?:^|[^ ] ?)Traceback", "^Traceback", ["fell-middle", "fell-group"]),
+    "падение группой не узнаётся": (r'last\):\n[ |]+File', r'last\):\n  File', ["fell-group"]),
+    "цвет трассировки мешает": (r're.sub(r"\x1b\[[\d;]*m", "", text)', "text", ["fell-colour"]),
     "любая трассировка — падение приёмки": ("return any(Path(step).name == Path(bite).name for step in steps)", "return bool(steps)", ["tool-fell"]),
-    "код 1 — уже провал случая": ("    if not any(edited and FAILED_LINE", "    if False and not any(edited and FAILED_LINE", ["silent-one"]),
+    "код 1 — уже провал случая": ("    if all(OWN_BREAK.search(line) for line in fell):", "    if False:", ["silent-one", "own-break-not-set"]),
     "не заметила — код 0": ("прошла и с правкой\")\n        return 1", "прошла и с правкой\")\n        return 0", ["missed", "sample-24"]),
-    "временные имена — разница": ('    line = re.sub(r"([\\w-]+-)[a-z0-9_]{8}', '    re.sub(r"([\\w-]+-)[a-z0-9_]{8}', ["noticed", "missed"]),
-    "часы — разница": ('    line = re.sub(r"\\d{4}-\\d\\d-\\d\\d', '    re.sub(r"\\d{4}-\\d\\d-\\d\\d', ["missed"]),
-    "длительность — разница": ('    line = re.sub(r"\\d+([.,]', '    re.sub(r"\\d+([.,]', ["missed"]),
-    "номер процесса — разница": ('    return re.sub(r"\\bpid', '    return line or re.sub(r"\\bpid', ["missed"]),
+    "временные имена — разница": ('    line = re.sub(r"([-_.]', '    re.sub(r"([-_.]', ["noticed", "missed"]),
+    "слово из восьми букв — временное имя": (r"(?=[a-z_]*\d)[a-z0-9_]{8}", "[a-z0-9_]{8}", ["word-not-temp"]),
+    "часы — разница": (r'    line = re.sub(r"(\d{4}-', r'    re.sub(r"(\d{4}-', ["missed"]),
+    "часы без секунд — разница": (r"\d{1,2}:\d\d(:\d\d)?(\.\d+)?(?!", r"\d{1,2}:\d\d(:\d\d)(\.\d+)?(?!", ["missed"]),
+    "длительность — разница": (r'    line = re.sub(r"\d+([.,]', r'    re.sub(r"\d+([.,]', ["missed"]),
+    "предлог «с» — секунды": (r"с(?!\s+\w)|", "с|", ["count-with"]),
+    "номер процесса — разница": (r'    return re.sub(r"(?i)(\bpid', r'    return line or re.sub(r"(?i)(\bpid', ["missed"]),
     "готовая команда без базы": (" MEZO_LIVE_DB={shlex.quote(base)}", "", ["ready", "ready-away"]),
     "готовая команда не снимает MEZO_CONTAINER": ("unset MEZO_CONTAINER {", "unset {", ["ready", "ready-away"]),
     "готовая команда не снимает адрес другого дерева": ("unset MEZO_CONTAINER {' '.join(OTHER_PACK)};", "unset MEZO_CONTAINER;", ["ready", "ready-away"]),
