@@ -30,7 +30,7 @@ internal static partial class BacklogWriteBody
         string? BodyFile, string? Priority, string? Tags, BigInteger? Parent, string? Track, string? DoneWhen, string? DoneWhenFile,
         string? Text, string? TextFile, string? NewStatus, string? Foreign, string? Note, string? NoteFile, bool Interviewed,
         string? Reviewer, BigInteger? Minutes, bool Release, string? OffPool, string? RefsChecker, string Python, string? EnvRole,
-        string? Events, string? Turn, string? Tool = null);
+        string? Events, string? Turn);
 
     private static readonly string[] Commands = ["claim", "status", "comment", "add", "criterion", "edit", "accept"];
 
@@ -48,7 +48,7 @@ internal static partial class BacklogWriteBody
             Opt(r, "reviewer"), Int(r, "minutes"), Flag(r, "release"), Opt(r, "off_pool"), Opt(r, "refs_checker"),
             Req(r, "python"), Opt(r, "env_role"), Opt(r, "events"),
             // Прежний клиент ключа не шлёт: служба ставится раньше скриптов, и до их обновления карточки должны писаться
-            r.TryGetProperty("turn", out _) ? Opt(r, "turn") : null, r.TryGetProperty("tool", out _) ? Opt(r, "tool") : null);
+            r.TryGetProperty("turn", out _) ? Opt(r, "turn") : null);
         if (Array.IndexOf(Commands, a.Cmd) < 0)
             throw new BodyRequestException($"ключ «cmd»: подкоманда «{a.Cmd}» не из перечня ({string.Join(", ", Commands)})");
         // То, что разбор аргументов скрипта требует сам (required, значения по умолчанию, перечень choices): тонкий клиент
