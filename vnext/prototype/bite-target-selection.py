@@ -413,8 +413,8 @@ def cases(tmp) -> bool:
 # испытуемое от предмета сравнения разбор не умеет. Без причины пометка не действует.
 MARK = "живой-каталог-умышленно"
 MARK_WITH_REASON = re.compile("#.*" + MARK + r":\s*\w")
-NAMED_COPY_READ = re.compile(r'get(env)?\("MEZO_SCRIPTS_ROOT"|"MEZO_SCRIPTS_ROOT" in ')
-SOURCES = {"container_root": "container", "live_scripts": "tools", "live_db": "db", "live_db_for_check": "db"}
+SOURCES = {"container_root": "container", "live_scripts": "tools", "_live_scripts": "tools",
+           "live_db": "db", "live_db_for_check": "db"}
 # own — от места самой приёмки: в контуре путь …/.mezosync/scripts оттуда ведёт в живой каталог
 DOWN = {("container", ".mezosync"): "mezo", ("own", ".mezosync"): "mezo", ("own", ".."): "own", ("mezo", "scripts"): "tools"}
 UP = {"tools": "mezo", "db": "mezo", "mezo": "container", "own": "own"}
@@ -462,6 +462,15 @@ def _places(n, names):
     return set()
 
 
+def _reads_named(n):
+    """Чтение MEZO_SCRIPTS_ROOT: get("…"), getenv("…"), environ["…"], «"…" in …», «"…" not in …»."""
+    name = getattr(n.func, "attr", getattr(n.func, "id", "")) if isinstance(n, ast.Call) else ""
+    read = (n.args[:1] if name in ("get", "getenv")
+            else [n.slice] if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load)
+            else [n.left] if isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.In, ast.NotIn)) else [])
+    return any(getattr(r, "value", "") == "MEZO_SCRIPTS_ROOT" for r in read)
+
+
 def _module_search(n, up):
     """Каталог отдан только поиску модулей: sys.path или PYTHONPATH."""
     while not isinstance(n, ast.stmt):
@@ -482,16 +491,19 @@ def _tested_via_live(root: pathlib.Path):
     Место — всякое употребление, кроме имени, данного каталогу (судится там, где имя употреблено), поиска
     модулей, сравнения и шага вверх: перечень запретных действий пропускал бы всё, чего в нём нет.
     ⛔ ГРАНИЦА: имена прослеживаются внутри ОДНОГО файла, без различия функций и только данные простым «имя = …».
-    Не видны: контейнер или .mezosync, отданные функции или другому модулю, возвращённые своей функцией, лежащие в
-    словаре, списке или поле; источник под другим именем, через getattr или from … import LIVE_SCRIPTS; своё место из
-    sys.argv; путь из переменной среды или собранный через format, «%», замену, glob; часть пути другими словами, чем
-    .mezosync и scripts; испытуемое, пришедшее через import после sys.path; копирование внутри sys.path и PYTHONPATH.
-    Путь от своего места не судится во всём файле, если приёмка где-то читает MEZO_SCRIPTS_ROOT.
+    Не видны: контейнер, .mezosync или своё место, отданные функции или другому модулю, возвращённые своей функцией,
+    лежащие в словаре, списке или поле; каталог программ, названный в теле класса; источник под другим именем, через
+    getattr или from … import LIVE_SCRIPTS; своё место из sys.argv; путь из переменной среды, собранный через format,
+    «%», замену, glob или в обёртке, которой нет в перечнях _places (lower, rstrip, expandvars и другие); часть пути
+    другими словами, чем .mezosync и scripts; испытуемое, пришедшее через import после sys.path; копирование внутри
+    sys.path и PYTHONPATH. Путь от своего места не судится во всём файле, если где-то в нём стоит get("MEZO_SCRIPTS_ROOT"),
+    getenv, […], in или not in с этим именем, пусть даже о выводе инструмента или о среде стенда.
     Сравнение и шаг вверх узнаются только прямые: ==, !=, «каталог in …», .parent, dirname.
     Напрасно называются: имя, занятое потом другим каталогом; метод или поле чужого предмета с именем источника;
     .mezosync/scripts на любом шаге от своего места; поиск модулей не вызовом sys.path.…, не записью «… = …» и не
-    ключом PYTHONPATH; папка внутри scripts, отданная поиску модулей через имя; приёмка, которая читает
-    MEZO_SCRIPTS_ROOT другой записью, чем get("…"), getenv("…") и «"…" in …»."""
+    ключом PYTHONPATH в {…}, в dict(…) или слева от «=»; папка внутри scripts или каталог в такой
+    обёртке, отданные поиску модулей через имя;
+    приёмка, которая читает MEZO_SCRIPTS_ROOT иначе, чем get("…"), getenv("…"), environ["…"], in и not in."""
     out = []
     for path in sorted(root.glob("bite-*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -502,7 +514,7 @@ def _tested_via_live(root: pathlib.Path):
             continue
         rows, nodes, grew = text.splitlines(), list(ast.walk(tree)), True
         # приёмка сама читает MEZO_SCRIPTS_ROOT — путь от своего места у неё запасной, без названного каталога
-        names = {} if NAMED_COPY_READ.search(text) else {"__file__": {"own"}}
+        names = {} if any(map(_reads_named, nodes)) else {"__file__": {"own"}}
         while grew:                      # имя через имя — пока находятся новые
             grew = False
             for n in nodes:
@@ -540,6 +552,7 @@ CHOICE_FORMS = (
      'TOOLS = mezo_paths.live_scripts()\n'
      'subprocess.run([sys.executable, TOOLS / "guard-all.py"], env=dict(PYTHONPATH=str(TOOLS)))'),
     ("LIVE_SCRIPTS", 1, 'GUARD = mezo_target.LIVE_SCRIPTS / "guard-all.py"'),
+    ("_live_scripts()", 1, 'GUARD = mezo_target._live_scripts() / "guard-all.py"'),
     ("рядом с базой", 1, 'GUARD = mezo_paths.live_db().parent / "scripts" / "guard-all.py"'),
     ("вверх от базы и вниз", 1,
      'ROOT = mezo_paths.live_db_for_check(__file__).parent.parent\nGUARD = ROOT / ".mezosync/scripts/guard-all.py"'),
@@ -577,10 +590,11 @@ CHOICE_FORMS = (
     ("от своего места через parents", 1, 'GUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
     ("от своего места, а переменная только снята", 1,
      'os.environ.pop("MEZO_SCRIPTS_ROOT", None)\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
-    ("от своего места, а читается переменная с похожим началом", 1,
-     'NAMED = os.environ.get("MEZO_SCRIPTS_ROOT_OLD")\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
-    ("от своего места, а читается переменная с похожим концом", 1,
-     'NAMED = "OLD_MEZO_SCRIPTS_ROOT" in os.environ\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    *((f"от своего места, а рядом {near}", 1, near + '\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"')
+      for near in ('NAMED = os.environ.get("MEZO_SCRIPTS_ROOT_OLD")', 'NAMED = os.environ.get("X", "MEZO_SCRIPTS_ROOT")',
+                   'os.environ["MEZO_SCRIPTS_ROOT"] = "stand"',
+                   'NAMED = os.environ["X"]', 'NAMED = "MEZO_SCRIPTS_ROOT" == __name__',
+                   'print("MEZO_SCRIPTS_ROOT")', '# os.environ.get("MEZO_SCRIPTS_ROOT")')),
     ("от своего места через «..»", 1,
      'MINE = os.path.dirname(os.path.abspath(__file__))\n'
      'GUARD = os.path.join(MINE, "..", ".mezosync", "scripts", "guard-all.py")'),
@@ -601,6 +615,10 @@ CHOICE_FORMS = (
      'GUARD = Path(NAMED or Path(__file__).parents[1] / ".mezosync/scripts") / "guard-all.py"'),
     ("то же через getenv", 0,
      'NAMED = os.getenv("MEZO_SCRIPTS_ROOT")\nGUARD = NAMED or Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("то же через environ[…]", 0,
+     'NAMED = os.environ["MEZO_SCRIPTS_ROOT"]\nGUARD = NAMED or Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("то же через not in", 0,
+     'ALONE = "MEZO_SCRIPTS_ROOT" not in os.environ\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
     ("то же через in", 0,
      'NAMED = "MEZO_SCRIPTS_ROOT" in os.environ\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
     ("каталог пакета от своего места", 0, 'GUARD = Path(__file__).parents[2] / "scripts" / "guard-all.py"'),
