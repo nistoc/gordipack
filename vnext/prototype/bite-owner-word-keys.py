@@ -235,6 +235,8 @@ def outcomes(run, name: str) -> tuple:
     takes("час неточный, причина названа", KEPT, "⚠️ час не сверить", at=about, more=VOICE)
     takes("слов нет в записях, причина названа", KEPT, "⚠️ слов владельца", words=NEVER, more=VOICE)
     takes("час ответа", "")
+    if name == "folders":
+        takes("готовая строка: час перед словами", "", words=f"чат {OWNER}", at=f"{clock(s.answer)}, {WORDS}")
     return told(checks, *(r for r, (_name, ok) in zip(runs, checks) if not ok))
 
 
@@ -809,6 +811,7 @@ BREAKS = {
     "comma-than-lost": (JUDGE, "(?:,?\\s+чем)?", "(?:\\s+чем)?", set("⑯")),
     "or-earlier-lost": (JUDGE, "|или\\s+(?:раньше|ранее|позже|позднее))", ")", set("⑯⑳")),
     "comma-refused": (JUDGE, "(?:T|,?\\s(?:в\\s)?)", "(?:T|\\s(?:в\\s)?)", set("⑯")),
+    "folder-hour-after-words-only": (FOLDERS, "if not OWNER_WORD_TIME.search(word):", 'if not OWNER_WORD_TIME.search(word[word.rfind("»") + 1:]):', set("⑤")),
     "undated-folder-hour": (FOLDERS, 'OWNER_WORD_TIME = re.compile(r"\\d{4}-\\d{2}-\\d{2}[ T]', 'OWNER_WORD_TIME = re.compile(r"(?:\\d{4}-\\d{2}-\\d{2}[ T])?', set("⑤")),
     "repo-owner-is-owner": (ASKER, "(?<![\\w-])owner", "owner", set("⑪")),
     "other-chat-always": (ASKER, ' if "Замена: " in told else ""', "", set("⑰")),
