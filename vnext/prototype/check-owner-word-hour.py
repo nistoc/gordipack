@@ -11,12 +11,14 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
     python check-owner-word-hour.py --key значение.txt [--at "2026-12-04 23:56 UTC"]
     python check-owner-word-hour.py --said ответ.txt --at "2026-12-04 23:56 UTC"
 
-ЧТО СУДИТСЯ. Предложение, где есть и «слово / выбор / ответ владельца» («владелец выбрал, ответил, сказал»), и цитата в
-«кавычках», и час с «UTC». Часы и даты ВНУТРИ кавычек не в счёт, как и час подписи, метки «[РОЛЬ ЧЧ:ММ UTC]» и час самой записки
-в её начале («ГГГГ-ММ-ДД ЧЧ:ММ UTC · РОЛЬ»). Не судятся цитаты короче четырёх знаков («Да») и с пустой строкой внутри.
+ЧТО СУДИТСЯ. Предложение, где есть и «слово / выбор / ответ владельца» («владелец выбрал, ответил, сказал, решил, велел, разрешил»),
+и цитата в «кавычках», и час с «UTC». Часы и даты ВНУТРИ кавычек, даже вложенных, не в счёт, как и час подписи, метки
+«[РОЛЬ ЧЧ:ММ UTC]» и час самой записки в её начале («ГГГГ-ММ-ДД ЧЧ:ММ UTC · РОЛЬ»; другой вид судится: жирный, с секундами, с тире).
+Не судятся цитаты короче четырёх знаков («Да») и с пустой строкой внутри.
 И ЦЕЛИКОМ. Час и цитата бывают в соседних предложениях, поэтому читаются ещё раздел markdown, в заголовке которого есть «слово
 владельца» или другое из этих выражений, и абзац с таким выражением. Там речь бывает и о другом, поэтому о них сказано только одно:
-назван час вопроса. Часы старше трёх суток до дня текста в них не судятся (WIDE_DAYS).
+назван час вопроса. Часы старше трёх суток до дня текста в них не судятся (WIDE_DAYS). Заголовок — от одной до шести «#» и пробел,
+вне блока кода; подчёркнутый чертой не читается.
 Нет в тексте ни одного такого места — записи чатов не открываются.
 С ЧЕМ СВЕРЯЕТСЯ. С ответами в окне вопросов и с набранным человеком — их разбирает find-owner-word.py; он лежит рядом или во
 втором каталоге установки (ключ prototype_install_dir файла путей).
@@ -25,6 +27,7 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 читается ровно названное.
 КАК. «в ЧЧ:ММ» — ±1 минута; «к», «до», «≤», «не позже» — ответ раньше названного часа, но не больше чем на 6 часов; «≈», «~»,
 «около» — ±15 минут. День — ближайшая к часу дата предложения; даты нет — день текста, а сошёлся час и со вчерашним — тоже верно.
+В разделе и абзаце у часа без даты в своём предложении пробуется, кроме этих дней, и ближайшая к нему дата раздела или абзаца.
 Ответ ищется не позже суток после названного часа. Слов в предложении несколько — верный час одного не оправдывает час вопроса другого.
 ОТВЕТ И ЧАС ГОТОВЫМИ (--said с --at) — для программ, которые берут их ключами. В файле — ответ владельца на один вопрос, целиком:
 набранное одним сообщением либо выбранное в окне, одно или всё вместе. Можно и «Вопрос: …», а с новой строки «Ответ: …»: судится то,
@@ -63,6 +66,7 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
 import functools
 import importlib.util
@@ -101,7 +105,7 @@ SHOWN = 5                   # столько строк «⚠️» печата�
 WIDE_DAYS = dt.timedelta(days=3)        # в разделе и абзаце целиком судятся часы не старше: прежние слова сверены, когда их писали
 
 # ── места текста ────────────────────────────────────────────────────────────────────────────────────────────
-MARK = re.compile(r"слов\w{0,3} владельца|выбор\w{0,2} владельца|ответ\w{0,2} владельца|"
+MARK = re.compile(r"\b(?:слов|выбор|ответ)\w{0,3} владельца|"
                   r"владелец(?:[^.]|\.(?=\d)){0,40}?(?:выбрал|ответил|сказал|решил|велел|разрешил)", re.I)
 QUOTED = re.compile(r"«[^«»]*»")
 HOUR = re.compile(r"(?<![\d:.])(\d{1,2}):(\d\d)(?::(\d\d))?(?:\s?[–—-]\s?(\d{1,2}):(\d\d)(?::(\d\d))?)?(?![\d:])")
@@ -117,10 +121,12 @@ SIGNATURE = re.compile(r"\n[ \t]*[—–-]{1,3}[ \t]*" + _STAMPED + r"\s*\Z")   
 LABEL = re.compile(r"\[" + _STAMPED + r"\]")
 SENTENCE_START = re.compile(r"[.!?]\s+(?=[А-ЯЁA-Z«])")
 SENTENCE_END = re.compile(r"(?<!\d)[.!?;]\s+(?=[А-ЯЁA-Z*«])|[.!?]\*\*\s")
-HEADING = re.compile(r"^(#+) (.+)", re.M)
+SENTENCE_CUT = re.compile(r"[.!?;](?:\*\*)?\s+(?=[А-ЯЁA-Z*«#-])|" + PARAGRAPH.pattern)      # в разделе и абзаце целиком: чья дата у часа
+HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", re.M)
+FENCED = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)      # «#» в блоке кода — не заголовок
 BLANK = re.compile(r"\n\s*\n")
-# час самой записки в её первых строках: «🕐 2026-12-04 23:56 UTC · CORE»
-HEADER = re.compile(r"\A(?:#[^\n]*\n)?\W*20\d\d-\d\d-\d\d \d\d:\d\d UTC(?= ·)")
+# час самой записки в её первых строках: «🕐 2026-12-04 23:56 UTC · CORE»; не роль за точкой — час события, а не записки
+HEADER = re.compile(r"\A(?:#[^\n]*\n)?\W*20\d\d-\d\d-\d\d \d\d:\d\d UTC(?= · (?:(?:пишет|отвечает|передаёт|передает) )?\W{0,3}(?:[A-Za-z]|[А-ЯЁ]{2}))")
 
 
 def norm(text: str) -> str:
@@ -138,11 +144,11 @@ def quotes_of(sentence: str) -> list:
     return found
 
 
-def date_near(plain: str, hour, day: dt.date):
-    """Ближайшая к часу дата предложения или None. Дата без года — недавняя: «31.12» в январе — прошлый год, а «16.12»
+def date_near(plain: str, hour, day: dt.date, start: int = 0, stop: int = sys.maxsize):
+    """Ближайшая к часу дата предложения или None; start и stop — его границы в тексте. Дата без года — недавняя: «31.12» в январе — прошлый год, а «16.12»
     в тексте от 12.12 — чей-то срок, а не день слова."""
     near = []
-    for m in DATE.finditer(plain):
+    for m in DATE.finditer(plain, start, stop):
         try:
             if m[1]:
                 date = dt.date(int(m[1]), int(m[2]), int(m[3]))
@@ -167,8 +173,10 @@ def from_midnight(hour, minute, second) -> dt.timedelta:
     return dt.timedelta(hours=t.hour, minutes=t.minute, seconds=t.second)
 
 
-def hours_of(plain: str, day: dt.date) -> list:
-    """Часы предложения: {text, mode, dated, spans: [(начало, конец)]} — по одному промежутку на каждый возможный день."""
+def hours_of(plain: str, day: dt.date, cuts: tuple = ()) -> list:
+    """Часы предложения: {text, mode, dated, spans: [(начало, конец)]} — по одному промежутку на каждый возможный день.
+
+    cuts — где в тексте начинаются его предложения, когда их несколько: своя дата у часа — из своего предложения, соседняя — лишь ещё один день."""
     found = []
     for m in HOUR.finditer(plain):
         if "UTC" not in plain[m.start():m.end() + UTC_NEAR]:
@@ -179,9 +187,11 @@ def hours_of(plain: str, day: dt.date) -> list:
         except ValueError:
             continue
         before = plain[max(0, m.start() - 40):m.start()]
-        date = date_near(plain, m, day)
+        own = bisect.bisect_right(cuts, m.start())
+        date = date_near(plain, m, day, *(cuts[own - 1:own] or [0]), *cuts[own:own + 1])
+        other = None if date or not cuts else date_near(plain, m, day)
         spans = []
-        for d in ([date] if date else [day, day - dt.timedelta(days=1)]):
+        for d in ([date] if date else [day, day - dt.timedelta(days=1), *([other] if other else [])]):
             start, end = (dt.datetime.combine(d, dt.time(), UTC) + x for x in (first, last))
             spans.append((start, end if end >= start else end + dt.timedelta(days=1)))
         found.append({"text": m[0], "dated": date is not None, "spans": spans,
@@ -190,23 +200,33 @@ def hours_of(plain: str, day: dt.date) -> list:
 
 
 def hidden(line: str) -> str:
-    """Содержимое кавычек закрыто знаками той же длины: точка, час и дата внутри цитаты — не наши."""
-    return QUOTED.sub(lambda m: "«" + "x" * (len(m[0]) - 2) + "»", line)
+    """Содержимое кавычек, внешних и вложенных, закрыто знаками той же длины: точка, час и дата внутри цитаты — не наши."""
+    while QUOTED.search(line):
+        line = QUOTED.sub(lambda m: "\1" + "x" * (len(m[0]) - 2) + "\2", line)
+    return line.replace("\1", "«").replace("\2", "»")
+
+
+def about_owner(text: str) -> bool:
+    """Есть ли вне кавычек выражение о слове владельца — хотя бы и на двух строках, и с жирным посередине."""
+    return MARK.search(hidden(" ".join(text.replace("**", "").split()))) is not None
 
 
 def wide_places(text: str, day: dt.date, source: str) -> list:
     """Раздел под заголовком о слове владельца и абзац, где оно названо, — целиком: час и цитата бывают в соседних предложениях.
 
     Цитаты и часы здесь не обязательно о слове владельца, поэтому судится одно: не назван ли час вопроса вместо часа ответа."""
-    heads = list(HEADING.finditer(text))
+    heads = list(HEADING.finditer(FENCED.sub(lambda m: m[0].replace("#", "x"), text)))
     ends = [next((h.start() for h in heads[n:] if len(h[1]) <= len(head[1])), len(text)) for n, head in enumerate(heads, 1)]
-    areas = [text[head.start():end] for head, end in zip(heads, ends) if MARK.search(hidden(head[2]))]
+    areas = [text[head.start():end] for head, end in zip(heads, ends) if about_owner(head[2] or "")]
     places = []
     edge = dt.datetime.combine(day, dt.time(), UTC) - WIDE_DAYS
-    for area in areas + [part for part in BLANK.split(text) if MARK.search(hidden(" ".join(part.split())))]:
-        line = " ".join(area.split())
-        hours = [h for h in hours_of(hidden(line), day) if h["spans"][0][1] >= edge]
-        quotes = quotes_of(line)
+    for area in areas + [part for part in BLANK.split(text) if about_owner(part)]:
+        sentences = [" ".join(s.split()) for s in SENTENCE_CUT.split(hidden(area))]
+        hours = hours_of(" ".join(sentences), day, [0, *itertools.accumulate(len(s) + 1 for s in sentences)])
+        for hour in hours:
+            hour["spans"] = [span for span in hour["spans"] if span[1] >= edge]
+        hours = [h for h in hours if h["spans"]]
+        quotes = [q for part in BLANK.split(area) for q in quotes_of(" ".join(part.split()))]
         if hours and quotes:
             places.append({"source": source, "hours": hours, "quotes": quotes, "wide": True})
     return places
@@ -215,7 +235,7 @@ def wide_places(text: str, day: dt.date, source: str) -> list:
 def places_of(text: str, day: dt.date, source: str = "") -> list:
     """Места текста, которые можно судить: предложение с меткой, цитатой и часом; за ними — разделы и абзацы целиком."""
     places = []
-    text = LABEL.sub(" ", QUOTE_SIGN.sub("", SIGNATURE.sub("", text)))
+    text = HEADER.sub(" ", LABEL.sub(" ", QUOTE_SIGN.sub("", SIGNATURE.sub("", text.replace("\r", "")))))
     for para in PARAGRAPH.split(text):
         line = re.sub(r"\s+", " ", para)
         plain = hidden(line)
@@ -230,7 +250,7 @@ def places_of(text: str, day: dt.date, source: str = "") -> list:
             hours, quotes = hours_of(plain[slice(*bounds)], day), quotes_of(line[slice(*bounds)])
             if hours and quotes:
                 places.append({"source": source, "hours": hours, "quotes": quotes})
-    return places + wide_places(HEADER.sub(" ", text), day, source)
+    return places + wide_places(text, day, source)
 
 
 # ── готовый ответ и час ────────────────────────────────────────────────────────────────────────────────────
@@ -664,7 +684,7 @@ def judge(place: dict, found: dict, address) -> tuple:
                 hint = " · такой же вопрос в те же минуты стоял в двух чатах, чей это час — не различить"
                 continue
             word = next(w for w in fit if w["call"] == own[1])
-            if n:       # даты в предложении нет, а сошёлся только вчерашний день: чей это час — решает дата
+            if n == 1:  # даты в предложении нет, а сошёлся только вчерашний день: чей это час — решает дата
                 hint = f" · это час вчерашнего вопроса, ответ на него — {stamp(word['at'])} UTC; назови дату"
                 continue
             return "вопрос", (

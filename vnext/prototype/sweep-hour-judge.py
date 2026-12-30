@@ -1,14 +1,15 @@
 """Перебор поломок в чтении разделов и абзацев (check-owner-word-hour.py) и в готовой строке ответа (hooks/owner_answer.py).
 
 Меняет по одному месту: в коде — сравнение, число, условие, часть «и»/«или», отбор, срез; в образце поиска — знак, группу, вариант.
-judge — функции hidden, wide_places, places_of, judge_wide, отбор «молча» и повторов в verdicts_of и образцы HEADING, BLANK, HEADER;
+judge — функции hidden, about_owner, date_near, hours_of, wide_places, places_of, judge_wide, отбор «молча» и повторов в verdicts_of;
+regex — образцы HEADING, FENCED, BLANK, HEADER, SENTENCE_CUT, MARK;
 судят случаи приёмки bite-owner-word-hour.py, вызванные в своём процессе (случаи, которым нужен отдельный каталог программы или
-служба, не участвуют — их число печатается). answer — функции answers_of, chat_name, ready; судят случаи приёмки
+служба, не участвуют — их число печатается). answer — функции answers_of, chat_name, ready, ready_lines, unpaired, program и знаки SHELL_SIGNS; судят случаи приёмки
 bite-owner-answer.py настоящими запусками. «НЕ ЗАМЕЧЕНА» — нужен случай либо место равносильно: читать каждое.
 breaks — нарочные поломки самой приёмки против тех же случаев: провалились ли ровно свои.
 Вызов: python sweep-hour-judge.py <каталог дерева пакета> judge | regex | answer | breaks [имена через запятую] [--part i/n] [--list]
 Среда: MEZO_SCRIPTS_ROOT = <дерево>/scripts; для answer нужна сборка службы в дереве."""
-import ast, contextlib, importlib, io, os, re, shutil, sys, time, types
+import ast, contextlib, importlib, io, os, re, shutil, signal, sys, time, types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.dont_write_bytecode = True; sys.stdout.reconfigure(encoding="utf-8")
@@ -75,14 +76,28 @@ def mutants(src, names, only=None):
                 yield fn.name, line, before, after, text
 
 
+def in_time(survives, change, limit=60):
+    """Зацикленная поломка — замеченная: через минуту случай прерван. В Windows сигнала нет — там не прерывается."""
+    if not hasattr(signal, "SIGALRM"):
+        return survives(change)
+    def stop(*_): raise TimeoutError("не кончилось за минуту")
+    signal.signal(signal.SIGALRM, stop); signal.setitimer(signal.ITIMER_REAL, limit, 5)
+    try:
+        return survives(change)
+    except TimeoutError:
+        return False
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
 def report(rows, survives, threads=1):
     rows = [r for i, r in enumerate(rows) if i % PART[1] == PART[0] - 1]
     if "--list" in sys.argv:
         for r in rows: print(r[0], r[1], r[2][:90], "→", r[3][:90])
         print("мест", len(rows)); return
     left = 0
-    with ThreadPoolExecutor(threads) as ex:
-        for r, ok in zip(rows, ex.map(lambda r: survives(r[-1]), rows)):
+    with ThreadPoolExecutor(threads) as ex:           # один поток — в главном: там зацикленную поломку прерывает сигнал
+        for r, ok in zip(rows, map(lambda r: in_time(survives, r[-1]), rows) if threads == 1 else ex.map(lambda r: survives(r[-1]), rows)):
             if ok:
                 left += 1; print(f"НЕ ЗАМЕЧЕНА {r[0]}:{r[1]}: {r[2][:120]}  →  {r[3][:120]}", flush=True)
     print(f"ИТОГО {MODE} часть {PART[0]}/{PART[1]}: поломок {len(rows)}, не замечено {left}, {time.time() - T0:.0f} с")
@@ -105,7 +120,11 @@ if MODE == "answer":
     LAST = []
     if not survives(src): print("без поломок НЕ ПРОХОДИТ, мерить нечем:", *LAST); b.mezo_stand.finish(2); sys.exit(2)
     print("без поломок: проходит", f"{time.time() - T0:.0f} с", flush=True)
-    report(list(mutants(src, ("answers_of", "chat_name", "ready", "ready_lines", "program"))), survives, 3)
+    rows, head = list(mutants(src, ("answers_of", "chat_name", "ready", "ready_lines", "unpaired", "program"))), "SHELL_SIGNS = re.compile(r'["
+    start = src.index(head) + len(head); stop = src.index("]')", start)
+    for m in re.finditer(r"\\.|.", src[start:stop]):
+        rows.append(("SHELL_SIGNS", 0, f"без {m[0]}", "", src[:start + m.start()] + src[start + m.end():]))
+    report(rows, survives, 3)
     b.mezo_stand.finish(0); sys.exit(0)
 
 b = importlib.import_module("bite-owner-word-hour")
@@ -173,11 +192,11 @@ if MODE == "breaks":
 elif MODE == "judge":
     def survives(text): load(text); return alive()
     first = SRC[:SRC.index("            for place, (kind, line) in zip(places, said[-1][\"verdicts\"]):")].count("\n") + 1
-    rows = list(mutants(SRC, ("hidden", "wide_places", "places_of", "judge_wide"))) + list(mutants(SRC, ("verdicts_of",), (first, first + 6)))
+    rows = list(mutants(SRC, ("hidden", "about_owner", "date_near", "hours_of", "wide_places", "places_of", "judge_wide"))) + list(mutants(SRC, ("verdicts_of",), (first, first + 6)))
     report(rows, survives)
 else:
     rows = []
-    for name in ("HEADING", "BLANK", "HEADER"):
+    for name in ("HEADING", "FENCED", "BLANK", "HEADER", "SENTENCE_CUT", "MARK"):
         orig = getattr(mod, name); p = orig.pattern; vs = {}; stack = []; inside = False
         toks = [m.span() for m in re.finditer(r"\\.|.", p, re.S)]
         for a, z in toks:

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import itertools
 import json
 import os
 import pathlib
@@ -41,6 +42,8 @@ ROLE_S = 8              # роль — лишь имя чата в готово�
 AHEAD = dt.timedelta(seconds=2)
 SILENCE = ("[User did not answer this question", "[No preference]")     # те же, что NoAnswerMarks в OwnerWordWindow.cs
 WORDS_LIMIT = 300       # длиннее — кусок с многоточием: ответ целиком роль видит и так, а сверке довольно куска
+# Знаки, которых в готовой команде быть не должно: “ ” „ PowerShell считает кавычками, а «/» в начале Git Bash заменит путём Windows
+SHELL_SIGNS = re.compile(r'["“”„$`\\!%,/\r\n]')
 
 
 def remember(event: dict, folder: pathlib.Path) -> None:
@@ -86,8 +89,9 @@ def answers_of(event: dict) -> list[str] | None:
     for place in (event.get("tool_response"), event.get("tool_input")):
         given = place.get("answers") if isinstance(place, dict) else None
         if isinstance(given, dict) and given:
-            words = [", ".join(map(str, value)) if isinstance(value, list) else str(value) for value in given.values()]
-            return list(dict.fromkeys(w.strip() for w in words if w.strip() and not w.lstrip().startswith(SILENCE)))
+            replies = [value if isinstance(value, list) else [value] for value in given.values()]
+            said = [[w for w in (str(x).strip() for x in reply if x is not None) if w and not w.startswith(SILENCE)] for reply in replies]
+            return list(dict.fromkeys(", ".join(words) for words in said if words))
     return None
 
 
@@ -115,16 +119,25 @@ def ready(event: dict, contour: pathlib.Path) -> list[str]:
     return ready_lines(given, chat, finder, dt.datetime.now(dt.timezone.utc))       # час последним: чем ближе к концу hook, тем вернее
 
 
+def unpaired(words: str) -> bool:
+    """Есть ли в словах «ёлочка» без пары: из строки, где слова стоят в «ёлочках», сверка взяла бы не тот кусок."""
+    opened = [*itertools.accumulate((sign == "«") - (sign == "»") for sign in words)]
+    return min(opened) < 0 or opened[-1] > 0
+
+
 def ready_lines(given: list[str] | None, chat: str, finder: str, now: dt.datetime) -> list[str]:
     """По строке на ответ, под ними — команда сверки."""
     at = f"{now + AHEAD:%Y-%m-%d %H:%M} UTC"
     lines = ["Час ответа владельца, а не вопроса, — в готовой строке; её и ставь в записку, карточку или ключ программы:"]
     for words in given or ["слова владельца дословно"]:
-        if len(words) > WORDS_LIMIT:
-            words = words[:WORDS_LIMIT].rsplit(maxsplit=1)[0] + " …"
+        if len(words) > WORDS_LIMIT and len(cut := words[:WORDS_LIMIT].rsplit(maxsplit=1)) > 1:        # слово пополам сверка не узнает
+            words = cut[0] + " …"
+        if unpaired(words):
+            words = re.sub("[«»]", '"', words)          # знаков сверка не сличает
         lines.append(f"чат {chat} {at}, «{' '.join(words.split())}»")
-    # в готовую команду идёт кусок без знаков, которые оболочка прочтёт по-своему
-    piece = max((p.strip() for words in given or [] for p in re.split(r'["$`\\!%,\r\n]', words)), key=len, default="")[:60].strip()
+    # в готовую команду идёт кусок без знаков, которые оболочка прочтёт по-своему; «-» в начале искатель принял бы за ключ
+    pieces = (re.sub(r"\A[\s-]+", "", p.strip()) for words in given or [] for p in re.split(SHELL_SIGNS, words))
+    piece = max(pieces, key=len, default="")[:60].strip()
     lines.append(f'Сверить с записью чата: python "{finder}" --слово "{piece or "<слова>"}" --за {at[:10]}')
     return lines
 
