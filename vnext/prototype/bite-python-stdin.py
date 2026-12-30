@@ -46,7 +46,7 @@ WAITS = (
     "C:/Python/python.exe -", '"C:/Program Files/Python/python.exe" -', "X=1 timeout 115 python -X utf8 -",
     "timeout -k 5 110 python -", "env python -", "cd C:/x && python -", "ls; python -", "python - | tail -3", "python -\nls",
     "cat > a.py <<EOF\nprint(1)\nEOF\npython -", "cat > a.txt <<EOF\nit's (\nEOF\npython -", "cat > a.txt <<'EOF'\nit's (\nEOF\npython -",
-    "cat > a.txt <<END-1.2\nit's (\nEND-1.2\npython -", "ls # don't (\npython -", "python \\\n -X utf8 -", "cat > a.txt <<-EOF\n\tтекст\n\tEOF\npython -",
+    "cat > a.txt <<END-1.2\nit's (\nEND-1.2\npython -", "cat > a.txt <<'==='\nit's (\n===\npython -", "f () { ls; }; python -", "ls # don't (\npython -", "python \\\n -X utf8 -", "cat > a.txt <<-EOF\n\tтекст\n\tEOF\npython -",
     "env X=1 python -", "MEZO_PIPE_GUARD=off python -", "timeout -s KILL 5 python -", "env -u PYTHONPATH python -",
     "cd x  # don't wait\npython -", "python  # пояснение", "x=$(date); python -", "for x in a b; do ls; done; python -", "exec python -", "exec > a.txt; python -",
     "python -< /dev/null", "python</dev/null", '"C:/Program Files/py.exe"</dev/null', "python ->o.txt", "python&>o.txt", "python 2> err.txt",
@@ -68,6 +68,7 @@ NOT_RUN = (
     'PY="C:/Python314/python.exe"\n"$PY" a.py', "PY=python; $PY a.py",
     "cat > a.sh <<EOF\npython\nEOF", "cat <<-EOF\n\tpython -\n\tEOF\nls", 'git commit -m "x\npython\ny"', "ls | xargs python",
     "cat > a.sh <<'EOF'\npython -\nEOF", "git commit -m \"$(cat <<'EOF'\npython\nEOF\n)\"", "cat > a.sh <<'END-1.2'\npython\nEND-1.2",
+    "cat > a.sh <<'==='\npython -\n===", "cat > a.sh <<КОНЕЦ!\npython -\nКОНЕЦ!",
     "python --version", "python -V", "python -VV", "python3 -h", "py -0", "py -0p", "",
 )
 UNSEEN = (
@@ -75,6 +76,7 @@ UNSEEN = (
     "for x in 1 2; do python -; done", "while true; do python -; done", "$PY -", '"$PY" -', "python -i a.py",
     "(cd x && python -)", "x=$( python - )", "x=`cd y; python -`", "for x in a b\ndo\n  cd $x\n  python -\ndone",
     "for x in a b; do if ls; then ls; fi; python -; done", "f() { cd x; python -; }", "f(){ cd x; python -; }",
+    "f () { cd x; python -; }", "f () {\n  cd x\n  python -\n}", "function f () { cd x; python -; }",
     "case $x in\n  a) if ls; then ls; fi; python -;;\nesac", "case $x in a) if ls; then ls; fi; python -;; esac",
     "command python -", "uv run python -", "! python -", "python - <a.py </dev/null", "python - {fd}<a.py", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
 )
@@ -253,8 +255,10 @@ BREAKS = (
     ("справка и версия приняты за вызов без программы", "[^-cmhV?]+", "[^-cm]+", "③"),
     ("перечень версий py -0 принят за вызов без программы", "-(?!0)", "-", "③"),
     ("апостроф и скобка в тексте heredoc прячут вызов", "without_heredocs(str((event", "str(str((event", "①"),
-    ("метка heredoc в кавычках не узнана", r"[\"'\\]?([\w.-]+)", r"([\w.-]+)", "①"),
-    ("метка heredoc с дефисом и точкой не узнана", r"([\w.-]+)", r"(\w+)(?![\w.-])", "①"),
+    ("метка heredoc в кавычках не узнана", r"""[\"'\\]?([^\s;""", r"""([^\s;""", "①"),
+    ("метка heredoc с дефисом и точкой не узнана", r"""([^\s;&|<>()\"'\\]+)""", r"(\w+)(?![\w.-])", "①"),
+    ("метка heredoc не из букв не узнана", r"""([^\s;&|<>()\"'\\]+)""", r"([\w.-]+)", "①"),
+    ("функция «f () {» с пробелом не узнана", 'cmd = SPACED_FUNCTION.sub(r"\\1()", cmd)', "pass", "⑦"),
     ("конец heredoc с отступом не узнан", '(line.lstrip("\\t") if tabs else line)', "line", "①"),
     ("command -v принят за запуск", 'WRAPPERS = {"env", ', 'WRAPPERS = {"command", "env", ', "③"),
     ("слово python внутри имени принято за Python", "PYTHON.fullmatch(word)", "PYTHON.match(word)", "③"),
