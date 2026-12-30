@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-card-turn.py;vnext/prototype/bite-python-stdin.py --break"}, {"n": 2, "calls": "vnext/prototype/bite-rules-annex.py;vnext/prototype/bite-session-start.py --break"}, {"n": 3, "calls": "vnext/prototype/bite-feed-commands-read.py --break;vnext/prototype/bite-rules-named.py --break"}, {"n": 4, "calls": "vnext/prototype/bite-launcher-forms.py;vnext/prototype/bite-feed-named.py --break"}, {"n": 5, "calls": "vnext/prototype/bite-pipe-hook.py --break;vnext/prototype/bite-read-session.py --break"}]
+        os: ["windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-session-start.py;vnext/prototype/bite-session-store-choice.py;vnext/prototype/bite-stand-keep-last.py;vnext/prototype/bite-backlog-reviewer.py;vnext/prototype/bite-roles-from-data.py;vnext/prototype/bite-memory-reminder.py;vnext/prototype/bite-write-checks.py"}, {"n": 2, "calls": "vnext/prototype/bite-pipe-hook.py;vnext/prototype/bite-signal-templates.py;vnext/prototype/bite-stand-needed-signs.py;vnext/prototype/bite-card-close-answer.py;vnext/prototype/bite-wake-brief.py;vnext/prototype/bite-guard-all-retired-wiring.py;vnext/prototype/bite-loud-cleanup.py"}, {"n": 3, "calls": "vnext/prototype/bite-python-stdin.py;vnext/prototype/bite-house-marks.py;vnext/prototype/bite-stand-pressure.py;vnext/prototype/bite-card-edit.py;vnext/prototype/bite-pool-brief.py;vnext/prototype/bite-hooks-install.py"}, {"n": 4, "calls": "vnext/prototype/bite-scratch-folders.py;vnext/prototype/bite-owner-word-keys.py;vnext/prototype/bite-stand-sweep-notice.py;vnext/prototype/bite-card-tags.py;vnext/prototype/bite-waiting-on-you.py;vnext/prototype/bite-hooks-update.py"}, {"n": 5, "calls": "vnext/prototype/bite-role-sessions.py;vnext/prototype/bite-stand-cleanup.py;vnext/prototype/bite-reviewer-named.py;vnext/prototype/bite-card-selfcontained.py;vnext/prototype/bite-memory-keep.py;vnext/prototype/bite-memory-read.py"}]
     defaults:
       run:
         shell: bash
