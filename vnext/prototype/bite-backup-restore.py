@@ -60,10 +60,11 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 import mezo_stand  # noqa: E402 — уборка временного каталога, которая не молчит об отказе (карточка #817)
 
-SCRIPTS = mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
-TOOL = SCRIPTS / "backup-db.py"
+SCRIPTS = mezo_target.scripts_root()
+TOOL = mezo_target.script("backup-db.py")
 MIRROR = mezo_paths.container_root(__file__) / "atlas.agents-sync.db"      # ТОЛЬКО чтение
 RESTORE_VERIFY = MIRROR / "restore-verify.py"                              # ТОЛЬКО чтение
 # 🩸 КАРТОЧКА #617 ①② (находка COORD Н1, песочный контур n2 из чистого клона пакета).
@@ -181,6 +182,7 @@ def weaken_self(d: pathlib.Path, anchor: str, replacement: str, label: str) -> p
     # карточка #817: приёмка подключает mezo_stand при импорте — копии нужен и он: без него она падает
     # на импорте, и обратный ход судит не свой предмет, а отсутствие соседа
     shutil.copy(mezo_stand.__file__, d / "mezo_stand.py")
+    shutil.copy(mezo_target.__file__, d / "mezo_target.py")
     (d.parent / "local").mkdir(exist_ok=True)
     (d.parent / "local" / "paths.json").write_text(
         json.dumps({"container": str(mezo_paths.container_root(__file__))}), encoding="utf-8")

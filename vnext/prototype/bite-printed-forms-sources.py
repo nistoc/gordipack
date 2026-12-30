@@ -280,6 +280,7 @@ real_defs = mod.canon_defs(CANON)
 # скриптов этого контура, то самое сокращение, которое объявляет канон контура. base_copy для
 # «было» случаев ⑫/⑭ считается, как прежде, своим словарём DEFS.
 if real_defs is None:
+    # живой-каталог-умышленно: судятся правила этого контура, и <s> в них — его собственный каталог
     stand_defs = {"s": mezo_paths.live_scripts().as_posix()}
     base_live = mod.scan_rules(LIVE_DB, real_known, SCRIPTS_UNDER_TEST, stand_defs)
     base_zero = mod.scan_rules(db, real_known, SCRIPTS_UNDER_TEST, stand_defs)

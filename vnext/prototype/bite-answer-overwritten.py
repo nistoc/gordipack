@@ -33,6 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 CASES = DIFFER = 0
 
@@ -59,10 +60,11 @@ def git(root, *args, when=None):
 def make_stand(tmp: pathlib.Path, with_repo=True) -> tuple:
     """Наш контур + сосед со своей исходящей. → (guard-all, наша папка, папка соседа)."""
     live = mezo_paths.container_root(__file__) / ".mezosync"
+    tested = mezo_target.scripts_root()
     our_root = tmp / "atlas"
-    shutil.copytree(live / "scripts", our_root / ".mezosync" / "scripts")
+    shutil.copytree(tested, our_root / ".mezosync" / "scripts")
     # адрес службы испытуемого места: общий прогон читает базу через неё, без службы он останавливается на первом чтении
-    lost = mezo_stand.give_service(live / "scripts", our_root / ".mezosync" / "scripts")
+    lost = mezo_stand.give_service(tested, our_root / ".mezosync" / "scripts")
     if lost:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {lost}")
     mezo_stand.snapshot_db(live / "mezosync.db", our_root / ".mezosync" / "mezosync.db")

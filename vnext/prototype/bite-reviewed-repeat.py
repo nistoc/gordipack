@@ -27,10 +27,11 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 import mezo_wall  # адрес службы для слабой копии писателя (запись записки — в службе)
 
-SCRIPTS = mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
-WRITER = SCRIPTS / "write-message.py"
+SCRIPTS = mezo_target.scripts_root()
+WRITER = mezo_target.script("write-message.py")
 LIVE_DB = mezo_paths.live_db()
 CASES = DIFFER = 0
 

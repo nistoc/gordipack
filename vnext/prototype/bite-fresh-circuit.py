@@ -102,6 +102,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # пути машины ВЫВОДЯТСЯ, не впечатаны (карточка #208)
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 import importlib.util
 import json
@@ -327,7 +328,7 @@ def build_pack_copy_with_rules_db(dest: pathlib.Path) -> tuple[bool, str]:
     а в PACK ходит ИСКЛЮЧИТЕЛЬНО на чтение (git log/show для истории правил). rules-from-
     pack.py и init-group.py в самом PACK — ещё БЕЗ переезда шага 3 (эта поставка его
     отдельно не переносит, см. «ЧЕГО НЕ ДЕЛАТЬ» задачи) — поэтому копия получает СВЕЖИЕ
-    копии обоих ОТСЮДА (mezo_paths.live_scripts()), иначе она проверяла бы вчерашнее.
+    копии обоих ОТСЮДА (mezo_target.scripts_root()), иначе она проверяла бы вчерашнее.
 
     Возвращает (True, "") при успехе; (False, причина) — сборщик базы правил (в разработке
     параллельно, карточка #608) не смог собрать — это НЕ повод чинить его отсюда.
@@ -340,11 +341,11 @@ def build_pack_copy_with_rules_db(dest: pathlib.Path) -> tuple[bool, str]:
         copy_pack_subdir(PACK, name, dest)
     if not (dest / "scripts").is_dir():
         return False, "у пакета нет scripts/ — копировать нечего"
-    live_scripts = mezo_paths.live_scripts()
+    tested = mezo_target.scripts_root()
     for tool_name in ("rules-from-pack.py", "init-group.py"):
-        live_tool = live_scripts / tool_name
-        if live_tool.exists():
-            shutil.copy2(live_tool, dest / "scripts" / tool_name)
+        tool = tested / tool_name
+        if tool.exists():
+            shutil.copy2(tool, dest / "scripts" / tool_name)
     started = time.monotonic()
     try:
         r = subprocess.run(
