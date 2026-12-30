@@ -2,7 +2,7 @@
 
 Меняет по одному месту: в коде — сравнение, число, условие, часть «и»/«или», отбор, срез; в образце поиска — знак, группу, вариант.
 judge — функции hidden, about_owner, date_near, hours_of, wide_places, places_of, judge_wide, отбор «молча» и повторов в verdicts_of;
-regex — образцы HEADING, FENCED, BLANK, HEADER, SENTENCE_CUT, MARK;
+regex — образцы HEADING, FENCED, BLANK, HEADER, SENTENCE_CUT, SENTENCE_END, MARK;
 судят случаи приёмки bite-owner-word-hour.py, вызванные в своём процессе (случаи, которым нужен отдельный каталог программы или
 служба, не участвуют — их число печатается). answer — функции answers_of, chat_name, ready, ready_lines, unpaired, program и знаки SHELL_SIGNS; судят случаи приёмки
 bite-owner-answer.py настоящими запусками. «НЕ ЗАМЕЧЕНА» — нужен случай либо место равносильно: читать каждое.
@@ -199,7 +199,7 @@ elif MODE == "judge":
     report(rows, survives)
 else:
     rows = []
-    for name in ("HEADING", "FENCED", "BLANK", "HEADER", "SENTENCE_CUT", "MARK"):
+    for name in ("HEADING", "FENCED", "BLANK", "HEADER", "SENTENCE_CUT", "SENTENCE_END", "MARK"):
         orig = getattr(mod, name); p = orig.pattern; vs = {}; stack = []; inside = False
         toks = [m.span() for m in re.finditer(r"\\.|.", p, re.S)]
         for a, z in toks:

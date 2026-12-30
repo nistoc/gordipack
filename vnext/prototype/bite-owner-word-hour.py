@@ -176,16 +176,16 @@ BREAKS = {
     "same-name-unchecked": (JUDGE, OWN_CHAT, "                if name == own or opened_inside(path, container, False):\n", {"㉚"}),
     "deeper-not-read": (JUDGE, ' or name.startswith(own + "-"):', ":", {"㉓"}),
     "no-own-unsaid": (JUDGE, '"" if files else f"своих', '"" if True else f"своих', {"㉔"}),
-    "wide-not-read": (JUDGE, "places + wide_places(text, day, source)", "places", {"⑱", "㊻", "㊼", "㊽"}),
+    "wide-not-read": (JUDGE, "places + wide_places(text, day, source)", "places", {"⑦", "⑱", "㊻", "㊼", "㊽"}),
     "sections-not-read": (JUDGE, "for area in areas + [part for", "for area in [part for", {"⑱", "㊻", "㊼", "㊾"}),
-    "paragraphs-not-read": (JUDGE, "if about_owner(part)]:", "if False]:", {"㊻", "㊼", "㊽", "㊾"}),
+    "paragraphs-not-read": (JUDGE, "if about_owner(part)]:", "if False]:", {"⑦", "㊻", "㊼", "㊽", "㊾"}),
     "section-to-any-heading": (JUDGE, "if len(h[1]) <= len(head[1])), len(text))", "), len(text))", {"㊻"}),
     "section-to-same-heading": (JUDGE, "if len(h[1]) <= len(head[1])), len(text))", "if len(h[1]) == len(head[1])), len(text))", {"㊼"}),
     "section-to-the-end": (JUDGE, "if len(h[1]) <= len(head[1])), len(text))", "if False), len(text))", {"㊼"}),
     "any-section": (JUDGE, 'enumerate(heads, 1) if about_owner(head[2] or "")]', "enumerate(heads, 1)]", {"㊼"}),
     "quoted-mark-in-heading": (JUDGE, 'about_owner(head[2] or "")', 'MARK.search(head[2] or "")', {"㊻", "㊼"}),
     "any-paragraph": (JUDGE, " if about_owner(part)]:", "]:", {"⑯", "㊼"}),
-    "wrapped-mark-lost": (JUDGE, 'hidden(" ".join(re.sub("[*_]", "", text).split()))', 'hidden(re.sub("[*_]", "", text))', {"㊻"}),
+    "wrapped-mark-lost": (JUDGE, 'hidden(" ".join(text.split()))', "hidden(text)", {"㊻"}),
     "header-hour-judged": (JUDGE, 'text = HEADER.sub(" ", LABEL', 'text = re.sub("$^", " ", LABEL', {"㊼"}),
     "header-only-first-line": (JUDGE, r"\A(?:#[^\n]*\n)?\W*20", r"\A\W*20", {"㊼"}),
     "header-anywhere": (JUDGE, r"\A(?:#[^\n]*\n)?\W*20", r"(?:#[^\n]*\n)?\W*20", {"㊼"}),
@@ -215,9 +215,16 @@ BREAKS = {
     "later-date-gap-wrong": (JUDGE, "else m.start() - hour.end()", "else m.start() + hour.end()", {"㊾"}),
     "half-a-year-short": (JUDGE, "(day - date).days > 183", "(day - date).days > 182", {"㊾"}),
     "sentence-start-early": (JUDGE, "accumulate(len(s) + 1 for s", "accumulate(len(s) for s", {"㊾"}),
-    "semicolon-not-a-cut": (JUDGE, r'SENTENCE_CUT = re.compile(r"[.!?;…]', r'SENTENCE_CUT = re.compile(r"[.!?…]', {"㊾"}),
-    "ellipsis-not-a-cut": (JUDGE, r'SENTENCE_CUT = re.compile(r"[.!?;…]', r'SENTENCE_CUT = re.compile(r"[.!?;]', {"㊾"}),
-    "bracket-hides-the-cut": (JUDGE, r"[.!?;…][)*]*\s+", r"[.!?;…]\**\s+", {"㊾"}),
+    "semicolon-not-a-cut": (JUDGE, r'_ENDED = r"[.!?;…]', r'_ENDED = r"[.!?…]', {"㊾"}),
+    "ellipsis-not-a-cut": (JUDGE, r'_ENDED = r"[.!?;…]', r'_ENDED = r"[.!?;]', {"㊾"}),
+    "bracket-hides-the-cut": (JUDGE, r"[.!?;…][)*_\]", r"[.!?;…][*_\]", {"㊾"}),
+    "underline-hides-the-cut": (JUDGE, r"[.!?;…][)*_\]", r"[.!?;…][)*\]", {"㊾"}),
+    "quote-hides-the-cut": (JUDGE, r'\]\"”`]*\s+', r"\]`]*\s+", {"㊾"}),
+    "sentence-starts-with-a-letter": (JUDGE, "in SENTENCE_CUT.finditer(plain)", r'in re.finditer(r"[.!?]\s+(?=[А-ЯЁA-Z«])", plain)', {"㊾"}),
+    "sentence-ends-before-a-letter": (JUDGE, r'r"(?<!\d)" + _ENDED', r'r"(?<!\d)[.!?;]\s+(?=[А-ЯЁA-Z*«])"', {"㊾"}),
+    "date-ends-the-sentence": (JUDGE, r'r"(?<!\d)" + _ENDED', "_ENDED", {"㊾"}),
+    "bold-dot-not-an-end": (JUDGE, r' + r"|[.!?]\*\*\s")', ")", {"㊾"}),
+    "about-from-another-sentence": (JUDGE, ", *cuts[own - 1:own]", "", {"㊾"}),
     "cut-before-capitals-only": (JUDGE, r"\s+(?=[^а-яёa-z\s])", r"\s+(?=[А-ЯЁA-Z*«#-])", {"㊾"}),
     "cut-before-any-word": (JUDGE, r"\s+(?=[^а-яёa-z\s])", r"\s+(?=\S)", {"㊾"}),
     "cut-before-a-space": (JUDGE, r"\s+(?=[^а-яёa-z\s])", r"\s+(?=[^а-яёa-z])", {"㊾"}),
@@ -225,17 +232,21 @@ BREAKS = {
     "verb-of-the-future": (JUDGE, "|решил|", "|реши|", {"㊾"}),
     "role-of-one-letter": (JUDGE, "[А-ЯЁ]{2}))", "[А-ЯЁ]))", {"㊾"}),
     "code-block-closed-with-spaces": (JUDGE, r"\1[`~]*[ \t]*$", r"\1[`~]*$", {"㊾"}),
-    "bold-in-mark": (JUDGE, 're.sub("[*_]", "", text).split()', "text.split()", {"㊻", "㊾"}),
-    "underline-in-mark": (JUDGE, 're.sub("[*_]", "", text)', 'text.replace("*", "")', {"㊾"}),
-    "only-bold-in-mark": (JUDGE, 're.sub("[*_]", "", text)', 'text.replace("**", "").replace("_", "")', {"㊾"}),
-    "mark-inside-a-word": (JUDGE, r"\b(?:слов|выбор|ответ)", "(?:слов|выбор|ответ)", {"㊼", "㊾"}),
+    "bold-in-mark": (JUDGE, "[*_]* [*_]*владельца", "_* _*владельца", {"㊻", "㊾"}),
+    "underline-in-mark": (JUDGE, "[*_]* [*_]*владельца", r"\** \**владельца", {"㊾"}),
+    "bold-only-before-the-owner": (JUDGE, "[*_]* [*_]*владельца", " [*_]*владельца", {"㊾"}),
+    "bold-only-after-the-word": (JUDGE, "[*_]* [*_]*владельца", "[*_]* владельца", {"㊻", "㊾"}),
+    "underline-before-the-word": (JUDGE, r"(?<![^\W_])(?:слов|", r"\b(?:слов|", {"㊾"}),
+    "mark-inside-a-word": (JUDGE, r"(?<![^\W_])(?:слов|", "(?:слов|", {"㊼", "㊾"}),
     "mark-short-ending": (JUDGE, r"(?:слов|выбор|ответ)\w{0,3}", r"(?:слов|выбор|ответ)\w{0,2}", {"㊻", "㊾"}),
     "blank-line-in-quote": (JUDGE, "for part in BLANK.split(area) for q in", "for part in [area] for q in", {"㊼"}),
     "wide-two-days": (JUDGE, "WIDE_DAYS = dt.timedelta(days=3)", "WIDE_DAYS = dt.timedelta(days=2)", {"㊼"}),
     "wide-four-days": (JUDGE, "WIDE_DAYS = dt.timedelta(days=3)", "WIDE_DAYS = dt.timedelta(days=4)", {"㊼"}),
-    "wide-said-always": (JUDGE, 'judge_wide if "wide" in p else judge)', "judge)", {"㊽"}),
-    "wide-unread-silent": (JUDGE, '(found["unread"] or "назови дату" in line)', '"назови дату" in line', {"㊽"}),
-    "wide-yesterday-silent": (JUDGE, '(found["unread"] or "назови дату" in line)', 'found["unread"]', {"⑦"}),
+    "wide-said-always": (JUDGE, 'judge_wide if "wide" in p else judge)', "judge)", {"⑦", "㊽"}),
+    "wide-unread-silent": (JUDGE, '(found["unread"] or line.endswith("назови дату"))', 'line.endswith("назови дату")', {"㊽"}),
+    "wide-yesterday-silent": (JUDGE, '(found["unread"] or line.endswith("назови дату"))', 'found["unread"]', {"⑦"}),
+    "date-asked-by-the-owner": (JUDGE, 'line.endswith("назови дату")', '"назови дату" in line', {"㊽"}),
+    "yesterday-under-a-right-hour": (JUDGE, 'if right and not hint.endswith("назови дату"):', "if right:", {"⑦"}),
     "underlined-heading-read": (JUDGE, "    heads = list(HEADING.finditer(",
                                 '    text = re.sub(r"(?m)^([^\\n#]+)\\n[=-]{3,}[ \\t]*$", r"# \\1", text)\n    heads = list(HEADING.finditer(', {"㊼"}),
     "header-with-seconds": (JUDGE, r" \d\d:\d\d UTC(?= · ", r" \d\d:\d\d(?::\d\d)? UTC(?= · ", {"㊾"}),
@@ -490,8 +501,10 @@ def case_both(run) -> tuple:
 
 def case_midnight(run) -> tuple:
     where = place(run, "midnight")
-    chats(where, alpha=window("2026-03-09 23:40:10", "2026-03-09 23:59:30"))
-    return wants(run, where, [("Выбор владельца 23:59 UTC: «Сузить до одной».", 0, "сошлось 1"),
+    chats(where, alpha=[*window("2026-03-09 23:40:10", "2026-03-09 23:59:30"), *window("09:28:42", "09:34:46", "Расширить до трёх", "call-2")])
+    return wants(run, where, [("Выбор владельца: «Сузить до одной», 23:40 UTC, и «Расширить до трёх», 09:34 UTC.", 0,
+                               "2026-03-09 23:59:30 UTC; назови дату"),
+                              ("Выбор владельца 23:59 UTC: «Сузить до одной».", 0, "сошлось 1"),
                               ("Выбор владельца 23:40 UTC: «Сузить до одной».", 0, "2026-03-09 23:59:30 UTC; назови дату"),
                               ("Слово владельца есть. Получено в 23:40 UTC. Дословно: «Сузить до одной».", 0, "2026-03-09 23:59:30 UTC; назови дату"),
                               ("Слово владельца есть. Получено в 23:59 UTC. Дословно: «Сузить до одной».", 0, "целиком 1 — сошлось 0 · назван час вопроса 0 · не сошлось ни с чем 0"),
@@ -887,16 +900,17 @@ def case_wide_edges(run) -> tuple:
 
 def case_wide_silent(run) -> tuple:
     where = place(run, "wide-silent")
-    folder = chats(where, alpha=window("09:28:42", "09:34:46"))
-    texts = ["Слово владельца получено в 09:34 UTC. Дословно: «Сузить до одной».\n",
+    folder = chats(where, alpha=[*window("08:00:00", "08:05:00", "потом назови дату", "call-2"), *window("09:28:42", "09:34:46")])
+    texts = ["- Ответ владельца: «потом назови дату».\n- Сборка — 14:20 UTC.\n",
+             "Слово владельца получено в 09:34 UTC. Дословно: «Сузить до одной».\n",
              "Слово владельца спрошено в 09:28 UTC. Ответ — 09:34 UTC. Дословно: «Сузить до одной».\n",
              "Слово владельца есть. Проверка в 09:28 UTC сказала «судить нечего».\n",
              f"Слово владельца. Спрошено {DAY} 09:28 UTC, отвечено 09:34 UTC. Срок — 2026-03-20. Дословно: «Сузить до одной».\n",
              "Слово владельца — «Сузить до одной». Сборка кончилась в 14:20 UTC.\n"]
     runs = [judge(run, where, text) for text in texts]
-    lost = judge(run, where, texts[0], "--root", where / "lost")
+    lost = judge(run, where, texts[1], "--root", where / "lost")
     (folder / "beta.jsonl").mkdir()
-    shut, right = judge(run, where, texts[0].replace("Сузить до одной", "Расширить до трёх")), judge(run, where, texts[0])
+    shut, right = judge(run, where, texts[1].replace("Сузить до одной", "Расширить до трёх")), judge(run, where, texts[1])
     return told([(f"«{text}»: код {r.code}", r.code == 0 and "⚠️" not in r.out and FOUND not in r.out
                   and "целиком 1 — сошлось 0 · назван час вопроса 0 · не сошлось ни с чем 0 · не проверено 0" in r.out)
                  for text, r in zip(texts, runs)]
@@ -912,6 +926,7 @@ DAY = dt.date(2026, 3, 10)
 def shown(hours):
     return [h["mode"] + "+" * h["dated"] + " " + ", ".join(f"{s:%Y-%m-%d %H:%M:%S}" + (f"–{e:%d %H:%M:%S}" if e != s else "") for s, e in h["spans"]) for h in hours]
 ways = {"часы": lambda text: shown(m.hours_of(text, DAY)), "куски": lambda text: [shown(p["hours"]) for p in m.wide_places(text, DAY, "")],
+        "места": lambda text: [shown(p["hours"]) for p in m.places_of(text, DAY) if "wide" not in p],
         "предложения": m.SENTENCE_CUT.split, "о слове": m.about_owner, "час записки": lambda text: m.HEADER.search(text) is not None,
         "блоки": lambda text: m.FENCED.sub("▢", text), "без кавычек": m.hidden}
 '''
@@ -940,17 +955,25 @@ TABLE = [
     ("куски", "2026-03-08 план. Слово владельца в 09:28 UTC: «Сузить».", [["= " + TWO_DAYS + ", 2026-03-08 09:28:00"]]),
     *(("куски", text, [["=+ 2026-03-08 09:28:00"]]) for text in (
         "2026-03-08 в 09:28 UTC — слово владельца. Дословно: «Сузить».", "Слово владельца. 2026-03-08 в 09:28 UTC. «Сузить».", "Слово владельца. В 09:28 UTC 2026-03-08. «Сузить».")),
+    ("куски", "## Слово владельца\n\nПравок ≈\n\n09:28 UTC — час. «Сузить»", [["= " + TWO_DAYS]]),
+    *(("места", text, [["= " + TWO_DAYS]]) for text in (
+        "Слово владельца 09:28 UTC: «Сузить». 09:34 UTC пришёл ответ.", "Отвечено в 09:34 UTC. **Слово владельца** 09:28 UTC: «Сузить».",
+        "(Срок — 09:34 UTC.) Слово владельца 09:28 UTC: «Сузить»… — 09:34 UTC", "Спрошено 09:34 UTC; _Слово владельца_ 09:28 UTC: «Сузить»; 5 правок в 09:34 UTC",
+        "**Слово владельца 09:28 UTC: «Сузить».** ответ пришёл в 09:34 UTC", "Слово владельца 09:28 UTC: «Сузить!» и ничего больше")),
+    ("места", "Слово владельца 09.03. «Сузить» — в 09:28 UTC", [["=+ 2026-03-09 09:28:00"]]),
+    ("места", "Слово владельца 09:28 UTC: «Сузить», а ответ. и 09:34 UTC", [["= " + TWO_DAYS, "= " + TWO_DAYS.replace("28", "34")]]),
+    ("места", "Слово владельца — «новый!» 09:28 UTC и «Сузить»", [["= " + TWO_DAYS]]),
     ("куски", "Слово владельца:\n- а\n- б\n- 09:28 UTC 2026-03-08\n- «Сузить»", [["=+ 2026-03-08 09:28:00"]]),
     ("куски", "## Слово владельца\n\n#тег\n\nВ 09:28 UTC.\n\n«Сузить»\n", [["= " + TWO_DAYS]]),
     ("куски", "```\n" + "код\n" * 20 + "```\n\n## Слово владельца\n\nВ 09:28 UTC.\n\n«Сузить»\n\n## Дальше\n\nНичего.\n", [["= " + TWO_DAYS]]),
-    *(("предложения", f"а{sign} Б", ["а", "Б"]) for sign in (".", "!", "?", ";", "…", ".**", ".)", ".)**", ". ")), *(("предложения", f"а. {first}", ["а", first]) for first in "АЯЁABZ*«#-(09→"),
+    *(("предложения", f"а{sign} Б", ["а", "Б"]) for sign in (".", "!", "?", ";", "…", ".**", ".)", ".)**", ". ", "._", ".]", ".\"", ".”", ".`")), *(("предложения", f"а. {first}", ["а", first]) for first in "АЯЁABZ*«#-(09→"),
     *(("предложения", f"а\n{line}", ["а", line]) for line in ("- б", "· б", "• б", "* б", "1. б", "12) б", "  - б", "| б")),
     ("предложения", "а\n\nб", ["а", "б"]), ("предложения", "а\n \nб", ["а", "б"]),
-    *(("предложения", text, [text]) for text in ("а. б", "а. я", "а. ё", "а. b", "а. z", "а.  б", "а. ", "а) Б", "а, Б", "а.Б", "а\nб", "а\n-б", "а\n1 б", "а\n5.б")),
-    *(("о слове", text, True) for text in ("Слов владельца", "словами владельца", "выборами владельца", "ответами владельца", "владелецвыбрал", "владелец 2.5 раза выбрал", "Слово *владельца*", "Слово _владельца_")),
+    *(("предложения", text, [text]) for text in ("а!» Б", "а. б", "а. я", "а. ё", "а. b", "а. z", "а.  б", "а. ", "а) Б", "а, Б", "а.Б", "а\nб", "а\n-б", "а\n1 б", "а\n5.б")),
+    *(("о слове", text, True) for text in ("Слов владельца", "словами владельца", "выборами владельца", "ответами владельца", "владелецвыбрал", "владелец 2.5 раза выбрал", "Слово *владельца*", "Слово _владельца_", "Слово **владельца**", "**Слово** владельца", "*Выбор* владельца", "_слово владельца_", "**Слово** _владельца_", "***Ответ*** владельца")),
     *(("о слове", f"владелец{GAP}{verb}", True) for verb in VERBS), *(("о слове", f"владелец{GAP}х{verb}", False) for verb in VERBS),
     *(("о слове", f"владелец {other}", False) for other in VERBS.values()),
-    *(("о слове", text, False) for text in ("словечки владельца", "условия владельца", "слово владельцу", "владелец есть. он выбрал")),
+    *(("о слове", text, False) for text in ("словечки владельца", "условия владельца", "слово владельцу", "владелец есть. он выбрал", "слово_владельца", "2слово владельца", "слово - владельца")),
     *(("час записки", f"2026-03-10 09:28 UTC · {role} и текст", True) for role in (
         "CORE", "Alpha", "alpha", "beta", "Zed", "zed", "X", "АБ", "ЯЗЬ", "ЁЖИК", "ЖЁЛУДЬ", "***CORE", "пишет CORE", "отвечает CORE", "передаёт CORE", "передает CORE", "пишет ***CORE")),
     *(("час записки", f"2026-03-10 09:28 UTC{rest} и текст", False) for rest in (" · Сборка", " · К делу", " · ****CORE", " · говорит CORE", " — CORE", " ·CORE", "")),
@@ -959,6 +982,7 @@ TABLE = [
     *(("блоки", f"{block}\nпосле", "▢\nпосле") for block in ("```\nа\n```", "```\nа\n``` \t", "```\nа\n`````", "~~~\nа\n~~~", "~~~\nа\n~~~~", "   ```\nа\n   ```", "````\nа\n```\n````", "```text\nа\n```")),
     *(("блоки", text, "▢") for text in (
         "```\nа\n```б\n```", "```\nа", "```\nа\n    ```\nб\n```", "```\nа ```\nб\n```", "```\nа\n```*\nб\n```", "~~~~\nа\n~~~\nб\n~~~~")),
+    ("блоки", "- ```\n  а\n  ```\nб", "- ```\n  а\n▢"), ("блоки", "  - ```\n    а\n    ```\nб", "  - ```\n    а\n    ```\nб"),
     *(("блоки", text, text) for text in ("    ```\nа", "```x``` б\nв", "``\nа\n``", "а ```\nб", "а\n```")),
     ("без кавычек", "а «б «в» г» д «е»", "а «xxxxxxx» д «x»"), ("без кавычек", "а «б» «в", "а «x» «в")]
 
