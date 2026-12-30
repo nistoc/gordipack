@@ -192,7 +192,8 @@ check	bite-phoenix-invariant.py	файл=vnext/prototype/check-phoenix-invariant
 check	bite-phoenix-lag-entrypoint.py	файл=scripts/phoenix_lag.py	мимо=judge	поля=BREAKS:2,3
 # мимо: strip_counter — снимает AUTOINCREMENT в схеме копии базы (входные данные: база прежнего вида для шага)
 check	bite-phoenix-records-autoincrement.py	файл=scripts/migrations/20260904-phoenix-records-autoincrement.py	мимо=strip_counter
-check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py
+# без-образца: new-collector — объявляет на стенде сборщик слоя диска с новым знаком, файлов инструментов не правит
+check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py,scripts/read-phoenix.py	поля=BREAKS:2,3,1	без-образца=new-collector
 check	bite-pool-brief.py	файл=scripts/role-brief.py,broken_common_copy@scripts/mezo_paths.py
 check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3
 check	bite-r15a.py	файл=scripts/mezo_paths.py

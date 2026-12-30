@@ -29,9 +29,10 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 HERE = pathlib.Path(__file__).resolve().parent
-READER = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "read-messages.py"
+READER = mezo_target.script("read-messages.py")
 LIVE = mezo_paths.live_db()
 CASES = DIFFER = 0
 

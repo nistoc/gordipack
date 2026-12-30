@@ -44,10 +44,10 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
-TOOL = (mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
-              / "guard-stub-expectations.py")
+TOOL = mezo_target.script("guard-stub-expectations.py")
 DB_PATH = mezo_paths.container_root(__file__) / ".mezosync" / "mezosync.db"
 CASES = DIFFER = 0
 

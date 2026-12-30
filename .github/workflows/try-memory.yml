@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-finder-resolve.py;vnext/prototype/bite-command-targets.py;vnext/prototype/bite-loud-cleanup.py;vnext/prototype/bite-wall-install.py"}, {"n": 2, "calls": "vnext/prototype/bite-improve-events.py;vnext/prototype/bite-finder-hang.py;vnext/prototype/bite-stand-keep-last.py;vnext/prototype/bite-backup-restore.py"}, {"n": 3, "calls": "vnext/prototype/bite-machine-paths.py;vnext/prototype/bite-feed-read-broadcasts.py;vnext/prototype/bite-scratch-folders.py;vnext/prototype/bite-launcher-forms.py"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-phoenix-service-blocks.py --break;vnext/prototype/bite-addressee-dictionary.py;vnext/prototype/bite-breaks-in-copies.py;vnext/prototype/bite-core-fixture.py;vnext/prototype/bite-phoenix-service-blocks.py;vnext/prototype/bite-target-selection.py"}]
     defaults:
       run:
         shell: bash
