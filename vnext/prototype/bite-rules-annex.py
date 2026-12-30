@@ -365,6 +365,20 @@ def main() -> int:
               dst8.is_file() and dst8.read_text(encoding="utf-8") == annex8,
               f"файл {dst8}: {'совпадает' if dst8.is_file() and dst8.read_text(encoding='utf-8') == annex8 else 'НЕ совпадает/нет'}")
 
+    # ── ⑧-бис ВСТРЕЧНЫЙ: текст правила в контуре свой — приложение пакета не о нём, и --annex-force его не кладёт ──
+    key8b = PREFIX + "own-text"
+    fx8b = root / "fx-annexes-own"
+    pack_dir8b = make_fixture_pack(fx8b, {key8b: ("тело пакета\n", "# приложение к телу пакета\n")})
+    circuit_db8b = fx8b / "circuit.db"
+    make_circuit_db(circuit_db8b, rules=[{"rule_key": key8b, "body": "тело, которое контур правил сам\n"}])
+    conn8b = contour_conn(circuit_db8b)
+    pconn8b = rfp_mod.open_pack_db(pack_dir8b)
+    rfp_mod.cmd_annexes(conn8b, circuit_db8b, pconn8b, pack_dir8b, {}, {}, ["universal"], set(), True, "BITE", True)
+    conn8b.close(); pconn8b.close()
+    dst8b = mezo_paths.annex_path(circuit_db8b, key8b)
+    ok &= case("⑧-бис ВСТРЕЧНЫЙ: правило контур правил сам — приложения нет и с --annex-force", not dst8b.exists(),
+              f"файл {dst8b}: {'создан' if dst8b.exists() else 'не создан'}")
+
     # ── ⑨ --annexes БЕЗ --apply — ничего не пишет ────────────────────────────────────
     key9 = PREFIX + "same-dry"
     body9, annex9 = "тело ⑨, УЖЕ совпадает\n", "# приложение ⑨\n"
