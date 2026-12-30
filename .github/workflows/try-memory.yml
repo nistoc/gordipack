@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 1/6"}, {"n": 2, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 2/6"}, {"n": 3, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 3/6"}, {"n": 4, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 4/6"}, {"n": 5, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 5/6"}, {"n": 6, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 6/6"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/tools/bite-check-stand.py;vnext/tools/guard-break-anchors.py"}, {"n": 2, "calls": "vnext/prototype/bite-check-wall-refusal.py"}]
     defaults:
       run:
         shell: bash

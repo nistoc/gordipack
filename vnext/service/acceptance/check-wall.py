@@ -4358,7 +4358,7 @@ def main():
 STAND_PROBE_LIMIT_S = 60
 STAND_PROBE = """
 import json, os, sys
-folder, ask_contour = sys.argv[1], sys.argv[2] == "1"
+folder, ask_contour, programs = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
 sys.path.insert(0, folder)
 script = os.path.join(folder, "set-rule.py")
 answer = {"service": None, "no_service": None, "no_contour": None}
@@ -4368,6 +4368,8 @@ if os.path.exists(os.path.join(folder, "mezo_wall.py")):
         answer["service"] = str(mezo_wall.locate(script))
     except mezo_wall.WallError as e:
         answer["no_service"] = str(e)
+elif any(b"mezo_wall" in open(p, "rb").read() for p in (os.path.join(folder, name) for name in programs) if os.path.isfile(p)):
+    answer["no_service"] = "рядом с ними нет mezo_wall.py, а они его зовут"
 if ask_contour and os.path.exists(os.path.join(folder, "mezo_paths.py")):
     import mezo_paths
     try:
@@ -4449,6 +4451,9 @@ def tree_digest():
 def stand_faults(manifest, exe, contract):
     """Чем негоден стенд общего прогона → [слова], по строке на беду; пусто — годен."""
     faults, judged, programs = [], build_digest(exe), contract_programs(contract)
+    if all(contour.get("id") != CONTOUR_LIVE for contour in manifest.get("contours", [])):
+        faults.append("в манифесте нет контура «%s»: случаи, которые его читают, провалились бы и у исправной службы. Образец манифеста — "
+                      "%s/contour/gordi-contours.example.json" % (CONTOUR_LIVE, SERVICE.replace("\\", "/")))
     for contour in manifest.get("contours", []):
         if contour.get("id") in (CONTOUR_LIVE, CONTOUR_STAND):
             for kind in sorted(set(programs) - set(contour.get("tools") or {})):
@@ -4462,7 +4467,7 @@ def stand_faults(manifest, exe, contract):
         absent = sorted(name for kind in kinds for name in programs.get(kind, ()) if not os.path.isfile(os.path.join(folder, name)))
         if absent:
             faults.append("%s: нет программ, которые служба запускает по договору: %s" % (where, ", ".join(absent)))
-        code, out, err = run_probe(folder, ask_contour)
+        code, out, err = run_probe(folder, ask_contour, sorted(name for kind in kinds for name in programs.get(kind, ())))
         try:
             answer = json.loads(out) if code == 0 else None
         except ValueError:
@@ -4486,9 +4491,9 @@ def stand_faults(manifest, exe, contract):
     return faults
 
 
-def run_probe(folder, ask_contour):
+def run_probe(folder, ask_contour, programs):
     """STAND_PROBE отдельным процессом в среде без MEZO_*: так программы контура запускает служба."""
-    argv = [sys.executable, "-I", "-B", "-X", "utf8", "-c", STAND_PROBE, os.path.abspath(folder), "1" if ask_contour else "0"]
+    argv = [sys.executable, "-I", "-B", "-X", "utf8", "-c", STAND_PROBE, os.path.abspath(folder), "1" if ask_contour else "0", *programs]
     try:
         p = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", env=clean_env(), timeout=STAND_PROBE_LIMIT_S)
     except subprocess.TimeoutExpired:

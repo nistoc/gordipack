@@ -48,7 +48,9 @@ scripts/mezo_wall.py и scripts/mezo_paths.py, а программу, котор
      службы, ни контура — названы обе беды; ⑰ файл путей ведёт мимо базы; ⑱ базу называет только MEZO_CONTAINER; ⑲ программы
      учебного контура зовут службу из других исходников; ⑳ то же, когда у службы из --exe нет описания сборки; ㉔ программы
      живого контура службу не находят; ㉖ каталога программ нет; ㉗ программы каталога не запускаются; ㉛ ㉜ в каталоге нет
-     программы, которую служба запускает по договору; ㉝ каталоги программ в манифесте не названы;
+     программы, которую служба запускает по договору; ㉝ каталоги программ в манифесте не названы; ㊲ живого контура в
+     манифесте нет; ㊳ ㊴ ㊵ у живого контура каталоги не названы, нет программы по договору, контур не находится; ㊶ рядом с
+     программами, которые зовут службу, нет mezo_wall.py;
   отказа нет: ⑫ стенд годен; ⑯ базу называет файл путей; ㉑ ㉒ своя служба учебного контура из тех же исходников (с описанием
      сборки у --exe и без него); ㉓ другая служба у живого контура; ㉕ контура не находит только каталог vnext; ㉘ программы до
      выпуска со службой; ㉙ негоден контур, который приёмка не зовёт; ㉚ ㉞ ㉟ ㊱ ключи --only-e3p4, -e3p1, -e3p2 и -e3p5.
@@ -68,7 +70,9 @@ scripts/mezo_wall.py и scripts/mezo_paths.py, а программу, котор
 спрашивают тоже · отказ о службе, о контуре, о чужой службе, о каталоге, о незапуске не слышен · контур спрошен у vnext ·
 среда запустившего вместо среды службы · чужая служба живого контура — отказ · исходники дерева не сверяются без описания
 сборки · спрошены все контуры манифеста · живой не спрошен · программы без mezo_wall.py спрошены · файл путей не назван ·
-нехватка программы, вариант вызова и неназванный каталог не слышны · один из четырёх ключей --only-* спрашивает тоже.
+нехватка программы, вариант вызова и неназванный каталог не слышны · один из четырёх ключей --only-* спрашивает тоже · у живого
+контура не слышны нехватка программы, неназванный каталог, ненайденный контур · живого контура нет в манифесте, а отказа нет ·
+рядом с программами нет mezo_wall.py: не сказано о тех, кто его зовёт, или сказано о каждой.
 
 ГРАНИЦА. Замер памяти в общем прогоне без ключа раздела (девять сборок в серии) не судится: его случаи до сборок поднимают
 службу. Из общего прогона здесь судится только то, что стоит до первого случая. Предел ожидания программы, которая спрашивает
@@ -438,7 +442,7 @@ REAL_PATHS = PACKAGE / "scripts" / "mezo_paths.py"
 NOT_READY = "⛔ ПРОВЕРЯТЬ НЕЧЕМ:"
 NOT_A_FAILURE = "Ни один случай не запускался"
 OTHER_DIGEST = "0123456789abcdef" * 4         # отпечаток службы, собранной из других исходников
-GOOD = {"service": True, "base": "above", "exe": "tree", "stamp": True, "tools": "tree", "live": None, "extra": {}, "flag": None,
+GOOD = {"service": True, "base": "above", "exe": "tree", "stamp": True, "tools": "tree", "live": "tree", "extra": {}, "flag": None,
         "wall": "real", "lost": None}
 
 BAD = {"service": False, "exe": "outside", "base": None}        # ни службы, ни контура
@@ -448,9 +452,10 @@ BAD = {"service": False, "exe": "outside", "base": None}        # ни служ�
 #   env — её называет только MEZO_CONTAINER, None — нигде, wrong — файл путей есть и ведёт мимо базы · exe — что в --exe: tree — сборка
 #   дерева, outside — такая же сборка вне дерева · stamp — рядом с ней есть описание сборки · tools — каталоги учебного контура: tree — дерева,
 #   other — установленного контура, чья служба собрана из других исходников, same — то же, но из тех же исходников, split — runtime
-#   установленного контура, vnext дерева, gone — runtime нет на диске · live — то же у живого контура · extra — ещё контуры манифеста ·
-#   wall — scripts/mezo_wall.py дерева: real — настоящий, broken — не разбирается, None — файла нет · lost — какой программы нет в дереве ·
-#   tools: unnamed — каталоги не названы
+#   установленного контура, vnext дерева, gone — runtime нет на диске, unnamed — каталоги не названы, short — в установленном контуре нет
+#   программы договора, homeless — нет базы · live — то же у живого контура, None — его нет в манифесте · extra — ещё контуры манифеста ·
+#   wall — scripts/mezo_wall.py дерева: real — настоящий, broken — не разбирается, None — файла нет, called — файла нет, а программа его
+#   зовёт · lost — какой программы нет в дереве
 STAND_CASES = {
     "⑫": ("стенд годен: служба в дереве, база в папке над ним — отказа нет, прогон дошёл до первого случая", {}, []),
     "⑬": ("служба собрана вне дерева и названа ключом --exe: программы её не находят — отказ у каждого из двух каталогов",
@@ -478,7 +483,7 @@ STAND_CASES = {
     "㉔": ("программы живого контура службу не находят — отказ", {"live": "bare"},
           [("installed-live/.mezosync/scripts (", "atlas: runtime", "не находят службу", "update-tools.py --apply")]),
     "㉕": ("контура не находит только второй каталог (vnext) — отказа нет: его программам хватает названной базы",
-          {"tools": "split", "base": None}, []),
+          {"tools": "split", "live": "split", "base": None}, []),
     "㉖": ("каталога программ нет на диске — отказ", {"tools": "gone"}, [("gone/scripts (", "такого каталога нет")]),
     "㉗": ("программы каталога не запускаются — отказ с причиной", {"wall": "broken"},
           [("pack/scripts (", "не запускаются", "SyntaxError")]),
@@ -496,6 +501,17 @@ STAND_CASES = {
     "㉞": ("ключ --only-e3p1 на том же негодном стенде — отказа нет", {**BAD, "flag": "--only-e3p1"}, []),
     "㉟": ("ключ --only-e3p2 на том же негодном стенде — отказа нет", {**BAD, "flag": "--only-e3p2"}, []),
     "㊱": ("ключ --only-e3p5 на том же негодном стенде — отказа нет", {**BAD, "flag": "--only-e3p5"}, []),
+    "㊲": ("живого контура в манифесте нет — отказ, образец манифеста назван", {"live": None},
+          [("в манифесте нет контура «atlas»", "contour/gordi-contours.example.json")]),
+    "㊳": ("каталоги программ у живого контура не названы — отказ на каждый", {"live": "unnamed"},
+          [("контур «atlas»", "каталог программ runtime не назван"), ("контур «atlas»", "каталог программ vnext не назван")]),
+    "㊴": ("в каталоге живого контура нет программы из договора — отказ", {"live": "short"},
+          [("installed-live/.mezosync/scripts (", "atlas: runtime", "нет программ, которые служба запускает по договору: set-rule.py")]),
+    "㊵": ("у живого контура нет базы: программы не находят ни его, ни службы — отказ на каждое", {"base": "file", "live": "homeless"},
+          [("installed-live/.mezosync/scripts (", "atlas: runtime", "не находят службу"),
+           ("installed-live/.mezosync/scripts (", "atlas: runtime", "не находят контур")]),
+    "㊶": ("рядом с программой, которая зовёт службу, нет mezo_wall.py — отказ", {"wall": "called"},
+          [("pack/scripts (", "не находят службу", "рядом с ними нет mezo_wall.py")]),
 }
 STAND_REFUSALS = {key for key, case in STAND_CASES.items() if case[2]}
 
@@ -505,7 +521,7 @@ STAND_BREAKS = {
                         "        faults = []  # нарочная поломка: стенд не спрошен\n", STAND_REFUSALS),
     "stand-code-one": ("check-wall.py", "не провал службы.\")\n            return 2\n", "не провал службы.\")\n            return 1\n",
                        STAND_REFUSALS),
-    "stand-first-only": ("check-wall.py", "        for words in faults:\n", "        for words in faults[:1]:\n", {"⑬", "⑮", "㉝"}),
+    "stand-first-only": ("check-wall.py", "        for words in faults:\n", "        for words in faults[:1]:\n", {"⑬", "⑮", "㉝", "㊳", "㊵"}),
     "stand-asked-always": ("check-wall.py", ONLY_LINE, "    if True:\n", {"㉚", "㉞", "㉟", "㊱"}),
     "stand-asked-e3p4": ("check-wall.py", ONLY_LINE,
                          "    if not (args.only_e3p1 or args.only_e3p2 or args.only_e3p5):\n", {"㉚"}),
@@ -515,12 +531,18 @@ STAND_BREAKS = {
                          "    if not (args.only_e3p1 or args.only_e3p4 or args.only_e3p5):\n", {"㉟"}),
     "stand-asked-e3p5": ("check-wall.py", ONLY_LINE,
                          "    if not (args.only_e3p1 or args.only_e3p2 or args.only_e3p4):\n", {"㊱"}),
-    "programs-deaf": ("check-wall.py", "        if absent:\n", "        if False:\n", {"㉛", "㉜"}),
-    "variants-deaf": ("check-wall.py", "            rest.extend(item.values())\n", "", {"㉜", "㉝"}),
+    "programs-deaf": ("check-wall.py", "        if absent:\n", "        if False:\n", {"㉛", "㉜", "㊴"}),
+    "programs-live-deaf": ("check-wall.py", "        if absent:\n", "        if absent and is_stand:\n", {"㊴"}),
+    "variants-deaf": ("check-wall.py", "            rest.extend(item.values())\n", "", {"㉜", "㉝", "㊳"}),
     "unnamed-folder-deaf": ("check-wall.py", "            for kind in sorted(set(programs) - set(contour.get(\"tools\") or {})):\n",
-                            "            for kind in ():\n", {"㉝"}),
-    "service-deaf": ("check-wall.py", "        if answer[\"no_service\"]:\n", "        if False:\n", {"⑬", "⑮", "㉔"}),
-    "contour-deaf": ("check-wall.py", "        if answer[\"no_contour\"]:\n", "        if False:\n", {"⑭", "⑮", "⑰", "⑱"}),
+                            "            for kind in ():\n", {"㉝", "㊳"}),
+    "unnamed-live-deaf": ("check-wall.py", "        if contour.get(\"id\") in (CONTOUR_LIVE, CONTOUR_STAND):\n",
+                          "        if contour.get(\"id\") == CONTOUR_STAND:\n", {"㊳"}),
+    "no-live-deaf": ("check-wall.py", "    if all(contour.get(\"id\") != CONTOUR_LIVE for contour in manifest.get(\"contours\", [])):\n",
+                     "    if False:\n", {"㊲"}),
+    "service-deaf": ("check-wall.py", "        if answer[\"no_service\"]:\n", "        if False:\n", {"⑬", "⑮", "㉔", "㊵", "㊶"}),
+    "contour-deaf": ("check-wall.py", "        if answer[\"no_contour\"]:\n", "        if False:\n", {"⑭", "⑮", "⑰", "⑱", "㊵"}),
+    "contour-live-deaf": ("check-wall.py", "        if answer[\"no_contour\"]:\n", "        if answer[\"no_contour\"] and is_stand:\n", {"㊵"}),
     "contour-asked-of-vnext": ("check-wall.py", "            row[1] = row[1] or kind == \"runtime\"\n", "            row[1] = True\n",
                                {"⑭", "⑮", "⑰", "⑱", "㉕"}),
     "caller-environment": ("check-wall.py", "env=clean_env(), timeout=STAND_PROBE_LIMIT_S)",
@@ -533,12 +555,14 @@ STAND_BREAKS = {
     "every-contour": ("check-wall.py", "        if contour.get(\"id\") not in (CONTOUR_LIVE, CONTOUR_STAND):\n", "        if False:\n",
                       {"㉙"}),
     "live-not-asked": ("check-wall.py", "        if contour.get(\"id\") not in (CONTOUR_LIVE, CONTOUR_STAND):\n",
-                       "        if contour.get(\"id\") != CONTOUR_STAND:\n", {"㉔"}),
+                       "        if contour.get(\"id\") != CONTOUR_STAND:\n", {"㉔", "㊴", "㊵"}),
     "missing-folder-deaf": ("check-wall.py", "            faults.append(\"%s: такого каталога нет\" % where)\n", "", {"㉖"}),
     "dead-program-deaf": ("check-wall.py",
                           "            faults.append(\"%s: программы оттуда не запускаются — %s\" % (where, said or \"код %d\" % code))\n",
                           "", {"㉗"}),
-    "old-tools-asked": ("check-wall.py", "if os.path.exists(os.path.join(folder, \"mezo_wall.py\")):\n", "if True:\n", {"㉘"}),
+    "old-tools-asked": ("check-wall.py", "if os.path.exists(os.path.join(folder, \"mezo_wall.py\")):\n", "if True:\n", {"㉘", "㊶"}),
+    "no-wall-silent": ("check-wall.py", "elif any(b\"mezo_wall\" in open(p, \"rb\").read()", "elif any(False and open(p, \"rb\").read()", {"㊶"}),
+    "no-wall-always": ("check-wall.py", "elif any(b\"mezo_wall\" in open(p, \"rb\").read()", "elif any(True or open(p, \"rb\").read()", {"㉘"}),
     "wrong-file-silent": ("check-wall.py", "            why += \"; \" + line.strip().rstrip(\".\")\n", "            pass\n", {"⑰"}),
 }
 
@@ -594,8 +618,10 @@ def run_stand_case(folder: Path, text: str, key: str, sources: dict) -> dict:
             (target / name).write_text("", encoding="utf-8")
     wall = load_subject(REAL_WALL)
     digest = wall.source_digest(service)
-    if how["wall"] is None:
+    if how["wall"] in (None, "called"):
         (scripts / REAL_WALL.name).unlink()
+        if how["wall"] == "called":
+            (scripts / CONTRACT_PROGRAMS[0]).write_text("import mezo_wall\n", encoding="utf-8")
     elif how["wall"] == "broken":
         (scripts / REAL_WALL.name).write_text("def broken(:\n", encoding="utf-8")
     in_tree = service / "wall-build" / digest[:wall.DIGEST_SHORT]
@@ -619,8 +645,11 @@ def run_stand_case(folder: Path, text: str, key: str, sources: dict) -> dict:
             return {}
         if kind == "gone":
             return {"runtime": str(folder / "gone" / "scripts"), "vnext": str(prototype)}
-        own = installed_contour(folder / f"installed-{name}", wall,
-                                {"other": OTHER_DIGEST, "same": digest, "split": digest, "bare": None}[kind])
+        own = installed_contour(folder / f"installed-{name}", wall, {"other": OTHER_DIGEST, "bare": None}.get(kind, digest))
+        if kind == "short":
+            (own / CONTRACT_PROGRAMS[0]).unlink()
+        elif kind == "homeless":
+            (own.parent / "mezosync.db").unlink()
         return {"runtime": str(own), "vnext": str(prototype if kind == "split" else own)}
 
     module = load_subject(subject)
