@@ -168,6 +168,8 @@ CLIENT_BREAKS = {
     "delay-not-told-at-all": (HANDLER, "\"Stop\": \"\", \"UserPromptSubmit\": \"\"}", "\"Stop\": \"\"}", "⑧"),
     "service-asked-for-nothing": (HANDLER, "    if not answers:\n        return None\n", "", "⑧"),
     "service-limit-over-entry": (HANDLER, "SERVICE_S = 12 ", "SERVICE_S = 120 ", "⑫"),
+    "role-limit-other-number": (HANDLER, "ROLE_S = 8 ", "ROLE_S = 11 ", "⑫"),
+    "role-waited-forever": (HANDLER, "asking.join(ROLE_S)", "asking.join()", "⑲"),
     "role-limit-over-entry": (HANDLER, "ROLE_S = 8 ", "ROLE_S = 80 ", "⑫"),
     "foreign-taken-in-a-minute": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 60 ", "⑬"),
     "foreign-waits-two-hours": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 7000 ", "⑬"),
@@ -177,25 +179,35 @@ CLIENT_BREAKS = {
     "update-command-not-named": (HANDLER, "        if \"«window» неизвестна\" in why:", "        if False:", "⑫"),
     "second-folder-forgotten": (HANDLER, "    if second and (second / name).is_file():\n", "    if False:\n", "⑤"),
     "question-hour-printed": (HANDLER, "{now + AHEAD:", "{now - 60 * AHEAD:", "⑱"),
-    "same-answer-twice": (HANDLER, "return list(dict.fromkeys(w.strip() for w in words", "return list((w.strip() for w in words", "⑱"),
+    "same-answer-twice": (HANDLER, 'return list(dict.fromkeys(", ".join(words) for words in said if words))',
+                          'return [", ".join(words) for words in said if words]', "⑱"),
     "line-break-in-the-line": (HANDLER, "«{' '.join(words.split())}»", "«{words}»", "⑱"),
-    "sign-in-the-command": (HANDLER, "re.split(r'[\"$`\\\\!%,\\r\\n]', words)", "[words]", "⑱"),
+    "sign-in-the-command": (HANDLER, "re.split(SHELL_SIGNS, words)", "[words]", "⑱"),
     "answer-in-the-event-not-read": (HANDLER, "if isinstance(given, dict) and given:", "if False:", "⑱"),
     "input-not-read": (HANDLER, "(event.get(\"tool_response\"), event.get(\"tool_input\"))", "(event.get(\"tool_response\"),)", "⑲"),
     "no-line-without-words": (HANDLER, "    if given == []:\n", "    if not given:\n", "⑲"),
-    "silence-printed": (HANDLER, " and not w.lstrip().startswith(SILENCE)", "", "⑲"),
-    "long-answer-whole": (HANDLER, "        if len(words) > WORDS_LIMIT:\n", "        if False:\n", "⑲"),
+    "silence-printed": (HANDLER, " and not w.startswith(SILENCE)", "", "⑲"),
+    "long-answer-whole": (HANDLER, "        if len(words) > WORDS_LIMIT and", "        if False and", "⑲"),
     "second-folder-without-a-look": (HANDLER, "if second and (second / name).is_file():", "if second:", "⑳"),
-    "widest-by-spaces": (HANDLER, "max((p.strip() for words", "max((p for words", "⑳"),
+    "widest-by-spaces": (HANDLER, "p.strip()) for words", "p) for words", "⑳"),
     "chat-number-whole": (HANDLER, "else session[:8]", "else session", "⑲"),
     "first-of-two-roles": (HANDLER, "found[0] if len(found) == 1 else", "found[0] if found else", "⑲"),
     "minute-without-reserve": (HANDLER, "AHEAD = dt.timedelta(seconds=2)", "AHEAD = dt.timedelta(0)", "⑳"),
     "empty-answers-taken": (HANDLER, "if isinstance(given, dict) and given:", "if isinstance(given, dict):", "⑳"),
     "answers-not-a-table": (HANDLER, "if isinstance(given, dict) and given:", "if given:", "⑳"),
-    "spaces-make-another-answer": (HANDLER, "dict.fromkeys(w.strip() for w", "dict.fromkeys(w for w", "⑳"),
-    "silence-after-a-space": (HANDLER, "not w.lstrip().startswith", "not w.startswith", "⑳"),
-    "border-length-cut": (HANDLER, "len(words) > WORDS_LIMIT", "len(words) >= WORDS_LIMIT", "⑳"),
-    "word-cut-in-half": (HANDLER, "words[:WORDS_LIMIT].rsplit(maxsplit=1)[0]", "words[:WORDS_LIMIT]", "⑳"),
+    "spaces-make-another-answer": (HANDLER, "(str(x).strip() for x in reply", "(str(x) for x in reply", "⑳"),
+    "none-printed": (HANDLER, " if x is not None)", ")", "⑳"),
+    "empty-piece-printed": (HANDLER, "if w and not w.startswith", "if not w.startswith", "⑳"),
+    "powershell-quote-left": (HANDLER, 'r\'["“”„$', 'r\'["$', "⑳"),
+    "slash-left": (HANDLER, "%,/", "%,", "⑳"),
+    "dash-taken-for-a-key": (HANDLER, '[\\s-]+", "", p.strip()', '\\s+", "", p.strip()', "⑳"),
+    "unpaired-quote-left": (HANDLER, "        if unpaired(words):", "        if False:", "⑳"),
+    "unpaired-close-passed": (HANDLER, "min(opened) < 0 or ", "", "⑳"),
+    "unpaired-open-passed": (HANDLER, " or opened[-1] > 0", "", "⑳"),
+    "paired-quotes-changed": (HANDLER, "        if unpaired(words):", "        if True:", "⑳"),
+    "single-long-word-cut": (HANDLER, " and len(cut := words[:WORDS_LIMIT].rsplit(maxsplit=1)) > 1:", " and (cut := words[:WORDS_LIMIT].rsplit(maxsplit=1)):", "⑳"),
+    "border-length-cut": (HANDLER, "len(words) > WORDS_LIMIT and", "len(words) >= WORDS_LIMIT and", "⑳"),
+    "word-cut-in-half": (HANDLER, "words = cut[0] + ", "words = words[:WORDS_LIMIT] + ", "⑳"),
     "long-piece-in-the-command": (HANDLER, ")[:60].strip()", ").strip()", "⑳"),
     "no-hint-for-the-word": (HANDLER, "{piece or \"<слова>\"}", "{piece}", "⑳"),
     "hour-in-the-day": (HANDLER, "--за {at[:10]}", "--за {at}", "⑳"),
@@ -539,7 +551,8 @@ def case_late_service(run) -> tuple:
                 (f"прежняя служба — причина названа: {old[:200]}", "пока не записаны" in old and "команда «window» неизвестна" in old),
                 (f"и команда обновления: {old[-160:]}", "Обновите контур: update-tools.py --apply" in old),
                 (f"службу обновили — записан: {s.texts()}", s.texts() == ["берём"]),
-                (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2] < limits[3]))
+                (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2] < limits[3]),
+                (f"роль чата обработчик ждёт 8 секунд, как сказано в UPGRADE: {limits[1]}", limits[1] == 8))
 
 
 def case_foreign(run) -> tuple:
@@ -705,6 +718,13 @@ def case_ready_unknown(run) -> tuple:
     s.answer({"Берём?": "[User did not answer this question; go on]", "Как?": "[No preference]", "Ещё?": "  "})
     silent = s.asked
     off = s.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id="toolu_off", kind="off", tool_response={"answers": {"Берём?": "берём"}})
+    s.tools = kit.copy_scripts(s.where / "scripts-late", run.broken)       # чтение роли длится сорок секунд, а ждать его велено одну
+    mezo_wall.write_origin(s.tools, run.exe)
+    with open(s.tools / "read_mark.py", "a", encoding="utf-8") as f:
+        f.write("\n\ndef owners_of_chat(_con, _chat):\n    import time\n    time.sleep(40)\n    return []\n")
+    began = time.monotonic()
+    late = s.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id="toolu_late", limit="1", tool_response={"answers": {"Берём?": "берём"}})
+    waited, s.tools = time.monotonic() - began, None
     for role in (OWNER, OTHER):
         kit.write_rows(s.db, "INSERT INTO role_sessions (role, address, noted_by, transcript_id) VALUES (?, 'проба', ?, ?)", role, role, CHAT)
     s.answer({"Берём?": "берём"})
@@ -716,6 +736,8 @@ def case_ready_unknown(run) -> tuple:
                 (f"длинный — куском с многоточием: {len(cut[0][2]) if cut else 0} знаков",
                  bool(cut) and cut[0][2].endswith(" …") and len(cut[0][2]) <= 302 and long.startswith(cut[0][2][:-2])),
                 (f"окно закрыли без ответа — строки нет: {silent[:80]}", not ready_lines(silent) and "--слово" not in silent),
+                (f"роль не прочлась в срок — строка есть, ждали {waited:.0f} с: {late[:80]}",
+                 [(c, w) for c, _a, w in ready_lines(late)] == [(chat, "берём")] and waited < 30),
                 (f"службы нет — строка всё равно есть: {off[:80]}", [(c, w) for c, _a, w in ready_lines(off)] == [(chat, "берём")]))
 
 
@@ -736,7 +758,8 @@ def case_ready_table(run) -> tuple:
         return {"tool_response": {"answers": response}, "tool_input": {"answers": given}}
     heard = [(event({"а": " берём ", "б": "берём"}), ["берём"]), (event({"а": "  [No preference]"}), []),
              (event({}, {"а": "берём"}), ["берём"]), (event({}, {}), None), (event(["берём"], {"а": "оба"}), ["оба"]),
-             (event("берём"), None), ({"tool_response": None}, None), (event({"а": ["да", 2], "б": "нет"}), ["да, 2", "нет"])]
+             (event("берём"), None), ({"tool_response": None}, None), (event({"а": ["да", 2], "б": "нет"}), ["да, 2", "нет"]),
+             (event({"а": None}), []), (event({"а": ["да", None, " ", "[No preference]", "нет"]}), ["да, нет"])]
     day = "2026-03-01T10:20:"
     edge = "и " * 149 + "до"                # ровно 300 знаков; одним больше — последнее слово уходит целиком
     said = [(None, day + "30", "слова владельца дословно", "<слова>", "2026-03-01 10:20"),
@@ -744,7 +767,14 @@ def case_ready_table(run) -> tuple:
             (["да"], "2026-12-31T23:59:59", "да", "да", "2027-01-01 00:00"),
             ([edge], day + "00", edge, edge[:59], "2026-03-01 10:20"),
             ([edge + "м"], day + "00", ("и " * 149).strip() + " …", edge[:59], "2026-03-01 10:20"),
-            (["я" * 301], day + "00", "я" * 300 + " …", "я" * 60, "2026-03-01 10:20"),
+            (["я" * 301], day + "00", "я" * 301, "я" * 60, "2026-03-01 10:20"),
+            (["«" + "и " * 150 + "»"], day + "00", '"' + ("и " * 149).strip() + " …", "«" + "и " * 29 + "и", "2026-03-01 10:20"),
+            (["да» и «нет"], day + "00", 'да" и "нет', "да» и «нет", "2026-03-01 10:20"),
+            (["«да"], day + "00", '"да', "«да", "2026-03-01 10:20"),
+            (["«да» и «нет»"], day + "00", "«да» и «нет»", "«да» и «нет»", "2026-03-01 10:20"),
+            *(([f"да {sign}нет так"], day + "00", " ".join(f"да {sign}нет так".split()), "нет так", "2026-03-01 10:20") for sign in '"“”„$`\\!%,/\r\n'),
+            (["- --да как"], day + "00", "- --да как", "да как", "2026-03-01 10:20"),
+            (['да       "нет'], day + "00", 'да "нет', "нет", "2026-03-01 10:20"),
             (["я" * 60 + "ю"], day + "00", "я" * 60 + "ю", "я" * 60, "2026-03-01 10:20"),
             (['да "нет, потом" $HOME'], day + "00", 'да "нет, потом" $HOME', "потом", "2026-03-01 10:20"),
             (['да"       "нет'], day + "00", 'да" "нет', "нет", "2026-03-01 10:20"),
