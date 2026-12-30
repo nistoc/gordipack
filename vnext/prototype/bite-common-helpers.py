@@ -111,6 +111,7 @@ def run_guard_on_real(stand: Path):
     должен решать зелёное/красное случая ⑦ (карточка #586)."""
     r = subprocess.run(
         [sys.executable, str(TOOL),
+         # живой-каталог-умышленно: предмет случая ⑦ — настоящая пара каталогов контура, второй взят строкой ниже
          "--runtime", str(mezo_paths.live_scripts(__file__)),
          "--repo", str(stand / "repo"),
          "--vnext-runtime", str(mezo_paths.container_root(__file__) / "vnext-tools"),

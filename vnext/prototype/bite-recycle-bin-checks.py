@@ -454,7 +454,9 @@ def c6(helper: Path):
     (stand / mezo_stand.KEPT_MARKER).write_text(
         f"script=C:/elsewhere/bite-x.py\nargs=[]\nroot=\nkind=failed\nstand={real}\n"
         f"reason=прогон провалился\nat=2026-11-20T00:00:00Z\nat_ts={when!r}\npid=1\n", encoding="utf-8")
-    os.utime(stand, (when, when))
+    for top, _, files in os.walk(ext(stand), topdown=False):     # свежая запись внутри — признак «стенд занят»: старым обязано быть всё
+        for path in (*(os.path.join(top, f) for f in files), top):
+            os.utime(path, (when, when))
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1", MEZO_STAND_MAX_AGE_H="1")
     for name in ("MEZO_STAND_HOME", "MEZO_STAND_HOME_TEMP", "MEZO_KEEP_STANDS", "MEZO_STAND_TEST_BIN",
                  "MEZO_STAND_TEST_BIN_MB"):

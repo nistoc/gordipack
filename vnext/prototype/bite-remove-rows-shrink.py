@@ -57,8 +57,8 @@ check_row_shrink в backup-db.py): ручное снятие строк из о�
      защита — только от условия под ВСЕ строки.
 
 ⛔ Живой базы не касается: каждый случай строит СВОЙ стенд; испытуемые remove-rows.py и
-   backup-db.py — из .mezosync/scripts контура, найденного mezo_paths.container_root
-   (MEZO_CONTAINER или расположение приёмки); запуск — со средой, закреплённой за стендом.
+   backup-db.py — из каталога, выбранного mezo_target (MEZO_SCRIPTS_ROOT, а без неё —
+   .mezosync/scripts контура); запуск — со средой, закреплённой за стендом.
 """
 from __future__ import annotations
 
@@ -70,12 +70,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import mezo_paths  # noqa: E402
 import mezo_stand  # noqa: E402
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
-SCRIPTS = mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
-BACKUP_TOOL = SCRIPTS / "backup-db.py"
-REMOVE_TOOL = SCRIPTS / "remove-rows.py"
+SCRIPTS = mezo_target.scripts_root()
+BACKUP_TOOL = mezo_target.script("backup-db.py")
+REMOVE_TOOL = mezo_target.script("remove-rows.py")
 
 CASES = DIFFER = 0
 

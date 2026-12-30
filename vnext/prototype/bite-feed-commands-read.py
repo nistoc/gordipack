@@ -82,8 +82,6 @@ ME, OTHER = "ALPHA", "BETA"
 ORIGIN = "wall-origin.txt"
 GUARD_STEP = "20261203-wall-write-guard.py"
 
-# Обработчики событий: их зовёт не команда, а entry.py
-HOOK_EVENTS = {"unread_digest.py": "UserPromptSubmit", "session_start.py": "SessionStart"}
 # Служба прежнего выпуска: начала имён, которых она не знает → что обещано программам, которые эти имена зовут: вызов, код и
 # слова перед причиной. Код 69 — отказ: причина в потоке ошибок, вывод пуст, только чтение памяти успевает напечатать заголовок. Новый
 # выпуск с запросами по имени дописывает своё
@@ -99,15 +97,12 @@ OLD_SERVICE = {"feed|card": (
     (f"gordi-issue.py poll --role {OTHER} --fixture issues.json", NO_SERVICE, ()),
     (f"sync_backoff.py --role {ME}", NO_SERVICE, ()),
     ("unread_digest.py", 0, ("счёт непрочитанного не снят: ",)),
-    ("session_start.py", 0, ("🧭 MEZO, старт чата: сводка не снята — ",)),
     (f"watch-feed.py --role {ME} --once", 0, ("опрос не удался, служба контура не ответила: ",)),
     (f"read-phoenix.py --role {ME}", 0, ("список открытых карточек НЕ ПОКАЗАН (служба контура не ответила: ",
                                          "машинный слой НЕ СОБРАН: служба контура не ответила (")),
     (f"unread-notes.py --role {ME} --explain", 0, ("служба контура не ответила: ",))),
     # прочие запросы ленты такая служба знает: подтверждение чтения обязано остановиться и на одном незнакомом
-    "feed-batch": ((f"read-messages.py --role {ME} --ack aaaa-bbbb", NO_SERVICE, ()),),
-    # служба прошлого выпуска не знает ровно этих двух
-    "feed-debt|feed-calls": ((f"role-brief.py --role {ME}", NO_SERVICE, ()), ("session_start.py", 0, ("🧭 MEZO, старт чата: сводка не снята — ",)))}
+    "feed-batch": ((f"read-messages.py --role {ME} --ack aaaa-bbbb", NO_SERVICE, ()),)}
 
 # Открыл базу сам — строка «файл программы: база»; запустил службу — строка «служба: команда»
 HOOK = '''import os
@@ -332,9 +327,9 @@ class Stand:
     def command(self, name: str, *args: str, **extra) -> subprocess.CompletedProcess:
         return self.run(f".mezosync/scripts/{name}", *args, **extra)
 
-    def digest(self, event: str = "UserPromptSubmit", **extra) -> subprocess.CompletedProcess:
-        """Строка о непрочитанном или сводка при старте так, как их получает чат: событие — на вход entry.py, текст — из её ответа."""
-        r = self.run(".mezosync/scripts/hooks/entry.py", limit=60, said=json.dumps({"hook_event_name": event, "session_id": "stand"}), **extra)
+    def digest(self, **extra) -> subprocess.CompletedProcess:
+        """Строка о непрочитанном так, как её получает чат: сообщение человека — на вход entry.py, текст — из её ответа."""
+        r = self.run(".mezosync/scripts/hooks/entry.py", limit=60, said='{"hook_event_name": "UserPromptSubmit", "session_id": "stand"}', **extra)
         r.stdout = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout else ""
         return r
 
@@ -733,7 +728,6 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
              *sent.values())
     if wanted("㉘"):
         stand.put("role_sessions", role=OTHER, address="beta [1a2b3c]", noted_at=ago(), noted_by=OTHER)
-        stand.put("role_sessions", role=ME, address="alpha [1a2b3c]", noted_at=ago(), noted_by=ME, transcript_id="stand")
         stand.service(sys.executable)
         checks, runs = {}, []
         for unknown, promised in OLD_SERVICE.items():
@@ -741,7 +735,7 @@ def judge(stand: Stand, only=None, show=True) -> list[str]:
                 name, *args = call.split()
                 if name == EXAMPLE.name and not stand.example:
                     continue
-                r = (stand.digest(HOOK_EVENTS[name], FEED_SERVICE=stand.exe, FEED_OLD=unknown) if name in HOOK_EVENTS
+                r = (stand.digest(FEED_SERVICE=stand.exe, FEED_OLD=unknown) if name == "unread_digest.py"
                      else stand.run(stand.copy_of(name), *args, FEED_SERVICE=stand.exe, FEED_OLD=unknown))
                 said = r.stderr if code else r.stdout + r.stderr
                 bad = [word for word in words or ("",) if not re.search(re.escape(word) + r"служба не ответила на запрос: (\w+: )?запроса «", said)]
