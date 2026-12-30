@@ -64,7 +64,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("handler", pathlib.Path(scripts) / "hooks" / "owner_answer.py")
 handler = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(handler)
-handler.SERVICE_S = int(limit)
+handler.SERVICE_S = handler.ROLE_S = int(limit)
 event = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 tools = handler.EVENTS.get(event["hook_event_name"])
 wanted = tools == "" or event.get("tool_name") in (tools or "").split("|")
@@ -168,13 +168,24 @@ CLIENT_BREAKS = {
     "delay-not-told-at-all": (HANDLER, "\"Stop\": \"\", \"UserPromptSubmit\": \"\"}", "\"Stop\": \"\"}", "⑧"),
     "service-asked-for-nothing": (HANDLER, "    if not answers:\n        return None\n", "", "⑧"),
     "service-limit-over-entry": (HANDLER, "SERVICE_S = 12 ", "SERVICE_S = 120 ", "⑫"),
+    "role-limit-over-entry": (HANDLER, "ROLE_S = 8 ", "ROLE_S = 80 ", "⑫"),
     "foreign-taken-in-a-minute": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 60 ", "⑬"),
     "foreign-waits-two-hours": (HANDLER, "CLOSED_S = 3600 ", "CLOSED_S = 7000 ", "⑬"),
     "link-left-in-the-address": (HANDLER, "given.parent.parent.resolve() / given.parent.name / given.name", "given", "⑰"),
     "record-itself-opened": (HANDLER, "given.parent.parent.resolve() / given.parent.name / given.name", "given.resolve()", "⑰"),
     "old-service-not-told": (HANDLER, "    if code != 0:\n", "    if code in (None, 69):\n", "⑫"),
     "update-command-not-named": (HANDLER, "        if \"«window» неизвестна\" in why:", "        if False:", "⑫"),
-    "second-folder-forgotten": (HANDLER, "    if second and (second / \"owner-word.py\").is_file():\n", "    if False:\n", "⑤"),
+    "second-folder-forgotten": (HANDLER, "    if second and (second / name).is_file():\n", "    if False:\n", "⑤"),
+    "question-hour-printed": (HANDLER, "dt.datetime.now(dt.timezone.utc) + AHEAD", "dt.datetime.now(dt.timezone.utc) - 60 * AHEAD", "⑱"),
+    "same-answer-twice": (HANDLER, "return list(dict.fromkeys(w.strip() for w in words", "return list((w.strip() for w in words", "⑱"),
+    "line-break-in-the-line": (HANDLER, "«{' '.join(words.split())}»", "«{words}»", "⑱"),
+    "sign-in-the-command": (HANDLER, "re.split(r'[\"$`\\\\!%,\\r\\n]', words)", "[words]", "⑱"),
+    "answer-in-the-event-not-read": (HANDLER, "if isinstance(given, dict) and given:", "if False:", "⑱"),
+    "input-not-read": (HANDLER, "(event.get(\"tool_response\"), event.get(\"tool_input\"))", "(event.get(\"tool_response\"),)", "⑲"),
+    "no-line-without-words": (HANDLER, "    if given == []:\n", "    if not given:\n", "⑲"),
+    "silence-printed": (HANDLER, " and not w.lstrip().startswith(SILENCE)", "", "⑲"),
+    "long-answer-whole": (HANDLER, "        if len(words) > WORDS_LIMIT:\n", "        if False:\n", "⑲"),
+    "chat-number-whole": (HANDLER, "else session[:8]", "else session", "⑲"),
 }
 SHORT_NAME_BREAK = "short-name-in-the-address"
 if os.name == "nt":                     # ссылку раскрывает, короткое имя оставляет: 0x400 — признак ссылки у каталога Windows
@@ -211,6 +222,10 @@ CASE_NAMES = {
     "⑯": "база занята, а ответу больше часа: он не потерян — файл ждёт, причина названа; база освободилась — записан",
     "⑰": "каталог записей назван ссылкой или коротким именем Windows: адрес — настоящий, source с ним согласен и дописывает номер; "
          "конец хода с прежним именем второй строки не заводит; ссылка ниже каталога записей не раскрыта",
+    "⑱": "сразу после ответа роли напечатаны готовые строки: чат, минута ответа и слова — по одной на разный ответ; готовая "
+         "команда сверки находит ответ в записи чата",
+    "⑲": "ответа в событии нет — готовая строка с одним часом; ответ только во входе инструмента — взят оттуда; длинный — "
+         "куском; окно закрыто без ответа — строки нет; у чата без роли и без службы — первые знаки его номера",
 }
 
 
@@ -272,8 +287,9 @@ class Scene:
 
     def answer(self, answers: dict, *, id: str = "toolu_proba", source: str = "user_temporary", heard: bool = True, **more) -> int:
         """Владелец ответил: сперва hook, и только потом строка в записи. heard=False — hook тогда ещё не стоял."""
-        self.asked = self.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id=id) if heard else ""
         result = {"questions": [{"question": q} for q in answers], "answers": answers, **more.pop("result", {})}
+        told = more.pop("told", {"tool_response": result})      # что об ответе знает само событие hook
+        self.asked = self.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id=id, **told) if heard else ""
         return self.write(**{"type": "user", "toolUseResult": result, "permissionDecision": {"decision": "accept", "source": source},
                              "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id,
                                                                       "content": "Your questions have been answered"}]}, **more})
@@ -384,9 +400,9 @@ def case_no_answer(run) -> tuple:
                 (f"из четырёх вопросов слово одно: {s.texts()}", s.texts() == ["вот так"]))
 
 
-def ready_command(said: str) -> list | None:
-    """Готовая команда из слов для роли, разобранная, как разберёт её оболочка."""
-    return next((shlex.split(line[line.index("python "):]) for line in said.splitlines() if "--text " in line), None)
+def ready_command(said: str, key: str) -> list | None:
+    """Готовая команда с этим ключом из слов для роли, разобранная, как разберёт её оболочка."""
+    return next((shlex.split(line[line.index("python "):]) for line in said.splitlines() if key in line), None)
 
 
 def case_interrupted(run) -> tuple:
@@ -396,7 +412,7 @@ def case_interrupted(run) -> tuple:
     s.user("[Request interrupted by user]")
     said = s.message()
     untouched = s.texts()
-    command = ready_command(said)
+    command = ready_command(said, "--text ")
     checks = [("в базе ничего", not untouched), ("файл убран", not s.files()), ("назван ответ", "«берём оба»" in said),
               ("назван час", HOUR in said), ("сказано спросить владельца", "спроси" in said), ("команда есть", command is not None),
               ("ответ с кавычками — файлом", "--text-file" in said)]
@@ -407,7 +423,7 @@ def case_interrupted(run) -> tuple:
     second = s.split_tools()
     s.answer({"Точно?": "только третий"}, id="toolu_long")
     s.user("[Request interrupted by user for tool use]")
-    command = ready_command(s.message())
+    command = ready_command(s.message(), "--text ")
     checks += [(f"длинная отметка — тоже прерывание: {s.texts()}", "только третий" not in s.texts()),
                ("и при ней команда есть", command is not None)]
     if command:
@@ -503,12 +519,12 @@ def case_late_service(run) -> tuple:
     scripts = run.scripts("fake")
     limits = [int(re.search(pattern, source_of(folder, file))[1]) for folder, file, pattern in (
         (kit.SERVICE_DIR, BODY, r"LineNumberLimit = TimeSpan\.FromSeconds\((\d+)\)"),
-        (scripts, HANDLER, r"(?m)^SERVICE_S = (\d+)"), (scripts, "hooks/entry.py", r"(?m)^DEADLINE_S = (\d+)"))]
+        (scripts, HANDLER, r"(?m)^ROLE_S = (\d+)"), (scripts, HANDLER, r"(?m)^SERVICE_S = (\d+)"), (scripts, "hooks/entry.py", r"(?m)^DEADLINE_S = (\d+)"))]
     return told((f"причина названа: {said[:200]}", "служба не ответила за 1 с" in said), ("файл цел", len(files) == 1),
                 (f"прежняя служба — причина названа: {old[:200]}", "пока не записаны" in old and "команда «window» неизвестна" in old),
                 (f"и команда обновления: {old[-160:]}", "Обновите контур: update-tools.py --apply" in old),
                 (f"службу обновили — записан: {s.texts()}", s.texts() == ["берём"]),
-                (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2]))
+                (f"сроки в секундах, каждый меньше следующего: {limits}", limits[0] < limits[1] < limits[2] < limits[3]))
 
 
 def case_foreign(run) -> tuple:
@@ -633,10 +649,61 @@ def case_linked_records(run) -> tuple:
     return ok, detail + ("" if short else " · ⚪ НЕ ПРОВЕРЕНО: короткое имя каталога записей — здесь таких имён Windows нет")
 
 
+def ready_lines(said: str) -> list:
+    """Готовые строки о слове владельца: (чат, минута, слова)."""
+    return re.findall(r"(?m)^чат (\S+) (\d{4}-\d\d-\d\d \d\d:\d\d) UTC, «(.*)»$", said)
+
+
+def minutes_now(since: float) -> set:
+    """Минуты, которые вправе назвать готовая строка: от начала случая до двух секунд после него."""
+    return {time.strftime("%Y-%m-%d %H:%M", time.gmtime(t)) for t in (since, *range(int(since), int(time.time()) + 3))}
+
+
+def case_ready_line(run) -> tuple:
+    s, since = Scene(run, "ready"), time.time()
+    s.write(type="assistant", message={"role": "assistant", "content": [{
+        "type": "tool_use", "id": "toolu_proba", "name": "AskUserQuestion", "input": {"questions": [{"question": "Берём?"}]}}]})
+    s.answer({"Берём?": "берём оба\nи сразу", "Как?": ["через «ёлочки»", "через $HOME"], "Ещё?": "берём оба\nи сразу"},
+             timestamp=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
+    lines, command = ready_lines(s.asked), ready_command(s.asked, "--слово ")
+    checks = [(f"строка на каждый разный ответ, слова в одну строку: {lines}",
+               [(chat, words) for chat, _at, words in lines] == [(OWNER, "берём оба и сразу"), (OWNER, "через «ёлочки», через $HOME")]),
+              (f"минута ответа: {[at for _c, at, _w in lines]}", {at for _c, at, _w in lines} <= minutes_now(since)),
+              ("сказано, что это час ответа, а не вопроса", "Час ответа владельца, а не вопроса" in s.asked),
+              ("и что записывать самой не нужно", "owner-word.py add для него не нужен" in s.asked), ("команда есть", command is not None)]
+    if command:
+        r = kit.run_py(Path(command[1]), command[2:], env=run.env(s.where), cwd=s.where)
+        checks.append((f"команда нашла ответ (код {r.code}{kit.tail(r)})", Path(command[1]).name == "find-owner-word.py"
+                       and r.code == 0 and "через «ёлочки»" in r.out))
+    return told(*checks)
+
+
+def case_ready_unknown(run) -> tuple:
+    s, since = Scene(run, "ready-unknown", role=None), time.time()
+    s.answer({"Берём?": "берём"}, told={})
+    bare = ready_lines(s.asked)
+    s.answer({"Берём?": "берём"}, told={"tool_input": {"questions": [], "answers": {"Берём?": "берём"}}, "tool_response": "строка"})
+    from_input = ready_lines(s.asked)
+    long = " ".join(["слово"] * 100)
+    s.answer({"Берём?": long})
+    cut = ready_lines(s.asked)
+    s.answer({"Берём?": "[User did not answer this question; go on]", "Как?": "[No preference]", "Ещё?": "  "})
+    silent = s.asked
+    off = s.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id="toolu_off", kind="off", tool_response={"answers": {"Берём?": "берём"}})
+    chat = CHAT[:8]
+    return told((f"ответа в событии нет — час и место для слов: {bare}", [(c, w) for c, _a, w in bare] == [(chat, "слова владельца дословно")]
+                 and bare[0][1] in minutes_now(since)),
+                (f"ответ только во входе инструмента: {from_input}", [(c, w) for c, _a, w in from_input] == [(chat, "берём")]),
+                (f"длинный — куском с многоточием: {len(cut[0][2]) if cut else 0} знаков",
+                 bool(cut) and cut[0][2].endswith(" …") and len(cut[0][2]) <= 302 and long.startswith(cut[0][2][:-2])),
+                (f"окно закрыли без ответа — строки нет: {silent[:80]}", not ready_lines(silent) and "--слово" not in silent),
+                (f"службы нет — строка всё равно есть: {off[:80]}", [(c, w) for c, _a, w in ready_lines(off)] == [(chat, "берём")]))
+
+
 CASES = {"①": case_one, "②": case_choices, "③": case_same_answers, "④": case_no_answer, "⑤": case_interrupted, "⑥": case_compacted,
          "⑦": case_nothing_after, "⑧": case_service_off, "⑨": case_no_role, "⑩": case_twice, "⑪": case_program,
          "⑫": case_late_service, "⑬": case_foreign, "⑭": case_one_bad, "⑮": case_no_line_number, "⑯": case_base_is_busy,
-         "⑰": case_linked_records}
+         "⑰": case_linked_records, "⑱": case_ready_line, "⑲": case_ready_unknown}
 
 
 # ═══ ПРОГОН ═════════════════════════════════════════════════════════════════════════════════════════════════
