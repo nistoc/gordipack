@@ -120,7 +120,7 @@ BREAKS = {
     "always-answered": (JUDGE, "    gap = apart(at, span)\n", "    return True\n",
                         set("①③④⑤⑥⑦⑨⑪⑫⑬⑭⑰⑱⑲⑳㉓㉕㉖㉗㉘㉙㉚㉛㉝㉟㊻㊼")),
     "first-hour-only": (JUDGE, 'enumerate(place["hours"]) for w in fits', 'enumerate(place["hours"][:1]) for w in fits', {"⑥", "㊽"}),
-    "one-word-clears-all": (JUDGE, 'if right and (not fit or found["unread"]):', "if right:", {"㉙"}),
+    "one-word-clears-all": (JUDGE, 'if right and (not fit or found["unread"]):', "if right:", {"⑦", "㉙"}),
     "exact-five-minutes": (JUDGE, "EXACT_S = 61 ", "EXACT_S = 290 ", {"㉕", "㊻"}),
     "about-half-hour": (JUDGE, "ABOUT_S = 15 * 60 ", "ABOUT_S = 30 * 60 ", {"④"}),
     "by-whole-day": (JUDGE, "LIMIT_S = 6 * 3600 ", "LIMIT_S = 24 * 3600 ", {"③"}),
@@ -184,7 +184,7 @@ BREAKS = {
     "section-to-the-end": (JUDGE, "if len(h[1]) <= len(head[1])), len(text))", "if False), len(text))", {"㊼"}),
     "any-section": (JUDGE, 'enumerate(heads, 1) if about_owner(head[2] or "")]', "enumerate(heads, 1)]", {"㊼"}),
     "quoted-mark-in-heading": (JUDGE, 'about_owner(head[2] or "")', 'MARK.search(head[2] or "")', {"㊻", "㊼"}),
-    "any-paragraph": (JUDGE, " if about_owner(part)]:", "]:", {"⑯", "㊼"}),
+    "any-paragraph": (JUDGE, " if about_owner(part)]:", "]:", {"⑯", "㊼", "㊾"}),
     "wrapped-mark-lost": (JUDGE, 'hidden(" ".join(text.split()))', "hidden(text)", {"㊻"}),
     "header-hour-judged": (JUDGE, 'text = HEADER.sub(" ", LABEL', 'text = re.sub("$^", " ", LABEL', {"㊼"}),
     "header-only-first-line": (JUDGE, r"\A(?:#[^\n]*\n)?\W*20", r"\A\W*20", {"㊼"}),
@@ -267,7 +267,7 @@ BREAKS = {
     "mask-longer": (JUDGE, '"x" * (len(m[0]) - 2)', '"x" * (len(m[0]) - 1)', {"⑭", "㊾"}),
     "first-sign-cut": (JUDGE, "start = max([0] + [m.end()", "start = max([1] + [m.end()", {"②"}),
     "one-place-twice": (JUDGE, "            if bounds in seen:\n", "            if False:\n", {"②"}),
-    "neighbour-sentence-in": (JUDGE, "if m.end() <= mark.start()]", "if m.end() < mark.start()]", {"⑥"}),
+    "neighbour-sentence-in": (JUDGE, "if m.end() <= mark.start()]", "if m.end() < mark.start()]", {"⑥", "㊾"}),
     "note-judged-by-lines": (WRITER, 'if not ("«" in body and "UTC" in body and "владел" in body.lower()):',
                              'if not any("«" in x and "UTC" in x and "владел" in x.lower() for x in body.splitlines()):', {"㊱"}),
     "note-day-lost": (JUDGE, "if a.day else dt.datetime.now(UTC).date()", "if a.day else dt.date(2100, 1, 1)", {"㊱"}),
@@ -803,6 +803,7 @@ def case_stamped(run) -> tuple:
     chats(where, alpha=window("09:28:42", "09:34:46"))
     text = "Выбор владельца 09:28 UTC: «Сузить до одной»."
     return wants(run, where, [(f"{text}\n— COORD {DAY} 09:34 UTC\n", 1, "Замена: 09:34:46 UTC"),
+                              (f"{text[:-1]}\n— COORD {DAY} 09:34 UTC\n", 1, "Замена: 09:34:46 UTC"),
                               (f"# [COORD 09:34 UTC] итог\n{text}\n", 1, "Замена: 09:34:46 UTC")])
 
 
@@ -959,9 +960,10 @@ TABLE = [
     *(("места", text, [["= " + TWO_DAYS]]) for text in (
         "Слово владельца 09:28 UTC: «Сузить». 09:34 UTC пришёл ответ.", "Отвечено в 09:34 UTC. **Слово владельца** 09:28 UTC: «Сузить».",
         "(Срок — 09:34 UTC.) Слово владельца 09:28 UTC: «Сузить»… — 09:34 UTC", "Спрошено 09:34 UTC; _Слово владельца_ 09:28 UTC: «Сузить»; 5 правок в 09:34 UTC",
-        "**Слово владельца 09:28 UTC: «Сузить».** ответ пришёл в 09:34 UTC", "Слово владельца 09:28 UTC: «Сузить!» и ничего больше")),
+        *(f"**Слово владельца 09:28 UTC: «Сузить»{end}** ответ пришёл в 09:34 UTC" for end in ".!?"), "Слово владельца 09:28 UTC: «Сузить!» и ничего больше")),
     ("места", "Слово владельца 09.03. «Сузить» — в 09:28 UTC", [["=+ 2026-03-09 09:28:00"]]),
-    ("места", "Слово владельца 09:28 UTC: «Сузить», а ответ. и 09:34 UTC", [["= " + TWO_DAYS, "= " + TWO_DAYS.replace("28", "34")]]),
+    *(("места", text, [["= " + TWO_DAYS, "= " + TWO_DAYS.replace("28", "34")]]) for text in (
+        "Слово владельца 09:28 UTC: «Сузить», а ответ. и 09:34 UTC", "**Слово владельца 09:28 UTC: «Сузить».**, ответ 09:34 UTC")),
     ("места", "Слово владельца — «новый!» 09:28 UTC и «Сузить»", [["= " + TWO_DAYS]]),
     ("куски", "Слово владельца:\n- а\n- б\n- 09:28 UTC 2026-03-08\n- «Сузить»", [["=+ 2026-03-08 09:28:00"]]),
     ("куски", "## Слово владельца\n\n#тег\n\nВ 09:28 UTC.\n\n«Сузить»\n", [["= " + TWO_DAYS]]),
@@ -970,7 +972,7 @@ TABLE = [
     *(("предложения", f"а\n{line}", ["а", line]) for line in ("- б", "· б", "• б", "* б", "1. б", "12) б", "  - б", "| б")),
     ("предложения", "а\n\nб", ["а", "б"]), ("предложения", "а\n \nб", ["а", "б"]),
     *(("предложения", text, [text]) for text in ("а!» Б", "а. б", "а. я", "а. ё", "а. b", "а. z", "а.  б", "а. ", "а) Б", "а, Б", "а.Б", "а\nб", "а\n-б", "а\n1 б", "а\n5.б")),
-    *(("о слове", text, True) for text in ("Слов владельца", "словами владельца", "выборами владельца", "ответами владельца", "владелецвыбрал", "владелец 2.5 раза выбрал", "Слово *владельца*", "Слово _владельца_", "Слово **владельца**", "**Слово** владельца", "*Выбор* владельца", "_слово владельца_", "**Слово** _владельца_", "***Ответ*** владельца")),
+    *(("о слове", text, True) for text in ("Слов владельца", "словами владельца", "выборами владельца", "ответами владельца", "владелецвыбрал", "владелец 2.5 раза выбрал", "Слово *владельца*", "Слово _владельца_", "Слово **владельца**", "**Слово** владельца", "*Выбор* владельца", "_слово владельца_", "_ответами_ владельца", "**Слово** _владельца_", "***Ответ*** владельца")),
     *(("о слове", f"владелец{GAP}{verb}", True) for verb in VERBS), *(("о слове", f"владелец{GAP}х{verb}", False) for verb in VERBS),
     *(("о слове", f"владелец {other}", False) for other in VERBS.values()),
     *(("о слове", text, False) for text in ("словечки владельца", "условия владельца", "слово владельцу", "владелец есть. он выбрал", "слово_владельца", "2слово владельца", "слово - владельца")),
