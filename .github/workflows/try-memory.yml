@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 1/8"}, {"n": 2, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 2/8"}, {"n": 3, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 3/8"}, {"n": 4, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 4/8"}, {"n": 5, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 5/8"}, {"n": 6, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 6/8"}, {"n": 7, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 7/8"}, {"n": 8, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 8/8"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 1/4"}, {"n": 2, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 2/4"}, {"n": 3, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 3/4"}, {"n": 4, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 4/4"}]
     defaults:
       run:
         shell: bash
