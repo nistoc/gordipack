@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 1/2"}, {"n": 2, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 2/2"}, {"n": 3, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 1/10"}, {"n": 4, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 2/10"}, {"n": 5, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 3/10"}, {"n": 6, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 4/10"}, {"n": 7, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 5/10"}, {"n": 8, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 6/10"}, {"n": 9, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 7/10"}, {"n": 10, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 8/10"}, {"n": 11, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 9/10"}, {"n": 12, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 10/10"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-owner-answer.py"}, {"n": 2, "calls": "vnext/prototype/bite-owner-word-hour.py"}, {"n": 3, "calls": "vnext/prototype/bite-owner-word-keys.py"}, {"n": 4, "calls": "vnext/prototype/bite-feed-named.py"}, {"n": 5, "calls": "vnext/prototype/bite-rules-named.py"}, {"n": 6, "calls": "vnext/prototype/bite-clean-words.py"}, {"n": 7, "calls": "vnext/prototype/bite-feed-note.py"}]
     defaults:
       run:
         shell: bash
