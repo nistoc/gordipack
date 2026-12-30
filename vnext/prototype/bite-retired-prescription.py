@@ -32,13 +32,12 @@ import sys
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Испытуемый: --check → MEZO_SCRIPTS_ROOT → РЯДОМ → тулкит. «Рядом» добавлено @PROTO 09.08: приёмка живёт
+# Испытуемый: --check → РЯДОМ → тулкит. «Рядом» добавлено @PROTO 09.08: приёмка живёт
 # в ДВУХ каталогах (рабочий и шаблон), а искала только от рабочего — из шаблона печатала
 # «ИСПЫТУЕМОГО НЕТ» при живом соседе в том же каталоге. Соседняя приёмка того же признака
 # уже искала рядом; два искателя одного предмета разошлись молча.
-NAMED = os.environ.get("MEZO_SCRIPTS_ROOT")
-CHECK = os.path.join(NAMED or HERE, "check-retired-mechanism.py")
-if not NAMED and not os.path.exists(CHECK):
+CHECK = os.path.join(HERE, "check-retired-mechanism.py")
+if not os.path.exists(CHECK):
     CHECK = os.path.abspath(os.path.join(HERE, "..", ".mezosync", "scripts",
                                          "check-retired-mechanism.py"))
     if not os.path.exists(CHECK):

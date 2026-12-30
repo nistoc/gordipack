@@ -40,10 +40,10 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 CHECK_TOOL = pathlib.Path(__file__).with_name("check-phoenix-invariant.py")
-SAVE_TOOL = mezo_target.script("save-phoenix.py")
+SAVE_TOOL = (mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
+             / "save-phoenix.py")
 LIVE_DB = mezo_paths.container_root(__file__) / ".mezosync" / "mezosync.db"
 
 # Подставная роль/раздел приёмки — не зависит от того, какие роли и разделы памяти

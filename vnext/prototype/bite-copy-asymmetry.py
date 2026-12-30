@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _find_check():
-    """Испытуемый: --check, затем MEZO_SCRIPTS_ROOT, затем рядом, затем в тулките. Разбор — в bite-retired-mechanism.py.
+    """Испытуемый: --check, затем рядом, затем в тулките. Разбор — в bite-retired-mechanism.py.
 
     Коротко: у автора механизм и приёмка в одном каталоге, у меня в разных зонах, и приёмка,
     ищущая соседа рядом с собой, краснеет ВСЕМИ случаями — «испытуемого нет» неотличимо
@@ -31,8 +31,6 @@ def _find_check():
     for i, a in enumerate(sys.argv):
         if a == "--check" and i + 1 < len(sys.argv):
             return sys.argv[i + 1]
-    if os.environ.get("MEZO_SCRIPTS_ROOT"):      # названная копия — первой: иначе в контуре судился бы установленный файл
-        return os.path.join(os.environ["MEZO_SCRIPTS_ROOT"], "check-copy-asymmetry.py")
     here = os.path.join(HERE, "check-copy-asymmetry.py")
     if os.path.exists(here):
         return here

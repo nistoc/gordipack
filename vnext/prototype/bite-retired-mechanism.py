@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _find_check():
-    """Путь к испытуемому механизму: аргументом, затем MEZO_SCRIPTS_ROOT, затем рядом, затем в тулките.
+    """Путь к испытуемому механизму: аргументом, затем рядом, затем в тулките.
 
     🪤 ПОЧЕМУ НЕ ПРОСТО «РЯДОМ С СОБОЙ» (правка @COORD 2026-08-09 при переносе к себе).
     У автора механизм и приёмка лежат в одном каталоге, у меня — в РАЗНЫХ зонах:
@@ -41,8 +41,6 @@ def _find_check():
     for i, a in enumerate(sys.argv):
         if a == "--check" and i + 1 < len(sys.argv):
             return sys.argv[i + 1]
-    if os.environ.get("MEZO_SCRIPTS_ROOT"):      # названная копия — первой: иначе в контуре судился бы установленный файл
-        return os.path.join(os.environ["MEZO_SCRIPTS_ROOT"], "check-retired-mechanism.py")
     here = os.path.join(HERE, "check-retired-mechanism.py")
     if os.path.exists(here):
         return here

@@ -87,7 +87,6 @@ def main() -> int:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     defs = mod.canon_defs(CANON) or {}
-    # живой-каталог-умышленно: судится навык этого контура, и называет он программы, которые в нём стоят
     known = ({p.name for p in mezo_paths.live_scripts().glob("*.py")}
              | {p.name for p in HERE.glob("*.py")})
 

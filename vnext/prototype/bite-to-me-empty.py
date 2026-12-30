@@ -187,7 +187,9 @@ def main():
     print("-" * 78)
     print(f"случаев {CASES} · различающих {DIFFER} · "
           f"{'ДЕРЖИТСЯ' if ok else '🔴 СЛОМАНО'}")
-    print(f"испытан: {mezo_target.label()}")
+    which = "ЖИВОЙ контур" if str(mezo_target.scripts_root()) == str(mezo_target.LIVE_SCRIPTS) \
+        else f"копия: {mezo_target.scripts_root()}"
+    print(f"испытан: {which}")
     return 0 if ok else 1
 
 

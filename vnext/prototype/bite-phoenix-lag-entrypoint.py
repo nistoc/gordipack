@@ -37,7 +37,6 @@ import argparse
 import importlib.util
 import shutil
 import subprocess
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -48,13 +47,10 @@ PUBLIC_NAMES = ("section_lag", "memory_lag", "lag_line", "state_change",
 
 
 def find_module(explicit=None):
-    """Где лежит испытуемый модуль: путь ключа --module, копия MEZO_SCRIPTS_ROOT, а без них —
-    рядом с собой: приёмка живёт и в контуре
+    """Где лежит испытуемый модуль. Ищу рядом с собой: приёмка живёт и в контуре
     (vnext-tools/, модуль в ../.mezosync/scripts/), и в клоне пакета
     (vnext/prototype/, модуль в ../../scripts/).
     """
-    if not explicit and os.environ.get("MEZO_SCRIPTS_ROOT"):
-        explicit = Path(os.environ["MEZO_SCRIPTS_ROOT"]) / "phoenix_lag.py"
     if explicit:
         p = Path(explicit)
         return p if p.is_file() else None

@@ -75,11 +75,10 @@ import mezo_stand  # noqa: E402 — временный каталог убира
 # не пишется: в пакете у потребителя он был бы чужим.
 import os  # noqa: E402
 import mezo_paths  # noqa: E402
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 LIVE_CONTAINER = Path(mezo_paths.container_root(__file__))
 LIVE_DB = LIVE_CONTAINER / ".mezosync" / "mezosync.db"
-STEP_FILE = mezo_target.migration("20260924-role-sessions-transcript-id.py")
-SCHEMA_JOURNAL = mezo_target.script("schema_journal.py")
+STEP_FILE = LIVE_CONTAINER / ".mezosync" / "scripts" / "migrations" / \
+    "20260924-role-sessions-transcript-id.py"
 
 EXPECTED_FLIPS = {
     "drop-archive-check": {"⑤"},
@@ -204,7 +203,8 @@ def build_environment(stand: Path, tag: str, signal_tool: Path, guard_tool: Path
     container = root / "container"
     scripts_dir = container / ".mezosync" / "scripts"
     (scripts_dir / "migrations").mkdir(parents=True)
-    shutil.copy2(SCHEMA_JOURNAL, scripts_dir / "schema_journal.py")
+    shutil.copy2(LIVE_CONTAINER / ".mezosync" / "scripts" / "schema_journal.py",
+                scripts_dir / "schema_journal.py")
     migration_copy = scripts_dir / "migrations" / STEP_FILE.name
     shutil.copy2(STEP_FILE, migration_copy)
 
@@ -309,7 +309,8 @@ def run_migration_cases(stand: Path) -> bool:
     ok = True
     scripts_dir = stand / "migration-only" / ".mezosync" / "scripts"
     (scripts_dir / "migrations").mkdir(parents=True)
-    shutil.copy2(SCHEMA_JOURNAL, scripts_dir / "schema_journal.py")
+    shutil.copy2(LIVE_CONTAINER / ".mezosync" / "scripts" / "schema_journal.py",
+                scripts_dir / "schema_journal.py")
     migration_copy = scripts_dir / "migrations" / STEP_FILE.name
     shutil.copy2(STEP_FILE, migration_copy)
 

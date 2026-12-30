@@ -150,15 +150,12 @@ code5, out5 = run(CHECKER, "--file", str(both))
 case("⑤ путь и голый номер вместе: оба предупреждения, код 1 (как у голого номера и раньше)",
      code5 == 1 and "временную папку" in out5 and "неразрешимых ссылок — 1" in out5, f"код {code5}")
 
-# ⑥ refs_check.py названной копии (MEZO_SCRIPTS_ROOT), а без неё — этой раскладки: пакет (<клон>/scripts)
-#    или контейнер (<контейнер>/.mezosync/scripts)
-named = os.environ.get("MEZO_SCRIPTS_ROOT")
-places = ([Path(named)] if named else
-          [HERE.parent.parent / "scripts", HERE.parent / ".mezosync" / "scripts"])
-rc_path = next((p / "refs_check.py" for p in places if (p / "refs_check.py").is_file()), None)
+# ⑥ refs_check.py этой раскладки: пакет (<клон>/scripts) или контейнер (<контейнер>/.mezosync/scripts)
+rc_path = next((p for p in (HERE.parent.parent / "scripts" / "refs_check.py",
+                            HERE.parent / ".mezosync" / "scripts" / "refs_check.py") if p.is_file()), None)
 if rc_path is None:
     case("⑥ refs_check.py этой раскладки смотрит в эту проверку и печатает предупреждение", False,
-         "refs_check.py не найден: " + ", ".join(p.as_posix() for p in places))
+         "refs_check.py рядом не найден ни в раскладке пакета, ни в раскладке контура")
 else:
     rc = load(rc_path, "refs_check_here")
     # Карточка #805 (замер COORD 18.11): судится ТЕКСТ проверки, а не её путь. В стенде приёмщика

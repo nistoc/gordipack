@@ -452,13 +452,12 @@ def judge_all(variant: pathlib.Path) -> dict:
 # ── У8: класс по разбору дерева кода ──
 
 def scan_roots():
-    """Что разбирать → (каталоги, это клон пакета?). Клон — целиком; у контура — два его каталога установки,
-    второй — названная копия MEZO_SCRIPTS_ROOT, если она названа."""
+    """Что разбирать → (каталоги, это клон пакета?). Клон — целиком; у контура — два его каталога установки."""
     pack = HERE.parent.parent
     if HERE.parent.name == "vnext" and (pack / "scripts").is_dir():
         return [pack], True
     roots = [HERE]
-    scripts = pathlib.Path(os.environ.get("MEZO_SCRIPTS_ROOT") or HERE.parent / ".mezosync" / "scripts")
+    scripts = HERE.parent / ".mezosync" / "scripts"
     if scripts.is_dir():
         roots.append(scripts)
     return roots, False

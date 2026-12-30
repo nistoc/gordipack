@@ -18,6 +18,8 @@
 
 Перед судом приёмка печатает час сборки исполнимого файла и час последней правки исходников
 (*.cs, *.csproj, *.manifest). Сборку старше исходников она НЕ судит: это не провал и не проход.
+Общий прогон до первого случая сверяет стенд: находят ли программы из каталогов tools манифеста службу и контур и та ли это
+служба, что в --exe. Не находят — код 2 и строка «ПРОВЕРЯТЬ НЕЧЕМ» на каждую беду: провал таких случаев о службе ничего не говорит.
 Файл договора в этот счёт НЕ входит: служба читает его при каждом запуске, в сборку он не вшит,
 и правка договора сборку не старит.
 
@@ -4347,6 +4349,128 @@ def main():
         return 2
 
 
+# ── Стенд до первого случая: найдут ли программы контура службу и сам контур
+# Случаи общего прогона зовут через службу настоящие программы из каталогов tools манифеста. Программа ищет службу и
+# контур САМА, от своего расположения: ни --exe, ни MEZO_* до неё не доходят (служба снимает MEZO_* перед запуском тела).
+# Не нашла — случай проваливается, хотя служба исправна: одна сборка мимо дерева пакета давала до одиннадцати ложных
+# провалов. Поэтому это отказ до первого случая, код 2. Разделы --only-* этих программ не зовут, их отказ не касается.
+STAND_PROBE_LIMIT_S = 60
+STAND_PROBE = """
+import json, os, sys
+folder, ask_contour = sys.argv[1], sys.argv[2] == "1"
+sys.path.insert(0, folder)
+script = os.path.join(folder, "set-rule.py")
+answer = {"service": None, "no_service": None, "no_contour": None}
+if os.path.exists(os.path.join(folder, "mezo_wall.py")):
+    import mezo_wall
+    try:
+        answer["service"] = str(mezo_wall.locate(script))
+    except mezo_wall.WallError as e:
+        answer["no_service"] = str(e)
+if ask_contour and os.path.exists(os.path.join(folder, "mezo_paths.py")):
+    import mezo_paths
+    try:
+        mezo_paths.container_root(script)
+    except SystemExit as e:
+        answer["no_contour"] = str(e.code)
+print(json.dumps(answer))
+"""
+
+
+def stand_folders(manifest):
+    """Каталоги программ, которые позовёт общий прогон, → [(каталог, спрашивать ли контур, кто его называет, стенд ли)].
+    Контур спрашивается только у runtime: программам vnext, которые зовёт договор, хватает названной базы."""
+    found = {}
+    for contour in manifest.get("contours", []):
+        if contour.get("id") not in (CONTOUR_LIVE, CONTOUR_STAND):
+            continue
+        for kind, folder in sorted((contour.get("tools") or {}).items()):
+            row = found.setdefault(os.path.normcase(os.path.abspath(folder)), [folder, False, [], False])
+            row[1] = row[1] or kind == "runtime"
+            row[2].append("%s: %s" % (contour["id"], kind))
+            row[3] = row[3] or contour["id"] == CONTOUR_STAND
+    return [tuple(row) for row in found.values()]
+
+
+def no_contour_words(folder, refusal):
+    """Почему программы каталога не находят контур и что положить. refusal — слова их отказа: из них берётся только строка
+    о файле путей, который есть, но ведёт мимо базы."""
+    folder = os.path.abspath(folder)
+    why = "базы .mezosync/mezosync.db нет ни в одной папке выше"
+    for line in refusal.splitlines():
+        if line.strip().startswith("файл путей:"):
+            why += "; " + line.strip().rstrip(".")
+    root = folder
+    while os.path.dirname(root) != root:
+        root = os.path.dirname(root)
+        if os.path.isdir(os.path.join(root, "scripts")) and os.path.isdir(os.path.join(root, "vnext", "prototype")):
+            return ('%s. Положите базу в папку над деревом или создайте файл %s/vnext/local/paths.json: '
+                    '{"container": "<папка, внутри которой лежит .mezosync/mezosync.db>"}' % (why, root.replace("\\", "/")))
+    return why + ". Положите базу выше этого каталога"
+
+
+def build_digest(exe):
+    """Отпечаток исходников из описания сборки рядом с исполняемым файлом; описания нет — None."""
+    try:
+        return read_json(os.path.join(os.path.dirname(exe), "wall-build.json")).get("digest")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def tree_digest():
+    """Отпечаток нынешних исходников дерева (scripts/mezo_wall.py: source_digest); модуля нет — None."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.dirname(SERVICE)), "scripts", "mezo_wall.py")
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("mezo_wall_for_stand", path)
+    wall = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wall)
+    return wall.source_digest(SERVICE)
+
+
+def stand_faults(manifest, exe):
+    """Чем негоден стенд общего прогона → [слова], по строке на беду; пусто — годен."""
+    faults, judged = [], build_digest(exe)
+    for folder, ask_contour, named_by, is_stand in stand_folders(manifest):
+        where = "каталог программ %s (в манифесте — %s)" % (folder.replace("\\", "/"), ", ".join(named_by))
+        if not os.path.isdir(folder):
+            faults.append("%s: такого каталога нет" % where)
+            continue
+        code, out, err = run_probe(folder, ask_contour)
+        try:
+            answer = json.loads(out) if code == 0 else None
+        except ValueError:
+            answer = None
+        if answer is None:
+            said = " | ".join(x.strip() for x in (err or out).splitlines() if x.strip())[-300:]
+            faults.append("%s: программы оттуда не запускаются — %s" % (where, said or "код %d" % code))
+            continue
+        if answer["no_service"]:
+            faults.append("%s: программы оттуда не находят службу — %s. Служба из --exe (%s) им не поможет: каждая ищет свою"
+                          % (where, answer["no_service"], exe.replace("\\", "/")))
+        if answer["no_contour"]:
+            faults.append("%s: программы оттуда не находят контур — %s. MEZO_CONTAINER не поможет: служба снимает MEZO_* "
+                          "перед запуском" % (where, no_contour_words(folder, answer["no_contour"])))
+        seen = build_digest(answer["service"]) if answer["service"] else None
+        if seen and is_stand and seen != (judged or tree_digest()):
+            repo = os.path.dirname(os.path.dirname(SERVICE)).replace("\\", "/")
+            faults.append("%s: программы оттуда зовут другую службу — %s, а судится %s: исходники у них разные. "
+                          "Назовите у контура «%s» каталоги судимого дерева: %s/scripts и %s/vnext/prototype"
+                          % (where, answer["service"].replace("\\", "/"), exe.replace("\\", "/"), CONTOUR_STAND, repo, repo))
+    return faults
+
+
+def run_probe(folder, ask_contour):
+    """STAND_PROBE отдельным процессом в среде без MEZO_*: так программы контура запускает служба."""
+    argv = [sys.executable, "-I", "-B", "-X", "utf8", "-c", STAND_PROBE, os.path.abspath(folder), "1" if ask_contour else "0"]
+    try:
+        p = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", env=clean_env(), timeout=STAND_PROBE_LIMIT_S)
+    except subprocess.TimeoutExpired:
+        return 1, "", "ответа нет за %d с" % STAND_PROBE_LIMIT_S
+    return p.returncode, p.stdout or "", p.stderr or ""
+
+
 def run_acceptance():
     ap = argparse.ArgumentParser(description="приёмка стены контура gordi (этап Э1, карточка 779)")
     ap.add_argument("--contours", required=True, help="боевой манифест контуров этой машины")
@@ -4406,6 +4530,13 @@ def run_acceptance():
     if not os.path.exists(stand[0]["storage"]):
         print("⛔ ПРОВЕРЯТЬ НЕЧЕМ: копии базы нет — %s" % stand[0]["storage"])
         return 2
+    if not (args.only_e3p1 or args.only_e3p2 or args.only_e3p4 or args.only_e3p5):
+        faults = stand_faults(manifest, args.exe)
+        for words in faults:
+            print("⛔ ПРОВЕРЯТЬ НЕЧЕМ: %s" % words)
+        if faults:
+            print("   Ни один случай не запускался: это отказ проверять, а не провал службы.")
+            return 2
 
     v = Verdict()
     contract_doc = read_json(args.contract)

@@ -70,7 +70,8 @@ check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with	пол
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
-check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py
+# мимо: main — правки берутся из двух таблиц поломок разом, их образцы читаются полями
+check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py	мимо=main	поля=BREAKS:2,3;STAND_BREAKS:2,3
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
 check	bite-checks-read.py	файл=scripts/guard-all.py,scripts/guard-cursor-segments.py,scripts/guard-stub-expectations.py,scripts/verify-install.py,scripts/mezo_read.py,vnext/prototype/guard-rule-expiry.py,vnext/prototype/guard-memory-section-refs.py,vnext/prototype/guard-role-sessions-live.py,vnext/prototype/check-dangling-refs.py	мимо=breaks	поля=BREAKS:3,4,2
 # раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
@@ -192,8 +193,7 @@ check	bite-phoenix-invariant.py	файл=vnext/prototype/check-phoenix-invariant
 check	bite-phoenix-lag-entrypoint.py	файл=scripts/phoenix_lag.py	мимо=judge	поля=BREAKS:2,3
 # мимо: strip_counter — снимает AUTOINCREMENT в схеме копии базы (входные данные: база прежнего вида для шага)
 check	bite-phoenix-records-autoincrement.py	файл=scripts/migrations/20260904-phoenix-records-autoincrement.py	мимо=strip_counter
-# без-образца: new-collector — объявляет на стенде сборщик слоя диска с новым знаком, файлов инструментов не правит
-check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py,scripts/read-phoenix.py	поля=BREAKS:2,3,1	без-образца=new-collector
+check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py
 check	bite-pool-brief.py	файл=scripts/role-brief.py,broken_common_copy@scripts/mezo_paths.py
 check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3
 check	bite-r15a.py	файл=scripts/mezo_paths.py
@@ -271,7 +271,6 @@ check	bite-stand-needed-signs.py	файл=vnext/prototype/mezo_stand.py	мимо
 check	bite-stand-pressure.py	файл=vnext/prototype/janitor-stands.py,vnext/prototype/mezo_stand.py	мимо=BREAK_FAILS,run_cases	не-прочитано=1
 check	bite-strict-syntax.py	файл=vnext/prototype/guard-strict-syntax.py
 check	bite-target-refusal-exit.py	файл=vnext/prototype/mezo_target.py
-check	bite-target-selection.py	файл=vnext/prototype/bite-guard-all-retired-wiring.py
 check	bite-task.py	файл=vnext/prototype/schema_vnext.sql
 check	bite-temp-paths.py	файл=vnext/prototype/check-dangling-refs.py
 check	bite-thread.py	файл=vnext/prototype/schema_vnext.sql
@@ -335,6 +334,8 @@ none	bite-sleeping-addressee.py	мимо=sleeping_section	поломки (⑨⑩
 none	bite-surface-map.py	мимо=main	замены правят заголовки копий проверок — входные данные испытуемого map-surface-guards; текст испытуемого не правится
 # мимо: main — замены «перевод строки → ⏎» правят вывод испытуемого для печати
 none	bite-sync-backoff.py	мимо=main	пять замен правят вывод испытуемого для печати в одну строку; текст испытуемого не правится
+# мимо: tested_choice_cases — замена портит копию другой приёмки, входные данные проверки выбора
+none	bite-target-selection.py	мимо=tested_choice_cases	замена портит копию другой приёмки — входные данные проверки выбора испытуемой копии; пропажу образца приёмка ловит сама (случай ⑮)
 # мимо: quenched — замена подставляет номер в строку подделки
 none	bite-time-correction.py	мимо=quenched	замена «#REF» подставляет номер в строку подделки; текст испытуемого не правится
 
