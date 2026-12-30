@@ -624,7 +624,9 @@ def ended(mark: Path) -> str:
 
 def aged(s: Stand, hours: float, **more) -> None:
     """Последняя уборка роли будто началась столько часов назад."""
-    last = max(s.marks.glob(f"{ME}-*.json"), key=lambda p: int(p.stem.rpartition("-")[2]))
+    marks = list(s.marks.glob(f"{ME}-*.json"))
+    assert marks, f"уборка роли {ME} не начиналась, отметки нет: ответила ли чату служба, видно по его словам ниже"
+    last = max(marks, key=lambda p: int(p.stem.rpartition("-")[2]))
     last.write_text(json.dumps({**json.loads(last.read_text(encoding="utf-8")), "at": ago(hours), **more}), encoding="utf-8")
 
 
@@ -1030,12 +1032,18 @@ BREAKS = (
 )
 
 
-def judge(stand: Stand, marks) -> list[str]:
+def judge(stand: Stand, marks, fall: bool = False) -> list[str]:
+    """Случай упал — он не прошёл, причина названа, остальные идут дальше; fall — падение отдать зовущему."""
     FAILED.clear()
     for mark in marks:
         HEARD.clear()
         stand.fresh()
-        CASES[mark](stand)
+        try:
+            CASES[mark](stand)
+        except Exception as error:      # noqa: BLE001 — случай разбирает чужой вывод и падает чем угодно
+            if fall:
+                raise
+            case(mark, "случай упал", {f"{type(error).__name__}: {error}": False})
     return list(FAILED)
 
 
@@ -1048,7 +1056,7 @@ def broken(stand: Stand, name: str, sample: str, change: str, mark: str) -> tupl
         return False, f"образец стоит {text.count(sample)} раз вместо одного — ломать нечего"
     target.write_text(text.replace(sample, change), encoding="utf-8", newline="\n")
     try:
-        return judge(stand, [mark]) == [mark], f"случай {mark}"
+        return judge(stand, [mark], fall=True) == [mark], f"случай {mark}"
     except Exception as error:      # noqa: BLE001 — падение приёмки поломку не доказывает
         return False, f"случай {mark} упал: {type(error).__name__}: {error}"
     finally:
