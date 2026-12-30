@@ -346,10 +346,10 @@ def owner_hour_module():
 def foreign_chat_refusal(a, role: str, previous, new_sid, db_path) -> str:
     """Чат берёт себе роль, которая записана не за ним: без слова владельца — отказ. Пусто — писать можно.
 
-    Судится только чат, пишущий о себе (путь «self»): в терминале номера чата нет, адрес соседа пишут путём «listing». Чат
+    Не судится запись без номера чата (терминал) и адрес соседа, взятый из перечня сессий (путь «listing»). Чат
     тот же, если совпал номер записи разговора или номер сессии: после очистки чата запись разговора новая, сессия прежняя."""
     chat = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip().lower()
-    if not chat or a.source != "self":
+    if not chat or a.source == "listing":
         return ""
     if previous is not None and ((previous[6] or "").strip().lower() == chat or (previous[1] and previous[1] == new_sid)):
         return ""
@@ -663,7 +663,7 @@ def main() -> int:
             print('   имя [различитель] — строка «This session is …» из ListAgents; '
                   'session_id — get_session("self") → sessionId:')
             print('   signal-templates.py --role <СВОЯ> --set-address "<имя [различитель]>" '
-                  '--session-id "<sessionId>"')
+                  f'--session-id "<sessionId>" {OWNER_WORD_FORM}')
             return 0
         # Хранилище сессий читается ОДИН раз на весь перечень и только если хоть у одной
         # строки записан session_id: без него сверять нечего, и вывод остаётся прежним.
@@ -777,7 +777,7 @@ def main() -> int:
                   f"некуда: адрес обязателен при ПЕРВОЙ записи (--set-address, столбец address "
                   f"NOT NULL). session_id пишется тем же вызовом или отдельным следующим.")
             print(f'   Пример: signal-templates.py --role {role} --set-address "<адрес>" '
-                  f'--session-id "local_…"')
+                  f'--session-id "local_…" {OWNER_WORD_FORM}')
             return 2
         new_address = a.set_address.strip() if a.set_address else previous[0]
         new_sid = a.session_id.strip() if a.session_id is not None else (previous[1] if previous else None)
@@ -983,7 +983,7 @@ def main() -> int:
               + " — архивный чат роль не откроет, а признака недоставки у отправки нет.")
         print(f"   👉 попроси {to_role} в ленте записать новый адрес из живого чата: "
               f"signal-templates.py --role {to_role} --set-address \"<имя [различитель]>\" "
-              f"--session-id \"<sessionId>\"")
+              f"--session-id \"<sessionId>\" {OWNER_WORD_FORM}")
         return 2
     if session.state != SESSION_LIVE and age is not None and age >= VALID_HOURS:
         print(f"⌛ АДРЕС РОЛИ {to_role} СТАР: записан {target['noted_at']} UTC, {age:.1f} ч назад.")

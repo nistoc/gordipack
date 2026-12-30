@@ -34,6 +34,10 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
   ㉕ путь инструмента — аргумент чужой команды внутри $( … ), обратных кавычек или скобок → молчит   РАЗЛИЧАЮЩИЙ
   ㉖ ВСТРЕЧНЫЙ к ㉕: внутри них, в двойных кавычках тоже, или после закрытых вызван сам инструмент → ОТКАЗ   РАЗЛИЧАЮЩИЙ
   ㉗ конвейер на двух строках, |&, слова циклов и условий, экранированная кавычка перед вызовом → ОТКАЗ   РАЗЛИЧАЮЩИЙ
+  ㉘ обёртки с ключами, функция, ветка case, путь в переменной, примечание и here-document выше → ОТКАЗ   РАЗЛИЧАЮЩИЙ
+  ㉙ ВСТРЕЧНЫЙ к ㉘: команда — текст или примечание, программа чужая, вывод не режут → молчит   РАЗЛИЧАЮЩИЙ
+  ㉚ пределы, названные в шапке обработчика: чего он не видит и где отказывает зря
+  ㉛ команды в десятки тысяч знаков разобраны за секунды   РАЗЛИЧАЮЩИЙ
 
     python bite-pipe-hook.py [--break]       --break — после случаев нарочные поломки в копии обработчика
 
@@ -56,6 +60,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import time
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
 
@@ -68,6 +73,7 @@ HOOKS = SCRIPTS / "hooks"
 START = [sys.executable, "-I", "-c", "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')"]
 SWITCH = "MEZO_PIPE_GUARD"
 RETRY = "повтори так:\n"
+LONG_S = 5                  # у entry.py на обработчик 15 с, у hook на весь вызов — столько же
 ROOT = "/work/contour"      # путь контура в тексте команды: команда не исполняется, и каталога такого нет
 
 CASES = DIFFER = 0
@@ -341,29 +347,101 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
     wrong = [line for line, want in forms if retry_of(ask(line) or "") != want]
     case("㉗ конвейер на двух строках, |&, слова циклов и условий, экранированная кавычка — ОТКАЗ, слово обхода на месте", not wrong,
          f"строк {len(forms)}; неверно: {' · '.join(map(repr, wrong)) or 'таких нет'}", differ=True)
+
+    # ㉘ ВЫЗОВ И ОБРЕЗКА ПО СЛОВАМ КОМАНДЫ. Знак ▶ — где отказ обязан вписать слово обхода; сама команда — без него.
+    forms = (f"▶env -u HTTP_PROXY -u HTTPS_PROXY {tool} 2>&1 | head -5", f"▶timeout -k 5 60 {tool} | tail -5", f"▶nice {tool} | head",
+             f"▶2>err.txt {tool} | head", f"▶2> err.txt {tool} | head", f"▶python3.14 {path} | head", f"▶python {path}<in.txt | head", f"time -p ▶{tool} | head",
+             f"case x in x) ▶{tool} | head;; esac", f"f() {{ ▶{tool} | head; }}; f", f"function f {{ ▶{tool} | head; }}; f",
+             f"▶python {ROOT}/.mezosync/scripts/hooks/entry.py | head", f"S={ROOT}/vnext-tools; ▶python $S/a.py | head",
+             f'R={ROOT}; S="$R/vnext-tools"; ▶python "${{S}}/a.py" | head', f"PY=python; ▶$PY {path} | head",
+             f"# don't cut\n▶{tool} | head", f"ls # don't\n▶{tool} | head", f"cat > o.txt <<'EOF'\nit's text\nEOF\n▶{tool} | head",
+             f"cat <<-EOF\n\tit's text\n\tEOF\n▶{tool} | head", f"cat <<A; cat <<B\nA's\nA\nB's\nB\n▶{tool} | head", f"cat <<<EOF\n▶{tool} | head",
+             f"echo $'it\\'s'; ▶{tool} | head", f"▶{tool} --n ${{x%;}} | head", f"echo x |\n▶{tool} --file - | head",
+             f"▶{tool} | LC_ALL=C grep x", f"▶{tool} | {{ head -5; }}", f"▶{tool} | sed -ne 1,5p", f"▶{tool} | sed -E -n 1p", f"▶{tool} | awk -F: 'NR<5'",
+             f"▶{tool} | awk '{{print}} NR==5{{exit}}'", f"▶{tool} | egrep x", f"▶{tool} | /usr/bin/head -5", f"▶{tool} | cat | head")
+    wrong = [line for line in forms if retry_of(ask(line.replace("▶", "")) or "") != line.replace("▶", f"{SWITCH}=off ")]
+    case("㉘ обёртки с ключами, функция, ветка case, путь в переменной, примечание и here-document выше — ОТКАЗ, слово обхода на месте",
+         not wrong, f"строк {len(forms)}; неверно: {' · '.join(map(repr, wrong)) or 'таких нет'}", differ=True)
+
+    # ㉙ ВСТРЕЧНЫЙ к ㉘: оболочка этого не исполняет, вызвана другая программа или режет не то, что названо.
+    whole = (f"cat > o.md <<'EOF'\n{tool} | head -5\nEOF", f"cat > o.md <<EOF\n\tEOF\n{tool} | head -5\nEOF\nls", f"{tool}  # не режь: | head", f"python - {path} <<'PY' | head -5\nprint(1)\nPY",
+             f'{tool} | python -c "import sys; tail = sys.stdin.read()"', f"{tool} | jq '.a|tail'", f"{tool} | tee 'a|head.txt'", f"{tool} | HEAD=1 cat",
+             f"{tool} | head-x", f"python {ROOT}/my-vnext-tools/a.py | head", f"{tool} | sed s/a/n/", f"{tool} | awk '{{print \"NR=\" NR}}'",
+             f"S={ROOT}/vnext-tools; ls $S/a.py | head", f"S={ROOT}/other; python $S/a.py | head", f"nice $(echo cat) {path} | head")
+    refused_whole = [line for line in whole if ask(line)]
+    case("㉙ ВСТРЕЧНЫЙ: команда — текст, примечание или чужая программа, вывод не режут — молчит", not refused_whole,
+         f"строк {len(whole)}; отказано зря: {' · '.join(map(repr, refused_whole)) or 'таких нет'}", differ=True)
+
+    # ㉚ ПРЕДЕЛЫ, названные в шапке обработчика. Узнал один из них — поправь шапку и описание выпуска.
+    unseen = (f'bash -c "{tool} | head"', f"({tool}) | head", f"for r in A B; do {tool}; done | head", f"echo $({tool}) | head", f"{tool} | (head -5)",
+              f"{tool} | while read -r l; do echo $l; done | head", f"head <({tool})", f"{tool} > o.txt; head o.txt", f"W=$({tool}); echo $W | head",
+              f"cd {ROOT}/vnext-tools && python a.py | head", f"cat <<EOF\n$({tool} | head)\nEOF", f"{tool} | sed 5q", f"{tool} | cut -c1-80",
+              f"{tool} | python -c 'print(input()[:9])'")
+    seen = [line for line in unseen if ask(line)]
+    case("㉚ ⛔ ЗНАЕМ, ЧТО НЕ ЛОВИМ, и где отказываем зря: пределы из шапки обработчика", not seen and ask(f"{tool} > o.txt | head"),
+         f"строк {len(unseen) + 1}; узнаны: {' · '.join(map(repr, seen)) or 'таких нет'}")
+
+    # ㉛ ДЛИННАЯ КОМАНДА: entry.py ждёт обработчика недолго, а не дождавшись — пропускает. Повтор $a$a без предела съел бы память.
+    long_ones = (f"{'cat x | ' * 3000}{tool} | head", f"a=x; {'a=$a$a; ' * 40}{tool} | head", f"env {'-u x ' * 20000}{tool} | head", f"{'do ' * 20000}{tool} | head",
+                 f"echo {'$' * 20000}; {tool} | head", f"cat <<E\n{'строка ' * 20000}\nE\n{tool} | head")
+    begun = time.monotonic()
+    missed = [line[:30] for line in long_ones if not ask(line)]
+    spent = time.monotonic() - begun
+    case("㉛ команды в десятки тысяч знаков разобраны за секунды", not missed and spent < LONG_S,
+         f"строк {len(long_ones)}, предел {LONG_S} с; пропущены: {' · '.join(missed) or 'таких нет'}", differ=True)
     return list(dict.fromkeys(FAILED))
 
 
 # что сломано · образец в pipe_output.py · замена · случай, который обязан не пройти
 BREAKS = (
     ("граница команд забыта: || читается как звено", '            if double or ch != "|":', '            if ch != "|":', "⑫"),
-    ("путь инструмента ищется где угодно в звене", "            return True\n        if word.lower()",
-     "            return True\n        if TOOL.search(link):\n            return True\n        if word.lower()", "⑬"),
+    ("путь инструмента ищется где угодно в звене", "    return bool(TOOL.match(word))", "    return any(TOOL.match(part) for part in words(link))", "⑬"),
     ("слово обхода из команды не читается", "            if name == SWITCH and switched_off(value):", "            if False:", "㉒"),
     ("слово обхода вписано в начало строки, а не перед вызовом",
      "places.append(start + lead)", "places.append(0)", "㉒"),
     ("подстановка не открывает команду", 'two == "$(" or ch == "`") or not quote and ch == "("', 'ch == "`")', "㉕"),
     ("обратные кавычки не открывают команду", '(two == "$(" or ch == "`") or', '(two == "$(") or', "㉖"),
-    ("подстановка в двойных кавычках не видна", """if quote != "'" and (two""", "if not quote and (two", "㉖"),
-    ("подстановка в одинарных кавычках исполняется", """if quote != "'" and (two""", "if (two", "㉕"),
+    ("подстановка в двойных кавычках не видна", """if quote in ("", '"') and (two""", "if not quote and (two", "㉖"),
+    ("подстановка в одинарных кавычках исполняется", """if quote in ("", '"') and (two""", "if (two", "㉕"),
     ("скобка в кавычках открывает команду", 'or not quote and ch == "("', 'or ch == "("', "㉖"),
-    ("на месте подстановки в звене снаружи ничего нет", "                shown.append(HOLE)\n", "", "㉕"),
+    ("на месте подстановки в звене снаружи ничего нет", """                shown.append(HOLE if ch == "(" else "$" + HOLE)\n""", "", "㉕"),
+    ("подстановка после слова принята за начало функции", 'HOLE if ch == "(" else "$" + HOLE', "HOLE", "㉙"),
     ("экранированная кавычка закрывает строку", """if ch == "\\\\" and quote != "'":""", "if False:", "㉗"),
     ("перенос строки за обратной чертой — часть слова", """"  " if two == "\\\\\\n" else """, "", "㉗"),
     ("труба в конце строки конвейер не продолжает", """if ch == "\\n" and links and not "".join(shown).strip():""", "if False:", "㉗"),
     ("|& читается как фоновый запуск", """ or two == "|&" else 1""", " else 1", "㉗"),
-    ("слова циклов и условий — чужая команда", "(?:time|do|then|else|elif|if|while|until|!|\\{)", "(?:time)", "㉗"),
-    ("вложенный вызов сдвигает место внешнего", "return cutter, sorted(places)", "return cutter, places", "㉗"),
+    ("слова циклов и условий — чужая команда", "|do|then|else|elif|if|while|until|!|", "|", "㉗"),
+    ("функция не узнана", r"|[\w.-]+\s*\(\)", "", "㉘"),
+    ("функция со словом function не узнана", r"|function\s+\S+", "", "㉘"),
+    ("ветка case не узнана", r"|[^\s()]+\))", ")", "㉘"),
+    ("time с ключом — чужая команда", r"time(?:\s+-p)?", "time", "㉘"),
+    ("ключи обёртки прячут вызов", "elif wrapped and WRAPPER_ARGUMENT.fullmatch(rest[0]):", "elif False:", "㉘"),
+    ("значение ключа обёртки принято за программу", "taken = 2 if rest[0] in WRAPPER_VALUE_FLAGS else 1", "taken = 1", "㉘"),
+    ("перенаправление перед программой прячет вызов", "elif REDIRECT.fullmatch(rest[0]):", "elif False:", "㉘"),
+    ("имя файла, стоящее после знака отдельно, принято за программу", "taken = 1 if REDIRECT.fullmatch(rest[0])[1] else 2", "taken = 1", "㉘"),
+    ("номер версии в имени Python не узнан", r"(?:python|pypy|py)[\d.w]*", "(?:python|pypy|py)w?", "㉘"),
+    ("знак ввода вплотную к пути прячет вызов", r"\.py(?=$|[<>])", r"\.py$", "㉘"),
+    ("папка внутри каталога инструментов не узнана", r"(?:[\\/]+[\w.-]+)+\.py", r"[\\/]+[\w.-]+\.py", "㉘"),
+    ("каталог с похожим именем принят за каталог инструментов", r'TOOL = re.compile(r"(?:.*[\\/])?', 'TOOL = re.compile(r"(?:.*)?', "㉙"),
+    ("путь в переменной не прочитан", "    return VARIABLE.sub(", "    return word or VARIABLE.sub(", "㉘"),
+    ("путь после «python -» принят за программу", 'elif word == "-" or not', "elif not", "㉙"),
+    ("апостроф примечания прячет команды ниже", 'if ch == "#" and', 'if ch == "" and', "㉘"),
+    ("текст here-document читается как команды", "texts.append(text.groups())", "pass", "㉙"),
+    ("конец here-document с отступом не узнан", '(line.lstrip("\\t") if texts[0][0] else line)', "line", "㉘"),
+    ("отступ снят там, где оболочка его не снимает", '(line.lstrip("\\t") if texts[0][0] else line)', 'line.lstrip("\\t")', "㉙"),
+    ("<<< принят за here-document", "(?<!<)<<(?!<)", "<<", "㉘"),
+    ("кавычка внутри $'…' закрывает строку", """if not quote and two == "$'":""", "if False:", "㉘"),
+    ("знаки внутри ${…} рвут команду", "            if braced:\n", "            if False:\n", "㉘"),
+    ("слово обхода встало до перевода строки", "shown.append(ch)        # строка кончилась", "pass        # строка кончилась", "㉘"),
+    ("режущая узнана только первым словом звена", "command(link[LEAD.match(link).end():], known)", "command(link, known)", "㉘"),
+    ("режущая с путём не узнана", r're.split(r"[\\/]", name.lower())[-1]', "name.lower()", "㉘"),
+    ("sed и awk режут всегда", '    return "" if needs else name\n', "    return name\n", "㉙"),
+    ("ключ -n в связке не узнан", "-(?=[a-zA-Z]*n)[a-zA-Z]+", "-n", "㉘"),
+    ("номер строки awk узнан только в начале программы", r'r".*\bF?NR', 'r"F?NR', "㉘"),
+    ("слово NR= в печати awk принято за отбор строк", "(?:[<>]|==)", "[<>=]", "㉙"),
+    ("обрезку ищут заново для каждого звена", "next(filter(None, cuts[i + 1:]), \"\")",
+     "next(filter(None, [cutter(tail, known) for _start, tail in links[i + 1:]]), \"\")", "㉛"),
+    ("вложенный вызов сдвигает место внешнего", "return cut_by, sorted(places)", "return cut_by, places", "㉗"),
     ("слово обхода отпускает, где бы ни стояло", "    if not places:\n", '    if not places or f"{SWITCH}={OFF}" in cmd:\n', "㉓"),
     ("обработчик не объявляет событие", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PostToolUse": "Bash"}', "㉔"),
     ("останавливают и в PowerShell", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PreToolUse": "Bash|PowerShell"}', "㉔"),

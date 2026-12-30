@@ -45,6 +45,7 @@ kit.SWITCH_ENV = SWITCH_ENV
 kit.DROP_ENV = kit.DROP_ENV | {SWITCH_ENV}
 OWNER, OTHER, THIRD = kit.OWNER, kit.OTHER, kit.THIRD      # ALPHA — хозяин карточек, BETA и GAMMA — другие роли
 ANYONE = f"любая роль, кроме {OWNER}"
+UNOWNED = "любая роль (хозяина у карточки нет)"
 
 NOTHING_NEW = "🆕 нового на твоих карточках нет (окно 30 суток)"
 NEW_HEAD = "🆕 НОВОЕ НА ТВОИХ КАРТОЧКАХ: "
@@ -84,6 +85,10 @@ SERVICE_BREAKS = {
     "reviewer-guessed": (
         TURN, ": AnyBut(card.Owner),\n", ": BiteBroken(\"reviewer-guessed\") ? card.Owner : AnyBut(card.Owner),\n",
         {"①", "㉑"}),
+    "unowned-blank": (
+        TURN, "PyText.Upper(owner) : NoOwner", "PyText.Upper(owner) : BiteBroken(\"unowned-blank\") ? \"\" : NoOwner", {"①"}),
+    "unowned-excluded": (
+        TURN, "=> owner == NoOwner ? NoOwner", "=> owner == NoOwner && !BiteBroken(\"unowned-excluded\") ? NoOwner", {"①"}),
     "claim-never-expires": (
         TURN, "            if (until is null || ", "            if (BiteBroken(\"claim-never-expires\") || until is null || ", {"②"}),
     "release-not-returned": (
@@ -162,7 +167,7 @@ BREAK_NAMES = list(SERVICE_BREAKS) + list(CLIENT_BREAKS)
 
 CASE_NAMES = {
     "①": "состояния: открыта — у хозяина; на приёмке — у приёмщика или «любая роль, кроме хозяина»; ждёт слова — у владельца; "
-         "заблокирована — «неизвестно» и причина; заморожена и закрыта — хода нет",
+         "заблокирована — «неизвестно» и причина; заморожена и закрыта — хода нет; хозяина нет — у любой роли",
     "②": "взятие: до срока ход у взявшей; срок вышел — туда, куда велит состояние, «истекло без итога»",
     "③": "снятие взятия: по состоянию, а на приёмке чужой рукой — к хозяину",
     "④": "«принято» — ход у хозяина, осталось закрыть",
@@ -234,8 +239,8 @@ def told(checks: list, *runs) -> tuple:
 
 
 def turns(run, where: Path, db: Path) -> dict:
-    """«ход: …» у каждой карточки хозяина из list — номер → чей."""
-    r = run.backlog(where, db, "list", "--role", OWNER, "--status", "all")
+    """«ход: …» у каждой карточки из list — номер → чей."""
+    r = run.backlog(where, db, "list", "--status", "all")
     found = (re.match(r"  \S*#(\d+) .*· ход: (.+)$", line) for line in r.out.splitlines())
     return {int(m[1]): m[2].removesuffix(" (ты)") for m in found if m}
 
@@ -276,6 +281,8 @@ def case_states(run) -> tuple:
         ("заблокирована", "неизвестно", "заблокирована: «жду BETA»", moved("blocked"), {"status": "blocked", "reason": "жду BETA"}),
         ("заморожена", "нет", None, moved("frozen"), {"status": "frozen"}),
         ("закрыта", "нет", None, [*moved("done"), claim(200, OTHER, -60)], {"status": "done"}),
+        ("хозяина нет", UNOWNED, "заведена, с ", [], {"owner": ""}),
+        ("хозяина нет, на приёмке", UNOWNED, None, [SENT], {"status": "in_review", "owner": ""}),
     ])
 
 
