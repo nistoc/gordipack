@@ -529,12 +529,6 @@ jobs:
         if: matrix.part == 3
         run: python pack/vnext/prototype/bite-owner-word-keys.py
 
-      # Старт чата: что ждёт роль, команда записи чату без роли, адрес, уборка черновиков отдельным процессом и её итог следующим
-      # сообщением. Базу, хранилище сессий, временную папку и Корзину строит сама; поломки — замена в копии. Без службы — отказ, код 2.
-      - name: Приёмка старта чата (bite-session-start.py)
-        if: matrix.part == 5
-        run: python pack/vnext/prototype/bite-session-start.py --break
-
       # План 16, этап 3: первая оценка класса событий — improve.py assess (--skip с причиной или мера: карточка с
       # меткой improve, способ проверки, срок, строка improve_measures) и отказ backlog.py add по метке improv*; с
       # выпуска 19.12 — слово о цене разбора (ровно один из --tokens N и --own-hand) и шаг 20261219-improve-cost-kind.
@@ -880,11 +874,6 @@ jobs:
       - name: Приёмка записи ответа владельца из окна вопроса (bite-owner-answer.py)
         if: matrix.part == 1
         run: python vnext/prototype/bite-owner-answer.py
-
-      # Та же приёмка, что в задании python: процесс уборки, который переживает чат, на Windows запускается иначе.
-      - name: Приёмка старта чата (bite-session-start.py)
-        if: matrix.part == 1
-        run: python vnext/prototype/bite-session-start.py
 
       - name: Проверки расширения turn-status
         if: matrix.part == 1

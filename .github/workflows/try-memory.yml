@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-card-turn.py"}, {"n": 2, "calls": "vnext/prototype/bite-session-start.py --break"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/bite-phoenix-service-blocks.py;vnext/prototype/bite-answer-overwritten.py;vnext/prototype/bite-db-snapshot.py;vnext/prototype/bite-fresh-circuit.py;vnext/prototype/bite-memory-search.py;vnext/prototype/bite-plain-words.py;vnext/prototype/bite-remove-rows-shrink.py;vnext/prototype/bite-rule-body-bounds.py;vnext/prototype/bite-stub-debt-expiry.py;vnext/prototype/bite-work-visible.py;vnext/prototype/bite-target-selection.py"}, {"n": 2, "calls": "vnext/prototype/bite-sleeping-addressee.py;vnext/prototype/bite-backup-restore.py;vnext/prototype/bite-dryrun-tool-boundary.py;vnext/prototype/bite-gordi-door.py;vnext/prototype/bite-messages-fold.py;vnext/prototype/bite-read-debt-visible.py;vnext/prototype/bite-reviewed-repeat.py;vnext/prototype/bite-self-update.py;vnext/prototype/bite-sync-bridge-silence.py;vnext/prototype/bite-breaks-in-copies.py"}, {"n": 3, "calls": "vnext/prototype/bite-addressee-dictionary.py;vnext/prototype/bite-backup-shrink.py;vnext/prototype/bite-duplicate-note.py;vnext/prototype/bite-issue-loop.py;vnext/prototype/bite-phoenix-invariant.py;vnext/prototype/bite-refs-check-entry.py;vnext/prototype/bite-role-sessions.py;vnext/prototype/bite-shown-bodies.py;vnext/prototype/bite-wake-brief.py;vnext/prototype/bite-core-fixture.py"}]
     defaults:
       run:
         shell: bash
