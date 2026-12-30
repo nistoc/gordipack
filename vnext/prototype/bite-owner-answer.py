@@ -185,6 +185,8 @@ CLIENT_BREAKS = {
     "no-line-without-words": (HANDLER, "    if given == []:\n", "    if not given:\n", "⑲"),
     "silence-printed": (HANDLER, " and not w.lstrip().startswith(SILENCE)", "", "⑲"),
     "long-answer-whole": (HANDLER, "        if len(words) > WORDS_LIMIT:\n", "        if False:\n", "⑲"),
+    "second-folder-without-a-look": (HANDLER, "if second and (second / name).is_file():", "if second:", "⑳"),
+    "widest-by-spaces": (HANDLER, "max((p.strip() for words", "max((p for words", "⑳"),
     "chat-number-whole": (HANDLER, "else session[:8]", "else session", "⑲"),
     "first-of-two-roles": (HANDLER, "found[0] if len(found) == 1 else", "found[0] if found else", "⑲"),
     "minute-without-reserve": (HANDLER, "AHEAD = dt.timedelta(seconds=2)", "AHEAD = dt.timedelta(0)", "⑳"),
@@ -237,7 +239,8 @@ CASE_NAMES = {
          "команда сверки находит ответ в записи чата",
     "⑲": "ответа в событии нет — готовая строка с одним часом; ответ только во входе инструмента — взят оттуда; длинный — "
          "куском; окно закрыто без ответа — строки нет; у чата без роли, с двумя ролями и без службы — первые знаки его номера",
-    "⑳": "таблица границ: что считается ответом; минута на краю часа и суток; длина ровно в предел и на знак больше; кусок для команды",
+    "⑳": "таблица границ: что считается ответом; минута на краю часа и суток; длина ровно в предел и на знак больше; кусок для команды; "
+         "второй каталог назван, а программы в нём нет",
 }
 
 
@@ -721,7 +724,9 @@ sys.path[:0] = [sys.argv[1], sys.argv[1] + "/hooks"]
 import owner_answer as h
 heard, lines = json.loads(open(sys.argv[2], encoding="utf-8").read())
 at = lambda text: datetime.datetime.fromisoformat(text + "+00:00")
-print(json.dumps([[h.answers_of(e) for e in heard], [h.ready_lines(g, "чат", "find.py", at(now)) for g, now in lines]]))
+h.mezo_wall.__file__ = sys.argv[3]          # отсюда обработчик ищет файл путей и свои программы
+print(json.dumps([[h.answers_of(e) for e in heard], [h.ready_lines(g, "чат", "find.py", at(now)) for g, now in lines],
+                  h.program("find-owner-word.py")]))
 """
 
 
@@ -742,16 +747,21 @@ def case_ready_table(run) -> tuple:
             (["я" * 301], day + "00", "я" * 300 + " …", "я" * 60, "2026-03-01 10:20"),
             (["я" * 60 + "ю"], day + "00", "я" * 60 + "ю", "я" * 60, "2026-03-01 10:20"),
             (['да "нет, потом" $HOME'], day + "00", 'да "нет, потом" $HOME', "потом", "2026-03-01 10:20"),
+            (['да"       "нет'], day + "00", 'да" "нет', "нет", "2026-03-01 10:20"),
             (["%"], day + "00", "%", "<слова>", "2026-03-01 10:20")]
     where = run.root / "table"
-    where.mkdir()
+    own = where / CONTOUR / ".mezosync"
+    (own / "local").mkdir(parents=True)     # второй каталог назван, а программы в нём нет
+    (own / "local" / "paths.json").write_text(json.dumps({"prototype_install_dir": "второй"}), encoding="utf-8")
     (where / "probe.py").write_text(PROBE, encoding="utf-8")
     (where / "table.json").write_text(json.dumps([[e for e, _ in heard], [[g, now] for g, now, *_ in said]]), encoding="utf-8")
-    r = kit.run_py(where / "probe.py", [run.scripts("real"), where / "table.json"], env=run.env(where), cwd=where)
+    r = kit.run_py(where / "probe.py", [run.scripts("real"), where / "table.json", own / "scripts" / "mezo_wall.py"],
+                   env=run.env(where), cwd=where)
     if r.code:
         return False, f"таблица не прочтена: код {r.code}{kit.tail(r)}"
-    got_heard, got_said = json.loads(r.out)
-    return told(*((f"ответы события {e}: {got}, а не {want}", got == want) for (e, want), got in zip(heard, got_heard)),
+    got_heard, got_said, finder = json.loads(r.out)
+    return told((f"во втором каталоге программы нет — названа своя: {finder}", Path(finder) == own / "scripts" / "find-owner-word.py"),
+                *((f"ответы события {e}: {got}, а не {want}", got == want) for (e, want), got in zip(heard, got_heard)),
                 *((f"строки для {str(g)[:40]} в {now}: {got[1:]}",
                    got[1:] == [f"чат чат {at} UTC, «{words}»", f'Сверить с записью чата: python "find.py" --слово "{piece}" --за {at[:10]}'])
                   for (g, now, words, piece, at), got in zip(said, got_said)))

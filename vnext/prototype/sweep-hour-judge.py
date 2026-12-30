@@ -162,7 +162,7 @@ print(f"случаев в суде {len(ORDER)} из {len(slow)}: {''.join(ORDER
 def alive():
     return all(one(c)[0] for c in ORDER)
 if MODE == "breaks":
-    want, bad = [n for n in b.BREAKS if b.BREAKS[n][0] == b.JUDGE and (len(sys.argv) < 4 or n in sys.argv[3].split(","))], 0
+    want, bad = [n for n in b.BREAKS if b.BREAKS[n][0] == b.JUDGE and (len(sys.argv) < 4 or sys.argv[3].startswith("--") or n in sys.argv[3].split(","))][PART[0] - 1::PART[1]], 0
     for name in want:
         _f, old, new, expected = b.BREAKS[name]
         assert SRC.count(old) == 1, (name, SRC.count(old))
