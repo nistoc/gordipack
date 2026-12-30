@@ -419,6 +419,7 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
               f"{tool} | while read -r l; do echo $l; done | head", f"head <({tool})", f"{tool} > o.txt; head o.txt", f"W=$({tool}); echo $W | head",
               f"cd {ROOT}/vnext-tools && python a.py | head", f"cat <<EOF\n$({tool} | head)\nEOF", f"{tool} | sed 5q", f"{tool} | cut -c1-80",
               f"{tool} | python -c 'print(input()[:9])'", f'bash -c "{tool}" | head', f"{tool} > >(head)", f"f() {{ {tool}; }}; f | head", f"A=({tool}); ${{A[@]}} | head", f"for t in {ROOT}/vnext-tools/*; do $t | head; done",
+              f"for t in a.py; do python {ROOT}/vnext-tools/$t | head; done", f"for d in vnext-tools; do python {ROOT}/$d/a.py | head; done", f"python {ROOT}/vnext-tools/*.py | head",
               f"S={ROOT}; S+=/vnext-tools; python $S/a.py | head", f"python my\\ dir/vnext\\-tools/a.py | head", f"python my\\ dir/vnext-tools/a.py | head", f"flock f {tool} | head",
               f'F="my dir/vnext-tools/a.py"; python "$F" | head', f"timeout $((5*60)) {tool} | head", f"$p {tool} | head", f"python {path}.txt | head", f"h() {{ head -5; }}; {tool} | h")
     seen = [line for line in unseen if ask(line)]
