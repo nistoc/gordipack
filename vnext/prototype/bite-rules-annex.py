@@ -111,6 +111,13 @@ def patch_force_disabled(src: str):
     return src.replace(old, new, 1), src.count(old)
 
 
+def patch_force_lost(src: str):
+    """ПОЛОМКА (В): ключ --annex-force разобран, а до cmd_annexes() не дошёл. Целится РОВНО в случай ①в."""
+    old = "                           args.annex_force)\n"
+    new = "                           False)\n"
+    return src.replace(old, new, 1), src.count(old)
+
+
 def patch_write_disabled(src: str):
     """ПОЛОМКА (Б): запись файла — не операция, а немая заглушка. place_annex() отчитывается
     об успехе, но диска не касается. Целится РОВНО в случаи ③/⑧ (успешная запись)."""
@@ -231,6 +238,29 @@ def main() -> int:
               r1b.returncode == 0 and expect_text in r1b.stdout,
               f"код {r1b.returncode} · текст приложения пакета найден в выводе: "
               f"{expect_text in r1b.stdout}")
+
+    # ── ①в ТА САМАЯ КОМАНДА, что названа в документе выпуска: программа с ключами, а не её функция (⑧ и ⑨ зовут функцию) ──
+    rfp_py, own_text = fresh_path / "scripts" / "rules-from-pack.py", "приложение, которое контур правил сам\n"
+
+    def annexes(*keys) -> tuple[int, str]:
+        annex_file_1.write_text(own_text, encoding="utf-8")
+        run = subprocess.run([sys.executable, str(rfp_py), "--annexes", *keys], capture_output=True, text=True, timeout=120,
+                             env=mezo_stand.stand_env(fresh_path.parent))
+        return run.returncode, annex_file_1.read_text(encoding="utf-8")
+
+    write = ("--actor", "COORD", "--apply")
+    shown, kept, forced = annexes("--annex-force"), annexes(*write), annexes("--annex-force", *write)
+    ok &= case("①в rules-from-pack.py --annexes: своё приложение цело без --annex-force и без --apply, с обоими — пакетное",
+              shown == kept == (0, own_text) and forced == (0, expect_text),
+              f"коды {shown[0]} · {kept[0]} · {forced[0]}; своё цело: {shown[1] == own_text} · {kept[1] == own_text}; "
+              f"стало пакетным: {forced[1] == expect_text}")
+    whole = rfp_py.read_bytes()
+    broken, n = patch_force_lost(whole.decode("utf-8").replace("\r\n", "\n"))
+    rfp_py.write_text(broken, encoding="utf-8")
+    lost = annexes("--annex-force", *write)
+    rfp_py.write_bytes(whole)
+    ok &= case("①г ПОЛОМКА (В) «ключ не дошёл» проваливает ровно случай ①в", n == 1 and lost == (0, own_text),
+              f"мест подмены {n} · код {lost[0]} · приложение {'своё (поломка поймана бы случаем ①в)' if lost[1] == own_text else 'пакетное'}")
 
     # ── ② --show: одна строка «приложение в пакете» — есть/нет ─────────────────────────
     key_yes, key_no = PREFIX + "has-annex", PREFIX + "no-annex"

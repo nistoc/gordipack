@@ -259,7 +259,7 @@ def nobody(s: Stand) -> None:
         "одна строка": len(unknown.splitlines()) == 1 and unknown.startswith(START),
         "роль назначает владелец": "Роль назначает владелец" in unknown and "--role <РОЛЬ>" in unknown and "--owner-word" in unknown,
         "без его слова чат роль не берёт": alone.returncode == by_owner.returncode == 2 and kept and "Роль чату назначает владелец" in alone.stdout,
-        "в отказе — форма ключа": '--owner-word "«' in alone.stdout,
+        "в отказе — форма ключа, с датой и часом": '--owner-word "«' in alone.stdout and '» ГГГГ-ММ-ДД ЧЧ:ММ UTC"' in alone.stdout,
         "в тексте для нового чата — тоже": newcomer.returncode == 0 and '--owner-word "«' in newcomer.stdout,
         "и без номера сессии в команде — тоже отказ": short.returncode == 2 and "Роль чату назначает владелец" in short.stdout,
         "слова, которых в записи чата нет, не приняты": unsaid.returncode == 2,
@@ -858,7 +858,7 @@ def brief(s: Stand) -> None:
         "ждать нечего — строк нет": calls not in calm and folders not in calm and "НЕ ПРОЧИТАН" not in calm + waiting + mine + theirs,
         "объявления названы, с часом самого раннего": f"{calls}2, самое раннее от {earliest} UTC" in waiting, "подтвердила — строка ушла": done.returncode == 0 and calls not in after,
         "координатору — две папки": f"{folders}2 " in mine, "остальным — ни слова": folders not in theirs,
-        "команда показывает размер каждой": listed.returncode == 0 and OLD_CHAT in listed.stdout and second in listed.stdout})
+        "команда показывает размер каждой": listed.returncode == 0 and all(re.search(rf"≈[\d.]+ [ГМ]Б · {chat} ", listed.stdout) for chat in (OLD_CHAT, second))})
 
 
 CASES = {"①": nobody, "②": quiet, "③": feed, "④": sleep_bounds, "⑤": pieces, "⑥": broadcasts, "⑦": general_run, "⑧": new_number,
@@ -882,6 +882,8 @@ BREAKS = (
     ("чат, который не чистили, принят за очищенный", HANDLER, "(alive if cleared else here)", "alive", "①"),
     ("идущая сессия из двух записей не взята", HANDLER, "if s.session_id == store.current_session] or here", "if False] or here", "⑨"),
     ("роль, что ещё ни за кем, берётся без слова", TAKE, "if previous is not None and ((previous[6]", "if previous is None or ((previous[6]", "①"),
+    ("в форме ключа нет даты и часа", TAKE, 'дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC"\'', 'дословно»"\'', "①"),
+    ("команда размера папок не показывает", FOLDERS, "{size_words(scan.size, scan.disk, approx=True):>10} · {name}", "{name}", "⑳"),
     ("слово владельца с записью чата не сверено", TAKE,
      "owner_hour.mark_of(a.owner_word, db=db_path, script_file=__file__, reason=a.word_hour_reason, sample=OWNER_WORD_FORM)", '""', "①"),
     ("роль берётся без слова ключом --source owner", TAKE, 'if not chat or a.source == "listing":', 'if not chat or a.source != "self":', "①"),

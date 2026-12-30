@@ -371,7 +371,32 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
              f"▶python -uX utf8 {path} | head", f"▶python 2>f {path} | head", f"▶python 2> f {path} | head", f"▶{tool} | head | wc -l",
              f"n=$(((1+(2<<1))*2))\n▶{tool} | head", f"n=$((2*(1<<2)))\n▶{tool} | head", f"for ((i=0;i<3;i++)); do ▶{tool} | head; done",
              f'PY="C:/Program Files/Python/python.exe"; ▶"$PY" {path} | head', f'▶timeout "$n" {tool} | head',
-             f"▶{tool} | xargs | head", f"▶{tool} | xargs -n1 echo | tail -3", f"▶{tool} | xargs printf x | head")
+             f"▶{tool} | xargs | head", f"▶{tool} | xargs -n1 echo | tail -3", f"▶{tool} | xargs printf x | head",
+             # каждое слово перечней: обёртки, их ключи со значением, режущие, слова языка
+             *(f"▶{w} {tool} | head" for w in ("nohup", "sudo", "exec", "uv run", "poetry run", "pipenv run", "npx", "winpty", "ionice -c 3", "eval", "env time",
+                                              "timeout --signal KILL 5", "timeout -s KILL 5", "timeout 0.55m", "env --unset X", "env -C /x", "env --chdir /x", "FOO=off")),
+             f"▶env -i {path} x | head", f"▶xargs -a f {tool} | head", f"▶{tool} | xargs -I {{}} echo {{}} | head", f"▶{tool} | xargs -d , echo | head",
+             *(f"▶{tool} | {c}" for c in ("more", "less", "rg x", "findstr x", "select-string x", "mawk 'NR<5'")), f"▶pypy {path} | head", f"▶py -3 {path} | head",
+             f"if a; then b; else ▶{tool} | head; fi", f"if a; then b; elif ▶{tool} | grep -q x; then c; fi", f"while ▶{tool} | grep -q x; do b; done",
+             f"until ▶{tool} | grep -q x; do b; done", f"! ▶{tool} | grep -q x", f"time  -p ▶{tool} | head", f"function  run {{ ▶{tool} | head; }}; run",
+             f"run() {{ ▶{tool} | head; }}; run", f'case  "x y"z  in "x y"z) ▶{tool} | head;; esac',
+             # переменные: имя с цифрой и длиннее знака, `-` без `:`, `%/*`; путь без каталога впереди
+             f"f() {{ local S={ROOT}/vnext-tools; ▶python $S/a.py | head; }}; f", f"readonly S1={ROOT}/vnext-tools; ▶python $S1/a.py | head",
+             f"DIR={ROOT}/vnext-tools; ▶python ${{DIR}}/a.py | head", f"▶python ${{S-{ROOT}/vnext-tools}}/a.py | head", f"▶python ${{A:-vnext-tools/a.py}} | head",
+             f"S={ROOT}/vnext-tools/a.py; ▶python ${{S%.bak}} | head", f"▶{tool} --n ${{x%$y;}} | head", f"echo ${{x:-$(▶{tool} | head -1)}}",
+             # перенаправления: слово за ними — своё имя, а не файл; `&` в них команду не рвёт
+             f"▶python <in.txt {path} | head", f"▶python 2>> f {path} | head", f"▶2>err.txt {path} x | head", f"▶2> err.txt {path} x | head",
+             f"▶{tool} 2>&- | head", f"▶{tool} <&- | head", f"ls;▶2>err.txt {tool} | head", f'▶timeout "$n" {path} x | head',
+             # кавычки, обратная черта и примечание: где кончается слово и где — команда
+             f"echo 'a\\'; ▶{tool} | head", f"W=$(echo ')'; ▶{tool} | head -1)", f"echo '${{x'; ▶{tool} | head; echo '}}'", f'echo "$\'"; ▶{tool} | head',
+             f"echo $'\\'a'; ▶{tool} | head", f"echo a#b; ▶{tool} | head", f"echo \\';▶{tool} | head", f"▶X=it\\'s {tool} | head", f"▶{tool} | head -5\nls", f"ls&&▶{tool} | head",
+             f'▶X=a\\"b {tool} | head', f'▶{tool} --n "${{x:-"a;b"}}" | head',
+             # here-document: метка в двойных кавычках, с обратной чертой, вплотную к `>`; пустая строка в тексте; внутри скобок и `$(( $( … ) ))`
+             f'cat <<"A B"\nit\'s text\nA B\n▶{tool} | head', f"cat <<\\EOF\nit's\nEOF\n▶{tool} | head", f"cat <<E>o.txt\nit's\nE\n▶{tool} | head", f"cat <<E\nit's\n\nE\n▶{tool} | head",
+             f"(cat <<E\nit's\nE\n▶{tool} | head)", f"echo $(( $(cat <<E\nit's\nE\n▶{tool} | head) ))",
+             f"cat <<-A <<B\nit's\n\tA\nB\n▶{tool} | head", f"cat <<E && ▶{tool} -a 'x' | head\nit's\nE",
+             f"cat <<E && ▶{tool} -a \"x\" | head\nit's\nE", f"cat <<'E' && ▶{tool} -a 'x' | head\nit's\nE", f"cat <<\"E\" && ▶{tool} -a \"x\" | head\nit's\nE",
+             f'▶{tool} | head ""', f"▶&>a.txt {tool} | head", f"case 'a b' in x) ▶{tool} | head;; esac", f"case \"a 'b\" in x) ▶{tool} | head;; esac", f"x=`(cat <<E\nit's\nE\n▶{tool} | head)`", f"▶python <<-E {path} | head\n\tx\n\tE")
     wrong = [line for line in forms if retry_of(ask(line.replace("▶", "")) or "") != line.replace("▶", f"{SWITCH}=off ")]
     case("㉘ обёртки с ключами, функция, ветка case, путь в переменной, примечание и here-document выше — ОТКАЗ, слово обхода на месте",
          not wrong, f"строк {len(forms)}; неверно: {' · '.join(map(repr, wrong)) or 'таких нет'}", differ=True)
@@ -382,7 +407,9 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
              f"{tool} | head-x", f"python {ROOT}/my-vnext-tools/a.py | head", f"{tool} | sed s/a/n/", f"{tool} | awk '{{print \"NR=\" NR}}'",
              f"S={ROOT}/vnext-tools; ls $S/a.py | head", f"S={ROOT}/other; python $S/a.py | head", f"nice $(echo cat) {path} | head",
              f"cat > o.md <<'КОНЕЦ'\n{tool} | head -5\nКОНЕЦ", f"cat > o.md <<'==='\n{tool} | head -5\n===", f"cat > o.md <<EOF\n{tool} | head -5\nEOF; ls", f"W=$(cat <<EOF\n{tool} | head -5\nEOF)", f"python -mpy_compile {path} | head",
-             f"{tool} | xargs grep x", f"{tool} | xargs cat | head", f"timeout $X.py {tool} | head", f"{tool} | sha256sum | head -c 8", f"{tool} | wc -l | tail -1")
+             f"{tool} | xargs grep x", f"{tool} | xargs cat | head", f"timeout $X.py {tool} | head", f"{tool} | sha256sum | head -c 8", f"{tool} | wc -l | tail -1",
+             f"{tool} | md5sum | head -c 8", f"{tool} | sha1sum | head -c 8", f"my-python {path} | head", f"python -umpy_compile {path} | head",
+             f"python {ROOT}/vnext-tools/happy | head", f"S={ROOT}/vnext-tools | cat; python $S/a.py | head", f"S={ROOT}/vnext-tools/a.py; python ${{S/vnext-tools/other}} | head")
     refused_whole = [line for line in whole if ask(line)]
     case("㉙ ВСТРЕЧНЫЙ: команда — текст, примечание или чужая программа, вывод не режут — молчит", not refused_whole,
          f"строк {len(whole)}; отказано зря: {' · '.join(map(repr, refused_whole)) or 'таких нет'}", differ=True)
@@ -392,7 +419,8 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
               f"{tool} | while read -r l; do echo $l; done | head", f"head <({tool})", f"{tool} > o.txt; head o.txt", f"W=$({tool}); echo $W | head",
               f"cd {ROOT}/vnext-tools && python a.py | head", f"cat <<EOF\n$({tool} | head)\nEOF", f"{tool} | sed 5q", f"{tool} | cut -c1-80",
               f"{tool} | python -c 'print(input()[:9])'", f'bash -c "{tool}" | head', f"{tool} > >(head)", f"f() {{ {tool}; }}; f | head", f"A=({tool}); ${{A[@]}} | head", f"for t in {ROOT}/vnext-tools/*; do $t | head; done",
-              f"S={ROOT}; S+=/vnext-tools; python $S/a.py | head", f"python my\\ dir/vnext\\-tools/a.py | head", f"flock f {tool} | head")
+              f"S={ROOT}; S+=/vnext-tools; python $S/a.py | head", f"python my\\ dir/vnext\\-tools/a.py | head", f"python my\\ dir/vnext-tools/a.py | head", f"flock f {tool} | head",
+              f'F="my dir/vnext-tools/a.py"; python "$F" | head', f"timeout $((5*60)) {tool} | head", f"$p {tool} | head", f"python {path}.txt | head", f"h() {{ head -5; }}; {tool} | h")
     seen = [line for line in unseen if ask(line)]
     case("㉚ ⛔ ЗНАЕМ, ЧТО НЕ ЛОВИМ, и где отказываем зря: пределы из шапки обработчика", not seen and ask(f"{tool} > o.txt | head") and ask(f"{tool} | git hash-object --stdin | head"),
          f"строк {len(unseen) + 2}; узнаны: {' · '.join(map(repr, seen)) or 'таких нет'}")

@@ -9,7 +9,8 @@ r"""ПРИЁМКА: вызов Python без программы получает
   ③ ВСТРЕЧНЫЙ: Python назван, а не запущен, либо печатает своё и выходит — молчит
   ④ отказ называет вызов с его ключами, кроме -i, и печатает три формы; каждая из них проходит
   ⑤ команды во входе нет — молчит
-  ⑦ границы, названные в документе: вызов в кавычках, скобках, if, цикле и функции, «$PY -», «python -i файл» — проходит
+  ⑦ границы, названные в документе: вызов в кавычках, скобках, if, цикле и функции, «$PY -», «python -i файл» — проходит;
+     после `for((…))` с вводом снаружи, у `python ''` — лишний отказ
   ⑧ перебор форм со знаком ввода или вывода: обработчик судит их так же, как настоящий bash, где вместо Python стоит функция
   ⑥ через entry.py: отказ приходит ответом Claude Code; вызов с программой и та же команда в PowerShell — без ответа
 
@@ -51,6 +52,14 @@ WAITS = (
     "cd x  # don't wait\npython -", "python  # пояснение", "x=$(date); python -", "for x in a b; do ls; done; python -", "exec python -", "exec > a.txt; python -",
     "python -< /dev/null", "python</dev/null", '"C:/Program Files/py.exe"</dev/null', "python ->o.txt", "python&>o.txt", "python 2> err.txt",
     "ls;2>err.txt python -", "while read x; do ls; done<a.txt; python -",
+    # каждое слово перечней: обёртки, их ключи со значением, ключи Python
+    "nohup python -", "time python -", "sudo python -", "winpty python -", "timeout --signal KILL 5 python -", "timeout --foreground 1.25m python -",
+    "env --unset X python -", "env -C /x python -", "env --chdir /x python -", "pypy -", "python -W ignore -", "python -Wonce -", "python -Xfrozen_modules=off -",
+    "python >> o.txt", "python <> /dev/null",
+    # где кончается строка в кавычках, примечание, скобка, here-document; что закрывает `fi` и `esac`
+    "cat <<< x\npython -", "cat <<E>o.txt\nit's (\nE\npython -", "cat <<A <<B\nit's (\nA\nB\npython -", 'echo "a \\" ( b"; python -', "echo '(a'; python -", "cat > a.txt <<E\n\tE\nit's (\nE\npython -",
+    "x=`date`; python -", "echo \\(; python -", "ls # $(x \"\npython -", 'echo "(a"; python -', 'echo "$(echo \\"x\\")"; python -',
+    "if ls; then ls; fi; python -", "case $x in a) ls;; esac; python -", "echo if; python -", "exec-it.sh < a.txt; python -",
 )
 GIVEN = (
     "python a.py", "python -X utf8 -W ignore a.py -", "python -c 1", "python -Ic ''", "python -m pytest", "python -X importtime -c 1",
@@ -61,7 +70,7 @@ GIVEN = (
     "python - \"$(cygpath -w \"$X\")\" <<'EOF'\nprint(1)\nEOF", "exec < a.py; python -",
     "python -<<'EOF'\nprint(1)\nEOF", "python -<<EOF 2>&1 | tail\n1\nEOF", "python -X utf8 -<<-EOF\n\t1\n\tEOF", "py -3.12 -<<EOF\n1\nEOF",
     "python -<<<'print(1)'", "python -<a.py", 'python -<"$F"', "python -u<a.py", "python -u -<a.py > out.txt", "python3.12<a.py", "python -O<a.py",
-    "env -u HTTP_PROXY python -<a.py", "timeout 60 python -<a.py", "python 2>err.txt<a.py", "python >&2<a.py", "python &>o.txt<a.py", "exec<a.py; python -",
+    "env -u HTTP_PROXY python -<a.py", "timeout 60 python -<a.py", "python 2>err.txt<a.py", "python >&2<a.py", "python &>o.txt<a.py", "exec<a.py; python -", "exec 0< a.py; python -",
 )
 NOT_RUN = (
     "which python", "command -v python", "echo python -", "grep -n python a.txt", "pip install python", "python-config --libs", "python/build.sh -",
@@ -69,6 +78,7 @@ NOT_RUN = (
     "cat > a.sh <<EOF\npython\nEOF", "cat <<-EOF\n\tpython -\n\tEOF\nls", 'git commit -m "x\npython\ny"', "ls | xargs python",
     "cat > a.sh <<'EOF'\npython -\nEOF", "git commit -m \"$(cat <<'EOF'\npython\nEOF\n)\"", "cat > a.sh <<'END-1.2'\npython\nEND-1.2",
     "cat > a.sh <<'==='\npython -\n===", "cat > a.sh <<КОНЕЦ!\npython -\nКОНЕЦ!",
+    "timeout 5 ./gen.sh python -", "cat > a.sh <<E\n\tE\npython -\nE",
     "python --version", "python -V", "python -VV", "python3 -h", "py -0", "py -0p", "",
 )
 UNSEEN = (
@@ -78,7 +88,18 @@ UNSEEN = (
     "for x in a b; do if ls; then ls; fi; python -; done", "f() { cd x; python -; }", "f(){ cd x; python -; }",
     "f () { cd x; python -; }", "f () {\n  cd x\n  python -\n}", "function f () { cd x; python -; }",
     "case $x in\n  a) if ls; then ls; fi; python -;;\nesac", "case $x in a) if ls; then ls; fi; python -;; esac",
+    "until ls; do cd x; python -; done", "select x in a b; do cd x; python -; done", "build () { cd x; python -; }", "build(){ cd x; python -; }", "f  () { cd x; python -; }", "f (){ cd x; python -; }",
+    "if a; then if b; then c; fi; python -; fi", "if a; then b; else if c; then d; fi; python -; fi", "if a; then b; elif { c; }; python -; then d; fi",
+    "while ! { ls; }; do cd x; python -; done", "while time { ls; }; do cd x; python -; done", "echo 'a'; (python -)", "echo a#b; (python -)", "{ if ls; then ls; fi; python -; }",
     "command python -", "uv run python -", "! python -", "python - <a.py </dev/null", "python - {fd}<a.py", "x=$((1<<3))\npython -", 'cd "$(dirname "$0")"; python -',
+    "exec 3<a.py; python -", "exec < /dev/null; python -", "function f() {\n ls\n}\npython -", "x=${y:-(}; python -", "ls # <<EOF\npython -",
+    "cat > a.sh <<'E F'\nls\nE F\npython -", "python - < /dev/stdin", "python - <&0", "cat a.py | python - </dev/null", "python $OPTS -",
+    "python -uX utf8 -", "py -V:3 -", "python --",
+)
+HELD = (        # лишний отказ, названный в документе: программа подана снаружи либо вызов не ждёт, а кончится ошибкой
+    "for((i=0;i<1;i++)); do\n python -\ndone < a.py", "if((1)); then\n python -\nfi < a.py", "time -p {\n python -\n} < a.py",
+    "coproc {\n python -\n} < a.py", "(\ncase a in\n a) ls;;\nesac\npython -\n) < a.py", "if ls; then exec < a.py; fi\npython -",
+    "f () { exec < a.py; }; f; python -", "python - ${x:-(} < a.py", "python ''", "python -z", 'x="$(python -)"',
 )
 FORMS = "Повтори одной из этих форм:\n"
 # ⑧: вызов × знак × с пробелом и без. Список команд автора полон ровно настолько, насколько он догадлив; что сделает команда, знает bash
@@ -184,7 +205,9 @@ def judge(handler: Path, stand: Path, truth: dict[str, bool], entry: bool = True
          "непрочитанное — не повод запрещать")
 
     held = [cmd for cmd in UNSEEN if ask(cmd)]
-    case("⑦", "границы, названные в документе, верны: такой вызов проходит", not held, f"команд {len(UNSEEN)}; остановлены: {shown(held)}")
+    passed = [cmd for cmd in HELD if not ask(cmd)]
+    case("⑦", "границы, названные в документе, верны: такой вызов проходит, а такой получает лишний отказ", not (held or passed),
+         f"команд {len(UNSEEN)} и {len(HELD)}; остановлены: {shown(held)}; прошли: {shown(passed)}")
 
     wrong = [cmd for cmd, waits in truth.items() if bool(ask(cmd)) != waits]
     case("⑧", "формы со знаком ввода и вывода судятся так же, как их исполняет bash", bool(truth) and not wrong,
