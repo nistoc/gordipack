@@ -446,6 +446,13 @@ def live_with_two_bases(stand):
     live_contour(stand)
 
 
+def live_and_all_else(stand):
+    """Живой контур, служба в нём из других исходников, а среда не та: советы о службе и среде вели бы в живой."""
+    live_contour(stand)
+    contour_other_service(stand)
+    del stand.env["TEMP"]
+
+
 def stand_in_contour(stand):
     """Папка стенда лежит внутри другого контура: каталогу среды рядом со стендом места нет."""
     (stand.root / ".mezosync").mkdir()
@@ -641,6 +648,8 @@ STAND_CASES = {
     "ready": ("среда пуста: напечатанная команда ставит её целиком, повторный суд — годен", empty_environment, 2, EMPTY, [NO_BASE]),
     "ready-away": ("то же, когда дерево вне контура", empty_environment_away, 2, EMPTY, ["дерево лежит не внутри контура", NO_BASE]),
     "live": ("в контуре работали hooks чата — живой", live_contour, 2, ["контур {box} — живой"], []),
+    "live-env": ("живой контур со службой из других исходников, и среда не та: команд, которые его касаются, нет", live_and_all_else, 2,
+                 ["контур {box} — живой", "среда: TEMP: не задана"], []),
     "not-live": ("каталог меток есть, а hooks не работали — не живой", hooks_never_ran, 0, [], []),
     "older-scripts": ("scripts контура другой версии", older_tools(".mezosync/scripts", "probe_tool.py"), 2,
                       ["инструменты {box}/.mezosync/scripts другой версии, чем дерево: probe_tool.py"], []),
@@ -711,7 +720,7 @@ SAYS = {
     "tool-missing": [" → копия {tree}/scripts заново"],
     "bite-missing": [" → копия {tree}/vnext/prototype заново"],
     "no-contour": ['{{"container": "<папка, внутри которой лежит .mezosync/mezosync.db>"}}', "{tree}/vnext/local/paths.json"],
-    "no-contour-env": ["\nГотовая команда среды появится, когда найдётся контур."],
+    **{key: ["\nГотовая команда среды появится, когда найдётся годный контур."] for key in ("no-contour-env", "live-env")},
     "no-service": ["соберите: python {tree}/scripts/mezo_wall.py build"],
 }
 
@@ -1011,6 +1020,7 @@ BREAKS = {
     "служба не ищется": ("            return [(BAD, f\"служба: {e}\" + (f\" → {fix}\" if fix else \"\"))], None", "            return [(GOOD, f\"служба: {e}\")], TREE / 'x'",
                          ["no-service", "other-service", "origin-broken"]),
     "MEZO_CONTAINER не снимается": ('os.environ.pop("MEZO_CONTAINER", None)', 'os.environ.get("MEZO_CONTAINER")', ["container-set"]),
+    "советы и о живом контуре": ("return wrong, None ", "return wrong, container ", ["live-env"]),
     "живой контур годен": ("    if marks:", "    if False:", ["live", "live-two-bases"]),
     "метка — любой файл": ('.glob("ran-*")', '.glob("*")', ["not-live"]),
     "дерево вне контура молча": ("    if container not in TREE.parents:\n", "    if False:\n", ["away", "place-in-tree"]),
@@ -1205,7 +1215,7 @@ def run_stand_case(stand: Stand, key: str) -> list:
     faults += [f"нет слов «{words}»" for words in (expected(stand, w) for w in SAYS.get(key, [])) if words not in out]
     faults += [f"изменилось: {name}" for name in changed_since(before, stand.root)]
     ready = (out.splitlines() or [""])[-1]
-    if ready.startswith("unset ") != (any(w.startswith("среда: ") for w in bad) and key not in ("no-contour-env", "stand-in-contour")):
+    if ready.startswith("unset ") != (any(w.startswith("среда: ") for w in bad) and key not in ("no-contour-env", "live-env", "stand-in-contour")):
         faults.append(f"последняя строка — «{ready[:80]}»")
     if key.startswith("ready") and ready.startswith("unset "):
         set_environment(stand, ready.replace("<R>", stand.root.as_posix()))
