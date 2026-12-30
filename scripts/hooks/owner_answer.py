@@ -130,15 +130,17 @@ def ready_lines(given: list[str] | None, chat: str, finder: str, now: dt.datetim
     at = f"{now + AHEAD:%Y-%m-%d %H:%M} UTC"
     lines = ["Час ответа владельца, а не вопроса, — в готовой строке; её и ставь в записку, карточку или ключ программы:"]
     for words in given or ["слова владельца дословно"]:
-        if len(words) > WORDS_LIMIT and len(cut := words[:WORDS_LIMIT].rsplit(maxsplit=1)) > 1:        # слово пополам сверка не узнает
-            words = cut[0] + " …"
+        words = " ".join(words.split())
+        start = words[:WORDS_LIMIT].rpartition(" ")[0]          # слово пополам сверка не узнает, а в куске ей нужно четыре буквы или цифры
+        if len(words) > WORDS_LIMIT and len(re.findall(r"[^\W_]", start)) > 3:
+            words = start + " …"
         if unpaired(words):
             words = re.sub("[«»]", '"', words)          # знаков сверка не сличает
-        lines.append(f"чат {chat} {at}, «{' '.join(words.split())}»")
+        lines.append(f"чат {chat} {at}, «{words}»")
     # в готовую команду идёт кусок без знаков, которые оболочка прочтёт по-своему; «-» в начале искатель принял бы за ключ
     pieces = (re.sub(r"\A[\s-]+", "", p.strip()) for words in given or [] for p in re.split(SHELL_SIGNS, words))
     piece = max(pieces, key=len, default="")[:60].strip()
-    lines.append(f'Сверить с записью чата: python "{finder}" --слово "{piece or "<слова>"}" --за {at[:10]}')
+    lines.append(f'Сверить с записью чата: python "{finder}" --слово "{piece or "<слова>"}" --за {now:%Y-%m-%d}')
     return lines
 
 
