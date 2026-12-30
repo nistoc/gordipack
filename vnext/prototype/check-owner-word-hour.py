@@ -20,7 +20,8 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 владельца» или другое из этих выражений, и абзац с таким выражением. Там речь бывает и о другом, поэтому о них сказано только одно:
 назван час вопроса, а без даты и вчерашнего — «⚠️» с просьбой назвать дату. Часы старше трёх суток до дня текста в них не судятся
 (WIDE_DAYS). Заголовок — от одной до шести «#» и пробел, вне блока кода; подчёркнутый чертой не читается. Незакрытый блок кода длится
-до конца текста, и начатый в пункте списка: заголовков ниже него нет.
+до конца текста: заголовков ниже него нет, а раздел выше не кончается. Блок, начатый в строке самого пункта списка
+(«- ```»), читается от своего закрывающего ряда: дальше с ним то же.
 Нет в тексте ни одного такого места — записи чатов не открываются.
 С ЧЕМ СВЕРЯЕТСЯ. С ответами в окне вопросов и с набранным человеком — их разбирает find-owner-word.py; он лежит рядом или во
 втором каталоге установки (ключ prototype_install_dir файла путей).
@@ -30,7 +31,10 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 КАК. «в ЧЧ:ММ» — ±1 минута; «к», «до», «≤», «не позже» — ответ раньше названного часа, но не больше чем на 6 часов; «≈», «~»,
 «около» — ±15 минут. День — ближайшая к часу дата предложения; даты нет — день текста, а сошёлся час и со вчерашним — тоже верно.
 В разделе и абзаце у часа без даты в своём предложении пробуется, кроме этих дней, и ближайшая к нему дата раздела или абзаца;
-предложение там кончается на «.», «!», «?», «;» и «…», если дальше не строчная буква, и на новом абзаце или пункте списка.
+оно кончается и на новом абзаце или пункте списка.
+Предложение кончается на «.», «!», «?», «;» и «…», если дальше не строчная буква; за знаком могут стоять скобка, прямая кавычка, «”»,
+«*», «_» и «`». Знак внутри «ёлочек» его не кончает: «…сказал «новый!» Получено…» — одно предложение. Предложение, судимое само по
+себе, не кончается и после цифры: «05.12. «Беру»».
 Число вида «3.12» читается датой, а «ёлочка» без пары сводится с парной и через абзац: час между ними — как внутри цитаты.
 Ответ ищется не позже суток после названного часа. Слов в предложении несколько — верный час одного не оправдывает час вопроса другого.
 ОТВЕТ И ЧАС ГОТОВЫМИ (--said с --at) — для программ, которые берут их ключами. В файле — ответ владельца на один вопрос, целиком:
@@ -109,7 +113,7 @@ SHOWN = 5                   # столько строк «⚠️» печата�
 WIDE_DAYS = dt.timedelta(days=3)        # в разделе и абзаце целиком судятся часы не старше: прежние слова сверены, когда их писали
 
 # ── места текста ────────────────────────────────────────────────────────────────────────────────────────────
-MARK = re.compile(r"\b(?:слов|выбор|ответ)\w{0,3} владельца|"
+MARK = re.compile(r"(?<![^\W_])(?:слов|выбор|ответ)\w{0,3}[*_]* [*_]*владельца|"       # «_Слово_ **владельца**» — тоже оно
                   r"владелец(?:[^.]|\.(?=\d)){0,40}?(?:выбрал|ответил|сказал|решил|велел|разрешил)", re.I)
 QUOTED = re.compile(r"«[^«»]*»")
 HOUR = re.compile(r"(?<![\d:.])(\d{1,2}):(\d\d)(?::(\d\d))?(?:\s?[–—-]\s?(\d{1,2}):(\d\d)(?::(\d\d))?)?(?![\d:])")
@@ -123,9 +127,9 @@ QUOTE_SIGN = re.compile(r"^[ \t]*>[ \t]?", re.M)     # «>» у цитаты в 
 _STAMPED = r"[A-ZА-Я0-9][A-ZА-Я0-9-]{1,15},?\s+(?:до\s+)?(?:20\d\d-\d\d-\d\d\s+)?\d\d:\d\d(?::\d\d)?\s*UTC"
 SIGNATURE = re.compile(r"\n[ \t]*[—–-]{1,3}[ \t]*" + _STAMPED + r"\s*\Z")      # час записки, а не слова
 LABEL = re.compile(r"\[" + _STAMPED + r"\]")
-SENTENCE_START = re.compile(r"[.!?]\s+(?=[А-ЯЁA-Z«])")
-SENTENCE_END = re.compile(r"(?<!\d)[.!?;]\s+(?=[А-ЯЁA-Z*«])|[.!?]\*\*\s")
-SENTENCE_CUT = re.compile(r"[.!?;…][)*]*\s+(?=[^а-яёa-z\s])|" + PARAGRAPH.pattern)      # в разделе и абзаце целиком: чья дата у часа
+_ENDED = r"[.!?;…][)*_\]\"”`]*\s+(?=[^а-яёa-z\s])"
+SENTENCE_END = re.compile(r"(?<!\d)" + _ENDED + r"|[.!?]\*\*\s")      # «05.12. «Беру»» — дата, а не конец предложения
+SENTENCE_CUT = re.compile(_ENDED + "|" + PARAGRAPH.pattern)
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", re.M)
 FENCED = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)      # «#» в блоке кода — не заголовок
 BLANK = re.compile(r"\n\s*\n")
@@ -190,8 +194,8 @@ def hours_of(plain: str, day: dt.date, cuts: tuple = ()) -> list:
             last = from_midnight(m[4], m[5], m[6]) if m[4] else first
         except ValueError:
             continue
-        before = plain[max(0, m.start() - 40):m.start()]
         own = bisect.bisect_right(cuts, m.start())
+        before = plain[max(0, m.start() - 40, *cuts[own - 1:own]):m.start()]
         date = date_near(plain, m, day, *cuts[own - 1:own + 1])
         spans = []
         for d in ([date] if date else [day, day - dt.timedelta(days=1), *filter(None, [date_near(plain, m, day)])]):
@@ -211,7 +215,7 @@ def hidden(line: str) -> str:
 
 def about_owner(text: str) -> bool:
     """Есть ли вне кавычек выражение о слове владельца — хотя бы и на двух строках, и с выделением посередине."""
-    return MARK.search(hidden(" ".join(re.sub("[*_]", "", text).split()))) is not None
+    return MARK.search(hidden(" ".join(text.split()))) is not None
 
 
 def wide_places(text: str, day: dt.date, source: str) -> list:
@@ -244,7 +248,7 @@ def places_of(text: str, day: dt.date, source: str = "") -> list:
         plain = hidden(line)
         seen = set()
         for mark in MARK.finditer(plain):
-            start = max([0] + [m.end() for m in SENTENCE_START.finditer(plain) if m.end() <= mark.start()])
+            start = max([0] + [m.end() for m in SENTENCE_CUT.finditer(plain) if m.end() <= mark.start()])
             stop = SENTENCE_END.search(plain, mark.end())
             bounds = (start, stop.end() if stop else len(plain))
             if bounds in seen:
@@ -696,7 +700,7 @@ def judge(place: dict, found: dict, address) -> tuple:
                 f"   ответ {said(word['text'])}: {address(word['path'])}:{line_number(word['path'], word['place'])} · "
                 f"вопрос показан {stamp(own[2]['at'])} UTC\n"
                 "   это час другого события? Тогда допиши в то же предложение час ответа")
-    if right:
+    if right and not hint.endswith("назови дату"):
         return "сошлось", ""
     gap, hour, word = min(((abs(apart(w["at"], s)), h, w) for h in hours for s in h["spans"] for w in fit),
                           key=lambda x: x[0])
@@ -710,7 +714,7 @@ def judge(place: dict, found: dict, address) -> tuple:
 def judge_wide(place: dict, found: dict, address) -> tuple:
     """Раздел или абзац целиком: сказать есть что, только когда назван час вопроса — без даты и вчерашнего — или записи не прочитаны."""
     kind, line = judge(place, found, address)
-    return (kind, line) if kind == "вопрос" or line and (found["unread"] or "назови дату" in line) else ("молча", "")
+    return (kind, line) if kind == "вопрос" or line and (found["unread"] or line.endswith("назови дату")) else ("молча", "")
 
 
 def judge_said(place: dict, found: dict, address) -> tuple:

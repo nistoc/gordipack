@@ -181,7 +181,7 @@ CLIENT_BREAKS = {
     "question-hour-printed": (HANDLER, "{now + AHEAD:", "{now - 60 * AHEAD:", "⑱"),
     "same-answer-twice": (HANDLER, 'return list(dict.fromkeys(", ".join(words) for words in said if words))',
                           'return [", ".join(words) for words in said if words]', "⑱"),
-    "line-break-in-the-line": (HANDLER, "«{' '.join(words.split())}»", "«{words}»", "⑱"),
+    "line-break-in-the-line": (HANDLER, 'words = " ".join(words.split())', 'words = re.sub(" +", " ", words)', "⑱"),
     "sign-in-the-command": (HANDLER, "re.split(SHELL_SIGNS, words)", "[words]", "⑱"),
     "answer-in-the-event-not-read": (HANDLER, "if isinstance(given, dict) and given:", "if False:", "⑱"),
     "input-not-read": (HANDLER, "(event.get(\"tool_response\"), event.get(\"tool_input\"))", "(event.get(\"tool_response\"),)", "⑲"),
@@ -215,6 +215,7 @@ CLIENT_BREAKS = {
     "word-cut-in-half": (HANDLER, "words = start + ", "words = words[:WORDS_LIMIT] + ", "⑳"),
     "long-piece-in-the-command": (HANDLER, ")[:60].strip()", ").strip()", "⑳"),
     "no-hint-for-the-word": (HANDLER, "{piece or \"<слова>\"}", "{piece}", "⑳"),
+    "command-for-every-answer": (HANDLER, "    return lines\n", "    return lines + lines[-1:] * (len(given or []) > 1)\n", "⑱"),
     "where-to-put-it-lost": (HANDLER, "; её и ставь в записку, карточку или ключ программы:", ":", "⑱"),
     "hour-in-the-day": (HANDLER, "--за {now:%Y-%m-%d}", "--за {at}", "⑳"),
 }
@@ -534,7 +535,8 @@ def case_program(run) -> tuple:
     s.answer({"Берём?": "берём"}, source="hook")
     s.model()
     said = s.turn_end()
-    return told((f"в базе ничего: {s.texts()}", not s.texts()), (f"источник назван: {said[:200]}", "«hook»" in said),
+    return told((f"в базе ничего: {s.texts()}", not s.texts()), ("готовая строка напечатана: кто ответил, ещё не известно", len(ready_lines(s.asked)) == 1),
+                (f"источник назван: {said[:200]}", "«hook»" in said),
                 ("файл убран", not s.files()))
 
 
@@ -704,6 +706,7 @@ def case_ready_line(run) -> tuple:
                [(chat, words) for chat, _at, words in lines] == [(OWNER, "берём оба и сразу"), (OWNER, "через «ёлочки», через $HOME")]),
               (f"минута ответа: {[at for _c, at, _w in lines]}", {at for _c, at, _w in lines} <= minutes_now(since)),
               ("сказано, что это час ответа, а не вопроса", "Час ответа владельца, а не вопроса, — в готовой строке; её и ставь в записку, карточку или ключ программы:" in s.asked),
+              ("команда сверки одна на все ответы", s.asked.count("--слово ") == 1),
               ("и что записывать самой не нужно", "owner-word.py add для него не нужен" in s.asked), ("команда есть", command is not None)]
     if command:
         r = kit.run_py(Path(command[1]), command[2:], env=run.env(s.where), cwd=s.where)
