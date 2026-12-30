@@ -1,0 +1,782 @@
+# -*- coding: utf-8 -*-
+r"""ПРИЁМКА ПРОВЕРКИ СТЕНДА ПРИЁМЩИКА: vnext/tools/check-stand.py.
+
+ЧТО СУДИТ. Программа до первой приёмки говорит, годен ли стенд, собранный по ACCEPTING-A-BRANCH.md, а с --break испытывает
+приёмку нарочной поломкой приёмщика. Ошибка в ней дорога в обе стороны: негодный стенд, названный годным, возвращает ложные
+провалы; годный, названный негодным, останавливает приёмку. Поэтому у каждой строки суда здесь есть случай «беда названа», а
+у границ — случай по другую сторону.
+
+КАК. Во временной папке собирается маленький пакет: git-клон с настоящими mezo_paths.py, mezo_wall.py, mezo_stand.py и
+bite-all.py, испытуемой программой из нескольких строк и пробной приёмкой, которая по её ответу проходит, проваливается, отказывается
+мерить или падает. Сборка службы — файл-пустышка в каталоге с настоящим отпечатком исходников: программа её ищет, но не
+запускает. У каждого случая своя копия стенда, испытуемый — отдельный процесс. Среда git пустая: настройки машины не видны.
+
+СЛУЧАИ стенда сверяют код и ВСЕ строки «⛔» и «⚠️»: лишняя — провал. СЛУЧАИ поломки сверяют код, слова, что дерево не
+изменилось, копия убрана, а файлы вывода есть ровно тогда, когда приёмка запускалась. Нарочная поломка программы обязана
+провалить названные ей случаи и не тронуть годный стенд.
+
+НЕ СУДИТ: настоящую службу и настоящую приёмку (их гоняет тот, кто принимает ветку), клон размером с пакет, часы прогона.
+
+КОДЫ: 0 — принята · 1 — случай или поломка не держится · 2 — не запустилась: нет git, временная папка лежит внутри контура
+или её полный путь длиннее 138 знаков, образец поломки не найден ровно один раз.
+"""
+import concurrent.futures
+import json
+import os
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PACKAGE = HERE.parents[1]
+TARGET = HERE / "check-stand.py"
+sys.path.insert(0, str(PACKAGE / "vnext" / "prototype"))
+sys.dont_write_bytecode = True
+import mezo_stand  # noqa: E402
+import mezo_wall   # noqa: E402
+
+WORKERS = 4
+LONGEST_ROOT = 138        # длиннее — каталоги среды случаев вышли бы за предел самой программы, 150 знаков
+PLACES = ("TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "MEZO_STAND_TEST_BIN")
+LIMIT_S = 180
+
+TOOL = '''# испытуемая программа пробы \u2028 с редким разделителем строк
+
+def answer():
+    return "верный ответ испытуемой программы"
+
+
+def label(number):
+    return f"подпись испытуемой программы номер {number}"
+
+
+def spare(value):  # запасной путь испытуемой программы
+    return value  # строка для соседней приёмки пакета
+
+
+# кромка кромка кромка кро
+# грань грань грань грань г
+# plain line for a sample kept as bytes
+'''
+PROBE = '''import importlib.util, os, pathlib, subprocess, sys, time
+WANTED = "верный ответ испытуемой программы"
+LABEL = "подпись испытуемой программы номер "
+OWN_BREAK = "def spare(value):  # запасной путь испытуемой программы"
+SHORT_24, LONG_25 = "кромка кромка кромка кро", "грань грань грань грань г"
+keys = sys.argv[1:]
+named = [k.partition("=")[2] for k in keys if k.startswith("--tool=")] + ([keys[keys.index("--tool") + 1]] if "--tool" in keys else [])
+tool = pathlib.Path(named[0] if named else os.path.join(os.environ["MEZO_SCRIPTS_ROOT"], "probe_tool.py"))
+spec = importlib.util.spec_from_file_location("probe_tool", tool)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(f"стенд /x/bite-probe-{os.urandom(4).hex()}")
+print(f"прогон {time.time_ns() // 100 % 100000 / 100} с")
+print(f"процесс pid {os.getpid()}")
+print(f"час 2026-12-{os.urandom(1)[0] % 20 + 10} {os.urandom(1)[0] % 14 + 10}:{os.urandom(1)[0] % 50 + 10}:{os.urandom(1)[0] % 50 + 10}")
+print("кэш программ выключен:", sys.dont_write_bytecode, "· каталог:", pathlib.Path.cwd().name, "· концы строк CRLF:", b"\\r\\n" in tool.read_bytes())
+if "--refs" in keys:
+    here = pathlib.Path(__file__).resolve().parents[2]
+    def git(*args):
+        return subprocess.run(["git", "-C", str(here), *args], capture_output=True, encoding="utf-8").stdout.strip()
+    print("ветка сервера:", bool(git("rev-parse", "-q", "--verify", "origin/trunk")), "· адрес:", git("remote", "get-url", "origin"),
+          "· commit в истории:", git("rev-list", "--count", "HEAD"), "· правок:", len(git("status", "--porcelain").splitlines()))
+    print("сборка службы:", len(list((here / "vnext/service/wall-build").glob("*/wall-build.json"))),
+          "· файл путей:", (here / "vnext/local/paths.json").is_file())
+if "--fail" in keys:
+    print("🔴 ② случай, который не проходит никогда")
+    sys.exit(1)
+said = module.answer()
+if said == "нечем":
+    print("⛔ НЕ ЗАПУСТИЛАСЬ: мерить нечем")
+    sys.exit(2)
+if said == "молча":
+    print("что-то пошло не так")
+    sys.exit(1)
+if said == "сама":
+    int(said)
+if said == "внутри":
+    print('Traceback (most recent call last):\\n  File "probe_tool.py", line 3, in <module>\\nValueError: беда программы')
+if said not in (WANTED, "часть"):
+    print(f"🔴 ① ответ программы неверный: {said}")
+    sys.exit(1)
+print("✅ ① ответ программы верный")
+skipped = said == "часть" or "--partial" in keys
+print("✅ ПРИНЯТА — пройдено 1, не проверено 1; код 2" if skipped else "✅ ПРИНЯТА — пройдено 1 из 1")
+sys.exit(2 if skipped else 0)
+'''
+NEIGHBOUR = 'SAMPLE = "return value  # строка для соседней приёмки пакета"\nRAW = b"# plain line for a sample kept as bytes"\n'
+OWN = PROBE + "# ищет программы и так: mezo_paths.live_scripts(__file__)\n"
+ANSWER = '"верный ответ испытуемой программы"'
+
+
+def git(folder: Path, *args, config=()) -> str:
+    done = subprocess.run(["git", *(x for pair in config for x in ("-c", pair)), "-C", str(folder), *args],
+                          capture_output=True, encoding="utf-8", errors="replace", env=clean_env())
+    if done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def clean_env() -> dict:
+    """Среда без MEZO_*, без настроек git этой машины и без её домашней папки."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MEZO_", "GIT_"))}
+    return dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, PYTHONDONTWRITEBYTECODE="1")
+
+
+class Stand:
+    """Стенд одного случая: контейнер box с клоном gp, рядом — временный каталог place."""
+
+    def __init__(self, root: Path):
+        self.root, self.box, self.place = root, root / "box", root / "box-t"
+        self.tree = self.box / "gp"
+        home = root / "home"
+        self.env = clean_env()
+        self.env.update({name: str(self.place) for name in PLACES}, MEZO_STAND_TEST_BIN=str(self.place / "bin"),
+                        MEZO_STAND_MAX_AGE_H="0", MEZO_SCRIPTS_ROOT=str(self.tree / "scripts"),
+                        MEZO_LIVE_DB=str(self.box / ".mezosync" / "mezosync.db"))
+        if os.name == "nt":
+            self.home, self.machine_temp = home, root / "local" / "Temp"
+            self.env.update(HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):], LOCALAPPDATA=str(root / "local"))
+        else:
+            import pwd
+            self.home, self.machine_temp = Path(pwd.getpwuid(os.getuid()).pw_dir), Path("/tmp")
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.box / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return path
+
+    def patch(self, name: str, old: str, new: str, plain: bool = False) -> None:
+        """Файл правки edit.diff: в файле дерева old заменено на new; сам файл остаётся прежним. plain — git без настройки окончаний строк."""
+        path = self.tree / name
+        raw = path.read_bytes()
+        assert raw.count(old.encode("utf-8")) == 1, (name, old)
+        path.write_bytes(raw.replace(old.encode("utf-8"), new.encode("utf-8")))
+        crlf = "true" if b"\r\n" in raw and not plain else "false"
+        git(self.tree, "diff", f"--output={self.root / 'edit.diff'}", config=(f"core.autocrlf={crlf}",))
+        path.write_bytes(raw)
+
+    def write_raw(self, name: str, text: str) -> None:
+        (self.root / name).write_bytes(text.encode("utf-8"))
+
+    def commit(self) -> None:
+        git(self.tree, "add", "-A")
+        git(self.tree, "commit", "-q", "-m", "ещё", config=("user.name=probe", "user.email=probe@example.invalid"))
+
+    def move_tree_away(self) -> None:
+        away = self.root / "w" / "gp"
+        away.parent.mkdir()
+        shutil.move(self.tree, away)
+        self.tree = away
+        self.env["MEZO_SCRIPTS_ROOT"] = str(away / "scripts")
+        self.paths_json(self.box)
+
+    def paths_json(self, container: Path) -> None:
+        local = self.tree / "vnext" / "local"
+        local.mkdir(parents=True, exist_ok=True)
+        (local / "paths.json").write_text(json.dumps({"container": container.as_posix()}), encoding="utf-8")
+
+
+def build_base(root: Path) -> None:
+    """Годный стенд, с которого снимаются копии для случаев."""
+    stand = Stand(root)
+    tree = stand.tree
+    for folder in ("scripts", "vnext/prototype", "vnext/tools", "vnext/service/GordiWall", "docs"):
+        (tree / folder).mkdir(parents=True)
+    source = PACKAGE / "vnext" / "prototype"
+    for name in ("mezo_paths.py", "mezo_wall.py", "mezo_stand.py", "bite-all.py"):
+        for path in (source / name, *mezo_stand.neighbours_of(source / name)):
+            for folder in ("scripts", "vnext/prototype"):
+                (tree / folder / path.name).write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+    texts = {"scripts/probe_tool.py": TOOL, "vnext/prototype/bite-probe.py": PROBE, "vnext/tools/bite-neighbour.py": NEIGHBOUR,
+             "scripts/bite-own.py": OWN,
+             "docs/заметка.md": "первая строка заметки\n", ".gitignore": "vnext/tools/check-stand.py\nvnext/local/\nvnext/service/wall-build/\n",
+             "vnext/service/GordiWall/GordiWall.csproj": "<Project/>\n", "vnext/service/GordiWall/Program.cs": "// служба пробы\n"}
+    for name, text in texts.items():
+        (tree / name).write_bytes(text.encode("utf-8"))
+    git(tree, "init", "-q", "-b", "main")
+    stand.commit()
+    (tree / "docs" / "заметка.md").write_bytes("вторая строка заметки\n".encode("utf-8"))
+    stand.commit()
+    git(tree, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    git(tree, "remote", "add", "origin", "https://example.invalid/pack.git")
+    digest = mezo_wall.source_digest(tree / "vnext" / "service")
+    built = tree / "vnext" / "service" / "wall-build" / digest[:mezo_wall.DIGEST_SHORT]
+    built.mkdir(parents=True)
+    (built / mezo_wall.EXE_NAME).write_bytes(b"probe")
+    (built / mezo_wall.STAMP_NAME).write_text(json.dumps({"digest": digest}), encoding="utf-8")
+    (stand.box / ".mezosync").mkdir()
+    base = sqlite3.connect(stand.box / ".mezosync" / "mezosync.db")
+    base.execute("CREATE TABLE messages (id INTEGER)")
+    base.commit()
+    base.close()
+    shutil.copytree(tree / "scripts", stand.box / ".mezosync" / "scripts")
+    shutil.copytree(tree / "vnext" / "prototype", stand.box / "vnext-tools")
+    for folder in (stand.place, root / "home", root / "local" / "Temp"):
+        folder.mkdir(parents=True)
+
+
+# ── Подготовка случаев стенда: каждая портит одно ──
+
+def with_env(**values):
+    """Среда случая: значение None — переменной нет; строка с {box}, {tree}, {place}, {root}, {home}, {machine_temp} — путь."""
+    def prepare(stand):
+        for name, value in values.items():
+            if value is None:
+                stand.env.pop(name, None)
+            else:
+                stand.env[name] = value.format(**{k: str(v) for k, v in vars(stand).items() if isinstance(v, Path)})
+    return prepare
+
+
+def drop_git(stand):
+    shutil.rmtree(stand.tree / ".git", onexc=lambda func, path, _exc: (os.chmod(path, 0o700), func(path)))
+
+
+def drop_git_inside_other(stand):
+    drop_git(stand)
+    git(stand.box, "init", "-q")
+
+
+def shallow(stand):
+    other = stand.root / "whole"
+    shutil.move(stand.tree, other)
+    git(stand.box, "clone", "-q", "--depth", "1", other.as_uri(), str(stand.tree))
+    shutil.copytree(other / "vnext" / "service" / "wall-build", stand.tree / "vnext" / "service" / "wall-build")
+
+
+def crlf_tree(stand):
+    """Дерево с CRLF, как у клона с настройкой машины core.autocrlf=true, которой стенд не видит; время файла сдвинуто."""
+    other = stand.root / "whole"
+    shutil.move(stand.tree, other)
+    git(stand.box, "clone", "-q", str(other), str(stand.tree), config=("core.autocrlf=true",))
+    git(stand.tree, "remote", "set-url", "origin", "https://example.invalid/pack.git")
+    shutil.copytree(other / "vnext" / "service" / "wall-build", stand.tree / "vnext" / "service" / "wall-build")
+    tool = stand.tree / "scripts" / "probe_tool.py"
+    assert b"\r\n" in tool.read_bytes()
+    os.utime(tool, (1, 1))
+
+
+def change_file(stand):
+    (stand.tree / "docs" / "заметка.md").write_text("правка\n", encoding="utf-8")
+
+
+def new_file(stand):
+    (stand.tree / "docs" / "новый.md").write_text("новый\n", encoding="utf-8")
+
+
+def drop_service(stand):
+    shutil.rmtree(stand.tree / "vnext" / "service" / "wall-build")
+
+
+def other_service_sources(stand):
+    (stand.tree / "vnext" / "service" / "GordiWall" / "Program.cs").write_text("// другая служба\n", encoding="utf-8", newline="\n")
+    stand.commit()
+
+
+def service_outside(stand):
+    exe = stand.root / "outside" / mezo_wall.EXE_NAME
+    exe.parent.mkdir()
+    exe.write_bytes(b"other")
+    mezo_wall.write_origin(stand.tree / "scripts", exe)
+
+
+def no_base(stand):
+    (stand.box / ".mezosync" / "mezosync.db").unlink()
+
+
+def no_base_no_temp(stand):
+    no_base(stand)
+    del stand.env["TEMP"]
+
+
+def empty_environment(stand):
+    """Приёмщик ещё ничего не ставил: каталога среды нет, переменных нет, MEZO_CONTAINER унаследована."""
+    shutil.rmtree(stand.place)
+    for name in (*PLACES, "MEZO_STAND_MAX_AGE_H", "MEZO_SCRIPTS_ROOT", "MEZO_LIVE_DB"):
+        stand.env.pop(name)
+    other_container(stand)
+
+
+def empty_environment_away(stand):
+    stand.move_tree_away()
+    empty_environment(stand)
+
+
+def paths_json_past(stand):
+    no_base(stand)
+    stand.paths_json(stand.root / "home")
+
+
+def unreadable_paths_json(stand):
+    no_base(stand)
+    stand.paths_json(stand.root)
+    (stand.tree / "vnext" / "local" / "paths.json").write_text("{", encoding="utf-8")
+
+
+def live_contour(stand):
+    stand.write(".mezosync/.hook-state/ran-Stop", "1")
+
+
+def hooks_never_ran(stand):
+    stand.write(".mezosync/.hook-state/told-1.txt", "1")
+
+
+def older_tools(folder, name):
+    def prepare(stand):
+        path = stand.box / folder / name
+        path.write_bytes(path.read_bytes() + b"# older\n")
+    return prepare
+
+
+def crlf_and_foreign_tools(stand):
+    path = stand.box / "vnext-tools" / "bite-probe.py"
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    stand.write("vnext-tools/own.py", "# программа, которой в пакете нет\n")
+
+
+def no_tools(stand):
+    shutil.rmtree(stand.box / ".mezosync" / "scripts")
+    shutil.rmtree(stand.box / "vnext-tools")
+
+
+def place_of_length(size):
+    def prepare(stand):
+        folder = str(stand.place) + os.sep
+        folder += "d" * (size - len(folder))
+        os.mkdir(folder)
+        stand.env["TMPDIR"] = folder
+    return prepare
+
+
+def folder_in(name):
+    """HOME в подпапке контейнера или дерева."""
+    def prepare(stand):
+        folder = getattr(stand, name) / "home-here"
+        folder.mkdir()
+        stand.env["HOME"] = str(folder)
+    return prepare
+
+
+def in_tree_away(stand):
+    stand.move_tree_away()
+    folder = stand.tree / "vnext" / "local" / "t"
+    folder.mkdir()
+    stand.env["TMP"] = str(folder)
+
+
+def nothing(_stand):
+    pass
+
+
+def away(stand):
+    stand.move_tree_away()
+
+
+def other_container(stand):
+    (stand.root / "other" / ".mezosync").mkdir(parents=True)
+    shutil.copy(stand.box / ".mezosync" / "mezosync.db", stand.root / "other" / ".mezosync" / "mezosync.db")
+    stand.env["MEZO_CONTAINER"] = str(stand.root / "other")
+
+
+EMPTY = [*(f"среда: {name}: не задана" for name in PLACES), "среда: MEZO_CONTAINER: задана ({root}/other)",
+         "среда: MEZO_STAND_MAX_AGE_H: не задана", "среда: MEZO_SCRIPTS_ROOT: не задана"]
+NO_BASE = "среда: MEZO_LIVE_DB не задана"
+READY = "⛔ среда одной командой: "
+# имя: (что проверяет, подготовка, код, начала строк «⛔», начала строк «⚠️»); строка готовой команды среды сверяется отдельно
+STAND_CASES = {
+    "good": ("годный стенд — код 0, ни одной строки о беде", nothing, 0, [], []),
+    "crlf": ("файлы с CRLF, настройки autocrlf стенд не видит — правок сверх commit нет", crlf_tree, 0, [], []),
+    "no-git": ("дерево без .git", drop_git, 2, ["дерево {tree} — не клон"], []),
+    "no-git-inside": ("дерево без .git внутри другого репозитория", drop_git_inside_other, 2, ["дерево {tree} — не клон"], []),
+    "shallow": ("неполный клон", shallow, 2, ["дерево {tree} — неполный клон"], []),
+    "changed": ("правка сверх commit названа, стенд годен", change_file, 0, [], ["сверх commit изменено файлов 1: docs/заметка.md"]),
+    "untracked": ("файл не в git назван, стенд годен", new_file, 0, [], ["не добавлено в git файлов 1: docs/новый.md"]),
+    "no-service": ("сборки службы нет", drop_service, 2, ["служба: в дереве пакета {tree} нет сборки службы для текущих исходников"], []),
+    "other-service": ("сборка из других исходников", other_service_sources, 2, ["служба: в дереве пакета {tree} нет сборки службы для текущих исходников"], []),
+    "service-outside": ("программы дерева находят службу вне его", service_outside, 2,
+                        ["служба: программы дерева находят её вне дерева"], ["не добавлено в git файлов 1: scripts/wall-origin.txt"]),
+    "no-contour": ("базы нет, файла путей нет", no_base, 2, ["контур не найден: базы .mezosync/mezosync.db нет ни в одной папке выше дерева"], []),
+    "no-contour-env": ("базы нет, и среда не та: готовой команды ещё нет", no_base_no_temp, 2,
+                       ["контур не найден: ", "среда: TEMP: не задана"], []),
+    "paths-past": ("файл путей ведёт мимо базы", paths_json_past, 2,
+                   ["контур не найден: базы .mezosync/mezosync.db нет ни в одной папке выше дерева, а файл путей {tree}/vnext/local/paths.json называет {root}/home"], []),
+    "paths-broken": ("файл путей не читается", unreadable_paths_json, 2, ["контур не найден: "], []),
+    "container-set": ("MEZO_CONTAINER ведёт в другой контур: контур стенда назван верно, переменная — беда", other_container, 2,
+                      ["среда: MEZO_CONTAINER: задана ({root}/other)"], []),
+    "away": ("дерево вне контура, путь — файлом: годен, случаи о раскладке названы", away, 0, [], ["дерево лежит не внутри контура"]),
+    "ready": ("среда пуста: напечатанная команда ставит её целиком, повторный суд — годен", empty_environment, 2, EMPTY, [NO_BASE]),
+    "ready-away": ("то же, когда дерево вне контура", empty_environment_away, 2, EMPTY, ["дерево лежит не внутри контура", NO_BASE]),
+    "live": ("в контуре работали hooks чата — живой", live_contour, 2, ["контур {box} — живой"], []),
+    "not-live": ("каталог меток есть, а hooks не работали — не живой", hooks_never_ran, 0, [], []),
+    "older-scripts": ("scripts контура другой версии", older_tools(".mezosync/scripts", "probe_tool.py"), 2,
+                      ["инструменты {box}/.mezosync/scripts другой версии, чем дерево: probe_tool.py"], []),
+    "older-tools": ("vnext-tools контура другой версии", older_tools("vnext-tools", "bite-probe.py"), 2,
+                    ["инструменты {box}/vnext-tools другой версии, чем дерево: bite-probe.py"], []),
+    "tools-crlf": ("те же инструменты с CRLF и своя программа контура — не беда", crlf_and_foreign_tools, 0, [], []),
+    "no-tools": ("каталогов инструментов нет — названо, стенд годен", no_tools, 0, [],
+                 ["в контуре нет каталога {box}/.mezosync/scripts", "в контуре нет каталога {box}/vnext-tools"]),
+    **{f"no-{name}": (f"{name} не задана", with_env(**{name: None}), 2, [f"среда: {name}: не задана"], []) for name in PLACES},
+    "place-missing": ("каталога TEMP нет", with_env(TEMP="{root}/nowhere"), 2, ["среда: TEMP: {root}/nowhere — такого каталога нет"], []),
+    "place-relative": ("TMP — путь не от корня", with_env(TMP="box-t"), 2, ["среда: TMP: box-t — путь не от корня"], []),
+    "place-in-contour": ("HOME внутри контура", folder_in("box"), 2, ["среда: HOME: {box}/home-here — внутри контура {box}"], []),
+    "place-in-tree": ("TMP внутри дерева, лежащего вне контура", in_tree_away, 2, ["среда: TMP: {tree}/vnext/local/t — внутри дерева пакета"],
+                      ["дерево лежит не внутри контура"]),
+    "bin-in-contour": ("MEZO_STAND_TEST_BIN внутри контура, каталога ещё нет", with_env(MEZO_STAND_TEST_BIN="{box}/bin"), 2,
+                       ["среда: MEZO_STAND_TEST_BIN: {box}/bin — внутри контура {box}"], []),
+    "machine-home": ("USERPROFILE — домашняя папка машины", with_env(USERPROFILE="{home}"), 2, ["среда: USERPROFILE: {home} — домашняя папка этой машины"], []),
+    "machine-temp": ("TEMP — временная папка машины", with_env(TEMP="{machine_temp}"), 2, ["среда: TEMP: {machine_temp} — временная папка этой машины"], []),
+    "length-150": ("путь ровно 150 знаков — годен", place_of_length(150), 0, [], []),
+    "length-151": ("путь 151 знак", place_of_length(151), 2, ["среда: TMPDIR: путь длиной 151 знаков"], []),
+    "age-unset": ("MEZO_STAND_MAX_AGE_H не задана", with_env(MEZO_STAND_MAX_AGE_H=None), 2, ["среда: MEZO_STAND_MAX_AGE_H: не задана"], []),
+    "age-other": ("MEZO_STAND_MAX_AGE_H не ноль", with_env(MEZO_STAND_MAX_AGE_H="168"), 2, ["среда: MEZO_STAND_MAX_AGE_H: 168"], []),
+    "root-unset": ("MEZO_SCRIPTS_ROOT не задана", with_env(MEZO_SCRIPTS_ROOT=None), 2, ["среда: MEZO_SCRIPTS_ROOT: не задана"], []),
+    "root-contour": ("MEZO_SCRIPTS_ROOT — каталог контура, а не дерева", with_env(MEZO_SCRIPTS_ROOT="{box}/.mezosync/scripts"), 2,
+                     ["среда: MEZO_SCRIPTS_ROOT: {box}/.mezosync/scripts, а испытываются {tree}/scripts"], []),
+    "root-prototype": ("MEZO_SCRIPTS_ROOT — vnext/prototype дерева: годен", with_env(MEZO_SCRIPTS_ROOT="{tree}/vnext/prototype"), 0, [], []),
+    "base-unset": ("MEZO_LIVE_DB не задана — названо, стенд годен", with_env(MEZO_LIVE_DB=None), 0, [], ["среда: MEZO_LIVE_DB не задана"]),
+    "base-other": ("MEZO_LIVE_DB — не база стенда", with_env(MEZO_LIVE_DB="{tree}/scripts/probe_tool.py"), 2,
+                   ["среда: MEZO_LIVE_DB: {tree}/scripts/probe_tool.py — не база контура стенда {box}/.mezosync/mezosync.db"], []),
+}
+
+# слова сверх строк о беде
+SAYS = {
+    "good": ["✅ дерево: клон с историей, commit ", ", ветка main", "✅ служба: {tree}/vnext/service/wall-build/", "✅ контур стенда: {box}",
+             "✅ среда: шесть мест — вне контуров, {place}", "СТЕНД ГОДЕН"],
+    "live": ["СТЕНД НЕГОДЕН: строк с ⛔ — 1; "],
+    "container-set": ["✅ контур стенда: {box}"],
+    "no-contour": ['{{"container": "<папка, внутри которой лежит .mezosync/mezosync.db>"}}', "{tree}/vnext/local/paths.json"],
+    "no-contour-env": ["⛔ готовая команда среды: появится, когда найдётся контур"],
+    "no-service": ["соберите: python {tree}/scripts/mezo_wall.py build"],
+}
+
+
+# ── Подготовка случаев поломки ──
+
+def edit(new, old=ANSWER, name="scripts/probe_tool.py"):
+    return lambda stand: stand.patch(name, old, new)
+
+
+def edit_new_file(stand):
+    new_file(stand)
+    git(stand.tree, "add", "-N", "docs/новый.md")
+    git(stand.tree, "diff", f"--output={stand.root / 'edit.diff'}")
+    git(stand.tree, "rm", "-q", "--cached", "docs/новый.md")
+    (stand.tree / "docs" / "новый.md").unlink()
+
+
+def edit_plain(stand):
+    """Правка, снятая git без core.autocrlf с дерева с CRLF: в ней сменились все строки файла."""
+    crlf_tree(stand)
+    stand.patch("scripts/probe_tool.py", ANSWER, '"неверный"', plain=True)
+    assert (stand.root / "edit.diff").read_bytes().count(b"\r\n") > 5
+
+
+def edit_and(prepare, change):
+    def both(stand):
+        prepare(stand)
+        change(stand)
+    return both
+
+
+def edit_old_text(stand):
+    stand.patch("scripts/probe_tool.py", ANSWER, '"иной"')
+    text = (stand.root / "edit.diff").read_text(encoding="utf-8")
+    stand.write_raw("edit.diff", text.replace("def answer():", "def другая():"))
+
+
+NOTICED = "ИТОГ: ПОЛОМКУ ЗАМЕТИЛА — без правки приёмка vnext/prototype/bite-probe.py прошла, с правкой провалилась"
+LIVE = "⚠️ приёмка ищет программы и в каталогах контура (live_scripts)"
+MISSED = "ИТОГ: НЕ ЗАМЕТИЛА — приёмка vnext/prototype/bite-probe.py прошла и с правкой"
+OPEN = "ИТОГ: НЕ ДОКАЗАНО — "
+RAN, NOT_RAN = True, False
+# имя: (что проверяет, подготовка, --run, код, слова вывода («!» — таких быть не должно), запускалась ли приёмка)
+BREAK_CASES = {
+    "noticed": ("поломка замечена; отличаются только строки случая и итога", edit('"неверный"'), "bite-probe.py", 0,
+                [NOTICED, "Строк разошлось 3", "без правки: ✅ ① ответ программы верный", "с правкой:  🔴 ① ответ программы неверный: неверный",
+                 "без правки: код 0 · {root}/edit.before.txt", "с правкой:  код 1 · {root}/edit.after.txt"], RAN),
+    "noticed-crlf": ("то же на дереве с CRLF", edit_and(crlf_tree, edit('"неверный"')), "bite-probe.py", 0, [NOTICED, "Строк разошлось 3", "концы строк CRLF: True"], RAN),
+    "crlf-plain": ("дерево с CRLF, правка снята без настройки окончаний строк", edit_plain, "bite-probe.py", 0, [NOTICED, "Строк разошлось 3"], RAN),
+    "noticed-away": ("то же, когда дерево вне контура", edit_and(away, edit('"неверный"')), "vnext/prototype/bite-probe.py", 0, [NOTICED], RAN),
+    "missed": ("правка мимо испытуемого — не заметила", edit("правка", "вторая", "docs/заметка.md"), "bite-probe.py", 1, [MISSED, "Строк разошлось 0", "!" + LIVE], RAN),
+    "missed-live": ("не заметила приёмка, которая ищет программы и в контуре, — об этом строка", edit("правка", "вторая", "docs/заметка.md"),
+                    "bite-own.py", 1, [LIVE, MISSED.replace("vnext/prototype/bite-probe.py", "scripts/bite-own.py")], RAN),
+    "new-file": ("правка добавляет файл", edit_new_file, "bite-probe.py", 1, [MISSED], RAN),
+    "copy": ("копия полна: история, ветки сервера, адрес, сборка, файл путей; кэш выключен, запуск из контура",
+             edit("правка", "вторая", "docs/заметка.md"), "bite-probe.py --refs", 1,
+             ["с правкой:  ветка сервера: True · адрес: https://example.invalid/pack.git · commit в истории: 2 · правок: 1",
+              "кэш программ выключен: True · каталог: box · концы строк CRLF: False", "сборка службы: 1 · файл путей: True"], RAN),
+    "key-equals": ("то же ключом вида --ключ=путь", edit('"неверный"'), "bite-probe.py --tool={tree}/scripts/probe_tool.py", 0, [NOTICED], RAN),
+    "key-path": ("путь дерева в ключе приёмки ведёт в копию", edit('"неверный"'), "bite-probe.py --tool {tree}/scripts/probe_tool.py", 0, [NOTICED], RAN),
+    "fails-before": ("приёмка не проходит и без правки", edit('"неверный"'), "bite-probe.py --fail", 2,
+                     [OPEN + "и без правки приёмка не прошла (код 1)"], "before"),
+    "refused-after": ("с правкой приёмка отказалась мерить", edit('"нечем"'), "bite-probe.py", 2, [OPEN + "с правкой приёмка не судила (код 2)"], RAN),
+    "partial-after": ("с правкой часть случаев осталась без проверки", edit('"часть"'), "bite-probe.py", 2,
+                      [OPEN + "с правкой приёмка принята, но часть случаев осталась без проверки"], RAN),
+    "partial-both": ("часть случаев не проверена и без правки — это «прошла»", edit("правка", "вторая", "docs/заметка.md"), "bite-probe.py --partial", 1, [MISSED], RAN),
+    "silent-one": ("код 1 без строки о провале", edit('"молча"'), "bite-probe.py", 2, [OPEN + "с правкой код 1, но среди разошедшихся строк нет ни одной о провалившемся случае"], RAN),
+    "fell": ("упала сама приёмка", edit('"сама"'), "bite-probe.py", 2, [OPEN + "с правкой упала сама приёмка"], RAN),
+    "tool-fell": ("трассировка испытуемого внутри провалившегося случая — это провал случая", edit('"внутри"'), "bite-probe.py", 0, [NOTICED], RAN),
+    "own-sample": ("правка задела образец поломки самой приёмки", edit("def spare(item):  # запасной", "def spare(value):  # запасной"), "bite-probe.py", 2,
+                   [OPEN + "правка задела образцы поломок самой приёмки", "строка 4: в scripts/probe_tool.py было 1, стало 0"], NOT_RAN),
+    "own-in-scripts": ("то же у приёмки из каталога scripts", edit("def spare(item):  # запасной", "def spare(value):  # запасной"), "scripts/bite-own.py", 2,
+                       [OPEN + "правка задела образцы поломок самой приёмки"], NOT_RAN),
+    "bytes-sample": ("образец другой приёмки записан байтами", edit("a line for", "plain line for"), "bite-probe.py", 1,
+                     ["правка задевает и образцы других приёмок", "vnext/tools/bite-neighbour.py", MISSED], RAN),
+    "sample-25": ("строка кода длиной 25 знаков — образец", edit("# грани", "# грань грань грань грань г"), "bite-probe.py", 2,
+                  [OPEN + "правка задела образцы поломок самой приёмки", "строка 5: "], NOT_RAN),
+    "sample-24": ("строка кода длиной 24 знака — не образец", edit("# кромки", "# кромка кромка кромка кро"), "bite-probe.py", 1, [MISSED], RAN),
+    "f-string": ("ожидаемый текст внутри f-строки — не образец", edit("название", "подпись"), "bite-probe.py", 1, [MISSED], RAN),
+    "other-sample": ("образец другой приёмки назван, прогон идёт", edit("return item  # строка", "return value  # строка"), "bite-probe.py", 1,
+                     ["правка задевает и образцы других приёмок", "vnext/tools/bite-neighbour.py", MISSED], RAN),
+    "edits-bite": ("правка меняет саму приёмку", edit("ВЕРНЫЙ", "WANTED = \"верный ", "vnext/prototype/bite-probe.py"), "bite-probe.py", 2,
+                   [OPEN + "правка меняет саму приёмку vnext/prototype/bite-probe.py"], NOT_RAN),
+    "edits-service": ("правка меняет исходники службы", edit("другая", "служба", "vnext/service/GordiWall/Program.cs"), "bite-probe.py", 2,
+                      [OPEN + "правка меняет исходники службы (vnext/service/GordiWall/Program.cs)"], NOT_RAN),
+    "does-not-fit": ("правка не ложится", edit_old_text, "bite-probe.py", 2, [OPEN + "правка на дерево не ложится: error: patch failed"], NOT_RAN),
+    "dirty-tree": ("в дереве правки сверх commit", edit_and(edit('"неверный"'), change_file), "bite-probe.py", 2,
+                   [OPEN + "в дереве есть правки сверх commit (docs/заметка.md)"], NOT_RAN),
+    "untracked-tree": ("в дереве файл не в git", edit_and(edit('"неверный"'), new_file), "bite-probe.py", 2,
+                       [OPEN + "в дереве есть правки сверх commit (docs/новый.md)"], NOT_RAN),
+    "bad-stand": ("стенд негоден — поломка не ставится", edit_and(edit('"неверный"'), live_contour), "bite-probe.py", 2, [OPEN + "стенд негоден"], NOT_RAN),
+    "no-bite": ("такой приёмки нет", edit('"неверный"'), "bite-nothing.py", 2, [OPEN + "приёмки «bite-nothing.py» в дереве нет"], NOT_RAN),
+    "no-patch": ("файла правки нет", nothing, "bite-probe.py", 2, [OPEN + "файла правки {root}/edit.diff нет"], NOT_RAN),
+}
+
+# имя: (образец в check-stand.py, замена, случаи, которые обязаны провалиться)
+BREAKS = {
+    "судит чужой репозиторий": ("or not os.path.samefile(top.stdout.strip(), TREE)", "", ["no-git-inside"]),
+    "неполный клон годен": ('.stdout.strip() == "true":', '.stdout.strip() == "yes":', ["shallow"]),
+    "окончания строк не узнаются": ('" w/crlf" in line', '" w/none" in line', ["crlf"]),
+    "правки сверх commit молча": ("    if changed:\n        out.append", "    if False:\n        out.append", ["changed"]),
+    "файлы вне git молча": ("    if untracked:\n", "    if False:\n", ["untracked"]),
+    "служба вне дерева годна": ("    if TREE not in exe.resolve().parents:", "    if False:", ["service-outside"]),
+    "служба не ищется": ("        return [(BAD, f\"служба: {e}\")], None", "        return [(GOOD, f\"служба: {e}\")], TREE / 'x'", ["no-service", "other-service"]),
+    "MEZO_CONTAINER не снимается": ('os.environ.pop("MEZO_CONTAINER", None)', 'os.environ.get("MEZO_CONTAINER")', ["container-set"]),
+    "живой контур годен": ("    if marks:", "    if False:", ["live"]),
+    "метка — любой файл": ('.glob("ran-*")', '.glob("*")', ["not-live"]),
+    "дерево вне контура молча": ("    if container not in TREE.parents:\n", "    if False:\n", ["away", "place-in-tree"]),
+    "версия инструментов не сличается": ("        if other:\n", "        if False:\n", ["older-scripts", "older-tools"]),
+    "инструменты сличаются по байтам": ('p.name in own and p.read_bytes().replace(b"\\r\\n", b"\\n") not in', "p.name in own and p.read_bytes() not in", ["tools-crlf"]),
+    "чужая программа контура — беда": ("if p.name in own and p.read_bytes()", "if p.read_bytes()", ["tools-crlf"]),
+    "нет каталога инструментов — молча": ("            out.append((NOTE, f\"в контуре нет каталога", "            str((NOTE, f\"в контуре нет каталога", ["no-tools"]),
+    "каталог среды не проверен на месте": ("    if must_exist and not folder.is_dir():", "    if False:", ["place-missing"]),
+    "каталог приёмок обязан быть": ('must_exist=name != "MEZO_STAND_TEST_BIN"', "must_exist=True", ["good"]),
+    "путь не от корня годен": ("    if not os.path.isabs(value):", "    if False:", ["place-relative"]),
+    "контур выше не ищется": ("    if over is not None:", "    if False:", ["place-in-contour", "bin-in-contour"]),
+    "контур ищется только над папкой дальше": ("for p in (folder, *folder.parents) if (p", "for p in folder.parents[1:] if (p", ["place-in-contour", "bin-in-contour"]),
+    "дерево пакета годно для среды": ("    if TREE in (folder, *folder.parents):", "    if False:", ["place-in-tree"]),
+    "места машины годны": ("    if folder in machine_places():", "    if False:", ["machine-home", "machine-temp"]),
+    "предел длины включительно": ("    if len(value) > LONGEST_PLACE:", "    if len(value) >= LONGEST_PLACE:", ["length-150"]),
+    "предел длины на один больше": ("LONGEST_PLACE = 150 ", "LONGEST_PLACE = 151 ", ["length-151"]),
+    "судится не каждое место": ('PLACES = ("TEMP", "TMP", "TMPDIR",', 'PLACES = ("TEMP", "TMP",', ["no-TMPDIR", "length-151"]),
+    "MEZO_CONTAINER не беда": ('    if env.get("MEZO_CONTAINER"):', "    if False:", ["container-set"]),
+    "срок уборки не судится": ('    if env.get("MEZO_STAND_MAX_AGE_H", "").strip() != "0":', "    if False:", ["age-unset", "age-other"]),
+    "испытуемый каталог не судится": ("    if not any(same_file(tested, folder)", "    if False and not any(same_file(tested, folder)", ["root-unset", "root-contour"]),
+    "второй каталог дерева — беда": ("for folder in (SCRIPTS, PROTOTYPE)):", "for folder in (SCRIPTS,)):", ["root-prototype"]),
+    "чужая база годна": ("    if live and base and not same_file(live, base):", "    if False:", ["base-other"]),
+    "базы нет — молча": ("    elif not live:\n", "    elif False:\n", ["base-unset"]),
+    "негодный стенд — код 0": ("return 0 if good else 2", "return 0", ["no-git", "live", "no-TEMP"]),
+    "поломка на негодном стенде": ("        if not good:\n", "        if False:\n", ["bad-stand"]),
+    "дерево с правками годно": ("    if changed or untracked:\n        raise", "    if changed:\n        raise", ["untracked-tree"]),
+    "правка приёмки годна": ("    if bite in files:", "    if False:", ["edits-bite"]),
+    "правка службы годна": ("    if service:\n", "    if False:\n", ["edits-service"]),
+    "образцы не сличаются": ("        if own:\n", "        if False:\n", ["own-sample", "sample-25"]),
+    "ожидаемый текст — образец": ("code = not is_expected_text(value, before, spans[name])", "code = True", ["noticed", "f-string"]),
+    "f-строка — код": ("            elif token.type == f_start:", "            elif token.type == -1:", ["f-string"]),
+    "граница образца 26": ("SHORTEST_SAMPLE = 25 ", "SHORTEST_SAMPLE = 26 ", ["sample-25"]),
+    "граница образца 24": ("SHORTEST_SAMPLE = 25 ", "SHORTEST_SAMPLE = 24 ", ["sample-24"]),
+    "приёмки vnext/tools не смотрятся": ('(PROTOTYPE, SCRIPTS, TREE / "vnext" / "tools")', "(PROTOTYPE, SCRIPTS)", ["other-sample", "bytes-sample"]),
+    "образцы ищутся не у той приёмки": ('for path in sorted(bites | {TREE / bite}):', 'for path in sorted(bites - {TREE / bite}):', ["own-sample", "own-in-scripts"]),
+    "образец байтами не читается": ("            if isinstance(value, bytes):", "            if False:", ["bytes-sample"]),
+    "строки делятся не как у Python": ('text.split("\\n"):\n        starts.append(starts[-1] + len(line) + 1)', 'text.splitlines(keepends=True):\n        starts.append(starts[-1] + len(line))', ["noticed", "f-string"]),
+    "о каталогах контура молчит": ('        if "live_scripts" in', '        if "нет такого" in', ["missed-live"]),
+    "о каталогах контура — всегда": ('        if "live_scripts" in (read_text(TREE / bite) or "").lower():', "        if True:", ["missed"]),
+    "правка с копии не снята": ('        back = git("apply", "-R", str(patch), cwd=copy)', '        back = git("status", cwd=copy)', ["noticed"]),
+    "второй прогон без правки": ("        put = git(\"apply\", str(patch), cwd=copy)\n        if put.returncode != 0:\n            raise NotProven(f\"после",
+                                 "        put = git(\"status\", cwd=copy)\n        if put.returncode != 0:\n            raise NotProven(f\"после", ["noticed"]),
+    "среда ведёт в дерево": ('moved(v) if k.startswith("MEZO_") else v', "v", ["noticed", "noticed-away"]),
+    "ключи ведут в дерево": ("*map(moved, keys)]", "*keys]", ["key-path", "key-equals"]),
+    "путь после «=» ведёт в дерево": ('        if value.startswith("--") and "=" in value:', "        if False:", ["key-equals"]),
+    "кэш программ включён": ('    env["PYTHONDONTWRITEBYTECODE"] = "1"', '    env.pop("PYTHONDONTWRITEBYTECODE", None)', ["copy"]),
+    "запуск не из контура": ("*map(moved, keys)], cwd=container,", "*map(moved, keys)], cwd=copy,", ["copy"]),
+    "копия без веток сервера": ('"+refs/remotes/*:refs/remotes/*"', '"HEAD"', ["copy"]),
+    "адрес копии — дерево": ('(("set-url", "origin", origin.stdout.strip())', '(("get-url", "origin")', ["copy"]),
+    "копия без сборки": ("    shutil.copytree(exe.parent, target / built)", "    (target / built).mkdir(parents=True)", ["copy"]),
+    "правка судится с чужими окончаниями строк": ('fits = tree_git("apply"', 'fits = git("apply"', ["noticed-crlf"]),
+    "окончания строк копии другие": ('"-c", f"core.autocrlf={crlf}", str(TREE)', '"-c", "core.autocrlf=false", str(TREE)', ["noticed-crlf"]),
+    "провал без правки годен": ('        if outcome_before not in ("passed", "partial"):', "        if False:", ["fails-before"]),
+    "часть без проверки — не заметила": ('    if outcome_after == "partial" and outcome_before == "passed":', "    if False:", ["partial-after"]),
+    "отказ мерить — провал случая": ("    if code_after != 1:", "    if False:", ["refused-after"]),
+    "падение приёмки — провал случая": ("    if fell_itself(bite, after):", "    if False:", ["fell"]),
+    "любая трассировка — падение приёмки": ("return any(Path(step).name == Path(bite).name for step in steps)", "return bool(steps)", ["tool-fell"]),
+    "код 1 — уже провал случая": ("    if not any(edited and FAILED_LINE", "    if False and not any(edited and FAILED_LINE", ["silent-one"]),
+    "не заметила — код 0": ("прошла и с правкой\")\n        return 1", "прошла и с правкой\")\n        return 0", ["missed", "sample-24"]),
+    "временные имена — разница": ('    line = re.sub(r"([\\w-]+-)[a-z0-9_]{8}', '    re.sub(r"([\\w-]+-)[a-z0-9_]{8}', ["noticed", "missed"]),
+    "часы — разница": ('    line = re.sub(r"\\d{4}-\\d\\d-\\d\\d', '    re.sub(r"\\d{4}-\\d\\d-\\d\\d', ["missed"]),
+    "длительность — разница": ('    line = re.sub(r"\\d+([.,]', '    re.sub(r"\\d+([.,]', ["missed"]),
+    "номер процесса — разница": ('    return re.sub(r"\\bpid', '    return line or re.sub(r"\\bpid', ["missed"]),
+    "готовая команда без базы": (" MEZO_LIVE_DB={shlex.quote(base.as_posix())}", "", ["ready", "ready-away"]),
+    "готовая команда не снимает MEZO_CONTAINER": ("unset MEZO_CONTAINER; mkdir", "mkdir", ["ready", "ready-away"]),
+    "каталог среды — внутри контура": ('folder = Path(f"{beside.as_posix()}-t")', 'folder = Path(f"{beside.as_posix()}/t")', ["ready", "ready-away"]),
+    "копия остаётся": ("        mezo_stand.remove_tree(home)", "        pass", ["noticed", "own-sample"]),
+}
+
+
+# ── Прогон ──
+
+def said_by(stand: Stand, text: str) -> str:
+    """Вывод с прямыми чертами; каталог случая — «<R>», каким бы путём, коротким или полным, он ни был напечатан."""
+    text = text.replace("\\", "/")
+    for name in (stand.root.resolve().as_posix(), stand.root.as_posix()):
+        text = text.replace(name, "<R>")
+    return text
+
+
+def expected(stand: Stand, words: str) -> str:
+    return said_by(stand, words.format(**{k: v.as_posix() for k, v in vars(stand).items() if isinstance(v, Path)}))
+
+
+def snapshot(tree: Path) -> dict:
+    return {p.relative_to(tree).as_posix(): p.read_bytes() for p in tree.rglob("*") if p.is_file() and ".git" not in p.relative_to(tree).parts}
+
+
+def launch(stand: Stand, *args) -> tuple:
+    done = subprocess.run([sys.executable, "-X", "utf8", str(stand.tree / "vnext" / "tools" / "check-stand.py"), *args], cwd=stand.box,
+                          env=stand.env, capture_output=True, timeout=LIMIT_S)
+    return done.returncode, said_by(stand, (done.stdout + done.stderr).decode("utf-8", errors="replace").replace("\r\n", "\n"))
+
+
+def set_environment(stand: Stand, command: str) -> None:
+    """Напечатанная команда среды, исполненная словами оболочки: unset, mkdir -p, export."""
+    words = shlex.split(command.replace(";", " ; "))
+    if words[:3] == ["unset", "MEZO_CONTAINER", ";"]:
+        stand.env.pop("MEZO_CONTAINER", None)
+        words = words[3:]
+    assert words[:2] == ["mkdir", "-p"] and words[3:5] == ["&&", "export"], command
+    Path(words[2]).mkdir(parents=True)
+    stand.env.update(word.split("=", 1) for word in words[5:])
+
+
+def judge_lines(stand: Stand, out: str, mark: str, wanted: list) -> list:
+    """Строки с этим знаком против ожидаемых начал, одна к одной → чем не сошлось."""
+    got = [line[len(mark) + 1:] for line in out.splitlines() if line.startswith(mark + " ") and not line.startswith(READY)
+           and "готовая команда среды" not in line]
+    faults = []
+    for start in (expected(stand, w) for w in wanted):
+        hit = next((line for line in got if line.startswith(start)), None)
+        if hit is None:
+            faults.append(f"нет строки «{mark} {start}»")
+        else:
+            got.remove(hit)
+    return faults + [f"лишняя строка «{mark} {line}»" for line in got]
+
+
+def run_stand_case(stand: Stand, key: str) -> list:
+    _title, _prepare, code, bad, notes = STAND_CASES[key]
+    got, out = launch(stand)
+    faults = [] if got == code else [f"код {got}, а нужен {code}"]
+    faults += judge_lines(stand, out, "⛔", bad) + judge_lines(stand, out, "⚠️", notes)
+    faults += [f"нет слов «{words}»" for words in (expected(stand, w) for w in SAYS.get(key, [])) if words not in out]
+    ready = [line for line in out.splitlines() if line.startswith(READY)]
+    if bool(ready) != (code == 2 and any(w.startswith("среда: ") for w in bad) and key != "no-contour-env"):
+        faults.append(f"готовых команд среды {len(ready)}")
+    if key.startswith("ready") and ready:
+        set_environment(stand, ready[0][len(READY):].replace("<R>", stand.root.as_posix()))
+        got, again = launch(stand)
+        if got != 0 or judge_lines(stand, again, "⚠️", [w for w in notes if w != NO_BASE]):
+            faults.append(f"после готовой команды код {got}: {again.strip()[-300:]}")
+    return faults
+
+
+def run_break_case(stand: Stand, key: str) -> list:
+    _title, _prepare, run, code, words, ran = BREAK_CASES[key]
+    before = snapshot(stand.tree)
+    got, out = launch(stand, "--break", str(stand.root / "edit.diff"), "--run", run.format(tree=stand.tree.as_posix()))
+    faults = [] if got == code else [f"код {got}, а нужен {code}"]
+    logs = {when: stand.root / f"edit.{when}.txt" for when in ("before", "after")}
+    for when, path in logs.items():
+        if path.is_file() != (ran is RAN or ran == when):
+            faults.append(f"файл вывода {path.name} {'есть' if path.is_file() else 'не записан'}")
+    text = out + (logs["before"].read_text(encoding="utf-8") if logs["before"].is_file() else "")
+    faults += [f"нет слов «{w}»" for w in (expected(stand, w) for w in words if w[0] != "!") if w not in text]
+    faults += [f"лишние слова «{w[1:]}»" for w in words if w[0] == "!" and w[1:] in text]
+    if snapshot(stand.tree) != before:
+        faults.append("дерево изменилось")
+    left = [p.name for p in stand.tree.parent.glob("check-stand-*")]
+    return faults + ([f"копия не убрана: {left}"] if left else []) + ([f"вывод: {out.strip()[-600:]}"] if faults else [])
+
+
+def run_case(root: Path, folder: str, key: str, program: str) -> list:
+    """Случай на своей копии стенда с этим текстом программы → чем не сошёлся; пусто — прошёл."""
+    shutil.copytree(root / "base", root / folder)
+    stand = Stand(root / folder)
+    try:
+        (STAND_CASES.get(key) or BREAK_CASES[key])[1](stand)
+        (stand.tree / "vnext" / "tools" / "check-stand.py").write_text(program, encoding="utf-8", newline="\n")
+        return run_stand_case(stand, key) if key in STAND_CASES else run_break_case(stand, key)
+    except (OSError, AssertionError, RuntimeError, subprocess.TimeoutExpired) as e:
+        return [f"случай не поставлен: {type(e).__name__}: {str(e)[:300]}"]
+
+
+def refusal(root: Path, program: str) -> str | None:
+    """Чем приёмке не обойтись; None — мерить можно."""
+    if shutil.which("git") is None:
+        return "нет git"
+    above = next((p for p in root.resolve().parents if (p / ".mezosync" / "mezosync.db").is_file()), None)
+    if above is not None:
+        return f"временная папка лежит внутри контура {above.as_posix()} — назовите в TEMP и TMP папку вне контуров"
+    if len(str(root.resolve())) > LONGEST_ROOT:
+        return (f"полный путь каталога приёмки — {len(str(root.resolve()))} знаков, а годится не длиннее {LONGEST_ROOT}: "
+                f"назовите в TEMP и TMP папку с путём короче")
+    for name, (old, _new, _keys) in BREAKS.items():
+        if program.count(old) != 1:
+            return f"образец поломки «{name}» стоит в check-stand.py {program.count(old)} раз, а нужен ровно один"
+    return None
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    began = time.monotonic()
+    only = sys.argv[1:]
+    program = TARGET.read_text(encoding="utf-8")
+    root = mezo_stand.new("bite-check-stand-")
+    print(f"приёмка проверки стенда · испытуемый {TARGET.relative_to(PACKAGE).as_posix()} · стенд {root.as_posix()}")
+    why = refusal(root, program)
+    if why:
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}", file=sys.stderr)
+        return mezo_stand.finish(2)
+    build_base(root / "base")
+    cases = {**STAND_CASES, **BREAK_CASES}
+    cases = {k: v for k, v in cases.items() if not only or k in only}
+    breaks = {k: v for k, v in BREAKS.items() if not only or k in only}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        clean = {key: pool.submit(run_case, root, str(n), key, program) for n, key in enumerate(cases, 1)}
+        broken = {name: {key: pool.submit(run_case, root, f"b{n}-{k}", key, program.replace(old, new)) for k, key in
+                         enumerate(dict.fromkeys(("good", *keys)))} for n, (name, (old, new, keys)) in enumerate(breaks.items(), 1)}
+        passed = 0
+        for key, job in clean.items():
+            faults = job.result()
+            passed += not faults
+            print(f"{'🔴' if faults else '✅'} {key} — {cases[key][0]}" + "".join(f"\n      {f}" for f in faults), flush=True)
+        caught = 0
+        for name, jobs in broken.items():
+            failed = {key for key, job in jobs.items() if job.result()}
+            exact = failed == set(breaks[name][2])
+            caught += exact
+            print(f"{'✅' if exact else '🔴'} поломка «{name}» проваливает {', '.join(breaks[name][2])}"
+                  + ("" if exact else f" — а провалила: {', '.join(sorted(failed)) or 'ничего'}"), flush=True)
+    accepted = passed == len(cases) and caught == len(breaks)
+    print(f"{'✅ ПРИНЯТА' if accepted else '🔴 НЕ ПРИНЯТА'} — случаев пройдено {passed} из {len(cases)} · нарочных поломок поймано "
+          f"{caught} из {len(breaks)} · прогон {time.monotonic() - began:.1f} с" + (" · НЕПОЛНЫЙ ПРОГОН: названы имена" if only else ""))
+    return mezo_stand.finish(0 if accepted else 1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

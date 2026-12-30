@@ -389,6 +389,11 @@ jobs:
         if: matrix.part == 5
         run: python pack/vnext/prototype/bite-memory-exam.py
 
+      # Проверка стенда приёмщика: маленький пакет с контуром собирается во временной папке, .NET и контур задания не нужны.
+      - name: Приёмка проверки стенда приёмщика (bite-check-stand.py)
+        if: matrix.part == 5
+        run: python pack/vnext/tools/bite-check-stand.py
+
       # Чтение базы через службу: на одной базе ответы и отказы mezo_read.py сличаются с sqlite3, запись не проходит, отказ
       # службы не похож на «строк нет». С --break — десять нарочных поломок: пять в копии клиента, пять в копии службы (сборки).
       - name: Приёмка чтения базы через службу (bite-read-session.py)
@@ -775,6 +780,11 @@ jobs:
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
         if: matrix.part == 1
         run: python vnext/prototype/bite-wall-memory-check.py
+
+      # Та же приёмка, что в задании python: приёмщик работает на Windows — короткие имена папок, CRLF, свои места машины.
+      - name: Приёмка проверки стенда приёмщика (bite-check-stand.py)
+        if: matrix.part == 1
+        run: python vnext/tools/bite-check-stand.py
 
       # Та же приёмка, что в задании python: SQLite здесь — winsqlite3 из состава системы, а не libsqlite3.
       - name: Приёмка записи памяти через службу (bite-memory-write.py)
