@@ -38,7 +38,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 import mezo_wall  # noqa: E402 — адрес службы для копии скриптов (запись записки — в службе)
 
 CASES = DIFFER = 0
@@ -101,14 +100,14 @@ def run_self(source_db: pathlib.Path, stand_root: pathlib.Path):
     """Дочерний прогон этой же приёмки на копии, снятой с source_db (для случая ⑥).
 
     Среда стенда (карточка #613): MEZO_CONTAINER — stand_root, номер чата не передаётся.
-    Испытуемый каталог дочернего прогона назван явно (MEZO_SCRIPTS_ROOT): в stand_root лежит
-    копия тех скриптов, что судит родитель. Прежде дочерний прогон получал среду вызывающего: у кого MEZO_CONTAINER
+    Скрипты дочерний прогон берёт из <MEZO_CONTAINER>/.mezosync/scripts (container_root
+    смотрит в среду первой), поэтому в stand_root лежит копия тех скриптов, что судит
+    родитель. Прежде дочерний прогон получал среду вызывающего: у кого MEZO_CONTAINER
     указывал на другой контур, тот копировал и судил его скрипты."""
     r = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve()),
                         "--source-db", str(source_db)],
                        capture_output=True, text=True, encoding="utf-8", timeout=300,
-                       env=mezo_stand.stand_env(stand_root, **{NO_SELFTEST_ENV: "1"},
-                                                MEZO_SCRIPTS_ROOT=str(stand_root / ".mezosync" / "scripts")))
+                       env=mezo_stand.stand_env(stand_root, **{NO_SELFTEST_ENV: "1"}))
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
@@ -137,18 +136,17 @@ def main(argv=None) -> int:
     # у копии в публичном образце «два уровня вверх» указывают в пустоту,
     # и приёмка падала ещё до первого случая (замер 2026-08-19 16:34 UTC).
     live = mezo_paths.container_root(__file__) / ".mezosync"
-    tested = mezo_target.scripts_root()
     source_db = pathlib.Path(args.source_db) if args.source_db else live / "mezosync.db"
     tmp = mezo_stand.new("bite-dup-")
     try:
         scripts = tmp / "scripts"
-        shutil.copytree(tested, scripts)
+        shutil.copytree(live / "scripts", scripts)
         # Запись записки делает служба: копии скриптов кладётся адрес той же службы, которую находит писатель
         # контура (без него копия вне контура отвечала бы кодом 69). Файл адреса годен только для каталога,
         # для которого написан, поэтому копии дочернего прогона ⑥ он пишется заново (ниже).
         service_exe = None
         try:
-            service_exe = mezo_wall.locate(tested / WATCHED_TOOL)
+            service_exe = mezo_wall.locate(live / "scripts" / WATCHED_TOOL)
             mezo_stand.point_client_to(scripts, service_exe)
         except (mezo_wall.WallError, mezo_stand.BrokenServiceRefused):
             pass    # службы у контура нет или адрес не лёг: писатель сам откажет своим кодом и словами
@@ -169,7 +167,7 @@ def main(argv=None) -> int:
                   f"механизм отказывает («В РАБОТЕ», код 3) — это занятость, а не поломка "
                   f"отказа от дублей")
             print(f"   повтори после снятия объявления: python "
-                  f"{(tested / 'lease.py').as_posix()} status")
+                  f"{(live / 'scripts' / 'lease.py').as_posix()} status")
             print()
             print(f"⚪ ОТКАЗ ОТ ДУБЛЕЙ — НЕ СУЖУ (код {NOT_JUDGED_EXIT}) — ни один случай не судился")
             return NOT_JUDGED_EXIT

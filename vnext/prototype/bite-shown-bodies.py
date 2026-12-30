@@ -27,7 +27,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 CASES = DIFFER = 0
 
@@ -47,16 +46,15 @@ def main() -> int:
     # у копии в публичном образце «два уровня вверх» указывают в пустоту,
     # и приёмка падала ещё до первого случая (замер 2026-08-19 16:34 UTC).
     live = mezo_paths.container_root(__file__) / ".mezosync"
-    tested = mezo_target.scripts_root()
     tmp = mezo_stand.new("bite-shown-")
     try:
         # Стенд — НАСТОЯЩАЯ раскладка контура, а не файлы рядом (замер 20.08 07:33 UTC).
         circuit_dir = tmp / ".mezosync"
         scripts = circuit_dir / "scripts"
-        shutil.copytree(tested, scripts)
+        shutil.copytree(live / "scripts", scripts)
         # Копии скриптов на стенде — адрес службы испытуемого места: отбор (--to-me) и проход (--pass-by-index) с выпуска
         # 21.12 делает служба, а адрес, приехавший с копией, написан для другого каталога
-        why = mezo_stand.give_service(tested, scripts)
+        why = mezo_stand.give_service(live / "scripts", scripts)
         if why:
             mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {why}\n   Это отказ мерить, а не провал: код 2.")
         db = circuit_dir / "mezosync.db"

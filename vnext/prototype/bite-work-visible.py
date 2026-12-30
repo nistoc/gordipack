@@ -22,7 +22,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 CASES = DIFFER = 0
 
@@ -42,14 +41,13 @@ def main() -> int:
     # у копии в публичном образце «два уровня вверх» указывают в пустоту,
     # и приёмка падала ещё до первого случая (замер 2026-08-19 16:34 UTC).
     live = mezo_paths.container_root(__file__) / ".mezosync"
-    tested = mezo_target.scripts_root()
     tmp = mezo_stand.new("bite-work-")
     try:
         scripts = tmp / "scripts"
-        shutil.copytree(tested, scripts)
+        shutil.copytree(live / "scripts", scripts)
         # адрес службы испытуемого места: без него вызовы backlog.py в случаях ②③④ отвечали кодом 69,
         # а не судили объявление работы
-        refusal = mezo_stand.give_service(tested, scripts)
+        refusal = mezo_stand.give_service(live / "scripts", scripts)
         if refusal:
             print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {refusal}")
             print("   Это ОТКАЗ мерить, а не провал: код 2.")

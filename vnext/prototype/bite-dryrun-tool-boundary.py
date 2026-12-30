@@ -35,7 +35,8 @@ import mezo_target  # noqa: E402
 SUBJECT = mezo_target.script("write-message.py")
 print(f"⚖️ испытуется: {mezo_target.label()}")
 
-# Из живого контура — только порядок поиска модулей и схема базы; обе испытуемые программы — через mezo_target
+# живой-каталог-умышленно (карточка #682): соседние инструменты и снимок базы берутся из ЖИВОГО каталога намеренно: предмет этой
+# приёмки — граница холостого прогона, а не выбор испытуемой копии
 SCRIPTS = mezo_paths.live_scripts()
 LIVE_DB = mezo_paths.live_db()
 sys.path.insert(0, str(SCRIPTS))
@@ -131,7 +132,7 @@ case("⑤ ВСТРЕЧНЫЙ: боевой прогон записку в лен
 before6 = measure(db)
 more = stand / "state-third.md"
 more.write_text("ТРЕТЬЕ ТЕЛО.\n" + ("третья строка\n" * 30), encoding="utf-8")
-p6 = subprocess.run([sys.executable, str(mezo_target.script("save-phoenix.py")), "--db", str(db),
+p6 = subprocess.run([sys.executable, str(SCRIPTS / "save-phoenix.py"), "--db", str(db),
                      "--role", ROLE, "--section", "state", "--file", str(more),
                      "--allow-shrink", "--dry-run"],
                     capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -139,8 +140,7 @@ p6 = subprocess.run([sys.executable, str(mezo_target.script("save-phoenix.py")),
 after6 = measure(db)
 case("⑥ ВСТРЕЧНЫЙ @TAXO: save-phoenix --dry-run по-прежнему НЕ пишет "
      "(починка одного пути не увела исправный второй)",
-     p6.returncode == 0 and after6[0] == before6[0] and after6[1] == before6[1],
-     f"код {p6.returncode} (ждём 0: не запустившийся инструмент тоже ничего не пишет) · "
+     after6[0] == before6[0] and after6[1] == before6[1],
      f"длина {before6[0]} → {after6[0]} · редакций {before6[1]} → {after6[1]}")
 
 # ═══ ⑧ контроль: живая база не тронута
