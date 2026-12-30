@@ -18,7 +18,8 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
                 это «⚠️»: приёмки, которым он нужен, откажут или провалятся ложно. Рядом — команда bash, которая каталог поправит;
   среда ....... TEMP, TMP, TMPDIR, HOME, USERPROFILE и MEZO_STAND_TEST_BIN ведут в отдельный каталог: он есть (каталог
                 MEZO_STAND_TEST_BIN приёмки создают сами), лежит вне контуров и вне дерева, путь не длиннее 150 знаков, и это не
-                домашняя и не временная папка машины. Папка, внутри которой лежат они, дерево или контур стенда, тоже не годится.
+                домашняя и не временная папка машины. Корень диска и папка, внутри которой лежат они, дерево или контур стенда,
+                тоже не годятся.
                 MEZO_CONTAINER снята, MEZO_STAND_MAX_AGE_H — 0, MEZO_SCRIPTS_ROOT — scripts или vnext/prototype дерева,
                 MEZO_LIVE_DB — база контура стенда, MEZO_TEMPLATE и MEZO_PACK_ROOT не ведут в другое дерево пакета.
 Место, названное иначе — через ссылку, а в Windows и другим регистром букв, — то же место.
@@ -26,7 +27,8 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
 годный контур и когда рядом со стендом нет годного места: стенд лежит внутри другого контура или путь длиннее 150 знаков.
 За первой бедой дерева, службы или контура остальное в том же шаге может быть не названо: исправили — повторите проверку.
 Живой контур узнаётся по меткам .mezosync/.hook-state/ran-*: их ставят hooks, когда в контуре работает чат. Контур, где hooks
-пакета не стоят, так не узнать — тогда смотрите на напечатанный путь. Папку среды, внутри которой лежит живой контур, не узнаёт.
+пакета не стоят, так не узнать — тогда смотрите на напечатанный путь. Не узнаёт и папку среды, внутри которой лежат живой контур или
+чужие файлы, — и программу контура, которой в дереве нет: ветка могла её убрать или переименовать.
 
 --break — НАРОЧНАЯ ПОЛОМКА ПРИЁМЩИКА. Сперва тот же суд о стенде; негоден — поломка не ставится. Дальше программа:
   1. делает рядом с деревом полную копию: клон с историей, сборка службы, файл путей. Правок сверх commit в дереве быть не должно;
@@ -36,11 +38,13 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
      поле {…} f-строки и литерал вместе с кавычками — образец. Слова, которых до правки в файле не было, не считаются;
   3. гонит приёмку на копии, из каталога контура: сперва с правкой, потом без неё — и печатает рядом строки, которые разошлись: не
      больше 40, от каждой 300 знаков. С правкой приёмка не судила (не «прошла» и не код 1) — второго прогона нет, напечатаны
-     первые 40 непустых строк этого.
-     Выводы целиком лежат рядом с правкой: <правка>.after.txt — с ней, <правка>.before.txt — без неё; прежние стираются;
+     первые 40 непустых строк этого; причина отказа бывает и ниже — тогда она в файле вывода.
+     Выводы целиком лежат рядом с правкой: <правка>.after.txt — с ней, <правка>.before.txt — без неё; прежние стираются в самом начале
+     пробы, на годном стенде;
   4. убирает копию.
-Отказ до запуска: правка не ложится на дерево; меняет саму приёмку; меняет исходники службы — копии нужна своя сборка, а
-программа её не делает.
+Отказ до запуска: файл правки пуст; правка не ложится на дерево; меняет саму приёмку; меняет исходники службы — копии нужна своя
+сборка, а программа её не делает; приёмки с таким именем в дереве нет: приёмка вне дерева не годится, а названная полным путём
+внутри него гонится из копии.
 
 КОДЫ. Без ключей: 0 — стенд годен · 2 — нет либо проверить не удалось. С --break: 0 — поломку заметила: без правки приёмка прошла, с правкой
 провалила случай (код 1 и строки о провале, которых без правки не было, и ни в одной не сказано, что приёмка не поставила СВОЮ нарочную
@@ -51,7 +55,7 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
 
 ЧЕГО НЕ ДЕЛАЕТ. Не собирает службу (нужен .NET SDK) и не запускает её: сборку, которая не стартует, не узнает. Не ставит вердикт, не
 трогает живой контур, не меряет путь самого дерева, не ограничивает прогон приёмки по времени. Домашнюю папку Windows берёт из
-HOMEDRIVE и HOMEPATH. Содержимого базы не проверяет: непустой файл на её месте принимает за базу. Не видит:
+HOMEDRIVE и HOMEPATH. Содержимого базы не проверяет: непустой файл на её месте принимает за базу, прежней схемы не узнаёт. Не видит:
   - строк приёмки короче 25 знаков; образцов в файле, который правка переименовала; образцов, собранных из частей во время прогона, и
     образцов в соседних файлах, которые приёмка подключает; образца, который сам стоит внутри литерала, — куска сообщения, SQL, регулярного выражения или вложенной программы: от
     ожидаемого текста его не отличить, и отказ скажет уже приёмка;
@@ -117,7 +121,7 @@ def git(*args, cwd=None) -> subprocess.CompletedProcess:
 
 def said(result: subprocess.CompletedProcess) -> str:
     """Слова git одной строкой — для причины отказа."""
-    return " | ".join(result.stderr.splitlines())[:400] or f"код {result.returncode}"
+    return f"код {result.returncode}: {' | '.join(result.stderr.splitlines())[:400]}"
 
 
 @contextlib.contextmanager
@@ -177,7 +181,7 @@ def judge_tree() -> list:
 def drop_origin(mezo_wall, folder: Path) -> str | None:
     """Файл с адресом службы лежит рядом с программами каталога и главнее поиска → что с ним сделать; None — файла нет."""
     origin = folder / mezo_wall.ORIGIN_NAME
-    return f"уберите {origin.as_posix()}" if origin.is_file() else None
+    return f"уберите {origin.as_posix()}" if origin.exists() else None
 
 
 def judge_service(mezo_wall) -> tuple[list, Path | None]:
@@ -197,7 +201,7 @@ def judge_service(mezo_wall) -> tuple[list, Path | None]:
 def judge_contour_service(mezo_wall, container: Path, exe: Path) -> list:
     """Службу программы контура ищут у себя. Нет её там — откажут только они, поэтому стенд годен."""
     folder = container / ".mezosync" / "scripts"
-    if not folder.is_dir():
+    if not folder.exists():
         return []
     fix = drop_origin(mezo_wall, folder) or f"python {at(SCRIPTS / 'mezo_wall.py')} build --dest {at(container / '.mezosync' / 'wall')}"
     try:
@@ -224,7 +228,7 @@ def builder_only() -> set:
     """Программы scripts, которых init-group.py в контур не кладёт. Перечень — из него самого: третьей копии здесь нет."""
     nodes = ast.walk(ast.parse((SCRIPTS / "init-group.py").read_text(encoding="utf-8")))
     return next(set(ast.literal_eval(node.value)) for node in nodes
-                if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "BUILDER_ONLY")
+                if isinstance(node, ast.Assign) and any(getattr(name, "id", None) == "BUILDER_ONLY" for name in node.targets))
 
 
 def copying(source: Path, folder: Path, here: dict, names: list) -> str:
@@ -253,7 +257,7 @@ def judge_paths_file(mezo_paths, container: Path) -> list:
                 root = Path(mezo_paths.mezo_root(script)).resolve()
             except SystemExit:
                 return [(BAD, f"файл путей: без ключа --db программы {folder.as_posix()} базы не найдут — {about_paths_file(mezo_paths, named)} {put}")]
-        if root != container / ".mezosync":
+        if not same_file(str(root), container / ".mezosync"):
             return [(BAD, f"файл путей {named.file.as_posix()} ведёт в другой контур, {root.as_posix()}: программы без ключа --db писали бы туда {put}")]
     return []
 
@@ -261,9 +265,9 @@ def judge_paths_file(mezo_paths, container: Path) -> list:
 def not_a_stand(mezo_paths, container: Path) -> list:
     """Живой ли это контур и сама ли база на своём месте → строка о беде; пусто — стенд. О живом — первым: его базу советовать нельзя."""
     where = container.as_posix()
-    marks = sorted((container / ".mezosync" / ".hook-state").glob("ran-*"))
-    if marks:
-        return [(BAD, f"контур {where} — живой: в нём работают чаты (есть {marks[0].as_posix()}). Приёмки писали бы в его базу "
+    mark = next((container / ".mezosync" / ".hook-state").glob("ran-*"), None)
+    if mark:
+        return [(BAD, f"контур {where} — живой: в нём работают чаты (есть {mark.as_posix()}). Приёмки писали бы в его базу "
                       "→ клон и копия базы — в отдельную папку вне этого контура (шаги 1 и 2)")]
     base = container / ".mezosync" / "mezosync.db"
     moved = mezo_paths.astray(base)
@@ -298,7 +302,7 @@ def judge_contour(mezo_paths) -> tuple[list, Path | None]:
     here = {folder: programs(folder) for folder in (SCRIPTS, PROTOTYPE)}
     first = programs(container / ".mezosync" / "scripts")
     for folder, source in ((container / ".mezosync" / "scripts", SCRIPTS), (container / "vnext-tools", PROTOTYPE)):
-        if not folder.is_dir():
+        if not folder.exists():
             out.append((NOTE, f"в контуре нет каталога {folder.as_posix()} — приёмки, которые берут из него программы, откажут или провалятся ложно → "
                               + copying(source, folder, here, [])))
             continue
@@ -345,6 +349,8 @@ def place_fault(value: str, must_exist: bool, container: Path | None = None) -> 
         return f"{value} — внутри контура {over.as_posix()}"
     if TREE in (folder, *folder.parents):
         return f"{value} — внутри дерева пакета"
+    if folder == folder.parent:
+        return f"{value} — корень диска"
     machine = {place: f"{what} этой машины" for place, what in machine_places().items()}
     if folder in machine:
         return f"{value} — {machine[folder]}"
@@ -438,20 +444,28 @@ def find_bite(words: list) -> str:
     """Приёмка из --run → её путь от корня дерева."""
     if not words:
         raise NotProven("--run пуст: назовите приёмку")
-    name = words[0].removeprefix(TREE.as_posix() + "/")
-    places = [name] if "/" in name else [f"{folder}/{name}" for folder in
-                                         ("vnext/prototype", "scripts", "vnext/tools", "vnext/service/acceptance")]
+    name = words[0]
+    if "/" in name:
+        place = (TREE / name).resolve()          # полный путь — тоже, как бы он ни был написан: из дерева приёмку гнать нельзя
+        places = [place.relative_to(TREE).as_posix()] if TREE in place.parents else []
+    else:
+        places = [f"{folder}/{name}" for folder in ("vnext/prototype", "scripts", "vnext/tools", "vnext/service/acceptance")]
     found = [p for p in places if (TREE / p).is_file()]
     if len(found) != 1:
-        raise NotProven(f"приёмки «{words[0]}» в дереве нет" if not found else f"«{words[0]}» — это и {' и '.join(found)}: назовите путь")
-    return found[0]
+        raise NotProven(f"приёмки «{name}» в дереве нет" if not found else f"«{name}» — это и {' и '.join(found)}: назовите путь")
+    return found.pop()
+
+
+def checked(result: subprocess.CompletedProcess, what: str) -> subprocess.CompletedProcess:
+    """Ответ git, если он удался; нет — NotProven с его словами."""
+    if result.returncode != 0:
+        raise NotProven(f"{what}: {said(result)}")
+    return result
 
 
 def edited_files(patch: Path) -> list:
     """Файлы, названные в правке; не ложится на дерево — NotProven."""
-    fits = tree_git("apply", "--check", str(patch))
-    if fits.returncode != 0:
-        raise NotProven(f"правка на дерево не ложится: {said(fits)}")
+    checked(tree_git("apply", "--check", str(patch)), "правка на дерево не ложится")
     return [row.split("\t")[2] for row in tree_git("apply", "--numstat", "-z", str(patch)).stdout.split("\0") if row.count("\t") == 2]
 
 
@@ -459,7 +473,7 @@ def really_changed(copy: Path, files: list, bite: str) -> list:
     """Из названных в правке — файлы, где сменились не только окончания строк: git с другой настройкой core.autocrlf кладёт в правку
     и нетронутые файлы. Негодная для пробы правка — NotProven."""
     def content(path: Path) -> bytes | None:
-        return path.read_bytes().replace(b"\r\n", b"\n") if path.is_file() else None
+        return path.read_bytes().replace(b"\r\n", b"\n") if path.exists() else None
 
     files = [name for name in files if content(TREE / name) != content(copy / name)]
     if not files:
@@ -474,23 +488,15 @@ def really_changed(copy: Path, files: list, bite: str) -> list:
 
 def copy_tree(target: Path, container: Path, exe: Path) -> None:
     """Полная копия дерева: клон со ссылками на ветки сервера и его адресом, сборка службы, файл путей."""
-    crlf = "true" if checked_out_with_crlf() else "false"
-    head = git("rev-parse", "HEAD").stdout.strip()
-    steps = [["git", "clone", "-q", "--no-hardlinks", "-c", f"core.autocrlf={crlf}", str(TREE), str(target)],
-             ["git", "-C", str(target), "fetch", "-q", str(TREE), "+refs/remotes/*:refs/remotes/*"]]
+    crlf, not_made = "true" if checked_out_with_crlf() else "false", "копия дерева не сделана"
+    checked(git("clone", "--no-hardlinks", "-c", f"core.autocrlf={crlf}", str(TREE), str(target)), not_made)
+    checked(git("fetch", str(TREE), "+refs/remotes/*:refs/remotes/*", cwd=target), not_made)
     origin = git("remote", "get-url", "origin")
-    steps.append(["git", "-C", str(target), "remote", *(("set-url", "origin", origin.stdout.strip()) if origin.returncode == 0
-                                                        else ("remove", "origin"))])
-    for step in steps:
-        done = subprocess.run(step, capture_output=True, encoding="utf-8", errors="replace")
-        if done.returncode != 0:
-            raise NotProven(f"копия дерева не сделана: {said(done)}")
-    if git("rev-parse", "HEAD", cwd=target).stdout.strip() != head:
-        raise NotProven(f"копия дерева стоит не на commit {head}")
-    built = exe.parent.relative_to(TREE)
-    shutil.copytree(exe.parent, target / built)
-    (target / "vnext" / "local").mkdir(parents=True, exist_ok=True)
-    (target / "vnext" / "local" / "paths.json").write_text(json.dumps({"container": container.as_posix()}, ensure_ascii=False), encoding="utf-8")
+    address = ("set-url", "origin", origin.stdout.strip()) if origin.returncode == 0 else ("remove", "origin")
+    checked(git("remote", *address, cwd=target), not_made)
+    shutil.copytree(exe.parent, target / exe.parent.relative_to(TREE))
+    (target / "vnext" / "local").mkdir()
+    (target / "vnext" / "local" / "paths.json").write_text(json.dumps({"container": container.as_posix()}))
 
 
 def read_text(path: Path) -> str | None:
@@ -540,12 +546,12 @@ def touched_samples(texts: list, bite: str) -> dict:
     found = {}
     spans = {name: literal_spans(before) if name.endswith(".py") else [] for name, before, _after in texts}
     bites = {path for folder in (PROTOTYPE, SCRIPTS, TREE / "vnext" / "tools") for path in folder.glob("bite-*.py")}
-    for path in sorted(bites | {TREE / bite}):
+    for path in bites | {TREE / bite}:
         source = read_text(path)
         try:
             nodes = list(ast.walk(ast.parse(source or "")))
         except SyntaxError:
-            continue
+            nodes = []
         for node in nodes:
             value = node.value if isinstance(node, ast.Constant) else None
             if isinstance(value, bytes):
@@ -587,7 +593,6 @@ def outcome(code: int, text: str) -> tuple[str, int]:
     она сама назвала непроверенными."""
     spec = importlib.util.spec_from_file_location("bite_all_for_stand", PROTOTYPE / "bite-all.py")
     bite_all = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(PROTOTYPE))
     spec.loader.exec_module(bite_all)
     return bite_all.outside_ci_outcome(code, text)[0], bite_all.own_skip_number(text)
 
@@ -632,25 +637,25 @@ def differences(before: str, after: str) -> list:
 
 def try_break(patch: Path, words: list, container: Path, exe: Path) -> int:
     """Поломка приёмщика на полной копии → код исхода; испытать нельзя — NotProven."""
-    if not patch.is_file():
+    if not patch.exists():
         raise NotProven(f"файла правки {patch.as_posix()} нет")
+    if not patch.read_bytes():
+        raise NotProven(f"файл правки {patch.as_posix()} пуст: поломки в дереве не было → внесите её и снимите в файл заново")
+    outputs = {when: patch.with_suffix(f".{when}.txt") for when in ("before", "after")}
+    for path in outputs.values():
+        path.unlink(missing_ok=True)             # вывод прежней пробы этой же правки читался бы как нынешний
     bite, keys = find_bite(words), words[1:]
     changed, untracked = changes_over_commit()
     if changed or untracked:
         raise NotProven(f"в дереве есть правки сверх commit ({few(changed + untracked)}): копия их не возьмёт")
     files = edited_files(patch)
-    outputs = {when: patch.with_suffix(f".{when}.txt") for when in ("before", "after")}
-    for path in outputs.values():
-        path.unlink(missing_ok=True)             # вывод прежней пробы этой же правки читался бы как нынешний
     import mezo_stand
     home = Path(tempfile.mkdtemp(prefix="check-stand-", dir=TREE.parent))
     try:
         copy = home / TREE.name
         print(f"Копия дерева: {copy.as_posix()}")
         copy_tree(copy, container, exe)
-        put = git("apply", str(patch), cwd=copy)
-        if put.returncode != 0:
-            raise NotProven(f"правка на копию не ложится: {said(put)}")
+        checked(git("apply", str(patch), cwd=copy), "правка на копию не ложится")
         files = really_changed(copy, files, bite)
         texts = [(name, read_text(TREE / name) or "", read_text(copy / name) or "") for name in files]
         touched = touched_samples(texts, bite)
@@ -669,10 +674,8 @@ def try_break(patch: Path, words: list, container: Path, exe: Path) -> int:
                 print(f"   с правкой:  {line[:300]}")
             touched_text = touched.get(bite)
             raise NotProven(f"с правкой приёмка не судила (код {code_after})" + (f"; её строки, задетые правкой: {sample_words(touched_text)}"
-                            if touched_text else "") + ". Без правки её не гоняли: сравнивать нечего")
-        back = git("apply", "-R", str(patch), cwd=copy)
-        if back.returncode != 0:
-            raise NotProven(f"правка с копии не снимается: {said(back)}")
+                            if touched_text else "") + ". Без правки её не гоняли; отказ может быть и не от правки — запустите приёмку на дереве без неё")
+        checked(git("apply", "-R", str(patch), cwd=copy), "правка с копии не снимается")
         code_before, before = run_bite(copy, bite, keys, container, outputs["before"])
         print(f"   без правки: код {code_before} · {outputs['before'].as_posix()}")
         outcome_before, skipped_before = outcome(code_before, before)
@@ -688,7 +691,7 @@ def try_break(patch: Path, words: list, container: Path, exe: Path) -> int:
         raise NotProven(f"с правкой приёмка принята, но без проверки осталось случаев {skipped_after or 'больше'}, а без правки — {skipped_before}: "
                         "заметила бы она поломку в них — неизвестно")
     if outcome_after in ("passed", "partial"):
-        if "live_scripts" in (read_text(TREE / bite) or "").lower():
+        if "live_scripts" in read_text(TREE / bite).lower():
             print(f"{NOTE} приёмка ищет программы и в каталогах контура (live_scripts): возьми она испытуемую оттуда, правка до неё не дошла бы → "
                   "посмотрите в её выводе, откуда испытуемая")
         print(f"ИТОГ: НЕ ЗАМЕТИЛА — приёмка {bite} прошла и с правкой")
