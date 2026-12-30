@@ -4353,11 +4353,12 @@ def main():
 # Случаи общего прогона зовут через службу настоящие программы из каталогов tools манифеста. Программа ищет службу и
 # контур САМА, от своего расположения: ни --exe, ни MEZO_* до неё не доходят (служба снимает MEZO_* перед запуском тела).
 # Не нашла — случай проваливается, хотя служба исправна: одна сборка мимо дерева пакета давала до одиннадцати ложных
-# провалов. Поэтому это отказ до первого случая, код 2. Разделы --only-* этих программ не зовут, их отказ не касается.
+# провалов. Поэтому это отказ до первого случая, код 2. Разделов --only-* отказ не касается: программ контура они не зовут,
+# кроме случая 816-М7, а он судит только форму ответа.
 STAND_PROBE_LIMIT_S = 60
 STAND_PROBE = """
 import json, os, sys
-folder, ask_contour = sys.argv[1], sys.argv[2] == "1"
+folder, ask_contour, programs = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
 sys.path.insert(0, folder)
 script = os.path.join(folder, "set-rule.py")
 answer = {"service": None, "no_service": None, "no_contour": None}
@@ -4367,6 +4368,8 @@ if os.path.exists(os.path.join(folder, "mezo_wall.py")):
         answer["service"] = str(mezo_wall.locate(script))
     except mezo_wall.WallError as e:
         answer["no_service"] = str(e)
+elif any(b"mezo_wall" in open(p, "rb").read() for p in (os.path.join(folder, name) for name in programs) if os.path.isfile(p)):
+    answer["no_service"] = "рядом с ними нет mezo_wall.py, а они его зовут"
 if ask_contour and os.path.exists(os.path.join(folder, "mezo_paths.py")):
     import mezo_paths
     try:
@@ -4377,18 +4380,34 @@ print(json.dumps(answer))
 """
 
 
+def contract_programs(contract):
+    """Программы, которые служба запускает по договору, → {вид каталога: имена файлов}."""
+    found, rest = {}, [contract.get("tools", [])]
+    while rest:
+        item = rest.pop()
+        if isinstance(item, dict):
+            run = item.get("exec") or {}
+            if run.get("script"):
+                found.setdefault(run.get("dir"), set()).add(run["script"])
+            rest.extend(item.values())
+        elif isinstance(item, list):
+            rest.extend(item)
+    return found
+
+
 def stand_folders(manifest):
-    """Каталоги программ, которые позовёт общий прогон, → [(каталог, спрашивать ли контур, кто его называет, стенд ли)].
+    """Каталоги программ, которые позовёт общий прогон, → [(каталог, спрашивать ли контур, кто его называет, стенд ли, виды каталога)].
     Контур спрашивается только у runtime: программам vnext, которые зовёт договор, хватает названной базы."""
     found = {}
     for contour in manifest.get("contours", []):
         if contour.get("id") not in (CONTOUR_LIVE, CONTOUR_STAND):
             continue
         for kind, folder in sorted((contour.get("tools") or {}).items()):
-            row = found.setdefault(os.path.normcase(os.path.abspath(folder)), [folder, False, [], False])
+            row = found.setdefault(os.path.normcase(os.path.abspath(folder)), [folder, False, [], False, set()])
             row[1] = row[1] or kind == "runtime"
             row[2].append("%s: %s" % (contour["id"], kind))
             row[3] = row[3] or contour["id"] == CONTOUR_STAND
+            row[4].add(kind)
     return [tuple(row) for row in found.values()]
 
 
@@ -4429,15 +4448,26 @@ def tree_digest():
     return wall.source_digest(SERVICE)
 
 
-def stand_faults(manifest, exe):
+def stand_faults(manifest, exe, contract):
     """Чем негоден стенд общего прогона → [слова], по строке на беду; пусто — годен."""
-    faults, judged = [], build_digest(exe)
-    for folder, ask_contour, named_by, is_stand in stand_folders(manifest):
+    faults, judged, programs = [], build_digest(exe), contract_programs(contract)
+    if all(contour.get("id") != CONTOUR_LIVE for contour in manifest.get("contours", [])):
+        faults.append("в манифесте нет контура «%s»: случаи, которые его читают, провалились бы и у исправной службы. Образец манифеста — "
+                      "%s/contour/gordi-contours.example.json" % (CONTOUR_LIVE, SERVICE.replace("\\", "/")))
+    for contour in manifest.get("contours", []):
+        if contour.get("id") in (CONTOUR_LIVE, CONTOUR_STAND):
+            for kind in sorted(set(programs) - set(contour.get("tools") or {})):
+                faults.append("контур «%s» манифеста: каталог программ %s не назван (поле tools), а служба запускает оттуда %s"
+                              % (contour["id"], kind, ", ".join(sorted(programs[kind]))))
+    for folder, ask_contour, named_by, is_stand, kinds in stand_folders(manifest):
         where = "каталог программ %s (в манифесте — %s)" % (folder.replace("\\", "/"), ", ".join(named_by))
         if not os.path.isdir(folder):
             faults.append("%s: такого каталога нет" % where)
             continue
-        code, out, err = run_probe(folder, ask_contour)
+        absent = sorted(name for kind in kinds for name in programs.get(kind, ()) if not os.path.isfile(os.path.join(folder, name)))
+        if absent:
+            faults.append("%s: нет программ, которые служба запускает по договору: %s" % (where, ", ".join(absent)))
+        code, out, err = run_probe(folder, ask_contour, sorted(name for kind in kinds for name in programs.get(kind, ())))
         try:
             answer = json.loads(out) if code == 0 else None
         except ValueError:
@@ -4461,9 +4491,9 @@ def stand_faults(manifest, exe):
     return faults
 
 
-def run_probe(folder, ask_contour):
+def run_probe(folder, ask_contour, programs):
     """STAND_PROBE отдельным процессом в среде без MEZO_*: так программы контура запускает служба."""
-    argv = [sys.executable, "-I", "-B", "-X", "utf8", "-c", STAND_PROBE, os.path.abspath(folder), "1" if ask_contour else "0"]
+    argv = [sys.executable, "-I", "-B", "-X", "utf8", "-c", STAND_PROBE, os.path.abspath(folder), "1" if ask_contour else "0", *programs]
     try:
         p = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", env=clean_env(), timeout=STAND_PROBE_LIMIT_S)
     except subprocess.TimeoutExpired:
@@ -4531,7 +4561,7 @@ def run_acceptance():
         print("⛔ ПРОВЕРЯТЬ НЕЧЕМ: копии базы нет — %s" % stand[0]["storage"])
         return 2
     if not (args.only_e3p1 or args.only_e3p2 or args.only_e3p4 or args.only_e3p5):
-        faults = stand_faults(manifest, args.exe)
+        faults = stand_faults(manifest, args.exe, read_json(args.contract))
         for words in faults:
             print("⛔ ПРОВЕРЯТЬ НЕЧЕМ: %s" % words)
         if faults:
