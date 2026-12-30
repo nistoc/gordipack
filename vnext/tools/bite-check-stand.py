@@ -770,7 +770,7 @@ BREAKS = {
     "подкаталоги инструментов не смотрятся": ('for p in folder.rglob("*.py")', 'for p in folder.glob("*.py")', ["older-hook"]),
     "нехватка программ молча": ("        if absent:\n", "        if False:\n", ["tool-missing", "bite-missing"]),
     "приёмка в scripts контура — беда": ("(set(first) if source == PROTOTYPE else set())", "set()", ["bite-in-scripts"]),
-    "программа scripts в другом каталоге — не беда": ("(set(first) if source == PROTOTYPE else set())", "set(first) | {'probe_tool.py'}", ["tool-missing"]),
+    "программа scripts в другом каталоге — не беда": ("(set(first) if source == PROTOTYPE else set())", "(set(first) | {'probe_tool.py'})", ["tool-missing"]),
     "инструменты сличаются по байтам": ('p.read_bytes().replace(b"\\r\\n", b"\\n") for p in folder', "p.read_bytes() for p in folder", ["tools-crlf"]),
     "чужая программа контура — беда": ("if same[name] and text not in same[name]", "if text not in same[name]", ["tools-crlf"]),
     "нет каталога инструментов — молча": ("            out.append((NOTE, f\"в контуре нет каталога", "            str((NOTE, f\"в контуре нет каталога", ["no-tools"]),
