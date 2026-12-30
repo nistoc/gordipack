@@ -34,6 +34,7 @@ r"""ПРИЁМКА: открытый чат сразу видит, что ждё
      напечатанная команда уносит в корзину только их. Подсказка о приёмщике — полная команда, она исполняется как напечатана
   ⑳ сводка роли называет объявления без подтверждения всем, а папки закрытых чатов — только координатору
   ㉑ отметка уборки в этот миг занята другим процессом (так бывает в Windows) — запись и чтение повторяются, итог не теряется
+  ㉒ сам стенд: следующий случай не видит записок прошлого, даже если соединение с базой ещё открыто и записка лежит в журнале WAL
 
     python bite-session-start.py [--break]       --break — после случаев нарочные поломки в копиях испытуемых файлов
 
@@ -79,6 +80,7 @@ FEED, SLEEP, CALLS, RUN = "· лента: ", "· лента после долг�
 STAMP = "%Y-%m-%d %H:%M:%S"
 
 FAILED: list[str] = []
+HEARD: list[str] = []      # что услышал чат в этом случае: печатается, когда случай не прошёл
 SHOW = True
 
 
@@ -89,6 +91,8 @@ def case(mark: str, title: str, facts: dict) -> None:
         FAILED.append(mark)
     if SHOW:
         print(f"{'🔴' if lost else '✅'} {mark} {title}\n   " + (f"НЕТ: {'; '.join(lost)}" if lost else f"сверено: {len(facts)}"))
+        for text in dict.fromkeys(HEARD if lost else ()):
+            print(f"   чат слышал: {text[:400]!r}{f' … всего знаков {len(text)}' if len(text) > 400 else ''}")
 
 
 def ago(hours: float) -> str:
@@ -112,7 +116,7 @@ class Stand:
         self.exe = str(mezo_wall.locate(SCRIPTS / "mezo_wall.py"))
         self.service(self.exe)
         self.build()
-        self.seeded = self.db.read_bytes()
+        self.seed = mezo_stand.snapshot_db(self.db, root / "seed.db")
 
     def service(self, exe) -> None:
         for folder in (self.scripts, self.root / "vnext-tools"):
@@ -136,7 +140,7 @@ class Stand:
 
     def fresh(self) -> None:
         """Роль ALPHA в своём чате, ничего не ждёт: отметка на месте, прогон был только что, адрес верен."""
-        self.db.write_bytes(self.seeded)
+        mezo_stand.snapshot_db(self.seed, self.db)      # не байтами файла: рядом остался бы журнал WAL с записками прошлого случая
         self.service(self.exe)
         for folder in (self.store, self.marks, self.state):
             mezo_stand.remove_tree(folder)
@@ -202,7 +206,8 @@ class Stand:
         self.code = done.returncode
         said = json.loads(done.stdout or "{}").get("hookSpecificOutput", {}).get("additionalContext", "")
         self.heads = re.findall(HEAD, said)
-        return re.sub(HEAD, "", said)
+        HEARD.append(re.sub(HEAD, "", said))
+        return HEARD[-1]
 
     def said_command(self, text: str, program: str, **extra) -> subprocess.CompletedProcess:
         """Напечатанная команда, исполненная в той же записи: всё после имени программы до знака препинания."""
@@ -731,6 +736,26 @@ print(json.dumps(drafts_cleanup.load(place), ensure_ascii=False))
         "прочитана со второго отказа": mark.get("at") == "2026-01-01 10:00:00" and mark.get("said") == ["итог"]})
 
 
+def base_returned(s: Stand) -> None:
+    def notes(db) -> int:
+        with closing(sqlite3.connect(db)) as con:
+            return con.execute("SELECT count(*) FROM messages").fetchone()[0]
+    mode, by_bytes = s.sql("PRAGMA journal_mode")[0][0], s.root / "by-bytes.db"
+    with closing(sqlite3.connect(s.db)) as open_still:
+        open_still.execute("PRAGMA journal_mode = WAL")
+        open_still.execute("INSERT INTO messages (writer_role, body_md, timestamp) VALUES (?, 'прошлый случай', ?)", (OTHER, ago(1)))
+        open_still.commit()
+        shutil.copyfile(s.seed, by_bytes)
+        shutil.copyfile(f"{s.db}-wal", f"{by_bytes}-wal")
+        before, seen = notes(s.db), notes(by_bytes)
+        s.fresh()
+        after = notes(s.db)
+    s.sql(f"PRAGMA journal_mode = {mode}")
+    case("㉒", "база стенда возвращается целиком, вместе с журналом WAL", {
+        "записка прошлого случая была": before == 1, "после возврата её нет": after == 0,
+        "возврат одних байтов файла её оставил бы — случаю есть что ловить": seen == 1})
+
+
 def cleaning_real(s: Stand) -> None:
     drafts, trash = s.root / "scratch" / "0123456789abcdef" / CHAT / "scratchpad", s.root / "trash"
     old, new = "o", "n"                 # коротко: путь длиннее 260 знаков настоящая программа не трогает
@@ -864,7 +889,7 @@ def brief(s: Stand) -> None:
 CASES = {"①": nobody, "②": quiet, "③": feed, "④": sleep_bounds, "⑤": pieces, "⑥": broadcasts, "⑦": general_run, "⑧": new_number,
          "⑨": silent_address, "⑩": moved, "⑪": two_roles, "⑫": untouched, "⑬": no_service, "⑭": mark_of_run, "⑮": commands, "⑯": cleaning_starts,
          "⑰": cleaning_told, "⑱": cleaning_real,
-         "⑲": card_closed, "⑳": brief, "㉑": busy_mark}
+         "⑲": card_closed, "⑳": brief, "㉑": busy_mark, "㉒": base_returned}
 
 # пути — от корня пакета: по ним образцы сверяет vnext/tools/guard-break-anchors.py, а стенд находит свою копию
 HANDLER = "scripts/hooks/session_start.py"
@@ -1008,6 +1033,7 @@ BREAKS = (
 def judge(stand: Stand, marks) -> list[str]:
     FAILED.clear()
     for mark in marks:
+        HEARD.clear()
         stand.fresh()
         CASES[mark](stand)
     return list(FAILED)

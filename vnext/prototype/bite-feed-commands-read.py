@@ -262,7 +262,7 @@ class Stand:
         self.exe = str(mezo_wall.locate(SCRIPTS / "mezo_wall.py"))
         self.service(self.exe)
         self.build_base()
-        self.seeded = self.db.read_bytes()
+        self.seed = mezo_stand.snapshot_db(self.db, root / "seed.db")
 
     def build_base(self) -> None:
         if SCHEMAS:
@@ -303,7 +303,7 @@ class Stand:
 
     def fresh(self) -> None:
         """База как после посева; следов прежних запусков нет."""
-        self.db.write_bytes(self.seeded)
+        mezo_stand.snapshot_db(self.seed, self.db)      # не байтами файла: журнал WAL прошлого случая остался бы рядом
         for junk in (self.root / "written", self.root / "asked", *self.second.glob(".watch-state-*")):
             junk.unlink(missing_ok=True)
 
