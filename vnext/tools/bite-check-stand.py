@@ -1044,7 +1044,7 @@ BREAKS = {
     "образцы не сличаются": ("        if own:\n", "        if False:\n", ["own-sample", "sample-25"]),
     "ожидаемый текст — образец": ("code = not is_expected_text(value, before, spans[name])", "code = True", ["noticed", "f-string"]),
     "f-строка — код": ("            elif token.type in f_start:", "            elif token.type in ():", ["f-string"]),
-    "поле f-строки — текст": ('token.type == tokenize.OP and token.string == "{":', "False:", ["field-sample"]),
+    "поле f-строки — текст": ("opened[-1] = [end, opened[-1][1] - 1]", "opened[-1][1] -= 1", ["field-sample", "text-literals"]),
     "кавычки — часть текста": (".start() + 1, end - 1))", ".start(), end))", ["quotes-sample", "text-literals"]),
     "новые слова — образец": ("                if was and was != now:", "                if was != now:", ["text-appears"]),
     "граница образца 26": ("SHORTEST_SAMPLE = 25 ", "SHORTEST_SAMPLE = 26 ", ["sample-25"]),
