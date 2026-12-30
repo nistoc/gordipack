@@ -70,11 +70,11 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 import mezo_stand  # noqa: E402 — уборка временного каталога, которая не молчит об отказе (карточка #817)
 
-CHECK = (mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
-            / "guard-write-without-read.py")
-COMMON = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "guard-all.py"
+CHECK = mezo_target.script("guard-write-without-read.py")
+COMMON = mezo_target.script("guard-all.py")
 
 CASES = DIFFER = 0
 # Карточка #817: каждый случай строит свою базу в своём каталоге, и убирать их было некому — три каталога

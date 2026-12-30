@@ -89,12 +89,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import mezo_paths  # noqa: E402
 import mezo_stand  # noqa: E402
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
-SCRIPTS = mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
-TOOL = SCRIPTS / "backup-db.py"
-REMOVE_TOOL = SCRIPTS / "remove-rows.py"   # карточка #690: снятие со следом в журнале
+SCRIPTS = mezo_target.scripts_root()
+TOOL = mezo_target.script("backup-db.py")
+REMOVE_TOOL = mezo_target.script("remove-rows.py")   # карточка #690: снятие со следом в журнале
 CASES = DIFFER = 0
 
 # Карточка #690: журнал той же формы, что в живой базе (взято у bite-remove-rows-shrink.py).

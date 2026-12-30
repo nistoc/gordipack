@@ -944,10 +944,10 @@ def main() -> int:
     mezo_stand.release(stand12)
 
     ok3 = case_3()
-    roots = [Path(__file__).resolve().parent, mezo_paths.live_scripts(__file__)]
+    roots = [Path(__file__).resolve().parent, mezo_target.scripts_root()]
     # ВОЗВРАТ COORD (карточка #624): «корни разбора ④ — проверь, что туда входят оба каталога
     # ЦЕЛИКОМ, включая .mezosync/scripts/migrations». rglob("*.py") в scan_for_live_copies уже
-    # рекурсивен — migrations лежит ВНУТРИ live_scripts() и никогда не исключался; печатаем
+    # рекурсивен — migrations лежит ВНУТРИ каталога инструментов и никогда не исключался; печатаем
     # число найденных там файлов, чтобы это было утверждением, а не молчаливой надеждой.
     migrations_dir = roots[1] / "migrations"
     migrations_files = sorted(migrations_dir.rglob("*.py")) if migrations_dir.is_dir() else []

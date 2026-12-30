@@ -142,9 +142,9 @@ acceptance-isolated-from-live): 0 — все проверенные случаи
     find-phoenix.py в этом прогоне не тронуты.
   Флаг --tool-dir подменяет каталог, откуда случаи БЕЗ поломки берут find-phoenix.py
   и save-phoenix.py, а измеритель случая ④ — find-phoenix.py и read-phoenix.py
-  (по умолчанию — живой .mezosync/scripts; нужен для ручной
-  проверки другой копии инструментов). На нарочные поломки не влияет: у каждой из
-  них своя копия строится ОТ ЖИВОГО инструмента намеренно — иначе поломка судила бы
+  (по умолчанию — каталог, выбранный mezo_target: MEZO_SCRIPTS_ROOT, а без неё живой
+  .mezosync/scripts; нужен для ручной проверки другой копии инструментов). На нарочные
+  поломки не влияет: у каждой из них своя копия строится ОТ ВЫБРАННОГО каталога намеренно — иначе поломка судила бы
   чужую, уже подменённую копию, а не тот код, который реально стоит в контуре.
   Поломка САМОГО СУДА живой базы ключом --break не ставится: суд живёт в помощнике
   mezo_stand.py. Вернуть в его копию суд по разнице состояния файла (три правки — в документе
@@ -174,10 +174,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # noqa: E402 — временный рабочий каталог убирается при успехе, остаётся при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 CONTAINER = mezo_paths.container_root(__file__)
 LIVE_DB = mezo_paths.live_db(__file__)
-LIVE_SCRIPTS = mezo_paths.live_scripts(__file__)          # .mezosync/scripts
+TESTED_SCRIPTS = mezo_target.scripts_root()
 TOOLS_DIR = Path(__file__).resolve().parent                # vnext-tools
 
 FIND_PHOENIX_NAME = "find-phoenix.py"
@@ -186,7 +187,7 @@ SAVE_PHOENIX_NAME = "save-phoenix.py"
 MEMORY_RECORDS = TOOLS_DIR / "memory-records.py"
 MEASURE_TOOL = TOOLS_DIR / "measure-memory-search.py"
 QUERY_SET = TOOLS_DIR / "measurements" / "memory-search-coord-10.json"
-# ⚠️ ИЗ vnext-tools, А НЕ ИЗ scripts_dir/LIVE_SCRIPTS — тем же приёмом, что и MEMORY_RECORDS
+# ⚠️ ИЗ vnext-tools, А НЕ ИЗ scripts_dir/TESTED_SCRIPTS — тем же приёмом, что и MEMORY_RECORDS
 # выше: memory-archive.py синхронизирован в .mezosync/scripts не у каждого контура (у
 # ЖИВОГО его там нет вовсе, только в vnext-tools), а нужен он здесь ТОЛЬКО для заведения
 # подставной роли BITEMEM (подготовка, не предмет проверки — предмет пробуют find-phoenix.py
@@ -324,12 +325,12 @@ def build_broken_find_phoenix(sandbox_name: str, anchor: str, replacement: str) 
     Возвращает (путь к копии, окружение подпроцесса с MEZO_CONTAINER — без него
     загрузка копии падает на поиске каталога группы для memory-archive.py раньше,
     чем дойдёт до самой поломки, см. mezo_paths.container_root)."""
-    live_tool = LIVE_SCRIPTS / FIND_PHOENIX_NAME
+    live_tool = TESTED_SCRIPTS / FIND_PHOENIX_NAME
     sandbox = mezo_stand.new(sandbox_name)
     broken = mezo_stand.copy_tool(live_tool, sandbox)
     read_phoenix_copy = sandbox / READ_PHOENIX_NAME
     if not read_phoenix_copy.exists():
-        shutil.copy2(LIVE_SCRIPTS / READ_PHOENIX_NAME, read_phoenix_copy)
+        shutil.copy2(TESTED_SCRIPTS / READ_PHOENIX_NAME, read_phoenix_copy)
     text = broken.read_text(encoding="utf-8")
     if anchor not in text:
         raise SystemExit(
@@ -386,7 +387,7 @@ def build_broken_save_phoenix(sandbox_name: str) -> tuple[Path, dict]:
     с MEZO_CONTAINER) — lease.check() внутри resolve_db() сам просит каталог группы (второй
     замок mezo_paths.py), и без переменной копия падает на этом раньше, чем дойдёт до самой
     поломки."""
-    live_tool = LIVE_SCRIPTS / SAVE_PHOENIX_NAME
+    live_tool = TESTED_SCRIPTS / SAVE_PHOENIX_NAME
     sandbox = mezo_stand.new(sandbox_name)
     broken = mezo_stand.copy_tool(live_tool, sandbox)
     text = broken.read_text(encoding="utf-8")
@@ -959,17 +960,17 @@ def main() -> int:
                     default="none",
                     help="нарочная поломка — какой случай проверяем на провал")
     ap.add_argument("--tool-dir", default=None,
-                    help="каталог с find-phoenix.py/save-phoenix.py вместо живого "
-                        ".mezosync/scripts, для случаев БЕЗ поломки (ручная проверка "
+                    help="каталог с find-phoenix.py/save-phoenix.py вместо выбранного "
+                        "(MEZO_SCRIPTS_ROOT, без неё — живой), для случаев БЕЗ поломки (ручная проверка "
                         "другой копии); на сами поломки не влияет — их копии строятся "
-                        "от ЖИВОГО инструмента намеренно")
+                        "от выбранного каталога намеренно")
     ap.add_argument("--keep", action="store_true",
                     help="не убирать рабочие каталоги приёмки (для разбора вручную)")
     args = ap.parse_args()
     if args.keep:
         os.environ.setdefault("MEZO_KEEP_STANDS", "1")
 
-    scripts_dir = Path(args.tool_dir) if args.tool_dir else LIVE_SCRIPTS
+    scripts_dir = Path(args.tool_dir) if args.tool_dir else TESTED_SCRIPTS
     find_tool_live = scripts_dir / FIND_PHOENIX_NAME
     save_tool_live = scripts_dir / SAVE_PHOENIX_NAME
 

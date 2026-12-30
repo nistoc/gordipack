@@ -34,12 +34,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
-import mezo_target  # noqa: E402 — испытуемое (gordi-issue.py) берём через MEZO_SCRIPTS_ROOT,
-                    # как остальные приёмки набора; live_scripts/live_db остаются для СОСЕДЕЙ
-                    # (backlog.py) и снимка базы, а не для самого испытуемого механизма.
+import mezo_target  # noqa: E402 — испытуемое (gordi-issue.py, а в ⑧ и backlog.py) — через общий выбор копии
 
-# живой-каталог-умышленно (карточка #682): испытуемое здесь берётся через mezo_target.script(), а этот каталог оставлен СОСЕДЯМ
-# и снимку базы — так сказано и в пояснении ниже
+# живой каталог — только для поиска модулей; испытуемое из него не берётся
 SCRIPTS = mezo_paths.live_scripts()
 LIVE_DB = mezo_paths.live_db()
 sys.path.insert(0, str(SCRIPTS))
@@ -79,7 +76,7 @@ live_before = mezo_stand.first_traces(LIVE_DB, MARKS, NEED)
 stand = mezo_stand.new("issue-loop-")
 # было: GI = SCRIPTS / "gordi-issue.py" — рядом со «своим» live_scripts(), не через
 # MEZO_SCRIPTS_ROOT (карточка #659): образец прочих приёмок набора берёт ИСПЫТУЕМОЕ
-# через mezo_target.script(), оставляя live_scripts()/live_db() соседям и снимку базы.
+# через mezo_target.script(), оставляя live_db() снимку базы.
 GI = mezo_target.script("gordi-issue.py")
 # Копия базы — в .mezosync стенда и ДО первого случая (карточка #613): со средой стенда
 # gordi-issue.py ищет координатора в <MEZO_CONTAINER>/.mezosync/mezosync.db, то есть в этой копии.
@@ -171,7 +168,7 @@ case("⑦ fixture без закрытых → закрытое чужой рук
 con = sqlite3.connect(str(db))
 bid = con.execute("SELECT id FROM backlog WHERE tags LIKE '%gordi-issue #77%'").fetchone()[0]
 con.close()
-rc, out8 = run(SCRIPTS / "backlog.py", "--db", str(db), "status", str(bid), "done",
+rc, out8 = run(mezo_target.script("backlog.py"), "--db", str(db), "status", str(bid), "done",
                "--actor", "PROTO", "--note", PROBE_NOTE, "--events", "none")
 case("⑧ done карточки с тегом → напоминание «закрой и issue»",
      rc == 0 and "gordi-issue #77" in out8 and "close" in out8)
