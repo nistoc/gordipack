@@ -141,6 +141,9 @@ def main() -> int:
                          "без этого ключа возраст не учитывается)")
     ap.add_argument("--all", action="store_true",
                     help="не смотреть на возраст — взять все найденные")
+    ap.add_argument("--chat", default=None, metavar="НОМЕР",
+                    help="только каталоги, сохранённые проверками этого чата больше часа назад, без порога возраста; "
+                         "команду с номером печатает backlog.py, когда чат закрывает карточку")
     ap.add_argument("--apply", action="store_true",
                     help="исполнить план: ненужные — в Корзину; при нехватке места на диске стенды без "
                          "признаков — насовсем, от самых больших, до порога. Без этого указания утилита "
@@ -180,6 +183,8 @@ def main() -> int:
         return 2
 
     temp = Path(a.temp_dir)
+    own = mezo_stand.kept_by_chat(a.chat, temp) if a.chat is not None else None
+    a.all = a.all or own is not None        # свои каталоги закрытой работы возраста не ждут
     now = time.time()
     limit = a.older_than_hours * 3600
     disk = mezo_stand.measure_disk(temp)
@@ -190,7 +195,7 @@ def main() -> int:
     found, reserved, links = [], [], []
     ages = {}
     for d in temp.iterdir() if temp.is_dir() else []:
-        if not d.is_dir() or not any(d.name.startswith(p) for p in prefixes):
+        if not d.is_dir() or not any(d.name.startswith(p) for p in prefixes) or (own is not None and d not in own):
             continue
         if d.name.lower() in RESERVED_NAMES:
             reserved.append(d)
@@ -206,7 +211,9 @@ def main() -> int:
         ages[d] = age
     candidates = [d for d in found if age_off or a.all or ages[d] > limit]
 
-    if a.all:
+    if own is not None:
+        threshold = f"сохранены чатом {a.chat} больше часа назад"
+    elif a.all:
         threshold = "все, независимо от возраста"
     elif age_off:
         threshold = (f"возраст не учитывается: места на диске мало — правило велит убирать ненужное немедленно, "

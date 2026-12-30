@@ -31,6 +31,9 @@ r"""ПРИЁМКА запрета обрезки вывода на уровне 
   ㉒ точная команда, напечатанная отказом, проходит
   ㉓ ВСТРЕЧНЫЙ к ㉒: слово обхода в кавычках, с другим значением, у другой команды или после → ОТКАЗ   РАЗЛИЧАЮЩИЙ
   ㉔ через entry.py: отказ приходит ответом Claude Code; команда без обрезки и та же обрезка в PowerShell — без ответа   РАЗЛИЧАЮЩИЙ
+  ㉕ путь инструмента — аргумент чужой команды внутри $( … ), обратных кавычек или скобок → молчит   РАЗЛИЧАЮЩИЙ
+  ㉖ ВСТРЕЧНЫЙ к ㉕: внутри них, в двойных кавычках тоже, или после закрытых вызван сам инструмент → ОТКАЗ   РАЗЛИЧАЮЩИЙ
+  ㉗ конвейер на двух строках, |&, слова циклов и условий, экранированная кавычка перед вызовом → ОТКАЗ   РАЗЛИЧАЮЩИЙ
 
     python bite-pipe-hook.py [--break]       --break — после случаев нарочные поломки в копии обработчика
 
@@ -283,6 +286,7 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
             f"{tool} > a.txt; {SWITCH}=off {tool} | head -1\n{SWITCH}=off {path} | grep x",
         f"time {tool} | tail -1": f"time {SWITCH}=off {tool} | tail -1",
         f"X=1 {tool} | tail -1": f"{SWITCH}=off X=1 {tool} | tail -1",
+        f"W=$({tool} | head -1); ls": f"W=$({SWITCH}=off {tool} | head -1); ls",
     }
     wrong = [line for line, want in lines.items() if retry_of(ask(line)) != want or ask(want)]
     case("㉒ точная команда, напечатанная отказом, проходит", not wrong,
@@ -308,6 +312,35 @@ def judge(handler: pathlib.Path, stand: pathlib.Path) -> list[str]:
          and retry_of(refused.get("permissionDecisionReason", "")) == f"{SWITCH}=off {tool} | head -5",
          f"обрезанная — {refused.get('permissionDecision', 'пропущена')}, целая — {silent.get('permissionDecision', 'пропущена')}, "
          f"обрезанная в PowerShell — {other.get('permissionDecision', 'пропущена')}", differ=True)
+
+    # ㉕ ЖИВОЙ ЛОЖНЫЙ ОТКАЗ 29.12.2026: программу искали через ls, а «W=$(ls» прочлось присваиванием.
+    read = (f"W=$(ls {path} {ROOT}/vnext-tools/a.py 2>/dev/null | head -1); python -X utf8 $W", f"W=$( grep -n def {path} | tail -1 )",
+            f"W=`ls {path} | head -1`", f"(ls {path} | head -1)", f"echo $(wc -l {path} | tail -1)",
+            f'W="$(ls {path} | head -1)"', f"A=$(ls {path}) wc -l x | head -1", f"echo '$({tool} | head -1)'", f'{tool} --body "$(cat f | head -1)"',
+            f"{tool} --body $(cat f | head -1)", f"A=$({tool}); echo $A | head -1", f"$(command -v cat) {path} | head -3")
+    refused_read = [line for line in read if ask(line)]
+    case("㉕ путь инструмента — аргумент чужой команды внутри подстановки или скобок — молчит", not refused_read,
+         f"строк {len(read)}; отказано зря: {' · '.join(refused_read) or 'таких нет'}", differ=True)
+
+    # ㉖ ВСТРЕЧНЫЙ к ㉕: подстановка не прячет настоящий вызов, закрытая — не мешает увидеть вызов после неё.
+    called = (f"W=$({tool} | head -1)", f"echo $({tool} | tail -2)", f"W=`{tool} | head -1`", f"({tool} | head -3)",
+              f"A=$(date) {tool} | head -3", f"A=`date` {tool} | head -3", f"W=$(ls $(date) | wc -l); {tool} | head -3",
+              f"{tool} --body 'a (b' | head -5", f'W="$({tool} | head -1)"', f'echo "`{tool} | head -1`"', f"diff <({tool} | head -3) x",
+              f'{tool} --body "$(cat f)" | head -5')
+    passed_calls = [line for line in called if not ask(line)]
+    case("㉖ ВСТРЕЧНЫЙ: внутри подстановки или после закрытой вызван сам инструмент — ОТКАЗ", not passed_calls,
+         f"строк {len(called)}; прошли зря: {' · '.join(passed_calls) or 'таких нет'}", differ=True)
+
+    # ㉗ ФОРМЫ, которых прежний разбор не видел; у каждой — где встало слово обхода.
+    forms = ((f"{tool} |\n  head -5", f"{SWITCH}=off {tool} |\n  head -5"), (f"{tool} |& tail -5", f"{SWITCH}=off {tool} |& tail -5"),
+             (f"python \\\n  {path} | head -5", f"{SWITCH}=off python \\\n  {path} | head -5"),
+             (f"for r in A B; do {tool} | head -5; done", f"for r in A B; do {SWITCH}=off {tool} | head -5; done"),
+             (f"if {tool} | grep -q x; then echo y; fi", f"if {SWITCH}=off {tool} | grep -q x; then echo y; fi"),
+             (f'echo "a \\" b"; {tool} | head -5', f'echo "a \\" b"; {SWITCH}=off {tool} | head -5'),
+             (f'X="$({tool} | head -1)" {tool} | head -5', f'{SWITCH}=off X="$({SWITCH}=off {tool} | head -1)" {tool} | head -5'))
+    wrong = [line for line, want in forms if retry_of(ask(line) or "") != want]
+    case("㉗ конвейер на двух строках, |&, слова циклов и условий, экранированная кавычка — ОТКАЗ, слово обхода на месте", not wrong,
+         f"строк {len(forms)}; неверно: {' · '.join(map(repr, wrong)) or 'таких нет'}", differ=True)
     return list(dict.fromkeys(FAILED))
 
 
@@ -318,7 +351,19 @@ BREAKS = (
      "            return True\n        if TOOL.search(link):\n            return True\n        if word.lower()", "⑬"),
     ("слово обхода из команды не читается", "            if name == SWITCH and switched_off(value):", "            if False:", "㉒"),
     ("слово обхода вписано в начало строки, а не перед вызовом",
-     "places.append(links[i][0] + LEAD.match(text).end())", "places.append(0)", "㉒"),
+     "places.append(start + lead)", "places.append(0)", "㉒"),
+    ("подстановка не открывает команду", 'two == "$(" or ch == "`") or not quote and ch == "("', 'ch == "`")', "㉕"),
+    ("обратные кавычки не открывают команду", '(two == "$(" or ch == "`") or', '(two == "$(") or', "㉖"),
+    ("подстановка в двойных кавычках не видна", """if quote != "'" and (two""", "if not quote and (two", "㉖"),
+    ("подстановка в одинарных кавычках исполняется", """if quote != "'" and (two""", "if (two", "㉕"),
+    ("скобка в кавычках открывает команду", 'or not quote and ch == "("', 'or ch == "("', "㉖"),
+    ("на месте подстановки в звене снаружи ничего нет", "                shown.append(HOLE)\n", "", "㉕"),
+    ("экранированная кавычка закрывает строку", """if ch == "\\\\" and quote != "'":""", "if False:", "㉗"),
+    ("перенос строки за обратной чертой — часть слова", """"  " if two == "\\\\\\n" else """, "", "㉗"),
+    ("труба в конце строки конвейер не продолжает", """if ch == "\\n" and links and not "".join(shown).strip():""", "if False:", "㉗"),
+    ("|& читается как фоновый запуск", """ or two == "|&" else 1""", " else 1", "㉗"),
+    ("слова циклов и условий — чужая команда", "(?:time|do|then|else|elif|if|while|until|!|\\{)", "(?:time)", "㉗"),
+    ("вложенный вызов сдвигает место внешнего", "return cutter, sorted(places)", "return cutter, places", "㉗"),
     ("слово обхода отпускает, где бы ни стояло", "    if not places:\n", '    if not places or f"{SWITCH}={OFF}" in cmd:\n', "㉓"),
     ("обработчик не объявляет событие", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PostToolUse": "Bash"}', "㉔"),
     ("останавливают и в PowerShell", 'EVENTS = {"PreToolUse": "Bash"}', 'EVENTS = {"PreToolUse": "Bash|PowerShell"}', "㉔"),
