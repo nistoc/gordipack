@@ -401,6 +401,8 @@ def seed_feed(con: sqlite3.Connection) -> None:
         (103, other, "2026-01-02 11:00:00", "без имени в тексте", "[]", "critical", 0),
         (104, other, "2026-01-03 10:00:00", "объявление " + "ё" * 300, "[]", "normal", 1)])
     con.execute("INSERT INTO messages (id, writer_role, body_md) VALUES (105, 'ТРЕТЬЯ', 'написана сейчас')")
+    con.execute("UPDATE messages SET tags = '[\"CTA\"]' WHERE id IN (104, 105)")          # просят подтвердить; второе роль подтвердила
+    con.execute("INSERT INTO broadcast_acks (message_id, role, acked_at) VALUES (105, ?, '2026-01-03 12:00:00')", (me,))
     con.execute("INSERT INTO messages_archive (id, writer_role, timestamp, body_md, tags, resolved, moved_by, rule) "
                 "VALUES (51, ?, '2025-12-01 10:00:00', 'унесена в архив', '[\"DWERR\"]', 1, ?, 'проба')", (me, me))
     con.execute("INSERT INTO messages_history (id, writer_role, timestamp, body_md) VALUES (11, ?, '2025-07-01 10:00:00', 'давняя')", (me,))

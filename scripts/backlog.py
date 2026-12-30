@@ -50,6 +50,7 @@ import argparse
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -279,13 +280,13 @@ def write_with_turn(mezo_wall, a) -> int:
 
 
 def name_own_stands():
-    """Карточка закрыта — временные каталоги, сохранённые проверками этого чата для разбора, больше не нужны."""
-    import mezo_stand
-    chat = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    kept = mezo_stand.kept_by_chat(chat)
-    if kept:
-        print(f"🧹 проверки этого чата сохранили временных каталогов: {len(kept)}. Карточка закрыта — убери в Корзину те, что "
-              f"больше не разбираешь: {mezo_stand.janitor_command()} --chat {chat} --apply")
+    """Карточка закрыта — временные каталоги, сохранённые проверками этого чата для разбора, больше не нужны.
+    Отдельным процессом: mezo_stand.py пишет в базы учебных контуров, а клиенту службы такой модуль подключать нельзя — с ним отказ
+    записи мимо службы не включается (migrations/20261203-wall-write-guard.py), и сборка нового контура останавливается."""
+    if chat := os.environ.get("CLAUDE_CODE_SESSION_ID", ""):
+        sys.stdout.flush()
+        subprocess.run([sys.executable, "-X", "utf8", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import mezo_stand; "
+                        "mezo_stand.name_kept(sys.argv[2])", str(Path(__file__).resolve().parent), chat], stdin=subprocess.DEVNULL)
 
 
 READ_CMDS = {"show", "list", "queue", "news"}

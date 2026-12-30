@@ -39,7 +39,9 @@ r"""ЗАПРЕТ ОБРЕЗКИ ВЫВОДА ИНСТРУМЕНТОВ КООРД
 ⚖️ ЧЕГО ЭТОТ МЕХАНИЗМ НЕ УМЕЕТ (названо до внедрения, а не после):
     · не видит обрезку ВНУТРИ скрипта: роль пишет программу, та сама режет — команда чиста;
     · не видит обрезку внутри кавычек: `bash -c "инструмент | head"` — для нас это одно
-      слово-строка, а не конвейер. Тот же разрыв, что и в первом случае;
+      слово-строка, а не конвейер. Тот же разрыв, что и в первом случае. Подстановку
+      `"$(инструмент | head)"` видит: её исполняет сама оболочка;
+    · не видит обрезку группы целиком: `(инструмент) | head`, `echo $(инструмент) | head`;
     · не видит сужение ЛИМИТОМ (`--limit 3`) — это законное сужение запроса, и о его цене
       говорит сам инструмент строкой «показаны не все»;
     · живёт в среде исполнения: контур без такой среды получит правило без механизма.
@@ -104,62 +106,82 @@ WRAPPERS = {"env", "nohup", "time", "sudo", "exec", "command", "&", "uv", "run",
 # Ключи интерпретатора, чьё значение стоит ОТДЕЛЬНЫМ словом: «python -X utf8 …», «python -W ignore …»
 VALUE_FLAGS = {"-X", "-W"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
-# Перед чем встаёт слово обхода: `ИМЯ=off time …` искало бы программу time, а `time ИМЯ=off …` меряет время, как и просили
-LEAD = re.compile(r"\s*(?:time\s+)?")
+# После чего встаёт слово обхода: `ИМЯ=off time …` искало бы программу time, а `time ИМЯ=off …` меряет время, как и просили;
+# слова циклов и условий — часть языка, команда начинается после них
+LEAD = re.compile(r"\s*(?:(?:time|do|then|else|elif|if|while|until|!|\{)\s+)*")
+HOLE = "…"                              # стоит в звене вместо вложенной подстановки или скобок
 
 
-def pipelines(cmd: str) -> list[list[tuple[int, int]]]:
-    """Строка оболочки → список конвейеров, каждый — список звеньев: (начало, конец) в строке.
+def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
+    """Строка оболочки → список конвейеров, каждый — список звеньев: (начало в строке, текст звена).
 
     ⚖️ ГРАНИЦА КОМАНД (`;` `&&` `||` `&` перевод строки) — НЕ звено конвейера (`|`).
     🩸 Первая редакция резала только по `|`, поэтому `||` читалось как два звена, и фильтр
     из второй команды приписывался инструменту из первой. Ложный отказ, случай ⑫.
     ⚖️ Труба ВНУТРИ кавычек не разделяет: `--body "a|b"` — одно звено.
-    Места, а не тексты: отказу нужно знать, куда в команде вписать слово обхода.
+    ⚖️ ПОДСТАНОВКА И СКОБКИ — СВОИ КОНВЕЙЕРЫ: `$( … )`, обратные кавычки и `( … )` разбираются отдельно, в двойных кавычках
+    тоже, а в звене снаружи вместо них стоит HOLE. 🩸 `W=$(ls .mezosync/scripts/guard-all.py | head -1)` — запускают ls, а
+    «W=$(ls» читалось присваиванием, и путь за ним — вызовом. Ложный отказ 29.12.2026, случай ㉕.
+    Место нужно отказу: он вписывает в команду слово обхода.
     """
-    found: list[list[tuple[int, int]]] = []
-    links: list[tuple[int, int]] = []
-    start = i = 0
-    quote = ""
-    while i < len(cmd):
-        ch = cmd[i]
-        if quote:
-            if ch == quote:
-                quote = ""
-            i += 1
-            continue
-        if ch in "\"'":
-            quote = ch
-            i += 1
-            continue
-        double = cmd[i:i + 2] in ("||", "&&")
-        # 🩸 `&` — ГРАНИЦА КОМАНД ТОЛЬКО КОГДА ЭТО ФОНОВЫЙ ЗАПУСК, А НЕ ЧАСТЬ
-        # ПЕРЕНАПРАВЛЕНИЯ (`2>&1`, `>&2`, `&>файл`). Дыру принёс @COORD 23.08 22:13,
-        # поймав на СЕБЕ: восьмое нарушение правила за сутки, и механизм смолчал.
-        # ⚡ И открыла её МОЯ ЖЕ вчерашняя правка — та, что чинила ложный отказ: я добавила
-        # `&` в разделители, а `2>&1` содержит `&`, и команда рвалась пополам ровно между
-        # инструментом и фильтром. До правки этот случай ловился.
-        # 🎯 Мой же вчерашний довод, исполнившийся буквально: «починка ложного отказа
-        # лечится ослаблением, и ослабление надо ловить встречным случаем». Встречный
-        # случай ⑭ у меня был — но на `&&`, а не на `&` внутри перенаправления.
-        # 📌 Замер точнее заявки: коллега считал, что дыра в ХВОСТОВОМ `2>&1`. На деле
-        # хвостовой безвреден, а губит стоящий ПЕРЕД конвейером — случаи ⑰⑱.
-        if ch == "&" and not double:
-            before = cmd[i - 1] if i else ""
-            after = cmd[i + 1] if i + 1 < len(cmd) else ""
-            if before in "><" or after.isdigit() or after in "><":
-                i += 1                  # часть перенаправления, команду не рвёт
+    found: list[list[tuple[int, str]]] = []
+
+    def scan(i: int, closing: str) -> int:
+        """Разобрать от i до закрывающего знака; вернуть место за ним."""
+        links: list[tuple[int, str]] = []
+        start, shown, quote = i, [], ""
+        while i < len(cmd):
+            ch, two = cmd[i], cmd[i:i + 2]
+            if ch == "\\" and quote != "'":           # знак за обратной чертой — просто знак, а перенос строки за ней — пробел
+                shown.append("  " if two == "\\\n" else "\\_" if two[1:] in ("'", '"') else two)
+                i += 2
                 continue
-        if double or ch in ";\n&|":
-            links.append((start, i))
-            start = i = i + (2 if double else 1)
-            if double or ch != "|":
-                found.append(links)
-                links = []
-            continue
-        i += 1
-    links.append((start, len(cmd)))
-    found.append(links)
+            if ch == closing and not quote:
+                i += 1
+                break
+            if quote != "'" and (two == "$(" or ch == "`") or not quote and ch == "(":
+                shown.append(HOLE)
+                i = scan(i + (2 if two == "$(" else 1), "`" if ch == "`" else ")")
+                continue
+            if quote or ch in "\"'":
+                quote = quote or ch if not quote or ch != quote else ""
+                shown.append(ch)
+                i += 1
+                continue
+            # 🩸 `&` — ГРАНИЦА КОМАНД ТОЛЬКО КОГДА ЭТО ФОНОВЫЙ ЗАПУСК, А НЕ ЧАСТЬ
+            # ПЕРЕНАПРАВЛЕНИЯ (`2>&1`, `>&2`, `&>файл`). Дыру принёс @COORD 23.08 22:13,
+            # поймав на СЕБЕ: восьмое нарушение правила за сутки, и механизм смолчал.
+            # ⚡ И открыла её МОЯ ЖЕ вчерашняя правка — та, что чинила ложный отказ: я добавила
+            # `&` в разделители, а `2>&1` содержит `&`, и команда рвалась пополам ровно между
+            # инструментом и фильтром. До правки этот случай ловился.
+            # 🎯 Мой же вчерашний довод, исполнившийся буквально: «починка ложного отказа
+            # лечится ослаблением, и ослабление надо ловить встречным случаем». Встречный
+            # случай ⑭ у меня был — но на `&&`, а не на `&` внутри перенаправления.
+            # 📌 Замер точнее заявки: коллега считал, что дыра в ХВОСТОВОМ `2>&1`. На деле
+            # хвостовой безвреден, а губит стоящий ПЕРЕД конвейером — случаи ⑰⑱.
+            double = two in ("||", "&&")
+            if ch == "&" and not double and (cmd[i - 1:i] in (">", "<") or two[1:].isdigit() or two[1:] in (">", "<")):
+                shown.append(ch)        # часть перенаправления, команду не рвёт
+                i += 1
+                continue
+            if ch == "\n" and links and not "".join(shown).strip():
+                i += 1                  # строка кончилась трубой: конвейер продолжается на следующей
+                continue
+            if double or ch in ";\n&|":
+                links.append((start, "".join(shown)))
+                start, shown = i + (2 if double or two == "|&" else 1), []
+                i = start
+                if double or ch != "|":
+                    found.append(links)
+                    links = []
+                continue
+            shown.append(ch)
+            i += 1
+        links.append((start, "".join(shown)))
+        found.append(links)
+        return i
+
+    scan(0, "")
     return found
 
 
@@ -185,24 +207,6 @@ def words(link: str) -> list[str]:
     if current:
         found.append("".join(current))
     return found
-
-
-def opened_at(link: str) -> int:
-    """Где в звене начинается команда, чей вывод уходит в трубу: после последней незакрытой подстановки или скобки.
-
-    🩸 `W=$(ls .mezosync/scripts/guard-all.py | head -1)` — запускают ls, а «W=$(ls» читалось присваиванием, и путь за ним —
-    вызовом. Ложный отказ 29.12.2026, случай ㉕."""
-    opened, quote = [], ""
-    for i, ch in enumerate(link):
-        if quote:
-            quote = "" if ch == quote else quote
-        elif ch in "\"'":
-            quote = ch
-        elif opened and opened[-1][0] == ch:
-            opened.pop()
-        elif ch in "(`":
-            opened.append((")" if ch == "(" else ch, i + 1))
-    return opened[-1][1] if opened else 0
 
 
 def switched_off(value: str) -> bool:
@@ -251,17 +255,15 @@ def find_cuts(cmd: str) -> tuple[str, list[int]]:
     """
     cutter, places = "", []
     for links in pipelines(cmd):
-        texts = [cmd[start:end] for start, end in links]
-        for i, link in enumerate(texts):
-            at = opened_at(link)
-            text = link[at:]
-            if not invoked(text):
+        for i, (start, text) in enumerate(links):
+            lead = LEAD.match(text).end()
+            if not invoked(text[lead:]):
                 continue
-            cuts = [m.group(0).strip("| ;&") for m in (CUTTING.search("|" + tail) for tail in texts[i + 1:]) if m]
+            cuts = [m.group(0).strip("| ;&") for m in (CUTTING.search("|" + tail) for _start, tail in links[i + 1:]) if m]
             if cuts:
                 cutter = cutter or cuts[0]
-                places.append(links[i][0] + at + LEAD.match(text).end())
-    return cutter, places
+                places.append(start + lead)
+    return cutter, sorted(places)        # вложенный конвейер найден раньше того, в котором стоит
 
 
 def handle(event: dict, contour) -> dict | None:

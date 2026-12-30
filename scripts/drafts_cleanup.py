@@ -9,8 +9,8 @@
 Итог чат услышит со следующим сообщением человека (файл untold-<чат>.txt, договор — в hooks/entry.py). Убирать оказалось
 нечего или отказ тот же, что в прошлый раз, — не говорит ничего.
 
-КОГДА. Чат записан за одной ролью, и свод контура несёт оба правила уборки. У нового чата роли ещё нет, поэтому на деле это
-продолжение, очистка и сжатие.
+КОГДА. Чат записан за одной ролью, и свод контура несёт оба правила уборки. У нового и у только что очищенного чата роли ещё нет,
+поэтому на деле это продолжение и сжатие.
 
 ОТМЕТКА. <каталог базы>/local/drafts-cleanup/<РОЛЬ>-<номер>.json: at — начата, pid, ended — кончена, code, said. Её ставят до
 запуска, и номер занимает кто-то один: два старта подряд второй уборки не начнут. Начата, не кончена, а процесса нет —
@@ -23,6 +23,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 import mezo_memory
@@ -50,7 +51,17 @@ def seconds_since(at: str) -> float:
 def save(path: pathlib.Path, mark: dict) -> None:
     draft = path.with_suffix(".tmp")
     draft.write_text(json.dumps(mark, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-    os.replace(draft, path)
+    patiently(lambda: os.replace(draft, path))
+
+
+def patiently(step):
+    """Windows не даёт заменить файл, который в этот миг читают, и прочесть тот, который заменяют: повторять до двух секунд."""
+    for _ in range(40):
+        try:
+            return step()
+        except PermissionError:
+            time.sleep(0.05)
+    return step()
 
 
 def marks(db, role: str) -> list[tuple[int, pathlib.Path]]:
@@ -62,7 +73,7 @@ def marks(db, role: str) -> list[tuple[int, pathlib.Path]]:
 def load(path: pathlib.Path) -> dict:
     """Отметка; испорченная — уборка, о которой ничего не известно, кроме часа файла."""
     try:
-        mark = json.loads(path.read_text(encoding="utf-8"))
+        mark = json.loads(patiently(lambda: path.read_text(encoding="utf-8")))
         datetime.strptime(mark["at"], STAMP)
         return {"pid": 0, "ended": "", "said": [], **mark}
     except (OSError, ValueError, KeyError, TypeError):

@@ -1766,6 +1766,13 @@ def kept_by_chat(chat: str, temp=None) -> list[Path]:
     return found
 
 
+def name_kept(chat: str) -> None:
+    """Напечатать каталоги чата числом и готовой командой; их нет — ни слова. Зовёт backlog.py, когда чат закрыл карточку."""
+    if kept := kept_by_chat(chat):
+        print(f"🧹 проверки этого чата сохранили временных каталогов: {len(kept)}. Карточка закрыта — убери в Корзину те, что "
+              f"больше не разбираешь: {janitor_command()} --chat {chat} --apply")
+
+
 def _force_writable(func, path, _exc):
     """Windows не даёт удалить файл, помеченный только для чтения. Снять метку и повторить."""
     try:
