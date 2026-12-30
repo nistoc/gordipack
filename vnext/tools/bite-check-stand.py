@@ -650,12 +650,27 @@ def edit(new, old=ANSWER, name="scripts/probe_tool.py"):
     return lambda stand: stand.patch(name, old, new)
 
 
+def by_document(stand, **more):
+    """Две команды порядка приёмки: снять поломку, внесённую в дерево, в файл и вернуть дерево."""
+    git(stand.tree, "diff", f"--output={stand.root / 'edit.diff'}", **more)
+    git(stand.tree, "apply", "-R", str(stand.root / "edit.diff"), **more)
+
+
 def edit_new_file(stand):
     new_file(stand)
     git(stand.tree, "add", "-N", "docs/новый.md")
-    git(stand.tree, "diff", f"--output={stand.root / 'edit.diff'}")
-    git(stand.tree, "rm", "-q", "--cached", "docs/новый.md")
-    (stand.tree / "docs" / "новый.md").unlink()
+    by_document(stand)
+    assert not (stand.tree / "docs" / "новый.md").exists()
+
+
+def edit_by_document(stand):
+    """Дерево с CRLF, а git приёмщика настроен на core.autocrlf=input: apply -R возвращает файл с LF, и git status зовёт его изменённым."""
+    crlf_tree(stand)
+    tool = stand.tree / "scripts" / "probe_tool.py"
+    whole = tool.read_bytes()
+    tool.write_bytes(whole.replace(ANSWER.encode("utf-8"), '"неверный"'.encode("utf-8")))
+    by_document(stand, config=("core.autocrlf=input",))
+    assert tool.read_bytes() == whole.replace(b"\r\n", b"\n") != whole
 
 
 def edit_plain(stand):
@@ -716,6 +731,8 @@ BREAK_CASES = {
                      [OPEN + "правка ничего не меняет, кроме окончаний строк"], NOT_RAN),
     "crlf-plain": ("дерево с CRLF, правка снята без настройки окончаний строк", edit_plain, "bite-probe.py", 0, [NOTICED, "Строк разошлось 3"], RAN),
     "noticed-away": ("то же, когда дерево вне контура", edit_and(away, edit('"неверный"')), "vnext/prototype/bite-probe.py", 0, [NOTICED], RAN),
+    "noticed-document": ("поломка снята в файл командами порядка приёмки, git настроен на core.autocrlf=input", edit_by_document, "bite-probe.py", 0,
+                         [NOTICED, "Строк разошлось 3"], RAN),
     "missed": ("правка мимо испытуемого — не заметила", edit("правка", "вторая", "docs/заметка.md"), "bite-probe.py", 1, [MISSED, "Строк разошлось 0", "!" + LIVE], RAN),
     "missed-live": ("не заметила приёмка, которая ищет программы и в контуре, — об этом строка", edit("правка", "вторая", "docs/заметка.md"),
                     "bite-own.py", 1, [LIVE, MISSED.replace("vnext/prototype/bite-probe.py", "scripts/bite-own.py")], RAN),
@@ -799,6 +816,8 @@ BREAKS = {
     "неполный клон годен": ('.stdout.strip() == "true":', '.stdout.strip() == "yes":', ["shallow"]),
     "окончания строк не узнаются": ('" w/crlf" in line', '" w/none" in line', ["crlf"]),
     "правки сверх commit молча": ("    if changed:\n        out.append", "    if False:\n        out.append", ["changed"]),
+    "изменённое — по ответу git status": ('"--numstat", "HEAD")', '"--raw", "HEAD")', ["noticed-document"]),
+    "git diff вместо diff-index": ('"diff-index", "--numstat"', '"diff", "--numstat"', ["crlf"]),
     "файлы вне git молча": ("    if untracked:\n", "    if False:\n", ["untracked"]),
     "служба вне дерева годна": ("    if TREE not in exe.resolve().parents:", "    if False:", ["service-outside", "service-outside-2"]),
     "служба спрошена только от scripts": ("    for folder in (PROTOTYPE, SCRIPTS):\n        try:", "    for folder in (SCRIPTS,):\n        try:", ["service-outside-2"]),
@@ -813,7 +832,6 @@ BREAKS = {
     "указатель годен": ("    if moved or mezo_paths.is_pointer(base):", "    if False:", ["pointer", "pointer-with-base"]),
     "указатель при целой базе годен": ("    if moved or mezo_paths.is_pointer(base):", "    if moved:", ["pointer-with-base"]),
     "пустая база не названа": ("empty = next((p for p in TREE.parents if", "empty = next((p for p in () if", ["empty-base"]),
-    "git пишет в индекс": ('"--no-optional-locks", ', "", ["crlf"]),
     "commit не назван": ("commit {head.stdout.strip()}, ветка", "commit , ветка", ["good"]),
     "пишет в папку стенда": ("    for mark, words in lines:\n        print(", "    (TREE.parent / 'след.txt').write_text('')\n    for mark, words in lines:\n        print(", ["good"]),
     "сбой — код 1": ("    except Exception as e:  # noqa", "    except ImportError as e:  # noqa", ["no-git-program", "log-blocked"]),
