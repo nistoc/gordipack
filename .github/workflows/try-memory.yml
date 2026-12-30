@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/bite-owner-word-hour.py"}, {"n": 2, "calls": "vnext/prototype/bite-owner-answer.py"}, {"n": 3, "calls": "vnext/prototype/bite-owner-word-keys.py"}]
+        os: ["ubuntu-latest"]
+        shard: [{"n": 1, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 1/8"}, {"n": 2, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 2/8"}, {"n": 3, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 3/8"}, {"n": 4, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 4/8"}, {"n": 5, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 5/8"}, {"n": 6, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 6/8"}, {"n": 7, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 7/8"}, {"n": 8, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --part 8/8"}, {"n": 9, "calls": "vnext/tools/bite-check-stand.py"}]
     defaults:
       run:
         shell: bash
