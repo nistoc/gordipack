@@ -229,7 +229,7 @@ def outcomes(run, name: str) -> tuple:
         takes("слова без кавычек", "", unasked + "нет слов владельца", words="записка #7")
         takes("дата без часа", "", unasked + "нет часа", at=day)
     else:
-        refuses("слова без кавычек", "нет слов владельца в «ёлочках»", sample, words='"Сузить до одной"', at=s.answer)
+        refuses("слова без кавычек", "нет слов владельца в «ёлочках»", sample, REASON, words='"Сузить до одной"', at=s.answer)
         refuses("дата без часа", *(("нет часа", sample) if name != "folders" else ("НЕТ ЧАСА UTC",)), at=day, code=1 if name != "folders" else 2)
     takes("слова без кавычек, причина названа", KEPT, "⚠️ судить нечего", words='"Сузить до одной"', more=VOICE)
     takes("час неточный, причина названа", KEPT, "⚠️ час не сверить", at=about, more=VOICE)
@@ -789,6 +789,7 @@ BREAKS = {
     "any-piece-enough": (JUDGE, "        if place < 0:\n            return False\n", "        if place < 0:\n            return part != parts[0]\n", set("⑲")),
     "short-as-part": (JUDGE, '    if quote["short"]:\n', "    if False:\n", set("⑧⑲")),
     "form-without-words": (RIGHTS, 'OWNER_SOURCE = "чат РОЛЬ, «слова владельца дословно»"', 'OWNER_SOURCE = "чат РОЛЬ"', set("①②⑱")),
+    "reason-key-not-named": (ASKER, "точного часа нет — добавь {REASON_KEY}", "точного часа нет", set("①②③④⑤")),
     "reason-for-inexact-lost": (ASKER, "code == NO_FORM and must) and not reason:", "code == NO_FORM and must):", set("①②③④⑤⑥")),
     "partner-is-owner": (ASKER, "(?<!\\w)владел", "владел", set("⑪")),
     "offset-ignored": (JUDGE, "(?!\\w|\\s?[+−–-]\\d|\\s?\\+\\s\\d)", "(?!\\w)", set("⑯⑳")),

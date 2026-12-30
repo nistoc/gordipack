@@ -205,12 +205,18 @@ CLIENT_BREAKS = {
     "unpaired-close-passed": (HANDLER, "min(opened) < 0 or ", "", "⑳"),
     "unpaired-open-passed": (HANDLER, " or opened[-1] > 0", "", "⑳"),
     "paired-quotes-changed": (HANDLER, "        if unpaired(words):", "        if True:", "⑳"),
-    "single-long-word-cut": (HANDLER, " and len(cut := words[:WORDS_LIMIT].rsplit(maxsplit=1)) > 1:", " and (cut := words[:WORDS_LIMIT].rsplit(maxsplit=1)):", "⑳"),
+    "single-long-word-cut": (HANDLER, ' and len(re.findall(r"[^\\W_]", start)) > 3:', ":", "⑳"),
+    "three-letters-are-enough": (HANDLER, "start)) > 3:", "start)) > 2:", "⑳"),
+    "four-letters-not-enough": (HANDLER, "start)) > 3:", "start)) > 4:", "⑳"),
+    "signs-taken-for-letters": (HANDLER, 're.findall(r"[^\\W_]", start)', "start", "⑳"),
+    "spaces-in-the-length": (HANDLER, '        words = " ".join(words.split())\n', "", "⑳"),
+    "day-of-the-reserve": (HANDLER, "--за {now:%Y-%m-%d}", "--за {at[:10]}", "⑳"),
     "border-length-cut": (HANDLER, "len(words) > WORDS_LIMIT and", "len(words) >= WORDS_LIMIT and", "⑳"),
-    "word-cut-in-half": (HANDLER, "words = cut[0] + ", "words = words[:WORDS_LIMIT] + ", "⑳"),
+    "word-cut-in-half": (HANDLER, "words = start + ", "words = words[:WORDS_LIMIT] + ", "⑳"),
     "long-piece-in-the-command": (HANDLER, ")[:60].strip()", ").strip()", "⑳"),
     "no-hint-for-the-word": (HANDLER, "{piece or \"<слова>\"}", "{piece}", "⑳"),
-    "hour-in-the-day": (HANDLER, "--за {at[:10]}", "--за {at}", "⑳"),
+    "where-to-put-it-lost": (HANDLER, "; её и ставь в записку, карточку или ключ программы:", ":", "⑱"),
+    "hour-in-the-day": (HANDLER, "--за {now:%Y-%m-%d}", "--за {at}", "⑳"),
 }
 SHORT_NAME_BREAK = "short-name-in-the-address"
 if os.name == "nt":                     # ссылку раскрывает, короткое имя оставляет: 0x400 — признак ссылки у каталога Windows
@@ -697,7 +703,7 @@ def case_ready_line(run) -> tuple:
     checks = [(f"строка на каждый разный ответ, слова в одну строку: {lines}",
                [(chat, words) for chat, _at, words in lines] == [(OWNER, "берём оба и сразу"), (OWNER, "через «ёлочки», через $HOME")]),
               (f"минута ответа: {[at for _c, at, _w in lines]}", {at for _c, at, _w in lines} <= minutes_now(since)),
-              ("сказано, что это час ответа, а не вопроса", "Час ответа владельца, а не вопроса" in s.asked),
+              ("сказано, что это час ответа, а не вопроса", "Час ответа владельца, а не вопроса, — в готовой строке; её и ставь в записку, карточку или ключ программы:" in s.asked),
               ("и что записывать самой не нужно", "owner-word.py add для него не нужен" in s.asked), ("команда есть", command is not None)]
     if command:
         r = kit.run_py(Path(command[1]), command[2:], env=run.env(s.where), cwd=s.where)
@@ -768,6 +774,9 @@ def case_ready_table(run) -> tuple:
             ([edge], day + "00", edge, edge[:59], "2026-03-01 10:20"),
             ([edge + "м"], day + "00", ("и " * 149).strip() + " …", edge[:59], "2026-03-01 10:20"),
             (["я" * 301], day + "00", "я" * 301, "я" * 60, "2026-03-01 10:20"),
+            (["да, _я " + "ю" * 301], day + "00", "да, _я " + "ю" * 301, "_я " + "ю" * 57, "2026-03-01 10:20"),       # три буквы и четыре
+            (["да, _я2 " + "ю" * 301], day + "00", "да, _я2 …", "_я2 " + "ю" * 56, "2026-03-01 10:20"),
+            (["и  " * 149 + "до"], day + "00", edge, ("и  " * 20).strip(), "2026-03-01 10:20"),
             (["«" + "и " * 150 + "»"], day + "00", '"' + ("и " * 149).strip() + " …", "«" + "и " * 29 + "и", "2026-03-01 10:20"),
             (["да» и «нет"], day + "00", 'да" и "нет', "да» и «нет", "2026-03-01 10:20"),
             (["«да"], day + "00", '"да', "«да", "2026-03-01 10:20"),
@@ -793,7 +802,7 @@ def case_ready_table(run) -> tuple:
     return told((f"во втором каталоге программы нет — названа своя: {finder}", Path(finder) == own / "scripts" / "find-owner-word.py"),
                 *((f"ответы события {e}: {got}, а не {want}", got == want) for (e, want), got in zip(heard, got_heard)),
                 *((f"строки для {str(g)[:40]} в {now}: {got[1:]}",
-                   got[1:] == [f"чат чат {at} UTC, «{words}»", f'Сверить с записью чата: python "find.py" --слово "{piece}" --за {at[:10]}'])
+                   got[1:] == [f"чат чат {at} UTC, «{words}»", f'Сверить с записью чата: python "find.py" --слово "{piece}" --за {now[:10]}'])
                   for (g, now, words, piece, at), got in zip(said, got_said)))
 
 
