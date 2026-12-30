@@ -117,7 +117,7 @@ if said == "перестановка":
     sys.exit(1)
 print("подготовка\\nслучаи\\nитог")
 if said == "без поломки":
-    print("🔴 НЕ ПОСТАВЛЕНА: образец найден 0 раз")
+    print("🔴 НЕ ПОСТАВЛЕНА: образец найден 0 раз\\n🔴 ③ якорь не найден")
     sys.exit(1)
 if said == "без поломки под строкой":
     print("🔴 ② обратный ход\\n   якорь не найден\\n🔴 НЕ ПРИНЯТА — пройдено 1 из 2")
@@ -143,7 +143,7 @@ if said == "цветом":
     print(f'Traceback (most recent call last):\\n  File \\x1b[35m"{__file__}"\\x1b[0m, line \\x1b[35m1\\x1b[0m, in \\x1b[35m<module>\\x1b[0m\\nValueError: беда')
     print("FAIL ① до случая")
     sys.exit(1)
-if said == "нечем" or "--refuse" in keys:
+if said == "нечем" or "--refuse" in keys or not module.COUNT:
     print("⛔ НЕ ЗАПУСТИЛАСЬ: мерить нечем")
     sys.exit(2)
 if said == "молча":
@@ -153,8 +153,8 @@ if said == "сама":
     int(said)
 if said == "внутри":
     print('Traceback (most recent call last):\\n  File "probe_tool.py", line 3, in <module>\\nValueError: беда программы')
-if said == "много":
-    for n in range(41):
+if said in ("много", "сорок"):
+    for n in range(41 if said == "много" else 38):
         print(f"🔴 случай {n} " + "х" * 300 + " конец длинной строки")
     sys.exit(1)
 if said not in (WANTED, "часть", "две"):
@@ -257,6 +257,8 @@ def build_base(root: Path) -> None:
              "vnext/service/GordiWall/GordiWall.csproj": "<Project/>\n", "vnext/service/GordiWall/Program.cs": "// служба пробы\n"}
     for name, text in texts.items():
         (tree / name).write_bytes(text.encode("utf-8"))
+    (tree / "vnext" / "tools" / "bite-unparsed.py").write_bytes(b"def (\n")
+    (tree / "vnext" / "tools" / "bite-unreadable.py").write_bytes(b"\xff\n")
     git(tree, "init", "-q", "-b", "main")
     stand.commit()
     (tree / "docs" / "заметка.md").write_bytes("вторая строка заметки\n".encode("utf-8"))
@@ -788,6 +790,7 @@ NOTICED = "ИТОГ: ПОЛОМКУ ЗАМЕТИЛА — без правки п�
 LIVE = "⚠️ приёмка ищет программы и в каталогах контура (live_scripts)"
 MISSED = "ИТОГ: НЕ ЗАМЕТИЛА — приёмка vnext/prototype/bite-probe.py прошла и с правкой"
 OPEN = "ИТОГ: НЕ ДОКАЗАНО — "
+MANY = "с правкой:  🔴 случай 37 "
 RAN, NOT_RAN = True, False
 # имя: (что проверяет, подготовка, --run, код, слова вывода («!» — таких быть не должно), запускалась ли приёмка)
 BREAK_CASES = {
@@ -798,7 +801,9 @@ BREAK_CASES = {
                         [NOTICED, f"с правкой:  {shown} ответ программы неверный"], RAN)
        for sign, shown in (("крест", "❌ ①"), ("слово", "① ПРОВАЛ:"), ("латиница", "FAIL ①"))},
     "many": ("разошлось больше строк, чем показывается, и они длинные", edit('"много"'), "bite-probe.py", 0,
-             [NOTICED, "Строк разошлось 43, показано 40", "с правкой:  🔴 случай 37 хх", "!🔴 случай 38 ", "!конец длинной строки"], RAN),
+             [NOTICED, "Строк разошлось 43, показано 40", MANY + "х" * 288, "!" + MANY + "х" * 289, "!🔴 случай 38 "], RAN),
+    "forty": ("разошлось ровно столько строк, сколько показывается", edit('"сорок"'), "bite-probe.py", 0,
+              [NOTICED, "Строк разошлось 40", "!показано", MANY], RAN),
     "noticed-crlf": ("то же на дереве с CRLF", edit_and(crlf_tree, edit('"неверный"')), "bite-probe.py", 0, [NOTICED, "Строк разошлось 3", "концы строк CRLF: True"], RAN),
     "only-break": ("названа правка без приёмки", edit('"неверный"'), "", 2, ["--break и --run называются вместе"], NOT_RAN),
     "only-run": ("названа приёмка без правки", nothing, "bite-probe.py", 2, ["--break и --run называются вместе"], NOT_RAN),
@@ -822,7 +827,10 @@ BREAK_CASES = {
                      [OPEN + "и без правки приёмка не прошла (код 1)"], "before"),
     "refused-before": ("приёмка отказалась мерить и без правки", edit('"неверный"'), "bite-probe.py --refuse", 2,
                        [OPEN + "и без правки приёмка не прошла (код 2)"], "before"),
-    "refused-after": ("с правкой приёмка отказалась мерить", edit('"нечем"'), "bite-probe.py", 2, [OPEN + "с правкой приёмка не судила (код 2)"], RAN),
+    "refused-after": ("с правкой приёмка отказалась мерить", edit('"нечем"'), "bite-probe.py", 2,
+                      [OPEN + "с правкой приёмка не судила (код 2); её строки, задетые правкой: строка 2: в scripts/probe_tool.py было 1, стало 0"], RAN),
+    "refused-untouched": ("то же, но слов приёмки правка не задела", edit('"archived", 0', '"archived", 3'), "bite-probe.py", 2,
+                          [OPEN + "с правкой приёмка не судила (код 2)", "!её строки"], RAN),
     "partial-after": ("с правкой часть случаев осталась без проверки", edit('"часть"'), "bite-probe.py", 2,
                       [OPEN + "с правкой приёмка принята, но без проверки осталось случаев 1, а без правки — 0"], RAN),
     "partial-more": ("без проверки осталось больше случаев, чем без правки", edit('"две"'), "bite-probe.py --partial", 2,
@@ -870,7 +878,7 @@ BREAK_CASES = {
     "sample-24": ("строка кода длиной 24 знака — не образец", edit("# кромки", "# кромка кромка кромка кро"), "bite-probe.py", 1, [MISSED], RAN),
     "f-string": ("ожидаемый текст внутри f-строки — не образец", edit("название", "подпись"), "bite-probe.py", 1, [MISSED], RAN),
     "other-sample": ("образец другой приёмки назван, прогон идёт", edit("return item  # строка", "return value  # строка"), "bite-probe.py", 1,
-                     ["правка задевает и образцы других приёмок", "vnext/tools/bite-neighbour.py", MISSED], RAN),
+                     ["правка задевает и образцы других приёмок", "vnext/tools/bite-neighbour.py", "!bite-unparsed.py", MISSED], RAN),
     "edits-bite": ("правка меняет саму приёмку", edit("ВЕРНЫЙ", "WANTED = \"верный ", "vnext/prototype/bite-probe.py"), "bite-probe.py", 2,
                    [OPEN + "правка меняет саму приёмку vnext/prototype/bite-probe.py"], NOT_RAN),
     "edits-service": ("правка меняет исходники службы", edit("другая", "служба", "vnext/service/GordiWall/Program.cs"), "bite-probe.py", 2,
@@ -913,7 +921,7 @@ TEXT_CASES = {
         ("7 мин", "8 мин"), ("7 минут", "3 минуты"), ("3 ч", "4 ч"), ("250 ms", "9 ms"), ("9 s", "18 s"), ("pid 5", "pid 61"), ("PID: 5", "PID: 61"), ("pid=5", "pid=61"),
         ("процесс 5", "процесс 61"), ("процесса 5", "процесса 61"), ("ввод процесса 5", "ввод процесса 61"), ("номер потомка: 5", "номер потомка: 61"))]),
     "text-meaning": ("похожее на них — разница", [("одно", f"было {a} и всё", f"было {b} и всё", False) for a, b in (
-        ("bite-restored", "bite-archived"), ("bite-abc1234", "bite-abc1235"), ("bite-number123", "bite-number124"), ("bite-ab12cd34e", "bite-ab12cd34f"),
+        ("bite-restored", "bite-archived"), ("bite-abc1234", "bite-abc1235"), ("bite-number123", "bite-number124"), ("bite-ab12cd34e", "bite-ab12cd35e"),
         ("stampab12cd34", "stampab12cd35"), ("commit ab12cd34", "commit ab12cd35"),
         ("2026-12-30", "2026-12-31"), ("порты 5291:53", "порты 5391:53"), ("12:34:56:78", "13:34:56:78"), ("12:34:56:78", "12:34:56:79"), ("счёт 12:345", "счёт 13:345"), ("адрес :25", "адрес :26"), ("id 5", "id 6"),
         ("5 с ошибкой", "3 с ошибкой"), ("5 с  отказом", "3 с  отказом"), ("5 строк", "6 строк"), ("3 числа", "4 числа"), ("5 минусов", "6 минусов"),
@@ -951,6 +959,7 @@ TEXT_CASES = {
             (SAMPLE, f"x = f\"начало {{f'внутри {SAMPLE}'}} конец\"", True), (SAMPLE, f"x = f\"начало {{f'{SAMPLE} {{a}} внутри'}} конец\"", True),
             (SAMPLE, f"x = f\"начало {{f'внутри {{a}} всё'}} {SAMPLE} {{b}} конец\"", True), ("total(a) + 1", "x = f\"начало {f'внутри {total(a) + 1} всё'} конец\"", False),
             ("total(a) + 1", "x = f\"начало {total(a) + 1, f'внутри {b}'} конец\"", False), ("total(a) + 1", 'x = f"{b}}}{total(a) + 1} конец"', False),
+            (SAMPLE, f'x = f"начало {{total(a)}} {SAMPLE} {{b}} конец"', True), (SAMPLE, f"x = f\"начало {{ {{f'{{a}} {SAMPLE} {{b}}'}} }} конец\"", True),
             ("y = total + 1", 'y = total + 1\nx = f"начало {a} конец"', False), (SAMPLE, f'x = t"начало {{a}} {SAMPLE} конец"', True))]),
     "text-fell": ("упала сама приёмка — или трассировку напечатал провалившийся случай", [("упала", text, wanted) for text, wanted in (
         (FELL, True), (f"✅ ①\n{FELL}", True), (f"меряю… {FELL}", True), (f"меряю…{FELL}", True), (FELL.replace("  File", "  | File"), True),
