@@ -12,8 +12,12 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
     python check-owner-word-hour.py --said ответ.txt --at "2026-12-04 23:56 UTC"
 
 ЧТО СУДИТСЯ. Предложение, где есть и «слово / выбор / ответ владельца» («владелец выбрал, ответил, сказал»), и цитата в
-«кавычках», и час с «UTC». Нет одного из трёх — места нет, записи чатов не открываются. Часы и даты ВНУТРИ кавычек не в счёт,
-как и час подписи и метки «[РОЛЬ ЧЧ:ММ UTC]». Не судятся цитаты короче четырёх знаков («Да») и с пустой строкой внутри.
+«кавычках», и час с «UTC». Часы и даты ВНУТРИ кавычек не в счёт, как и час подписи, метки «[РОЛЬ ЧЧ:ММ UTC]» и час самой записки
+в её начале («ГГГГ-ММ-ДД ЧЧ:ММ UTC · РОЛЬ»). Не судятся цитаты короче четырёх знаков («Да») и с пустой строкой внутри.
+И ЦЕЛИКОМ. Час и цитата бывают в соседних предложениях, поэтому читаются ещё раздел markdown, в заголовке которого есть «слово
+владельца» или другое из этих выражений, и абзац с таким выражением. Там речь бывает и о другом, поэтому о них сказано только одно:
+назван час вопроса. Часы старше трёх суток до дня текста в них не судятся (WIDE_DAYS).
+Нет в тексте ни одного такого места — записи чатов не открываются.
 С ЧЕМ СВЕРЯЕТСЯ. С ответами в окне вопросов и с набранным человеком — их разбирает find-owner-word.py; он лежит рядом или во
 втором каталоге установки (ключ prototype_install_dir файла путей).
 ЧЬИ ЗАПИСИ ЧИТАЕТ. Только чатов своего контура: открытых в его каталоге или глубже. Чужие проекты той же машины не читаются (у
@@ -94,6 +98,7 @@ PIECE = 8 * 1024 * 1024     # кусок записи при поиске по �
 HEAD_LINES = 20             # среди скольких первых строк записи ищется рабочий каталог чата (замер: он в первых пяти)
 PHRASE = 4                  # букв и цифр в словах ключа, которые ищут внутри ответа; короче — только ответ целиком
 SHOWN = 5                   # столько строк «⚠️» печатается у каталогов, прочие — числом
+WIDE_DAYS = dt.timedelta(days=3)        # в разделе и абзаце целиком судятся часы не старше: прежние слова сверены, когда их писали
 
 # ── места текста ────────────────────────────────────────────────────────────────────────────────────────────
 MARK = re.compile(r"слов\w{0,3} владельца|выбор\w{0,2} владельца|ответ\w{0,2} владельца|"
@@ -112,6 +117,10 @@ SIGNATURE = re.compile(r"\n[ \t]*[—–-]{1,3}[ \t]*" + _STAMPED + r"\s*\Z")   
 LABEL = re.compile(r"\[" + _STAMPED + r"\]")
 SENTENCE_START = re.compile(r"[.!?]\s+(?=[А-ЯЁA-Z«])")
 SENTENCE_END = re.compile(r"(?<!\d)[.!?;]\s+(?=[А-ЯЁA-Z*«])|[.!?]\*\*\s")
+HEADING = re.compile(r"^(#+) (.+)", re.M)
+BLANK = re.compile(r"\n\s*\n")
+# час самой записки в её первых строках: «🕐 2026-12-04 23:56 UTC · CORE»
+HEADER = re.compile(r"\A(?:#[^\n]*\n)?\W*20\d\d-\d\d-\d\d \d\d:\d\d UTC(?= ·)")
 
 
 def norm(text: str) -> str:
@@ -180,14 +189,36 @@ def hours_of(plain: str, day: dt.date) -> list:
     return found
 
 
-def places_of(text: str, day: dt.date, source: str = "") -> list:
-    """Места текста, которые можно судить: предложение с меткой, цитатой и часом."""
+def hidden(line: str) -> str:
+    """Содержимое кавычек закрыто знаками той же длины: точка, час и дата внутри цитаты — не наши."""
+    return QUOTED.sub(lambda m: "«" + "x" * (len(m[0]) - 2) + "»", line)
+
+
+def wide_places(text: str, day: dt.date, source: str) -> list:
+    """Раздел под заголовком о слове владельца и абзац, где оно названо, — целиком: час и цитата бывают в соседних предложениях.
+
+    Цитаты и часы здесь не обязательно о слове владельца, поэтому судится одно: не назван ли час вопроса вместо часа ответа."""
+    heads = list(HEADING.finditer(text))
+    ends = [next((h.start() for h in heads[n:] if len(h[1]) <= len(head[1])), len(text)) for n, head in enumerate(heads, 1)]
+    areas = [text[head.start():end] for head, end in zip(heads, ends) if MARK.search(hidden(head[2]))]
     places = []
-    text = SIGNATURE.sub("", text)
-    for para in PARAGRAPH.split(LABEL.sub(" ", QUOTE_SIGN.sub("", text))):
-        line = re.sub(r"\s+", " ", para)       # перенос бывает с отступом, а конец строки — «\r\n» и «\r\r\n»
-        # содержимое кавычек закрыто знаками той же длины: точка, час и дата внутри цитаты — не наши
-        plain = QUOTED.sub(lambda m: "«" + "x" * (len(m[0]) - 2) + "»", line)
+    edge = dt.datetime.combine(day, dt.time(), UTC) - WIDE_DAYS
+    for area in areas + [part for part in BLANK.split(text) if MARK.search(hidden(" ".join(part.split())))]:
+        line = " ".join(area.split())
+        hours = [h for h in hours_of(hidden(line), day) if h["spans"][0][1] >= edge]
+        quotes = quotes_of(line)
+        if hours and quotes:
+            places.append({"source": source, "hours": hours, "quotes": quotes, "wide": True})
+    return places
+
+
+def places_of(text: str, day: dt.date, source: str = "") -> list:
+    """Места текста, которые можно судить: предложение с меткой, цитатой и часом; за ними — разделы и абзацы целиком."""
+    places = []
+    text = LABEL.sub(" ", QUOTE_SIGN.sub("", SIGNATURE.sub("", text)))
+    for para in PARAGRAPH.split(text):
+        line = re.sub(r"\s+", " ", para)
+        plain = hidden(line)
         seen = set()
         for mark in MARK.finditer(plain):
             start = max([0] + [m.end() for m in SENTENCE_START.finditer(plain) if m.end() <= mark.start()])
@@ -199,7 +230,7 @@ def places_of(text: str, day: dt.date, source: str = "") -> list:
             hours, quotes = hours_of(plain[slice(*bounds)], day), quotes_of(line[slice(*bounds)])
             if hours and quotes:
                 places.append({"source": source, "hours": hours, "quotes": quotes})
-    return places
+    return places + wide_places(HEADER.sub(" ", text), day, source)
 
 
 # ── готовый ответ и час ────────────────────────────────────────────────────────────────────────────────────
@@ -641,7 +672,7 @@ def judge(place: dict, found: dict, address) -> tuple:
                 f"({word['at']:%Y-%m-%d}), чат {word['path'].name[:8]}\n"
                 f"   ответ {said(word['text'])}: {address(word['path'])}:{line_number(word['path'], word['place'])} · "
                 f"вопрос показан {stamp(own[2]['at'])} UTC\n"
-                "   это час другого события? Тогда допиши рядом час ответа")
+                "   это час другого события? Тогда допиши в то же предложение час ответа")
     if right:
         return "сошлось", ""
     gap, hour, word = min(((abs(apart(w["at"], s)), h, w) for h in hours for s in h["spans"] for w in fit),
@@ -651,6 +682,12 @@ def judge(place: dict, found: dict, address) -> tuple:
                     f"{said(word['text'])} — "
                     f"{stamp(word['at'])} UTC" + (f" (вопрос показан {stamp(ask['at'])} UTC)" if ask else "")
                     + f", чат {word['path'].name[:8]}{hint}")
+
+
+def judge_wide(place: dict, found: dict, address) -> tuple:
+    """Раздел или абзац целиком: сказать есть что, только когда назван час вопроса или записи не прочитаны."""
+    kind, line = judge(place, found, address)
+    return (kind, line) if kind == "вопрос" or line and found["unread"] else ("молча", "")
 
 
 def judge_said(place: dict, found: dict, address) -> tuple:
@@ -780,8 +817,8 @@ def scan(a, places: list, temp: Path, out) -> None:
         return
     found = {"own": not a.root, "base": base.as_posix(), **read_words(files, places, temp, say)}
     real = base.resolve()
-    say({"verdicts": [(judge_key if "key" in p else judge_said if "said" in p else judge)(p, found, lambda path: load_finder().full_path(base, real, path))
-                      for p in places]})
+    say({"verdicts": [(judge_key if "key" in p else judge_said if "said" in p else judge_wide if "wide" in p else judge)(
+        p, found, lambda path: load_finder().full_path(base, real, path)) for p in places]})
 
 
 def verdicts_of(a, places: list) -> tuple:
@@ -802,7 +839,14 @@ def verdicts_of(a, places: list) -> tuple:
             code = None
         said = finder.read_records(work / "out.jsonl")
         if said and "verdicts" in said[-1]:
-            return said[-1]["verdicts"], said[-1].get("trouble", "")
+            trouble, seen, verdicts = said[-1].get("trouble", ""), set(), []
+            for place, (kind, line) in zip(places, said[-1]["verdicts"]):
+                found = line.split("\n")[0]
+                if "wide" in place and (kind == "молча" or found in seen):      # о том же часе уже сказано по предложению
+                    continue
+                seen.add(found)
+                verdicts.append((kind, line))
+            return verdicts, trouble
         on = f", файл {said[-1]['start']}" if said else ""
         if code is None:
             return [], f"записи чатов не прочитаны за {limit} с{on}"
@@ -888,7 +932,9 @@ def main() -> int:
     if trouble:
         lines.append(f"⚠️ час слова владельца не проверен: {trouble}")
         counts["нет"] = len(places)
-    lines.append(f"ИТОГО: мест со словом владельца, цитатой и часом {len(places)}"
+    wide = sum("wide" in p for p in places)
+    lines.append(f"ИТОГО: мест со словом владельца, цитатой и часом {len(places) - wide}"
+                 + (f", разделов и абзацев целиком {wide}" if wide else "")
                  + (f" — сошлось {counts['сошлось']} · назван час вопроса {counts['вопрос']} · не сошлось ни с чем "
                     f"{counts['мимо'] + counts['пусто']} · не проверено {counts['нет']}" if places else ": судить нечего"))
     print("\n".join(lines))
