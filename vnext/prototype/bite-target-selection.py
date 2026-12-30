@@ -412,31 +412,39 @@ def cases(tmp) -> bool:
 # Живой каталог, взятый по делу, приёмка объявляет сама, на строке или в двух строках над ней: отличить
 # испытуемое от предмета сравнения разбор не умеет. Без причины пометка не действует.
 MARK = "живой-каталог-умышленно"
-MARK_WITH_REASON = re.compile(MARK + r":\s*\w")
+MARK_WITH_REASON = re.compile("#.*" + MARK + r":\s*\w")
+NAMED_COPY_READ = re.compile(r'get(env)?\("MEZO_SCRIPTS_ROOT"|"MEZO_SCRIPTS_ROOT" in ')
 SOURCES = {"container_root": "container", "live_scripts": "tools", "live_db": "db", "live_db_for_check": "db"}
-DOWN = {("container", ".mezosync"): "mezo", ("mezo", "scripts"): "tools"}
-UP = {"tools": "mezo", "db": "mezo", "mezo": "container"}
+# own — от места самой приёмки: в контуре путь …/.mezosync/scripts оттуда ведёт в живой каталог
+DOWN = {("container", ".mezosync"): "mezo", ("own", ".mezosync"): "mezo", ("own", ".."): "own", ("mezo", "scripts"): "tools"}
+UP = {"tools": "mezo", "db": "mezo", "mezo": "container", "own": "own"}
 
 
 def _down(places, parts):
-    """Шаг вглубь: контейнер → .mezosync → scripts (tools) → что угодно внутри (file)."""
+    """Шаги вглубь: контейнер → .mezosync → scripts (tools) → что угодно внутри (file)."""
     for part in parts:
-        literal = part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else ""
-        for name in literal.split("/"):
-            places = {"file" if p in ("tools", "file") else DOWN.get((p, name)) for p in places} - {None}
+        for name in str(getattr(part, "value", "?")).split("/"):
+            places = {"file" if p in ("tools", "file") else DOWN.get((p, name)) for p in places} - {None} if name else places
     return places
 
 
+def _up(places):
+    return {UP.get(p) for p in places} - {None}
+
+
 def _places(n, names):
-    """Куда ведёт путь-выражение: container, mezo, tools, db или file; пусто — не путь контейнера."""
+    """Куда ведёт выражение: container, own, mezo, tools, db или file; пусто — не каталог контейнера."""
     if isinstance(n, ast.Name):
         return names.get(n.id, set())
     if isinstance(n, ast.Attribute):
-        if n.attr == "LIVE_SCRIPTS":
-            return {"tools"}
-        return {UP[p] for p in _places(n.value, names) if p in UP} if n.attr == "parent" else set()
-    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+        return ({"tools"} if n.attr == "LIVE_SCRIPTS"
+                else _up(_places(n.value, names)) if n.attr in ("parent", "parents") else set())
+    if isinstance(n, ast.Subscript):     # parents[N]: выше первого шага важно только своё место
+        return _places(n.value, names) & {"own"}
+    if isinstance(n, ast.BinOp):
         return _down(_places(n.left, names), [n.right])
+    if isinstance(n, ast.JoinedStr) and n.values:
+        return _down(_places(n.values[0].value, names), n.values[1:])
     if isinstance(n, ast.IfExp):
         return _places(n.body, names) | _places(n.orelse, names)
     if isinstance(n, ast.BoolOp):
@@ -445,9 +453,11 @@ def _places(n, names):
         name = getattr(n.func, "attr", getattr(n.func, "id", ""))
         if name in SOURCES:
             return {SOURCES[name]}
-        if name in ("resolve", "absolute", "joinpath") and isinstance(n.func, ast.Attribute):
-            return _down(_places(n.func.value, names), n.args if name == "joinpath" else [])
-        if name in ("str", "Path", "join") and n.args:
+        if name in ("resolve", "absolute", "joinpath", "as_posix", "expanduser"):
+            return _down(_places(getattr(n.func, "value", None), names), n.args)
+        if name == "dirname" and n.args:
+            return _up(_places(n.args[0], names))
+        if name in ("str", "Path", "PurePath", "join", "abspath", "realpath", "normpath", "normcase", "fspath") and n.args:
             return _down(_places(n.args[0], names), n.args[1:])
     return set()
 
@@ -460,8 +470,8 @@ def _module_search(n, up):
                 or isinstance(n, ast.keyword) and n.arg == "PYTHONPATH"
                 or isinstance(n, ast.Dict) and any(v is inner and getattr(k, "value", "") == "PYTHONPATH"
                                                    for k, v in zip(n.keys, n.values))
-                or isinstance(n, ast.Assign) and any(re.match(r"sys\.path|.*PYTHONPATH", ast.unparse(t))
-                                                     for t in n.targets)):
+                or isinstance(n, ast.Assign) and any(word in ast.unparse(t) for t in n.targets
+                                                     for word in ("sys.path", "PYTHONPATH"))):
             return True
     return False
 
@@ -471,17 +481,28 @@ def _tested_via_live(root: pathlib.Path):
 
     Место — всякое употребление, кроме имени, данного каталогу (судится там, где имя употреблено), поиска
     модулей, сравнения и шага вверх: перечень запретных действий пропускал бы всё, чего в нём нет.
-    ⛔ ГРАНИЦА: имена прослеживаются внутри ОДНОГО файла и без различия функций. Не видны контейнер,
-    отданный функции или другому модулю, путь, собранный склейкой строк, и путь из переменной среды."""
+    ⛔ ГРАНИЦА: имена прослеживаются внутри ОДНОГО файла, без различия функций и только данные простым «имя = …».
+    Не видны: контейнер или .mezosync, отданные функции или другому модулю, возвращённые своей функцией, лежащие в
+    словаре, списке или поле; источник под другим именем, через getattr или from … import LIVE_SCRIPTS; своё место из
+    sys.argv; путь из переменной среды или собранный через format, «%», замену, glob; часть пути другими словами, чем
+    .mezosync и scripts; испытуемое, пришедшее через import после sys.path; копирование внутри sys.path и PYTHONPATH.
+    Путь от своего места не судится во всём файле, если приёмка где-то читает MEZO_SCRIPTS_ROOT.
+    Сравнение и шаг вверх узнаются только прямые: ==, !=, «каталог in …», .parent, dirname.
+    Напрасно называются: имя, занятое потом другим каталогом; метод или поле чужого предмета с именем источника;
+    .mezosync/scripts на любом шаге от своего места; поиск модулей не вызовом sys.path.…, не записью «… = …» и не
+    ключом PYTHONPATH; папка внутри scripts, отданная поиску модулей через имя; приёмка, которая читает
+    MEZO_SCRIPTS_ROOT другой записью, чем get("…"), getenv("…") и «"…" in …»."""
     out = []
     for path in sorted(root.glob("bite-*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")
         try:
             tree = ast.parse(text)
-        except SyntaxError:
-            out.append((path.name, 0))   # не разбирается — тоже находка, а не «чисто»
+        except SyntaxError as e:
+            out.append((path.name, e.lineno))   # не разбирается — тоже находка, а не «чисто»
             continue
-        rows, nodes, names, grew = text.splitlines(), list(ast.walk(tree)), {}, True
+        rows, nodes, grew = text.splitlines(), list(ast.walk(tree)), True
+        # приёмка сама читает MEZO_SCRIPTS_ROOT — путь от своего места у неё запасной, без названного каталога
+        names = {} if NAMED_COPY_READ.search(text) else {"__file__": {"own"}}
         while grew:                      # имя через имя — пока находятся новые
             grew = False
             for n in nodes:
@@ -492,13 +513,15 @@ def _tested_via_live(root: pathlib.Path):
                         grew = True
         up = {child: n for n in nodes for child in ast.iter_child_nodes(n)}
         for n in nodes:
-            places = _places(n, names) if isinstance(n, ast.expr) else set()
-            if not places & {"tools", "file"} or isinstance(getattr(n, "ctx", None), ast.Store):
+            places = _places(n, names)
+            if not places & {"tools", "file"} or isinstance(getattr(n, "ctx", None), (ast.Store, ast.Del)):
                 continue
             owner = up[n]
-            if (isinstance(owner, ast.Assign) and "file" not in places or isinstance(owner, ast.Compare)
-                    or _places(owner, names) or _module_search(n, up)
-                    or any(MARK_WITH_REASON.search(r) for r in rows[max(0, n.lineno - 3):n.lineno])):
+            if isinstance(up[owner], ast.Call) and not _places(owner, names):
+                owner = up[owner]            # метод каталога: resolve() ведёт дальше, glob() — уже обращение
+            if (isinstance(owner, ast.Assign) and "file" not in places and all(isinstance(t, ast.Name) for t in owner.targets)
+                    or ast.Compare in (type(owner), type(up[n])) or _places(owner, names) or _module_search(n, up)
+                    or any(MARK_WITH_REASON.search(r) for r in rows[:n.lineno][-3:])):
                 continue
             out.append((path.name, n.lineno))
     return sorted(set(out))
@@ -513,14 +536,82 @@ CHOICE_FORMS = (
     ("каталог копируется целиком", 1, 'shutil.copytree(mezo_paths.live_scripts(), "stand")'),
     ("имя через два присваивания", 1,
      'if sys.argv:\n    FIRST = mezo_paths.live_scripts()\nSECOND = FIRST\nGUARD = SECOND / "guard-all.py"'),
-    ("пометка без причины", 1, f'# {MARK}:\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
     ("запуск, где каталог стоит ещё и в PYTHONPATH", 1,
      'TOOLS = mezo_paths.live_scripts()\n'
      'subprocess.run([sys.executable, TOOLS / "guard-all.py"], env=dict(PYTHONPATH=str(TOOLS)))'),
+    ("LIVE_SCRIPTS", 1, 'GUARD = mezo_target.LIVE_SCRIPTS / "guard-all.py"'),
+    ("рядом с базой", 1, 'GUARD = mezo_paths.live_db().parent / "scripts" / "guard-all.py"'),
+    ("вверх от базы и вниз", 1,
+     'ROOT = mezo_paths.live_db_for_check(__file__).parent.parent\nGUARD = ROOT / ".mezosync/scripts/guard-all.py"'),
+    ("путь одной строкой, файл во вложенной папке", 1,
+     'GUARD = mezo_paths.container_root(__file__) / ".mezosync/scripts/hooks/entry.py"'),
+    ("перебор каталога", 1, 'FOUND = sorted(mezo_paths.live_scripts().glob("*.py"))'),
+    ("условие", 1, 'TOOLS = mezo_paths.live_scripts() if sys.argv else None\nGUARD = TOOLS / "guard-all.py"'),
+    ("условие наоборот", 1, 'TOOLS = None if sys.argv else mezo_paths.live_scripts()\nGUARD = TOOLS / "guard-all.py"'),
+    ("или", 1, 'TOOLS = os.environ.get("X") or mezo_paths.live_scripts()\nGUARD = TOOLS / "guard-all.py"'),
+    ("joinpath", 1, 'TOOLS = mezo_paths.container_root(__file__).joinpath(".mezosync", "scripts")\nprint(TOOLS)'),
+    ("resolve", 1, 'TOOLS = mezo_paths.live_scripts().resolve()\nprint(TOOLS)'),
+    ("absolute", 1, 'TOOLS = mezo_paths.live_scripts().absolute()\nprint(TOOLS)'),
+    ("Path из частей", 1, 'TOOLS = Path(mezo_paths.container_root(__file__), ".mezosync", "scripts")\nprint(TOOLS)'),
+    ("os.path.join", 1, 'TOOLS = os.path.join(mezo_paths.container_root(__file__), ".mezosync", "scripts")\nprint(TOOLS)'),
+    *(("обёртка " + way.format("…"), 1,
+       f'GUARD = Path({way.format("mezo_paths.container_root(__file__)")}) / ".mezosync/scripts/guard-all.py"')
+      for way in ("PurePath({})", "os.path.abspath({})", "os.path.realpath({})", "os.path.normpath({})",
+                  "os.path.normcase({})", "os.fspath({})", "{}.as_posix()", "{}.expanduser()")),
+    ("склейка строк", 1, 'TOOLS = str(mezo_paths.container_root(__file__)) + "/.mezosync/scripts"\nprint(TOOLS)'),
+    ("f-строка", 1, 'TOOLS = f"{mezo_paths.container_root(__file__)}/.mezosync/scripts"\nprint(TOOLS, f"")'),
+    ("каталог в словаре", 1, 'ENV = {}\nENV["TOOLS"] = str(mezo_paths.live_scripts())'),
+    ("Path от каталога базы", 1, 'GUARD = Path(mezo_paths.live_db().parent, "scripts", "guard-all.py")'),
+    ("свойство каталога", 1, 'NAME = mezo_paths.live_scripts().name'),
+    ("своя функция", 1, 'GUARD = resolve(mezo_paths.live_scripts())'),
+    ("другой ключ рядом с PYTHONPATH", 1, 'ENV = dict(TOOLS=str(mezo_paths.live_scripts()), PYTHONPATH="")'),
+    ("другой ключ словаря", 1, 'ENV = {"TOOLS": str(mezo_paths.live_scripts()), "PYTHONPATH": ""}'),
+    ("пометка без причины", 1, f'# {MARK}:\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
+    ("пометка тремя строками выше", 1,
+     f'# {MARK}: сличается с копией\n#\n#\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
+    ("пометка в строке программы, а не в примечании", 1,
+     f'NOTE = "{MARK}: сличается"\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
+    ("файл по имени и шаг вверх", 1, 'HOME = (mezo_paths.live_scripts() / TOOL).parent\nprint(HOME)'),
+    ("от своего места", 1,
+     'GUARD = Path(__file__).resolve().parent.parent / ".mezosync" / "scripts" / "guard-all.py"'),
+    ("от своего места через parents", 1, 'GUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("от своего места, а переменная только снята", 1,
+     'os.environ.pop("MEZO_SCRIPTS_ROOT", None)\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("от своего места, а читается переменная с похожим началом", 1,
+     'NAMED = os.environ.get("MEZO_SCRIPTS_ROOT_OLD")\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("от своего места, а читается переменная с похожим концом", 1,
+     'NAMED = "OLD_MEZO_SCRIPTS_ROOT" in os.environ\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("от своего места через «..»", 1,
+     'MINE = os.path.dirname(os.path.abspath(__file__))\n'
+     'GUARD = os.path.join(MINE, "..", ".mezosync", "scripts", "guard-all.py")'),
+    ("файл не разбирается", 1, 'GUARD = ('),
     ("каталог в sys.path", 0, 'sys.path.insert(0, str(mezo_paths.live_scripts()))'),
+    ("sys.path целиком", 0, 'sys.path = [str(mezo_paths.live_scripts())] + sys.path'),
     ("каталог в PYTHONPATH", 0, 'ENV = dict(PYTHONPATH=str(mezo_paths.live_scripts()))'),
+    ("PYTHONPATH в словаре", 0, 'ENV = {"TOOLS": "", "PYTHONPATH": str(mezo_paths.live_scripts())}'),
+    ("PYTHONPATH присвоен", 0, 'os.environ["PYTHONPATH"] = str(mezo_paths.live_scripts())'),
+    ("условие и «или», отданные поиску модулей", 0,
+     'TOOLS = (mezo_paths.live_scripts() if sys.argv else None) or mezo_paths.live_scripts()\nsys.path.append(str(TOOLS))'),
+    ("каталог уровнем выше", 0, 'print(mezo_paths.live_scripts().parent)'),
+    ("путь дальше по методам", 0, 'TOOLS = Path(mezo_paths.live_scripts().resolve()).absolute()'),
     ("сравнение с живым каталогом", 0, 'SAME = mezo_target.scripts_root() == mezo_target.LIVE_SCRIPTS'),
+    ("сравнение внутри вызова", 0, 'print(mezo_target.scripts_root() == mezo_target.LIVE_SCRIPTS)'),
+    ("от своего места, если копия не названа", 0,
+     'NAMED = os.environ.get("MEZO_SCRIPTS_ROOT")\n'
+     'GUARD = Path(NAMED or Path(__file__).parents[1] / ".mezosync/scripts") / "guard-all.py"'),
+    ("то же через getenv", 0,
+     'NAMED = os.getenv("MEZO_SCRIPTS_ROOT")\nGUARD = NAMED or Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("то же через in", 0,
+     'NAMED = "MEZO_SCRIPTS_ROOT" in os.environ\nGUARD = Path(__file__).parents[1] / ".mezosync/scripts/guard-all.py"'),
+    ("каталог пакета от своего места", 0, 'GUARD = Path(__file__).parents[2] / "scripts" / "guard-all.py"'),
+    ("другой каталог контейнера", 0, 'LOG = mezo_paths.container_root(__file__).parent / ".mezosync" / "logs"'),
+    ("имя снято", 0, 'TOOLS = mezo_paths.live_scripts()\ndel TOOLS'),
+    ("имя занято заново", 0, 'TOOLS = mezo_paths.live_scripts()\nfor TOOLS in ():\n    pass'),
     ("пометка с причиной", 0, f'# {MARK}: сличается с копией\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
+    ("пометка после других слов примечания", 0,
+     f'GUARD = mezo_paths.live_scripts() / "guard-all.py"  # образец; {MARK}: сличается с копией'),
+    ("dirname с именованным аргументом", 0, 'print(os.path.dirname(p=__file__))'),
+    ("пометка двумя строками выше", 0, f'# {MARK}:сличается\n#\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
 )
 
 
