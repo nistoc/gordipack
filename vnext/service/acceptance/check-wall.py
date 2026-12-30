@@ -4355,27 +4355,31 @@ def main():
 # Не нашла — случай проваливается, хотя служба исправна: одна сборка мимо дерева пакета давала до одиннадцати ложных
 # провалов. Поэтому это отказ до первого случая, код 2. Разделов --only-* отказ не касается: программ контура они не зовут,
 # кроме случая 816-М7, а он судит только форму ответа.
-STAND_PROBE_LIMIT_S = 60
+STAND_PROBE_LIMIT_S = 180
 STAND_PROBE = """
-import json, os, sys
+import json, os, subprocess, sys
 folder, ask_contour, programs = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
 sys.path.insert(0, folder)
 script = os.path.join(folder, "set-rule.py")
-answer = {"service": None, "no_service": None, "no_contour": None}
+answer = {"service": None, "no_service": None, "no_contour": None, "dead": {}}
 if os.path.exists(os.path.join(folder, "mezo_wall.py")):
     import mezo_wall
     try:
         answer["service"] = str(mezo_wall.locate(script))
     except mezo_wall.WallError as e:
         answer["no_service"] = str(e)
-elif any(b"mezo_wall" in open(p, "rb").read() for p in (os.path.join(folder, name) for name in programs) if os.path.isfile(p)):
-    answer["no_service"] = "рядом с ними нет mezo_wall.py, а они его зовут"
 if ask_contour and os.path.exists(os.path.join(folder, "mezo_paths.py")):
     import mezo_paths
     try:
         mezo_paths.container_root(script)
     except SystemExit as e:
         answer["no_contour"] = str(e.code)
+for name in programs:
+    asked = subprocess.run([sys.executable, "-B", "-X", "utf8", os.path.join(folder, name), "--help"], stdin=subprocess.DEVNULL,
+                           capture_output=True, encoding="utf-8", errors="replace")
+    last = (asked.stderr.strip().splitlines() or [""])[-1]
+    if asked.returncode and last.split(":")[0].endswith("Error"):
+        answer["dead"].setdefault(last, []).append(name)
 print(json.dumps(answer))
 """
 
@@ -4395,6 +4399,11 @@ def contract_programs(contract):
     return found
 
 
+def named_folders(contour):
+    """Каталоги программ контура манифеста → {вид: каталог}. null вместо каталога служба читает как «не назван»."""
+    return {kind: folder for kind, folder in (contour.get("tools") or {}).items() if folder}
+
+
 def stand_folders(manifest):
     """Каталоги программ, которые позовёт общий прогон, → [(каталог, спрашивать ли контур, кто его называет, стенд ли, виды каталога)].
     Контур спрашивается только у runtime: программам vnext, которые зовёт договор, хватает названной базы."""
@@ -4402,7 +4411,7 @@ def stand_folders(manifest):
     for contour in manifest.get("contours", []):
         if contour.get("id") not in (CONTOUR_LIVE, CONTOUR_STAND):
             continue
-        for kind, folder in sorted((contour.get("tools") or {}).items()):
+        for kind, folder in sorted(named_folders(contour).items()):
             row = found.setdefault(os.path.normcase(os.path.abspath(folder)), [folder, False, [], False, set()])
             row[1] = row[1] or kind == "runtime"
             row[2].append("%s: %s" % (contour["id"], kind))
@@ -4456,7 +4465,7 @@ def stand_faults(manifest, exe, contract):
                       "%s/contour/gordi-contours.example.json" % (CONTOUR_LIVE, SERVICE.replace("\\", "/")))
     for contour in manifest.get("contours", []):
         if contour.get("id") in (CONTOUR_LIVE, CONTOUR_STAND):
-            for kind in sorted(set(programs) - set(contour.get("tools") or {})):
+            for kind in sorted(set(programs) - set(named_folders(contour))):
                 faults.append("контур «%s» манифеста: каталог программ %s не назван (поле tools), а служба запускает оттуда %s"
                               % (contour["id"], kind, ", ".join(sorted(programs[kind]))))
     for folder, ask_contour, named_by, is_stand, kinds in stand_folders(manifest):
@@ -4482,6 +4491,8 @@ def stand_faults(manifest, exe, contract):
         if answer["no_contour"]:
             faults.append("%s: программы оттуда не находят контур — %s. MEZO_CONTAINER не поможет: служба снимает MEZO_* "
                           "перед запуском" % (where, no_contour_words(folder, answer["no_contour"])))
+        for reason, names in answer["dead"].items():
+            faults.append("%s: даже с ключом --help не запускаются: %s — %s" % (where, ", ".join(names), reason))
         seen = build_digest(answer["service"]) if answer["service"] else None
         if seen and is_stand and seen != (judged or tree_digest()):
             repo = os.path.dirname(os.path.dirname(SERVICE)).replace("\\", "/")
