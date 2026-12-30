@@ -338,6 +338,10 @@
 #                выпуск о слове владельца ключом: добавлена bite-owner-word-keys.py (своя: базу строит устройством
 #                bite-card-close-answer.py, записи чатов — устройством bite-owner-word-hour.py). «Было» 0 100 0 — 20 случаев,
 #                79 поломок и строка итога; без службы — отказ, код 2.
+#                выпуск о старте чата: добавлена bite-session-start.py (своя: базу строит из схемы и шагов пакета, хранилище сессий,
+#                временная папка и Корзина — подставные). «Было» 0 22 0 — 21 случай и строка итога; без службы — отказ, код 2.
+#                bite-pipe-hook.py 0 25 0 → 0 32 0 — случаи ㉕–㉛ (вложенные команды, узнавание по первому слову, пределы, длинная
+#                команда). bite-card-turn.py 0 51 0 → 0 53 0 — две поломки службы о карточке без хозяина.
 #                выпуск о часе ответа сразу: bite-owner-word-hour.py 0 145 0 → 0 259 0 — случаи ㊻–㊾ (раздел и абзац целиком, таблица разбора) и 110 поломок;
 #                bite-owner-answer.py 0 58 0 → 0 103 0 — случаи ⑱–⑳ (готовая строка с часом ответа) и 42 поломки;
 #                bite-owner-word-keys.py 0 100 0 → 0 104 0 — час перед словами в ключе scratch-folders.py, имя ключа причины в отказе, ответ из одних знаков.
@@ -353,7 +357,7 @@ bite-call-form-counterexample.py         Г1     done  0 7 0
 bite-card-close-answer.py                Г1     own  0 39 0
 bite-card-edit.py                        Г1     own  0 9 0
 bite-card-tags.py                        Г1     own  0 9 0
-bite-card-turn.py                        Г1     own  0 51 0
+bite-card-turn.py                        Г1     own  0 53 0
 bite-check-rules-mirror.py               Г1     own  0 8 0
 bite-checks-read.py                      Г1     own  0 78 0
 bite-claim-second-hand.py                Г1     own  0 13 0
@@ -431,7 +435,7 @@ bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
-bite-pipe-hook.py                        Г1     own  0 25 0
+bite-pipe-hook.py                        Г1     own  0 32 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
 bite-python-stdin.py                     Г1     own  0 9 0
 bite-r16-reissue.py                      Г1     done  0 3 0
@@ -450,6 +454,7 @@ bite-rules-named.py                      Г1     own  0 8 0
 bite-save-actor.py                       Г1     done  0 6 0
 bite-save-alongside.py                   Г1     own   0 8 0
 bite-save-phoenix-dryrun-lease.py        Г1     done  0 7 0
+bite-session-start.py                    Г1     own  0 22 0
 bite-session-store-choice.py             Г1     done  0 30 0
 bite-set-rule-revoke.py                  Г1     done  0 28 0
 bite-shared-read.py                      Г1     own  0 15 0

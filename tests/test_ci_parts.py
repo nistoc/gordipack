@@ -15,7 +15,7 @@ import pytest
 PACK = Path(__file__).resolve().parent.parent
 WORKFLOW = PACK / ".github" / "workflows" / "ci.yml"
 COMMON = {"python": 4, "windows": 1}                # сколько шагов с командой идёт во всех частях задания
-WITHOUT_CONTOUR = {"bite-read-session.py"}        # контура нет — берёт программы и схему из пакета, это её случай
+WITHOUT_CONTOUR = {"bite-read-session.py", "bite-session-start.py"}        # контура нет — берут программы и схему из пакета
 
 
 def job_text(name: str) -> str:
