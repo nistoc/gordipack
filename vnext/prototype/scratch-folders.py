@@ -65,6 +65,8 @@ own-scratch-folders (оба со status = 'active'). Контур, ещё не �
                    (--word-hour-reason), и она печатается рядом со словом; часа с датой нет —
                    отказ кодом 2. До уборки — план, после — строка итога. Код 0 — всё убрано;
                    1 — были отказы или уборку остановил отказ среды.
+  --over-gb ГБ     вместе с --apply: вся папка занимает не больше — ничего не убирать, код 0. Так зовёт
+                   ежедневная уборка при старте чата (scripts/drafts_cleanup.py).
   --contour        сводка по папкам контура (для COORD, раз в неделю): размер, чья
                    (роль по transcript_id или «закрытый чат, роли нет»), старые копии базы.
                    Каталог прежней раскладки — ВСЕ чаты. Каталоги из 16 знаков — только
@@ -1323,6 +1325,23 @@ def brief_line(args) -> str:
     return mark + " " + " · ".join(parts)
 
 
+def closed_chats(con) -> list[str]:
+    """Чаты контура, у которых роли уже нет, а непустая черновая папка осталась. Без замера размеров: доли секунды."""
+    owners, trouble = roles_by_transcript(con)
+    if trouble:
+        raise sqlite3.OperationalError(trouble)
+    known, contour, found = history_by_transcript(con), contour_dir_name(container_path()), []
+    for name, top, link in top_level_dirs(scratch_root()):
+        if link or not (name == contour or HEX16_RE.fullmatch(name)):
+            continue
+        for chat, folder, linked in top_level_dirs(top):
+            sp = folder / "scratchpad"
+            if chat.lower() not in owners and (name == contour or chat.lower() in known) and not linked \
+                    and not is_link_path(sp) and sp.is_dir() and any(sp.iterdir()):
+                found.append(chat)
+    return found
+
+
 def run_contour(args) -> int:
     t0 = time.monotonic()
     db = Path(args.db) if args.db else mezo_paths.live_db(__file__)
@@ -1583,6 +1602,9 @@ def run_folder(args) -> int:
                   f"оставляю и почему), после — строку итога")
         print(f"   замер {time.monotonic() - t0:.1f} с")
         return 0
+    if args.over_gb is not None and total_disk <= args.over_gb * GB:
+        print(f"убирать рано: папка занимает {gb(total_disk)}, а порог --over-gb — {gb(args.over_gb * GB)}. Ничего не тронуто")
+        return 0
     return apply_cleanup(args, reports, [f.folder for f in found], now, db)
 
 
@@ -1718,6 +1740,8 @@ def main() -> int:
                     help="убрать подпапки с решением «убрать» в корзину: до переноса — план, после — "
                          "строка итога; без --owner-word — только если свод контура несёт оба правила "
                          "уборки")
+    ap.add_argument("--over-gb", type=float, metavar="ГБ",
+                    help="вместе с --apply: убирать, только если вся папка занимает больше; меньше — строка и код 0")
     ap.add_argument("--owner-word", help=f"слово владельца в своём чате и его час UTC: {WORD_FORM}; нужен там, где свод контура правил "
                                          "уборки не несёт, а дан — печатается основанием уборки")
     ap.add_argument("--word-hour-reason", metavar="ПРИЧИНА",
@@ -1749,6 +1773,9 @@ def main() -> int:
         if refusal is not None:
             print(refusal)
             return 2
+    if args.over_gb is not None and not args.apply:
+        print("⛔ --over-gb — порог уборки, без --apply он ничего не значит. Ничего не тронуто.")
+        return 2
     if args.brief:
         return run_brief(args)
     try:

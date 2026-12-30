@@ -53,7 +53,7 @@ RUNS = [
     ("bite-empty-data-reasons.py", [], "⑤ поломка «rights-always-empty» проваливает случай", None),
     ("bite-rights-registry.py", [], "порча «prose-active» проваливает СВОЙ случай", None),
     ("bite-memory-history-fold.py", ["--break", "rebirth"], "ПОРЧА «rebirth» ВЗВЕДЕНА", None),
-    # с ключом --db: названную базу приёмка судит как есть, и память STUD, раздел state, в ней обязана быть
+    # база стенда: приёмке нужна сохранённая память STUD, раздел state, а на свежем контуре её нет
     ("bite-phoenix-service-blocks.py", ["--break", "none", "--db", "<база с памятью>"], "ПОРЧА: проверка снята", None),
 ]
 # Приёмки, чья поломка живёт в копии службы: ключи и замена в тексте перед запуском (пусто — как есть)

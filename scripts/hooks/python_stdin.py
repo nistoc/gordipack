@@ -32,8 +32,8 @@ NOTHING = {"/dev/null", "nul"}
 FUSED = re.compile(r"((?:(?<=[<>])&|[^\s<>&;|()\d])\d*)(?=[<>]|&>)")       # `-<<EOF`, `done<a.txt`; одно число перед знаком — номер потока
 HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([\w.-]+)")
 # строка в кавычках или знак после «\» · комментарий · любой другой знак
-PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|((?<![^\s;&|()])#[^\n]*)|.""", re.S)
-CONFUSING = re.compile(r"\\[\"']|^`")                                       # соседний разбор принял бы такую кавычку за конец строки
+PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|(?<![^\s;&|()])#[^\n]*|.""", re.S)
+BACKTICKS = re.compile(r"^`")                                              # подстановка: внутри не судят, как и внутри скобок
 CUT_SUBSTITUTION = re.compile(r'\$\([^()]*"$')                              # `"$(basename "$x")"`: кавычки внутри кавычек
 OPENS = re.compile(r"\{|if|for|while|until|select|case|function|\S*\(\)\{")
 CLOSES = re.compile(r"\}|fi|done|esac")
@@ -49,6 +49,7 @@ def without_heredocs(cmd: str) -> str:
             tabs, end = ends[0]
             if (line.lstrip("\t") if tabs else line) == end:
                 ends.pop(0)
+                kept.append(line)       # по этой строке pipelines узнаёт, что текст кончился
             continue
         kept.append(line)
         ends = HEREDOC.findall(line)
@@ -56,13 +57,13 @@ def without_heredocs(cmd: str) -> str:
 
 
 def outside_brackets(cmd: str) -> str:
-    """Команда без комментариев и без того, что стоит в скобках: апостроф в «# don't» и «;» в скобках сбили бы деление на звенья."""
+    """Команда без того, что стоит в скобках: «;» в них сбила бы деление на звенья; скобка в комментарии — не скобка."""
     kept, depth = [], 0
     for piece in PIECE.finditer(cmd):
-        text, comment = piece.groups()
+        text = piece[1]
         depth = max(0, depth - (piece[0] == ")"))
-        if not depth and not comment:
-            kept.append('"…"' if text and CONFUSING.search(text) else piece[0])
+        if not depth:
+            kept.append('"…"' if text and (BACKTICKS.search(text) or CUT_SUBSTITUTION.search(text)) else piece[0])
         if text and CUT_SUBSTITUTION.search(text):
             kept.append(" <…")      # где строка кончится, без разбора shell не узнать: эту команду считаем верной, дальше не судим
             break
@@ -127,16 +128,16 @@ def waits_for_program(link: str) -> str:
 
 
 def handle(event: dict, contour) -> dict | None:
-    cmd = without_heredocs(str((event.get("tool_input") or {}).get("command") or ""))
-    cmd = re.sub(r"\\\r?\n|(?<=\|)(?:&|\s*\n)", " ", outside_brackets(cmd))        # команда продолжается на следующей строке
+    cmd = outside_brackets(without_heredocs(str((event.get("tool_input") or {}).get("command") or "")))
     cmd = FUSED.sub(r"\1 ", cmd)      # знак ввода вплотную к слову shell отделяет сам: `python -<<EOF` — это `python - <<EOF`
     depth = 0
     for links in pipelines(cmd):
-        if EXEC_INPUT.match(cmd[slice(*links[0])]):
+        _start, first = links[0]
+        if EXEC_INPUT.match(first):
             break
-        call = "" if depth else waits_for_program(cmd[slice(*links[0])])    # следующим звеньям программу подаёт канал
-        for link in links:
-            depth = max(0, depth + nesting(cmd[slice(*link)]))
+        call = "" if depth else waits_for_program(first)    # следующим звеньям программу подаёт канал
+        for _start, link in links:
+            depth = max(0, depth + nesting(link))
         if call:
             return {"deny": (
                 f"⛔ «{call}» ЗАПУЩЕН БЕЗ ПРОГРАММЫ. Python ждёт её со стандартного ввода, там ничего нет, и в Windows команда висит, "

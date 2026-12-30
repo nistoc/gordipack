@@ -63,7 +63,7 @@ SAMPLES = {"role": "СТЕНД", "section": "state", "texts": 1, "id": 1, "since
            "word": "%ЁЛК%", "subjects": '["урок"]', "happened_at": None, "revoked": 0, "undecided": 1, "words": '"ёлка"', "limit": 5,
            "after": 0, "upto": None, "first": 0, "last": 999, "not_by": "СТЕНД", "by": "ДРУГАЯ", "to": "THIRD", "token": "ключ",
            "chat": "чат", "roles": '["СТЕНД", "НИКТО"]', "minutes": 60, "days": 7, "open": 1, "card": None, "tag": "заявка #1",
-           "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
+           "tail": 1, "piece": 2, "key": "проба", "set": "universal", "sha": "отпечаток", "table": "rules"}
 
 # Программа-проба: лежит рядом с копией клиента, как настоящая программа, и печатает исходы одним документом JSON
 PROBE = r'''# -*- coding: utf-8 -*-
@@ -401,6 +401,8 @@ def seed_feed(con: sqlite3.Connection) -> None:
         (103, other, "2026-01-02 11:00:00", "без имени в тексте", "[]", "critical", 0),
         (104, other, "2026-01-03 10:00:00", "объявление " + "ё" * 300, "[]", "normal", 1)])
     con.execute("INSERT INTO messages (id, writer_role, body_md) VALUES (105, 'ТРЕТЬЯ', 'написана сейчас')")
+    con.execute("UPDATE messages SET tags = '[\"CTA\"]' WHERE id IN (104, 105)")          # просят подтвердить; второе роль подтвердила
+    con.execute("INSERT INTO broadcast_acks (message_id, role, acked_at) VALUES (105, ?, '2026-01-03 12:00:00')", (me,))
     con.execute("INSERT INTO messages_archive (id, writer_role, timestamp, body_md, tags, resolved, moved_by, rule) "
                 "VALUES (51, ?, '2025-12-01 10:00:00', 'унесена в архив', '[\"DWERR\"]', 1, ?, 'проба')", (me, me))
     con.execute("INSERT INTO messages_history (id, writer_role, timestamp, body_md) VALUES (11, ?, '2025-07-01 10:00:00', 'давняя')", (me,))

@@ -30,10 +30,10 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
+import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны (#153)
 
-sys.path.insert(0, str(mezo_target.script("sync_backoff.py").parent))
-import sync_backoff  # noqa: E402 — испытываем выбранную копию, а не файл рядом с приёмкой
+sys.path.insert(0, str(mezo_paths.live_scripts()))
+import sync_backoff  # noqa: E402 — испытываем ЖИВОЙ механизм, а не копию рядом
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
 
