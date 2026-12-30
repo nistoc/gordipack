@@ -774,11 +774,6 @@ jobs:
         if: matrix.part == 1
         run: python vnext/prototype/bite-recycle-bin-checks.py
 
-      # На Linux приёмка отвечает «не проверено»: занятую папку строит открытый файл, а он мешает переносу только в Windows.
-      - name: Приёмка уборки черновых папок (bite-scratch-folders.py)
-        if: matrix.part == 1
-        run: python vnext/prototype/bite-scratch-folders.py
-
       # Случаи У1, У5, У9 и У10 ставятся только в Windows: открытый файл там не даёт удалить каталог.
       - name: Приёмка удаления каталогов, которое не молчит об отказе (bite-loud-cleanup.py)
         if: matrix.part == 1
@@ -788,11 +783,6 @@ jobs:
       - name: Приёмка хранения последних стендов (bite-stand-keep-last.py)
         if: matrix.part == 1
         run: python vnext/prototype/bite-stand-keep-last.py
-
-      # Случай ⑫ (системный каталог Windows) различает только здесь.
-      - name: Приёмка поиска путей одной машины (bite-machine-paths.py)
-        if: matrix.part == 1
-        run: python vnext/prototype/bite-machine-paths.py
 
       # Та же приёмка, что в задании python: bash здесь — из Git for Windows.
       - name: Приёмка отказа команде, где Python ждёт программу (bite-python-stdin.py)
@@ -854,6 +844,20 @@ jobs:
         env:
           MEZO_CONTAINER: ${{ runner.temp }}/contour
         run: python vnext/prototype/bite-command-targets.py
+
+      # На Linux приёмка отвечает «не проверено»: занятую папку строит открытый файл, а он мешает переносу только в Windows.
+      - name: Приёмка уборки черновых папок (bite-scratch-folders.py)
+        if: matrix.part == 2
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-scratch-folders.py
+
+      # Случай ⑫ (системный каталог Windows) различает только здесь.
+      - name: Приёмка поиска путей одной машины (bite-machine-paths.py)
+        if: matrix.part == 2
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-machine-paths.py
 
       # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
       - name: Приёмка чтения памяти через службу (bite-memory-read.py)
