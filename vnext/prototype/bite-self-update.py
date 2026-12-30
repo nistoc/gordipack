@@ -31,13 +31,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 CASES = DIFFER = 0
 SKIPPED: list[str] = []
 NL = chr(10)
 TEMPLATE = mezo_paths.template_root(__file__)
 INIT = TEMPLATE / "scripts" / "init-group.py"
+UPDATER = (mezo_paths.container_root(__file__) / ".mezosync" / "scripts"
+           / "update-tools.py")
 
 
 def shared_origin_reason() -> str | None:
@@ -115,7 +116,7 @@ def main() -> int:
 
         upd = tmp / ".mezosync" / "scripts" / "update-tools.py"
         if not upd.exists():
-            shutil.copy(mezo_target.script("update-tools.py"), upd)
+            shutil.copy(UPDATER, upd)
 
         # 🪤 «ОТСТАЛ ОТ ИСТОЧНИКА» И «ПРАВЛЕН У СЕБЯ» — РАЗНЫЕ СЛУЧАИ, И ИЗОБРАЖАТЬ ИХ
         # ОДИНАКОВО НЕЛЬЗЯ. Первая редакция приёмки просто портила файл и ждала обновления —

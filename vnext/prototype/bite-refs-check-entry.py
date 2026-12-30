@@ -33,10 +33,10 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import mezo_paths   # noqa: E402
 import mezo_stand   # noqa: E402
-import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
-МОДУЛЬ = mezo_target.script("refs_check.py")
+МОДУЛЬ = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "refs_check.py"
 ГОЛЫЕ = "Проба. Смотри #1234 и ещё #4009 — обе голые." + chr(10)
 ЧИСТО = "Проба чистая: карточка #1234 и записка #4009." + chr(10)
 

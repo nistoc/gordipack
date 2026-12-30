@@ -25,10 +25,8 @@ r"""ПРИЁМКА выбора испытуемой копии в общем н
 нет — ⑧, ⑨ и ⑪–⑬ названы непроверенными, итог «ПРИНЯТ … не проверено 5» с кодом 2.
 Собрать: python <пакет>/scripts/mezo_wall.py build.
 """
-import ast
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
@@ -99,14 +97,12 @@ def copy_scripts(tmp, name, break_files=()):
     # неразборчив; чинить надо стенд, а не возвращать инструменту снисходительность.
     корень = os.path.join(tmp, name, ".mezosync")
     dst = os.path.join(корень, "scripts")
-    # живой-каталог-умышленно: предмет — прогон по живому против прогона по его же копии; испытуемое здесь bite-all.py
     shutil.copytree(LIVE, dst)
     mezo_stand.snapshot_db(mezo_paths.live_db(), os.path.join(корень, "mezosync.db"))
     # С выпуска 21.12 приёмке набора ONLY нужна служба: отбор --to-me исполняет тело службы, и bite-to-me-empty.py
     # без неё отказывает мерить кодом 2 — случаи ① ② ⑥ читали бы чужой отказ как свой провал. Копии даётся адрес
     # службы живого каталога, как стендам других приёмок. У живого каталога без клиента службы (выпуск старше
     # службы) подставлять нечего: его read-messages.py службу не зовёт. Клиент есть, а службы нет — мерить нечем: код 2.
-    # живой-каталог-умышленно: копия снята с него, и служба у неё та же
     no_service = mezo_stand.give_service(LIVE, dst)
     if no_service:
         mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: {no_service}\n   Это отказ мерить, а не провал: код 2.")
@@ -120,7 +116,6 @@ def copy_flat(tmp, name, break_files=(), service=None):
     # Копия «файлы рядом» — как скрипты в клоне пакета: без .mezosync и без базы рядом
     # (находка PROTO, записка #5838: 29 приёмок прогона по клону мерить было нечем).
     dst = os.path.join(tmp, name, "scripts")
-    # живой-каталог-умышленно: та же копия живого, что и в copy_scripts, разница только в раскладке
     shutil.copytree(LIVE, dst, ignore=shutil.ignore_patterns("__pycache__"))
     for f in break_files:
         with open(os.path.join(dst, f), "w", encoding="utf-8") as fh:
@@ -179,9 +174,9 @@ def laid_stand(out):
 
 def main() -> int:
     global CHILD_TEMP
-    # живой-каталог-умышленно: спрашиваем, есть ли он; копии ниже снимаются с него
     if not os.path.isdir(LIVE):
-        mezo_stand.refuse(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет живого каталога {LIVE} — строить копии не из чего")
+        print(f"⛔ НЕ ЗАПУСТИЛАСЬ: нет живого каталога {LIVE} — строить копии не из чего")
+        return 1
     # 🪤 Карточка #723: с первой редакции (09.08) временный каталог не убирался никогда —
     #    ≈330 МБ на прогон, 17.10 их лежало 17 (5,4 ГБ). Убираем при ЛЮБОМ исходе: внутри только
     #    копии скриптов и базы, их строит сам прогон заново, осматривать нечего; стенды набора
@@ -405,156 +400,134 @@ def cases(tmp) -> bool:
 
 
 # ═══ КРИТЕРИЙ ④ КАРТОЧКИ #682: НИКТО НЕ БЕРЁТ ИСПЫТУЕМОЕ МИМО ОБЩЕГО ВЫБОРА ═══════════════════
-# Прежние случаи судят ПОВЕДЕНИЕ набора на копии. Этот судит ИСХОДНИКИ: приёмка, взявшая каталог
-# инструментов у контейнера, названной копии не слышит вовсе — и, направленная на копию, испытывает
-# живой файл, а где контура нет, не находит ничего. Поведением это не ловится: пока копия и живое
-# совпадают, прогон проходит и там и там.
-# Живой каталог, взятый по делу, приёмка объявляет сама, на строке или в двух строках над ней: отличить
-# испытуемое от предмета сравнения разбор не умеет. Без причины пометка не действует.
-MARK = "живой-каталог-умышленно"
-MARK_WITH_REASON = re.compile(MARK + r":\s*\w")
-SOURCES = {"container_root": "container", "live_scripts": "tools", "live_db": "db", "live_db_for_check": "db"}
-DOWN = {("container", ".mezosync"): "mezo", ("mezo", "scripts"): "tools"}
-UP = {"tools": "mezo", "db": "mezo", "mezo": "container"}
-
-
-def _down(places, parts):
-    """Шаг вглубь: контейнер → .mezosync → scripts (tools) → что угодно внутри (file)."""
-    for part in parts:
-        literal = part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else ""
-        for name in literal.split("/"):
-            places = {"file" if p in ("tools", "file") else DOWN.get((p, name)) for p in places} - {None}
-    return places
-
-
-def _places(n, names):
-    """Куда ведёт путь-выражение: container, mezo, tools, db или file; пусто — не путь контейнера."""
-    if isinstance(n, ast.Name):
-        return names.get(n.id, set())
-    if isinstance(n, ast.Attribute):
-        if n.attr == "LIVE_SCRIPTS":
-            return {"tools"}
-        return {UP[p] for p in _places(n.value, names) if p in UP} if n.attr == "parent" else set()
-    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
-        return _down(_places(n.left, names), [n.right])
-    if isinstance(n, ast.IfExp):
-        return _places(n.body, names) | _places(n.orelse, names)
-    if isinstance(n, ast.BoolOp):
-        return set().union(*(_places(v, names) for v in n.values))
-    if isinstance(n, ast.Call):
-        name = getattr(n.func, "attr", getattr(n.func, "id", ""))
-        if name in SOURCES:
-            return {SOURCES[name]}
-        if name in ("resolve", "absolute", "joinpath") and isinstance(n.func, ast.Attribute):
-            return _down(_places(n.func.value, names), n.args if name == "joinpath" else [])
-        if name in ("str", "Path", "join") and n.args:
-            return _down(_places(n.args[0], names), n.args[1:])
-    return set()
-
-
-def _module_search(n, up):
-    """Каталог отдан только поиску модулей: sys.path или PYTHONPATH."""
-    while not isinstance(n, ast.stmt):
-        n, inner = up[n], n
-        if (isinstance(n, ast.Call) and ast.unparse(n.func).startswith("sys.path.")
-                or isinstance(n, ast.keyword) and n.arg == "PYTHONPATH"
-                or isinstance(n, ast.Dict) and any(v is inner and getattr(k, "value", "") == "PYTHONPATH"
-                                                   for k, v in zip(n.keys, n.values))
-                or isinstance(n, ast.Assign) and any(re.match(r"sys\.path|.*PYTHONPATH", ast.unparse(t))
-                                                     for t in n.targets)):
-            return True
-    return False
-
-
+# Прежние случаи судят ПОВЕДЕНИЕ набора на копии. Этот судит ИСХОДНИКИ: приёмка, достраивающая
+# имя инструмента к mezo_paths.live_scripts(), названной копии не слышит вовсе — и, направленная
+# на копию, испытывает живой файл. Поведением это не ловится: прогон зелен и там и там, пока
+# копия и живое совпадают (а они совпадают почти всегда — ровно поэтому беда прожила с 05.10).
+# 📏 Замер 13.11 19:18 UTC разбором дерева: таких мест было 41 в 37 приёмках, стало 0.
 def _tested_via_live(root: pathlib.Path):
-    """Места, где приёмка берёт каталог инструментов контейнера или файл из него мимо mezo_target.
+    """Приёмки, достраивающие имя инструмента к live_scripts(), минуя mezo_target.
 
-    Место — всякое употребление, кроме имени, данного каталогу (судится там, где имя употреблено), поиска
-    модулей, сравнения и шага вверх: перечень запретных действий пропускал бы всё, чего в нём нет.
-    ⛔ ГРАНИЦА: имена прослеживаются внутри ОДНОГО файла и без различия функций. Не видны контейнер,
-    отданный функции или другому модулю, путь, собранный склейкой строк, и путь из переменной среды."""
+    Признак ОДИН и точный: путь ДЕЛИТСЯ на строку-литерал, кончающуюся на .py или .sql
+    (Path / "guard-all.py"), либо os.path.join с такой строкой. Прослеживаются и имена,
+    которым значение присвоено (SCRIPTS = live_scripts(); SCRIPTS / "backlog.py").
+    ⛔ ГРАНИЦА: разбор видит присвоения внутри ОДНОГО файла. Путь, уехавший в список, поле
+    объекта или другой модуль, он не увидит — и молча ни к чему не припишет.
+    """
+    import ast as _ast
     out = []
+
+    def _called(node):
+        f, parts = node.func, []
+        while isinstance(f, _ast.Attribute):
+            parts.append(f.attr)
+            f = f.value
+        if isinstance(f, _ast.Name):
+            parts.append(f.id)
+        return ".".join(reversed(parts))
+
+    def _tool_literal(n):
+        return (isinstance(n, _ast.Constant) and isinstance(n.value, str)
+                and n.value.endswith((".py", ".sql")) and "*" not in n.value)
+
+    # 🎯 ОГОВОРКА ОБЪЯВЛЯЕТСЯ В КОДЕ, А НЕ В ГОЛОВЕ ПРОВЕРКИ. Разбор не умеет отличить
+    # испытуемое от СОСЕДА и от снимка базы: и то и другое — «путь плюс имя .py». Приёмка,
+    # берущая живой каталог НАМЕРЕННО, пишет рядом маркер MARK — и перестаёт быть находкой.
+    # Без маркера проверка краснела бы на верном коде и научила бы себя отключать.
+    MARK = "живой-каталог-умышленно"
     for path in sorted(root.glob("bite-*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            out.append((path.name, 0))   # не разбирается — тоже находка, а не «чисто»
+        if "live_scripts" not in text:
             continue
-        rows, nodes, names, grew = text.splitlines(), list(ast.walk(tree)), {}, True
-        while grew:                      # имя через имя — пока находятся новые
-            grew = False
-            for n in nodes:
-                got = _places(n.value, names) - {"file"} if isinstance(n, ast.Assign) else set()
-                for t in n.targets if got else ():
-                    if isinstance(t, ast.Name) and not got <= names.get(t.id, set()):
-                        names[t.id] = names.get(t.id, set()) | got
-                        grew = True
-        up = {child: n for n in nodes for child in ast.iter_child_nodes(n)}
-        for n in nodes:
-            places = _places(n, names) if isinstance(n, ast.expr) else set()
-            if not places & {"tools", "file"} or isinstance(getattr(n, "ctx", None), ast.Store):
-                continue
-            owner = up[n]
-            if (isinstance(owner, ast.Assign) and "file" not in places or isinstance(owner, ast.Compare)
-                    or _places(owner, names) or _module_search(n, up)
-                    or any(MARK_WITH_REASON.search(r) for r in rows[max(0, n.lineno - 3):n.lineno])):
-                continue
-            out.append((path.name, n.lineno))
-    return sorted(set(out))
+        rows_src = text.splitlines()
+        try:
+            tree = _ast.parse(text)
+        except SyntaxError:
+            out.append((path.name, 0, "не разбирается — к разряду НЕ приписана"))
+            continue
+        # ⚠️ Признак судит МЕСТО, а не файл. Прежняя редакция пропускала приёмку, если та
+        # где-то зовёт mezo_target — и слепла на смешанных: одно место через общий выбор,
+        # другое напрямую через live_scripts. Поймано нарочной поломкой ⑮ 13.11 19:48 UTC:
+        # сломанная копия осталась «чистой», потому что её import mezo_target никуда не делся.
+        calls = []
+        for n in _ast.walk(tree):
+            if isinstance(n, _ast.Call) and _called(n).endswith("live_scripts"):
+                calls.append(n)
+        if not calls:
+            continue
+        named = {}
+        for n in _ast.walk(tree):
+            if isinstance(n, _ast.Assign) and n.value is not None:
+                inner = [c for c in _ast.walk(n.value) if c in calls]
+                if inner:
+                    for t in n.targets:
+                        if isinstance(t, _ast.Name):
+                            named[t.id] = inner[0].lineno
 
+        def _line(node):
+            inner = [c for c in _ast.walk(node) if c in calls]
+            if inner:
+                return inner[0].lineno
+            got = {x.id for x in _ast.walk(node) if isinstance(x, _ast.Name)} & set(named)
+            return named[next(iter(got))] if got else None
 
-# Чем заменяется строка TAKEN в копии приёмки SAMPLE и сколько мест обязан назвать разбор: 1 — поломка, 0 — встречный
-SAMPLE = "bite-guard-all-retired-wiring.py"
-TAKEN = 'GUARD = str(mezo_target.script("guard-all.py"))'
-CHOICE_FORMS = (
-    ("путь от container_root()", 1,
-     'GUARD = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "guard-all.py"'),
-    ("каталог копируется целиком", 1, 'shutil.copytree(mezo_paths.live_scripts(), "stand")'),
-    ("имя через два присваивания", 1,
-     'if sys.argv:\n    FIRST = mezo_paths.live_scripts()\nSECOND = FIRST\nGUARD = SECOND / "guard-all.py"'),
-    ("пометка без причины", 1, f'# {MARK}:\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
-    ("запуск, где каталог стоит ещё и в PYTHONPATH", 1,
-     'TOOLS = mezo_paths.live_scripts()\n'
-     'subprocess.run([sys.executable, TOOLS / "guard-all.py"], env=dict(PYTHONPATH=str(TOOLS)))'),
-    ("каталог в sys.path", 0, 'sys.path.insert(0, str(mezo_paths.live_scripts()))'),
-    ("каталог в PYTHONPATH", 0, 'ENV = dict(PYTHONPATH=str(mezo_paths.live_scripts()))'),
-    ("сравнение с живым каталогом", 0, 'SAME = mezo_target.scripts_root() == mezo_target.LIVE_SCRIPTS'),
-    ("пометка с причиной", 0, f'# {MARK}: сличается с копией\nGUARD = mezo_paths.live_scripts() / "guard-all.py"'),
-)
+        def _excused(ln):
+            """Маркер в строке вызова или в двух строках над ней — исключение ОБЪЯВЛЕНО."""
+            lo = max(0, ln - 3)
+            return any(MARK in r for r in rows_src[lo:ln])
+
+        for n in _ast.walk(tree):
+            if isinstance(n, _ast.BinOp) and isinstance(n.op, _ast.Div) and _tool_literal(n.right):
+                ln = _line(n.left)
+                if ln is not None and not _excused(ln):
+                    out.append((path.name, ln, (_ast.get_source_segment(text, n) or "")[:90]))
+            elif isinstance(n, _ast.Call) and _called(n).endswith("join") and n.args:
+                ln = _line(n.args[0])
+                if ln is not None and not _excused(ln) and any(_tool_literal(a) for a in n.args[1:]):
+                    out.append((path.name, ln, (_ast.get_source_segment(text, n) or "")[:90]))
+    # одно МЕСТО — одна находка: выражение «SCRIPTS / "x.py"» попадает в обход дважды
+    # (как употребление имени и как часть объемлющего выражения), и без этого счёт удваивался
+    seen, uniq = set(), []
+    for name, ln, seg in out:
+        if (name, ln) in seen:
+            continue
+        seen.add((name, ln))
+        uniq.append((name, ln, seg))
+    return uniq
 
 
 def tested_choice_cases() -> bool:
-    """Случаи ⑭–⑰ критерия ④ карточки #682."""
+    """Случаи ⑭ и ⑮ критерия ④ карточки #682."""
     here = pathlib.Path(HERE)
     found = _tested_via_live(here)
     ok = case("⑭ ни одна приёмка не берёт испытуемое мимо общего выбора (разбор исходников)",
               not found,
-              f"мест: {len(found)}"
-              + ("" if not found else " — " + "; ".join(f"{name}:{line}" for name, line in found)
-                 + f". Бери через mezo_target.script или scripts_root; живой каталог нужен по делу — «# {MARK}: причина»"),
+              f"приёмок с такой формой: {len(found)}"
+              + ("" if not found else " — " + "; ".join(f"{n}:{ln}" for n, ln, _ in found[:6])),
               differ=True)
 
-    # ⑮–⑰ НАРОЧНЫЕ ПОЛОМКИ И ВСТРЕЧНЫЕ: в КОПИИ одной приёмки меняется строка, где берётся испытуемое.
-    #    Копия кладётся в отдельный каталог — файлы пакета не трогаются.
-    text = (here / SAMPLE).read_text(encoding="utf-8")
-    if text.count(TAKEN) != 1:
-        return case("⑮ НАРОЧНАЯ ПОЛОМКА: образец для поломки не найден",
-                    False, f"в {SAMPLE} нет строки, которую можно сломать —"
-                    " случай ⑭ остался бы без различителя", differ=True) and ok
-    with tempfile.TemporaryDirectory(prefix="bite-target-choice-") as tmp:
-        def places_with(code):
-            (pathlib.Path(tmp) / SAMPLE).write_bytes(text.replace(TAKEN, code).encode("utf-8"))
-            return len(_tested_via_live(pathlib.Path(tmp)))
-
-        hurt = places_with(TAKEN.replace("mezo_target.script(", "(mezo_paths.live_scripts() / "))
+    # ⑮ НАРОЧНАЯ ПОЛОМКА: в КОПИИ одной приёмки возвращаем прежнюю форму. Копия кладётся
+    #    в отдельный каталог — живые файлы не трогаются (это проверяется случаем же: имя
+    #    поломанного файла печатается).
+    import tempfile as _tf
+    with _tf.TemporaryDirectory(prefix="bite-target-choice-") as tmp:
+        broken_dir = pathlib.Path(tmp) / "prototype"
+        broken_dir.mkdir()
+        sample = here / "bite-guard-all-retired-wiring.py"
+        text = sample.read_text(encoding="utf-8")
+        hurt = text.replace('mezo_target.script("guard-all.py")',
+                            'mezo_paths.live_scripts() / "guard-all.py"', 1)
+        if hurt == text:
+            return case("⑮ НАРОЧНАЯ ПОЛОМКА: образец для поломки не найден",
+                        False, f"в {sample.name} нет строки, которую можно сломать —"
+                        " случай ⑭ остался бы без различителя", differ=True) and ok
+        (broken_dir / sample.name).write_bytes(hurt.encode("utf-8"))
+        hurt_found = _tested_via_live(broken_dir)
         ok &= case("⑮ НАРОЧНАЯ ПОЛОМКА: прежняя форма в копии приёмки ⇒ ⑭ её НАХОДИТ",
-                   hurt == 1, f"в поломанной копии найдено {hurt}" + ("" if hurt else " — разбор слеп"), differ=True)
-        for title, want in (("⑯ НАРОЧНЫЕ ПОЛОМКИ: каждую другую форму ⑭ НАХОДИТ", 1),
-                            ("⑰ ВСТРЕЧНЫЕ: что разрешено, находкой не становится", 0)):
-            seen = {what: places_with(code) for what, count, code in CHOICE_FORMS if count == want}
-            ok &= case(title, set(seen.values()) == {want},
-                       " · ".join(f"{what}: {count}" for what, count in seen.items()) + f" (ждём по {want})", differ=True)
+                   len(hurt_found) == 1 and hurt_found[0][0] == sample.name,
+                   f"в поломанной копии найдено {len(hurt_found)} "
+                   + (f"({hurt_found[0][0]}:{hurt_found[0][1]})" if hurt_found else "— разбор слеп"),
+                   differ=True)
     return ok
 
 

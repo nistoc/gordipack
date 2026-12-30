@@ -36,6 +36,23 @@
         ]
       }
     ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "timeout": 20,
+            "args": [
+              "-I",
+              "-c",
+              "import runpy,sys; runpy.run_path(sys.argv[1],run_name='__main__')",
+              "${CLAUDE_PROJECT_DIR}/.mezosync/scripts/hooks/entry.py"
+            ]
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
