@@ -94,7 +94,7 @@ if MODE == "answer":
     src = (W / "scripts" / "hooks" / "owner_answer.py").read_bytes().decode("utf-8").replace("\r\n", "\n")
     exe = Path(b.mezo_wall.locate(b.kit.SCRIPTS / b.kit.CLIENT))
     stand = b.kit.Stand(b.mezo_stand.new("sweep-hour-").resolve(), exe, ""); stand.build_bases(); b.mezo_stand.seed_roles(stand.full_db, [b.OWNER, b.OTHER])
-    count = iter(range(10 ** 6)); JUDGES = ["⑲", "⑱", "⑤", "⑫"]
+    count = iter(range(10 ** 6)); JUDGES = ["⑳", "⑲", "⑱", "⑤", "⑫"]
     def survives(text):
         run = b.Run(stand, f"m{next(count)}", {b.HANDLER: text}, exe)
         for case in JUDGES:
@@ -105,7 +105,7 @@ if MODE == "answer":
     LAST = []
     if not survives(src): print("без поломок НЕ ПРОХОДИТ, мерить нечем:", *LAST); b.mezo_stand.finish(2); sys.exit(2)
     print("без поломок: проходит", f"{time.time() - T0:.0f} с", flush=True)
-    report(list(mutants(src, ("answers_of", "chat_name", "ready"))), survives, 3)
+    report(list(mutants(src, ("answers_of", "chat_name", "ready", "ready_lines", "program"))), survives, 3)
     b.mezo_stand.finish(0); sys.exit(0)
 
 b = importlib.import_module("bite-owner-word-hour")

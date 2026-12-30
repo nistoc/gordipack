@@ -176,7 +176,7 @@ CLIENT_BREAKS = {
     "old-service-not-told": (HANDLER, "    if code != 0:\n", "    if code in (None, 69):\n", "⑫"),
     "update-command-not-named": (HANDLER, "        if \"«window» неизвестна\" in why:", "        if False:", "⑫"),
     "second-folder-forgotten": (HANDLER, "    if second and (second / name).is_file():\n", "    if False:\n", "⑤"),
-    "question-hour-printed": (HANDLER, "dt.datetime.now(dt.timezone.utc) + AHEAD", "dt.datetime.now(dt.timezone.utc) - 60 * AHEAD", "⑱"),
+    "question-hour-printed": (HANDLER, "{now + AHEAD:", "{now - 60 * AHEAD:", "⑱"),
     "same-answer-twice": (HANDLER, "return list(dict.fromkeys(w.strip() for w in words", "return list((w.strip() for w in words", "⑱"),
     "line-break-in-the-line": (HANDLER, "«{' '.join(words.split())}»", "«{words}»", "⑱"),
     "sign-in-the-command": (HANDLER, "re.split(r'[\"$`\\\\!%,\\r\\n]', words)", "[words]", "⑱"),
@@ -186,6 +186,17 @@ CLIENT_BREAKS = {
     "silence-printed": (HANDLER, " and not w.lstrip().startswith(SILENCE)", "", "⑲"),
     "long-answer-whole": (HANDLER, "        if len(words) > WORDS_LIMIT:\n", "        if False:\n", "⑲"),
     "chat-number-whole": (HANDLER, "else session[:8]", "else session", "⑲"),
+    "first-of-two-roles": (HANDLER, "found[0] if len(found) == 1 else", "found[0] if found else", "⑲"),
+    "minute-without-reserve": (HANDLER, "AHEAD = dt.timedelta(seconds=2)", "AHEAD = dt.timedelta(0)", "⑳"),
+    "empty-answers-taken": (HANDLER, "if isinstance(given, dict) and given:", "if isinstance(given, dict):", "⑳"),
+    "answers-not-a-table": (HANDLER, "if isinstance(given, dict) and given:", "if given:", "⑳"),
+    "spaces-make-another-answer": (HANDLER, "dict.fromkeys(w.strip() for w", "dict.fromkeys(w for w", "⑳"),
+    "silence-after-a-space": (HANDLER, "not w.lstrip().startswith", "not w.startswith", "⑳"),
+    "border-length-cut": (HANDLER, "len(words) > WORDS_LIMIT", "len(words) >= WORDS_LIMIT", "⑳"),
+    "word-cut-in-half": (HANDLER, "words[:WORDS_LIMIT].rsplit(maxsplit=1)[0]", "words[:WORDS_LIMIT]", "⑳"),
+    "long-piece-in-the-command": (HANDLER, ")[:60].strip()", ").strip()", "⑳"),
+    "no-hint-for-the-word": (HANDLER, "{piece or \"<слова>\"}", "{piece}", "⑳"),
+    "hour-in-the-day": (HANDLER, "--за {at[:10]}", "--за {at}", "⑳"),
 }
 SHORT_NAME_BREAK = "short-name-in-the-address"
 if os.name == "nt":                     # ссылку раскрывает, короткое имя оставляет: 0x400 — признак ссылки у каталога Windows
@@ -225,7 +236,8 @@ CASE_NAMES = {
     "⑱": "сразу после ответа роли напечатаны готовые строки: чат, минута ответа и слова — по одной на разный ответ; готовая "
          "команда сверки находит ответ в записи чата",
     "⑲": "ответа в событии нет — готовая строка с одним часом; ответ только во входе инструмента — взят оттуда; длинный — "
-         "куском; окно закрыто без ответа — строки нет; у чата без роли и без службы — первые знаки его номера",
+         "куском; окно закрыто без ответа — строки нет; у чата без роли, с двумя ролями и без службы — первые знаки его номера",
+    "⑳": "таблица границ: что считается ответом; минута на краю часа и суток; длина ровно в предел и на знак больше; кусок для команды",
 }
 
 
@@ -690,8 +702,12 @@ def case_ready_unknown(run) -> tuple:
     s.answer({"Берём?": "[User did not answer this question; go on]", "Как?": "[No preference]", "Ещё?": "  "})
     silent = s.asked
     off = s.hook("PostToolUse", tool_name="AskUserQuestion", tool_use_id="toolu_off", kind="off", tool_response={"answers": {"Берём?": "берём"}})
-    chat = CHAT[:8]
-    return told((f"ответа в событии нет — час и место для слов: {bare}", [(c, w) for c, _a, w in bare] == [(chat, "слова владельца дословно")]
+    for role in (OWNER, OTHER):
+        kit.write_rows(s.db, "INSERT INTO role_sessions (role, address, noted_by, transcript_id) VALUES (?, 'проба', ?, ?)", role, role, CHAT)
+    s.answer({"Берём?": "берём"})
+    two, chat = ready_lines(s.asked), CHAT[:8]
+    return told((f"у чата две роли — назван номером: {two}", [(c, w) for c, _a, w in two] == [(chat, "берём")]),
+                (f"ответа в событии нет — час и место для слов: {bare}", [(c, w) for c, _a, w in bare] == [(chat, "слова владельца дословно")]
                  and bare[0][1] in minutes_now(since)),
                 (f"ответ только во входе инструмента: {from_input}", [(c, w) for c, _a, w in from_input] == [(chat, "берём")]),
                 (f"длинный — куском с многоточием: {len(cut[0][2]) if cut else 0} знаков",
@@ -700,10 +716,51 @@ def case_ready_unknown(run) -> tuple:
                 (f"службы нет — строка всё равно есть: {off[:80]}", [(c, w) for c, _a, w in ready_lines(off)] == [(chat, "берём")]))
 
 
+PROBE = """import datetime, json, sys
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/hooks"]
+import owner_answer as h
+heard, lines = json.loads(open(sys.argv[2], encoding="utf-8").read())
+at = lambda text: datetime.datetime.fromisoformat(text + "+00:00")
+print(json.dumps([[h.answers_of(e) for e in heard], [h.ready_lines(g, "чат", "find.py", at(now)) for g, now in lines]]))
+"""
+
+
+def case_ready_table(run) -> tuple:
+    """Функции обработчика — на данных таблицы, одним процессом: у живого hook ни секунды, ни длины не подобрать."""
+    def event(response, given=None) -> dict:
+        return {"tool_response": {"answers": response}, "tool_input": {"answers": given}}
+    heard = [(event({"а": " берём ", "б": "берём"}), ["берём"]), (event({"а": "  [No preference]"}), []),
+             (event({}, {"а": "берём"}), ["берём"]), (event({}, {}), None), (event(["берём"], {"а": "оба"}), ["оба"]),
+             (event("берём"), None), ({"tool_response": None}, None), (event({"а": ["да", 2], "б": "нет"}), ["да, 2", "нет"])]
+    day = "2026-03-01T10:20:"
+    edge = "и " * 149 + "до"                # ровно 300 знаков; одним больше — последнее слово уходит целиком
+    said = [(None, day + "30", "слова владельца дословно", "<слова>", "2026-03-01 10:20"),
+            (["да"], day + "57.9", "да", "да", "2026-03-01 10:20"), (["да"], day + "58", "да", "да", "2026-03-01 10:21"),
+            (["да"], "2026-12-31T23:59:59", "да", "да", "2027-01-01 00:00"),
+            ([edge], day + "00", edge, edge[:59], "2026-03-01 10:20"),
+            ([edge + "м"], day + "00", ("и " * 149).strip() + " …", edge[:59], "2026-03-01 10:20"),
+            (["я" * 301], day + "00", "я" * 300 + " …", "я" * 60, "2026-03-01 10:20"),
+            (["я" * 60 + "ю"], day + "00", "я" * 60 + "ю", "я" * 60, "2026-03-01 10:20"),
+            (['да "нет, потом" $HOME'], day + "00", 'да "нет, потом" $HOME', "потом", "2026-03-01 10:20"),
+            (["%"], day + "00", "%", "<слова>", "2026-03-01 10:20")]
+    where = run.root / "table"
+    where.mkdir()
+    (where / "probe.py").write_text(PROBE, encoding="utf-8")
+    (where / "table.json").write_text(json.dumps([[e for e, _ in heard], [[g, now] for g, now, *_ in said]]), encoding="utf-8")
+    r = kit.run_py(where / "probe.py", [run.scripts("real"), where / "table.json"], env=run.env(where), cwd=where)
+    if r.code:
+        return False, f"таблица не прочтена: код {r.code}{kit.tail(r)}"
+    got_heard, got_said = json.loads(r.out)
+    return told(*((f"ответы события {e}: {got}, а не {want}", got == want) for (e, want), got in zip(heard, got_heard)),
+                *((f"строки для {str(g)[:40]} в {now}: {got[1:]}",
+                   got[1:] == [f"чат чат {at} UTC, «{words}»", f'Сверить с записью чата: python "find.py" --слово "{piece}" --за {at[:10]}'])
+                  for (g, now, words, piece, at), got in zip(said, got_said)))
+
+
 CASES = {"①": case_one, "②": case_choices, "③": case_same_answers, "④": case_no_answer, "⑤": case_interrupted, "⑥": case_compacted,
          "⑦": case_nothing_after, "⑧": case_service_off, "⑨": case_no_role, "⑩": case_twice, "⑪": case_program,
          "⑫": case_late_service, "⑬": case_foreign, "⑭": case_one_bad, "⑮": case_no_line_number, "⑯": case_base_is_busy,
-         "⑰": case_linked_records, "⑱": case_ready_line, "⑲": case_ready_unknown}
+         "⑰": case_linked_records, "⑱": case_ready_line, "⑲": case_ready_unknown, "⑳": case_ready_table}
 
 
 # ═══ ПРОГОН ═════════════════════════════════════════════════════════════════════════════════════════════════

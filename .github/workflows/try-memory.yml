@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 1/4"}, {"n": 2, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 2/4"}, {"n": 3, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 3/4"}, {"n": 4, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 4/4"}]
+        shard: [{"n": 1, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 1/4"}, {"n": 2, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 2/4"}, {"n": 3, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 3/4"}, {"n": 4, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 4/4"}, {"n": 5, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 1/8"}, {"n": 6, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 2/8"}, {"n": 7, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 3/8"}, {"n": 8, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 4/8"}, {"n": 9, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 5/8"}, {"n": 10, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 6/8"}, {"n": 11, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 7/8"}, {"n": 12, "calls": "vnext/prototype/sweep-hour-judge.py pack breaks --part 8/8"}]
     defaults:
       run:
         shell: bash

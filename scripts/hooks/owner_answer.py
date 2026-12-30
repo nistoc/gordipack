@@ -98,7 +98,7 @@ def chat_name(contour: pathlib.Path, session: str) -> str:
     def ask() -> None:
         with contextlib.suppress(Exception), contextlib.closing(
                 mezo_read.connect(contour / ".mezosync" / "mezosync.db", mezo_read.__file__, timeout=1.0, quiet=True)) as con:
-            found.extend(read_mark.owners_of_chat(con, session.strip().lower()))
+            found.extend(read_mark.owners_of_chat(con, session.lower()))
 
     asking = threading.Thread(target=ask, daemon=True)
     asking.start()
@@ -107,12 +107,17 @@ def chat_name(contour: pathlib.Path, session: str) -> str:
 
 
 def ready(event: dict, contour: pathlib.Path) -> list[str]:
-    """Готовые строки о слове владельца: по одной на ответ, под ними — команда сверки."""
+    """Готовые строки о слове владельца; окно закрыли без ответа — ни одной."""
     given = answers_of(event)
     if given == []:
         return []
-    chat = chat_name(contour, event["session_id"])
-    at = f"{dt.datetime.now(dt.timezone.utc) + AHEAD:%Y-%m-%d %H:%M} UTC"      # последним: чем ближе к концу hook, тем вернее
+    chat, finder = chat_name(contour, event["session_id"]), program("find-owner-word.py")
+    return ready_lines(given, chat, finder, dt.datetime.now(dt.timezone.utc))       # час последним: чем ближе к концу hook, тем вернее
+
+
+def ready_lines(given: list[str] | None, chat: str, finder: str, now: dt.datetime) -> list[str]:
+    """По строке на ответ, под ними — команда сверки."""
+    at = f"{now + AHEAD:%Y-%m-%d %H:%M} UTC"
     lines = ["Час ответа владельца, а не вопроса, — в готовой строке; её и ставь в записку, карточку или ключ программы:"]
     for words in given or ["слова владельца дословно"]:
         if len(words) > WORDS_LIMIT:
@@ -120,7 +125,7 @@ def ready(event: dict, contour: pathlib.Path) -> list[str]:
         lines.append(f"чат {chat} {at}, «{' '.join(words.split())}»")
     # в готовую команду идёт кусок без знаков, которые оболочка прочтёт по-своему
     piece = max((p.strip() for words in given or [] for p in re.split(r'["$`\\!%,\r\n]', words)), key=len, default="")[:60].strip()
-    lines.append(f'Сверить с записью чата: python "{program("find-owner-word.py")}" --слово "{piece or "<слова>"}" --за {at[:10]}')
+    lines.append(f'Сверить с записью чата: python "{finder}" --слово "{piece or "<слова>"}" --за {at[:10]}')
     return lines
 
 
