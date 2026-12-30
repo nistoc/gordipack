@@ -32,9 +32,10 @@ r"""check-owner-word-hour.py — час слова владельца в тек�
 «около» — ±15 минут. День — ближайшая к часу дата предложения; даты нет — день текста, а сошёлся час и со вчерашним — тоже верно.
 В разделе и абзаце у часа без даты в своём предложении пробуется, кроме этих дней, и ближайшая к нему дата раздела или абзаца;
 оно кончается и на новом абзаце или пункте списка.
-Предложение кончается на «.», «!», «?», «;» и «…», если дальше не строчная буква; за знаком могут стоять скобка, прямая кавычка, «”»,
-«*», «_» и «`». Знак внутри «ёлочек» его не кончает: «…сказал «новый!» Получено…» — одно предложение. Предложение, судимое само по
-себе, не кончается и после цифры: «05.12. «Беру»».
+Предложение кончается на «.», «!», «?» и «;» перед заглавной буквой, «ёлочкой» или «*» и на «.**», «!**», «?**». Знак внутри «ёлочек» его
+не кончает: «…сказал «новый!» Получено…» — одно предложение. Предложение, судимое само по себе, не кончается и сразу после цифры:
+«05.12. «Беру»».
+Час — «ЧЧ:ММ», за которым вскоре стоит «UTC», либо как в записи чата: «2026-03-10T09:28:42Z».
 Число вида «3.12» читается датой, а «ёлочка» без пары сводится с парной и через абзац: час между ними — как внутри цитаты.
 Ответ ищется не позже суток после названного часа. Слов в предложении несколько — верный час одного не оправдывает час вопроса другого.
 ОТВЕТ И ЧАС ГОТОВЫМИ (--said с --at) — для программ, которые берут их ключами. В файле — ответ владельца на один вопрос, целиком:
@@ -113,11 +114,12 @@ SHOWN = 5                   # столько строк «⚠️» печата�
 WIDE_DAYS = dt.timedelta(days=3)        # в разделе и абзаце целиком судятся часы не старше: прежние слова сверены, когда их писали
 
 # ── места текста ────────────────────────────────────────────────────────────────────────────────────────────
-MARK = re.compile(r"(?<![^\W_])(?:слов|выбор|ответ)\w{0,3}[*_]* [*_]*владельца|"       # «_Слово_ **владельца**» — тоже оно
+MARK = re.compile(r"(?<![^\W_])(?:слов\w{0,3}|(?:выбор|ответ)(?:\w{0,2}|ами))[*_]* [*_]*владельца|"       # «_Слово_ **владельца**» — тоже оно
                   r"владелец(?:[^.]|\.(?=\d)){0,40}?(?:выбрал|ответил|сказал|решил|велел|разрешил)", re.I)
 QUOTED = re.compile(r"«[^«»]*»")
 HOUR = re.compile(r"(?<![\d:.])(\d{1,2}):(\d\d)(?::(\d\d))?(?:\s?[–—-]\s?(\d{1,2}):(\d\d)(?::(\d\d))?)?(?![\d:])")
 UTC_NEAR = 45               # «23:53 и 23:56 UTC»: одно «UTC» на несколько часов
+ZONE = re.compile(r"UTC|(?<=:\d\d)Z\b|(?<=\d\.\d{3})Z\b")       # «2026-12-04T23:56:31.123Z» — так час лежит в записи чата; «сборка 12Z» — не час
 DATE = re.compile(r"(20\d\d)-(\d\d)-(\d\d)|(?<![\d.])(\d{1,2})\.(\d\d)(?:\.(20\d\d))?(?!\.?\d)")
 _DATE_BEFORE = r"(?:в\s+)?(?:(?:20\d\d-\d\d-\d\d|\d{1,2}\.\d\d(?:\.20\d\d)?)[,\sT]*)?(?:в\s+)?$"
 BY_HOUR = re.compile(r"(?:\bк|\bдо|≤|не\s+позже|верхн\w+(?:\s+границ\w+)?)\s*" + _DATE_BEFORE, re.I)
@@ -127,9 +129,10 @@ QUOTE_SIGN = re.compile(r"^[ \t]*>[ \t]?", re.M)     # «>» у цитаты в 
 _STAMPED = r"[A-ZА-Я0-9][A-ZА-Я0-9-]{1,15},?\s+(?:до\s+)?(?:20\d\d-\d\d-\d\d\s+)?\d\d:\d\d(?::\d\d)?\s*UTC"
 SIGNATURE = re.compile(r"\n[ \t]*[—–-]{1,3}[ \t]*" + _STAMPED + r"\s*\Z")      # час записки, а не слова
 LABEL = re.compile(r"\[" + _STAMPED + r"\]")
-_ENDED = r"[.!?;…][)*_\]\"”`]*\s+(?=[^а-яёa-z\s])"
-SENTENCE_END = re.compile(r"(?<!\d)" + _ENDED + r"|[.!?]\*\*\s")      # «05.12. «Беру»» — дата, а не конец предложения
-SENTENCE_CUT = re.compile(_ENDED + "|" + PARAGRAPH.pattern)
+SENTENCE_START = re.compile(r"[.!?]\s(?=[А-ЯЁA-Z«])")
+_ENDED = r"[.!?;]\s+(?=[А-ЯЁA-Z*«])|[.!?]\*\*\s"
+SENTENCE_END = re.compile(r"(?<!\d)" + _ENDED)
+SENTENCE_CUT = re.compile(_ENDED + "|" + PARAGRAPH.pattern)      # в разделе и абзаце целиком: чья дата у часа
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", re.M)
 FENCED = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)      # «#» в блоке кода — не заголовок
 BLANK = re.compile(r"\n\s*\n")
@@ -152,11 +155,12 @@ def quotes_of(sentence: str) -> list:
     return found
 
 
-def date_near(plain: str, hour, day: dt.date, start: int = 0, stop: int = sys.maxsize):
-    """Ближайшая к часу дата предложения или None; start и stop — его границы в тексте. Дата без года — недавняя: «31.12» в январе — прошлый год, а «16.12»
-    в тексте от 12.12 — чей-то срок, а не день слова."""
-    near = []
-    for m in DATE.finditer(plain, start, stop):
+@functools.lru_cache(maxsize=2)
+def dates_of(plain: str, day: dt.date) -> list:
+    """Даты текста: [(начало, конец, дата)]. Дата без года — недавняя: «31.12» в январе — прошлый год, а «16.12» в тексте от 12.12 —
+    чей-то срок, а не день слова. Ответ запоминается: в разделе бывают сотни часов, и каждый спрашивает о датах того же текста."""
+    found = []
+    for m in DATE.finditer(plain):
         try:
             if m[1]:
                 date = dt.date(int(m[1]), int(m[2]), int(m[3]))
@@ -168,8 +172,14 @@ def date_near(plain: str, hour, day: dt.date, start: int = 0, stop: int = sys.ma
                         continue
         except ValueError:
             continue
-        gap = hour.start() - m.end() if m.end() <= hour.start() else m.start() - hour.end()
-        near.append((gap, m.start(), date))
+        found.append((m.start(), m.end(), date))
+    return found
+
+
+def date_near(plain: str, hour, day: dt.date, start: int = 0, stop: int = sys.maxsize):
+    """Ближайшая к часу дата предложения или None; start и stop — его границы в тексте."""
+    near = [(hour.start() - end if end <= hour.start() else begin - hour.end(), begin, date)
+            for begin, end, date in dates_of(plain, day) if start <= begin and end <= stop]
     return min(near)[2] if near else None
 
 
@@ -187,7 +197,7 @@ def hours_of(plain: str, day: dt.date, cuts: tuple = ()) -> list:
     cuts — где в тексте начинаются его предложения, когда их несколько: своя дата у часа — из своего предложения, соседняя — лишь ещё один день."""
     found = []
     for m in HOUR.finditer(plain):
-        if "UTC" not in plain[m.start():m.end() + UTC_NEAR]:
+        if not ZONE.search(plain, m.end(), m.end() + UTC_NEAR):
             continue
         try:
             first = from_midnight(m[1], m[2], m[3])
@@ -248,7 +258,7 @@ def places_of(text: str, day: dt.date, source: str = "") -> list:
         plain = hidden(line)
         seen = set()
         for mark in MARK.finditer(plain):
-            start = max([0] + [m.end() for m in SENTENCE_CUT.finditer(plain) if m.end() <= mark.start()])
+            start = max([0] + [m.end() for m in SENTENCE_START.finditer(plain) if m.end() <= mark.start()])
             stop = SENTENCE_END.search(plain, mark.end())
             bounds = (start, stop.end() if stop else len(plain))
             if bounds in seen:
@@ -864,17 +874,17 @@ def verdicts_of(a, places: list) -> tuple:
         except subprocess.TimeoutExpired:
             proc.kill()         # не ждём: повисший в чтении процесс не снимается, и ожидание повисло бы вместе с ним
             code = None
-        said = finder.read_records(work / "out.jsonl")
-        if said and "verdicts" in said[-1]:
-            trouble, seen, verdicts = said[-1].get("trouble", ""), set(), []
-            for place, (kind, line) in zip(places, said[-1]["verdicts"]):
+        last = (finder.read_records(work / "out.jsonl") or [{}])[-1]
+        if "verdicts" in last:
+            seen, verdicts = set(), []
+            for place, (kind, line) in zip(places, last["verdicts"]):
                 found = line.split("\n")[0]
                 if "wide" in place and (kind == "молча" or found in seen):      # о том же часе уже сказано по предложению
                     continue
                 seen.add(found)
                 verdicts.append((kind, line))
-            return verdicts, trouble
-        on = f", файл {said[-1]['start']}" if said else ""
+            return verdicts, last.get("trouble", "")
+        on = f", файл {last['start']}" if last else ""
         if code is None:
             return [], f"записи чатов не прочитаны за {limit} с{on}"
         tail = (work / "err.txt").read_text(encoding="utf-8", errors="replace").strip().splitlines()

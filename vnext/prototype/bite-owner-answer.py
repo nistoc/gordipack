@@ -744,7 +744,8 @@ def case_ready_unknown(run) -> tuple:
                 (f"ответ только во входе инструмента: {from_input}", [(c, w) for c, _a, w in from_input] == [(chat, "берём")]),
                 (f"длинный — куском с многоточием: {len(cut[0][2]) if cut else 0} знаков",
                  bool(cut) and cut[0][2].endswith(" …") and len(cut[0][2]) <= 302 and long.startswith(cut[0][2][:-2])),
-                (f"окно закрыли без ответа — строки нет: {silent[:80]}", not ready_lines(silent) and "--слово" not in silent),
+                (f"окно закрыли без ответа — строки нет: {silent[:80]}", not ready_lines(silent) and "--слово" not in silent
+                 and "запишет в базу контура программа" in silent),
                 (f"роль не прочлась в срок — строка есть, ждали {waited:.0f} с: {late[:80]}",
                  [(c, w) for c, _a, w in ready_lines(late)] == [(chat, "берём")] and waited < 30),
                 (f"службы нет — строка всё равно есть: {off[:80]}", [(c, w) for c, _a, w in ready_lines(off)] == [(chat, "берём")]))
