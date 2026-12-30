@@ -343,15 +343,16 @@ def owner_hour_module():
     return owner_hour
 
 
-def foreign_chat_refusal(a, role: str, previous, new_sid, db_path) -> str:
+def foreign_chat_refusal(a, role: str, previous, named_sid: str, db_path) -> str:
     """Чат берёт себе роль, которая записана не за ним: без слова владельца — отказ. Пусто — писать можно.
 
     Не судится запись без номера чата (терминал) и адрес соседа, взятый из перечня сессий (путь «listing»). Чат
-    тот же, если совпал номер записи разговора или номер сессии: после очистки чата запись разговора новая, сессия прежняя."""
+    тот же, если совпал номер записи разговора или номер сессии, который чат назвал сам (named_sid): после очистки чата запись
+    разговора новая, сессия прежняя. Ключа --session-id нет — номер пуст: подставленный из реестра совпал бы сам с собой."""
     chat = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip().lower()
     if not chat or a.source == "listing":
         return ""
-    if previous is not None and ((previous[6] or "").strip().lower() == chat or (previous[1] and previous[1] == new_sid)):
+    if previous is not None and ((previous[6] or "").strip().lower() == chat or (named_sid and previous[1] == named_sid)):
         return ""
     if not (a.owner_word or "").strip():
         where = f"записана за другим чатом — «{previous[0]}»" if previous is not None else "ещё ни за каким чатом не записана"
@@ -782,7 +783,7 @@ def main() -> int:
         new_address = a.set_address.strip() if a.set_address else previous[0]
         new_sid = a.session_id.strip() if a.session_id is not None else (previous[1] if previous else None)
         new_tid = previous[6] if previous else None   # переносится, пока сверка не даст своего
-        refusal = foreign_chat_refusal(a, role, previous, new_sid, db_path)
+        refusal = foreign_chat_refusal(a, role, previous, (a.session_id or "").strip(), db_path)
         if refusal:
             print(refusal)
             return 2

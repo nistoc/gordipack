@@ -107,10 +107,16 @@ def greeting(contour: pathlib.Path, chat: str, cleared: bool):
 
 def summary(con, db: pathlib.Path, scripts: pathlib.Path, role: str):
     """Что ждёт роль: заголовок и по строке на каждое дело."""
-    waiting = [*debt(con, role, scripts), *calls(con, role, scripts), *run(db, role, scripts)]
-    yield (f"🧭 MEZO, старт чата роли {role} (на {time.strftime('%H:%M', time.gmtime())} UTC, сводка — python "
-           f"{tool('role-brief.py')} --role {role}): " + ("ждёт —" if waiting else "ничего не ждёт"))
-    yield from waiting
+    head = (f"🧭 MEZO, старт чата роли {role} (на {time.strftime('%H:%M', time.gmtime())} UTC, сводка — python "
+            f"{tool('role-brief.py')} --role {role}): ")
+    for part, source in ((debt, con), (calls, con), (run, db)):     # по одному: замолчит следующее — это чат уже увидит
+        for line in part(source, role, scripts):
+            if head:
+                yield head + "ждёт —"
+                head = ""
+            yield line
+    if head:
+        yield head + "ничего не ждёт"
 
 
 def tool(name: str) -> str:

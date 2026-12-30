@@ -5,7 +5,7 @@ r"""ЗАПРЕТ ОБРЕЗКИ ВЫВОДА ИНСТРУМЕНТОВ КООРД
 Обработчик события Claude Code: зовёт его entry.py этой папки перед каждой командой Bash. Команда PowerShell сюда не
 приходит: обрезка пишется там иначе (Select-Object -First), и этого разбора здесь нет.
 
-ОБХОД — слово MEZO_PIPE_GUARD=off перед самой командой; готовую строку печатает отказ. Слово читается из текста команды,
+ОБХОД — слово MEZO_PIPE_GUARD=off перед самой командой или перед режущей; готовую строку печатает отказ. Слово читается из текста команды,
 потому что в среду hook приставка к команде не попадает. Значение в среде самого hook действует, как прежде.
 
 🎯 ЧЕЙ ЭТО ВОПРОС. Класс принесли соседи (контур tapas, 22.08 06:02 UTC, слово их владельца)
@@ -32,20 +32,24 @@ r"""ЗАПРЕТ ОБРЕЗКИ ВЫВОДА ИНСТРУМЕНТОВ КООРД
 ⛔ ОБЛАСТЬ — ПО ПРИЧИНЕ, А НЕ ПО СПИСКУ ИМЁН. Само правило `no-pipe-tool-output` заведено
 после того, как запрет, названный ИМЕНЕМ инструмента, не перенёсся на соседний: роль честно
 применила его по имени и обрезала другой. Поэтому здесь нет и не будет перечня инструментов:
-предмет — вывод того, что лежит В КАТАЛОГЕ ИНСТРУМЕНТОВ контура. Новый инструмент,
+предмет — вывод программ .py, что лежат В КАТАЛОГЕ ИНСТРУМЕНТОВ контура (`.mezosync/scripts` или `vnext-tools`). Новый инструмент,
 положенный туда, накрыт с первой минуты, вносить его никуда не надо.
 
 ⚖️ ЧЕГО ЭТОТ МЕХАНИЗМ НЕ УМЕЕТ (названо до внедрения, а не после):
     · не видит обрезку ВНУТРИ скрипта: роль пишет программу, та сама режет — команда чиста;
-    · не видит обрезку внутри кавычек: `bash -c "инструмент | head"` — для нас это одно
-      слово-строка, а не конвейер. Тот же разрыв, что и в первом случае. Подстановку
+    · не видит вызова и обрезки внутри кавычек: `bash -c "инструмент | head"`, `bash -c "инструмент" | head` — для
+      нас это одно слово-строка, а не конвейер. Тот же разрыв, что и в первом случае. Подстановку
       `"$(инструмент | head)"` видит: её исполняет сама оболочка;
     · не видит обрезку группы целиком, группой и через группу: `(инструмент) | head`, `for …; done | head`,
-      `echo $(инструмент) | head`, `инструмент | (head)`, `инструмент | while …; done | head`, `head <(инструмент)`;
+      `echo $(инструмент) | head`, `инструмент | (head)`, `инструмент | while …; done | head`, `head <(инструмент)`, `инструмент > >(head)`;
     · не видит обрезку ПОСЛЕ: вывод ушёл в файл или в переменную, а режут уже их;
     · не знает, куда привёл `cd`, и не видит подстановку в тексте here-document;
+    · не ведёт счёта за оболочкой: функция вместо вызова или режущей (`f(){ инструмент; }; f | head`), массив, имя файла из цикла или
+      подстановки, `S+=`, пробел за обратной чертой в пути, обёртка не из перечня WRAPPERS (`flock f инструмент | head`);
     · знает не все способы резать, а перечень CUTTERS: `sed 5q`, `cut -c1-80` и `python -c` проходят;
-    · отказывает и там, где в трубу не попало ничего: `инструмент > файл | head`;
+    · не раскрывает `${…}` сложнее `${ИМЯ:-слово}` и `${ИМЯ%конец}`, не знает ключей обёрток, кроме перечня (`ionice -c idle инструмент | head`),
+      и не видит вызова после `coproc`, `typeset` и второго имени в `local a S=…`; из `then S=…; else S=…` помнит последнее;
+    · отказывает и там, где в трубу попало не то: `инструмент > файл | head`, `инструмент | git hash-object --stdin | head`;
     · не видит сужение ЛИМИТОМ (`--limit 3`) — это законное сужение запроса, и о его цене
       говорит сам инструмент строкой «показаны не все»;
     · живёт в среде исполнения: контур без такой среды получит правило без механизма.
@@ -75,6 +79,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import deque
 
 EVENTS = {"PreToolUse": "Bash"}
 
@@ -82,35 +87,40 @@ OFF = "off"
 SWITCH = "MEZO_PIPE_GUARD"
 
 # Каталоги инструментов координации. Признак — МЕСТО, а не имя файла: см. шапку.
-FOLDERS = (".mezosync/scripts", ".mezosync\\scripts", "vnext-tools")
+FOLDERS = r"(?:\.mezosync[\\/]+scripts|vnext-tools)"
 
 # Обрезающие команды: имя → ключ или программа, с которыми она режет; пусто — режет всегда.
 # `cat` намеренно НЕ входит: он не режет, и краснеть на нём значило бы мерить канал.
-CUTTERS = {**dict.fromkeys(("head", "tail", "more", "less", "grep", "egrep", "rg", "findstr", "select-string"), ""),
-           "sed": r"-(?=[a-zA-Z]*n)[a-zA-Z]+|--quiet|--silent", "awk": r".*\bF?NR\s*(?:[<>]|==).*"}
+CUTTERS = {**dict.fromkeys(("head", "tail", "more", "less", "grep", "egrep", "fgrep", "rg", "findstr", "select-string"), ""),
+           "sed": r"-(?=[a-zA-Z]*n)[a-zA-Z]+|--quiet|--silent", **dict.fromkeys(("awk", "gawk", "mawk"), r".*\bF?NR\s*(?:[<>]|==).*")}
+
+# Эти подают дальше своё, а не вывод инструмента: резать после них можно; xargs — когда назвал программу, а не echo или printf
+DIGESTS = {"wc", "md5sum", "sha1sum", "sha256sum", "xargs"}
 
 # Путь к инструменту координации: каталог инструментов + имя файла .py, папки между ними допустимы.
 # ⚠️ Само по себе НЕ значит «инструмент вызван» — см. `invoked()`: путь может стоять
 # аргументом у читающей команды, и тогда режется вывод ЧИТАТЕЛЯ, а не инструмента.
-TOOL = re.compile(r"(?:.*[\\/])?(?:" + "|".join(re.escape(k) for k in FOLDERS) + r")(?:[\\/]+[\w.-]+)+\.py(?=$|[<>])",
-                  re.IGNORECASE)
+TOOL = re.compile(r"(?:.*[\\/}])?" + FOLDERS + r"(?:[\\/]+[\w.${}-]+)+\.py(?=$|[<>])", re.IGNORECASE)
 
 INTERPRETER = re.compile(r"(?:.*[\\/])?(?:python|pypy|py)[\d.w]*(?:\.exe)?", re.IGNORECASE)
 WRAPPERS = {"env", "nohup", "time", "sudo", "exec", "command", "uv", "run", "poetry", "pipenv", "npx", "winpty", "xargs",
-            "timeout", "nice", "stdbuf"}
+            "timeout", "nice", "ionice", "stdbuf", "setsid", "eval"}
 WRAPPER_ARGUMENT = re.compile(r"-.*|\d+(\.\d+)?[smhd]?")                    # `timeout -k 5 110 python …`
-WRAPPER_VALUE_FLAGS = {"-s", "--signal", "-u", "--unset", "-C", "--chdir"}  # `timeout -s KILL 5 python …`, `env -u ИМЯ python …`
+WRAPPER_VALUE_FLAGS = {"-s", "--signal", "-u", "--unset", "-C", "--chdir", "-o", "-I", "-d", "-a"}   # `env -u ИМЯ …`, `stdbuf -o L …`
 REDIRECT = re.compile(r"(?:\d*|&)[<>]+[&|]?(.*)", re.DOTALL)
-VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
-BRACED = re.compile(r"\$\{(?:[^{}$`]|\$(?!\())*\}")                          # `${x%;}`: знаки внутри — не конец команды
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*[\"'\\]?([A-Za-z_][\w.-]*)[\"']?")
-# Ключи интерпретатора, чьё значение стоит ОТДЕЛЬНЫМ словом: «python -X utf8 …», «python -W ignore …»
-VALUE_FLAGS = {"-X", "-W"}
+VARIABLE = re.compile(r"\$(?:\{(\w+)(?::?[-=]([^{}]*)|[%#][^{}]*)?\}|(\w+))")  # `${S:-каталог}` — значение или то, что названо взамен
+INERT = re.compile(r"\$\{(?:[^{}$`]|\$(?!\())*\}")                          # `${x%;}`: знаки внутри — не конец команды
+HEREDOC = re.compile(r"""(?<!<)<<(?!<)(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)""")
+VALUE_FLAG = re.compile(r"-[a-zA-Z]*[XW]")                                  # значение — отдельным словом: «python -X utf8 …», «python -uX utf8 …»
+FUSED_PROGRAM = re.compile(r"-[bBdEhiIOPqRsSuvx]*[mc].+")                   # «-mимя», «-cтекст»: программа названа, путь дальше — её аргумент
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*=")
+DECLARES = {"export", "local", "readonly", "declare"}
+TEXT = r"(?:'[^']*'|\"[^\"]*\"|[^\s()'\"])+"                                # слово, в кавычках — и с пробелами
 # После чего встаёт слово обхода: `ИМЯ=off time …` искало бы программу time, а `time ИМЯ=off …` меряет время, как и просили;
 # слова циклов и условий, начало функции и ветки case — часть языка, команда начинается после них
-LEAD = re.compile(r"\s*(?:(?:(?:time(?:\s+-p)?|do|then|else|elif|if|while|until|!|\{|case\s+\S+\s+in|function\s+\S+)\s|[\w.-]+\s*\(\)|[^\s()]+\))\s*)*")
-HOLE = "()"                             # стоит в звене вместо вложенных скобок, а «$()» — вместо подстановки; `f() {` остаётся собой
+LEAD = re.compile(r"\s*(?:(?:(?:time(?:\s+-p)?|do|then|else|elif|if|while|until|!|\{|case\s+" + TEXT + r"(?:\(_*\))?\s+in|function\s+\S+)\s|(?:[\w.-]+\s*)?\(_*\)|" + TEXT + r"\s*\))\s*)*")
+WORDS_AT_MOST = 100_000                 # `a='-i -i …'; env $a $a …`: слов стало бы больше, чем знаков, и память кончилась бы
+WORD_AT_MOST = 4096                     # пути длиннее не бывает, а разбор слова в десятки тысяч знаков держал бы весь процесс
 
 
 def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
@@ -121,11 +131,11 @@ def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
     из второй команды приписывался инструменту из первой. Ложный отказ, случай ⑫.
     ⚖️ Труба ВНУТРИ кавычек не разделяет: `--body "a|b"` — одно звено.
     ⚖️ ПОДСТАНОВКА И СКОБКИ — СВОИ КОНВЕЙЕРЫ: `$( … )`, обратные кавычки и `( … )` разбираются отдельно, в двойных кавычках
-    тоже, а в звене снаружи вместо них стоят пустые скобки. 🩸 `W=$(ls .mezosync/scripts/guard-all.py | head -1)` — запускают ls, а
+    тоже, а в звене снаружи вместо них — скобки с прочерками. 🩸 `W=$(ls .mezosync/scripts/guard-all.py | head -1)` — запускают ls, а
     «W=$(ls» читалось присваиванием, и путь за ним — вызовом. Ложный отказ 29.12.2026, случай ㉕.
     ⚖️ ЧЕГО ОБОЛОЧКА НЕ ИСПОЛНЯЕТ, того здесь нет: примечания и текста here-document. Апостроф в них прятал команды ниже, а
     слово обхода вписалось бы в сам текст.
-    Место нужно отказу: он вписывает в команду слово обхода.
+    Место нужно отказу: он вписывает в команду слово обхода. Поэтому на месте подстановки столько же знаков.
     """
     found: list[list[tuple[int, str]]] = []
     texts: list[tuple[str, str]] = []       # here-document, чей текст начнётся со следующей строки: (отступ снимается, метка)
@@ -139,13 +149,13 @@ def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
         while texts and i < len(cmd):
             end = line_end(i + 1)
             line = cmd[i + 1:end]
-            if (line.lstrip("\t") if texts[0][0] else line) == texts[0][1]:
+            if (line.lstrip("\t") if texts[0][0] else line).rstrip("\r") == texts[0][1]:
                 texts.pop(0)
             i = end
         return i
 
-    def scan(i: int, closing: str) -> int:
-        """Разобрать от i до закрывающего знака; вернуть место за ним."""
+    def scan(i: int, closing: str, counts: bool = False) -> int:
+        """Разобрать от i до закрывающего знака; вернуть место за ним. counts — внутри `(( … ))`: там `<<` — сдвиг."""
         links: list[tuple[int, str]] = []
         start, shown, quote = i, [], ""
         while i < len(cmd):
@@ -157,14 +167,15 @@ def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
             if ch == closing and not quote:
                 i += 1
                 break
-            if quote in ("", '"') and (two == "$(" or ch == "`") or not quote and ch == "(":
-                shown.append(HOLE if ch == "(" else "$" + HOLE)
-                i = scan(i + (2 if two == "$(" else 1), "`" if ch == "`" else ")")
+            inert = INERT.match(cmd, i) if quote == "" or quote == '"' and ch == "$" else None
+            if inert:
+                shown.append(re.sub(r"[\s;&|<>()\"'#]", "_", inert[0]))
+                i = inert.end()
                 continue
-            braced = BRACED.match(cmd, i) if quote in ("", '"') else None
-            if braced:
-                shown.append(re.sub(r"[\s;&|<>\"'#]", "_", braced[0]))
-                i = braced.end()
+            if quote in ("", '"') and (two == "$(" or ch == "`") or not quote and ch == "(":
+                was, i = i, i + (2 if two == "$(" else 1)
+                i = scan(i, "`" if ch == "`" else ")", ch != "`" and cmd[i:i + 1] == "(" or ch == "(" and counts)
+                shown.append(("(" if ch == "(" else "$(").ljust(i - was - 1, "_") + ")")
                 continue
             if not quote and two == "$'":
                 quote = two
@@ -180,8 +191,8 @@ def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
                 i = line_end(i)
                 continue
             text = HEREDOC.match(cmd, i)
-            if text:
-                texts.append(text.groups())
+            if text and not counts:
+                texts.append((text[1], re.sub(r"\\(.)|[\"']", r"\1", text[2])))
                 shown.append(text[0])
                 i = text.end()
                 continue
@@ -204,8 +215,8 @@ def pipelines(cmd: str) -> list[list[tuple[int, str]]]:
                 i += 1
                 continue
             if ch == "\n" and links and not "".join(shown).strip():
-                shown.append(ch)        # строка кончилась трубой: конвейер продолжается на следующей
                 i += 1
+                start, shown = i, []    # строка кончилась трубой: конвейер продолжается на следующей
                 continue
             if double or ch in ";\n&|":
                 links.append((start, "".join(shown)))
@@ -255,13 +266,23 @@ def switched_off(value: str) -> bool:
 
 def expanded(word: str, known: dict) -> str:
     """Слово с подставленными значениями переменных; незнакомая остаётся как есть."""
-    return VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), word)
+    return VARIABLE.sub(lambda m: known.get(m[1] or m[3], m[0] if m[2] is None else m[2]), word[:WORD_AT_MOST])[:WORD_AT_MOST]
 
 
-def command(link: str, known: dict) -> list[str]:
+def base(program: str) -> str:
+    """Имя программы без каталога и «.exe»."""
+    return re.split(r"[\\/]", program.lower())[-1].removesuffix(".exe")
+
+
+def command(link: str, known: dict, wrappers=frozenset(WRAPPERS)) -> list[str]:
     """Слова команды с имени программы: без присваиваний, перенаправлений и обёрток, что стоят перед ним; known — значения
     переменных, присвоенных раньше в той же строке. Перед именем слово обхода — пусто: эту команду отпустили."""
-    rest, wrapped = [expanded(word, known) for word in words(link)], False
+    rest, wrapped = deque(), False
+    for word in words(link):            # `PY="python -u"; $PY имя.py` — в одной переменной и программа, и ключи
+        value = expanded(word, known)
+        rest += value.split() if VARIABLE.fullmatch(word) and not INTERPRETER.fullmatch(value) else [value]
+        if len(rest) > WORDS_AT_MOST:
+            break
     while rest:
         name, _, value = rest[0].partition("=")
         if ASSIGNMENT.match(rest[0]):
@@ -270,14 +291,17 @@ def command(link: str, known: dict) -> list[str]:
             taken = 1
         elif REDIRECT.fullmatch(rest[0]):
             taken = 1 if REDIRECT.fullmatch(rest[0])[1] else 2          # `2>файл` и `2> файл`
-        elif rest[0].lower() in WRAPPERS:
+        elif base(rest[0]) in wrappers:
             wrapped, taken = True, 1
         elif wrapped and WRAPPER_ARGUMENT.fullmatch(rest[0]):
             taken = 2 if rest[0] in WRAPPER_VALUE_FLAGS else 1
+        elif wrapped and VARIABLE.match(rest[0]) and ".py" not in rest[0]:
+            taken = 1                   # `timeout "$n" python …`
         else:
             break
-        del rest[:taken]
-    return rest
+        for _ in range(min(taken, len(rest))):
+            rest.popleft()
+    return list(rest)
 
 
 def invoked(link: str, known: dict) -> bool:
@@ -293,19 +317,27 @@ def invoked(link: str, known: dict) -> bool:
     word = next(rest, "")
     if INTERPRETER.fullmatch(word):
         for word in rest:
-            if word in VALUE_FLAGS:
-                next(rest, "")      # значение ключа «-X utf8» — не путь и не чужая команда
+            redirect = REDIRECT.fullmatch(word)
+            if VALUE_FLAG.fullmatch(word) or redirect and not redirect[1]:
+                next(rest, "")      # значение ключа «-X utf8» и файл после «2>» — не путь и не чужая команда
+            elif redirect:
+                continue
+            elif FUSED_PROGRAM.fullmatch(word):
+                return False
             elif word == "-" or not word.startswith("-"):
                 break               # `python - путь`: программа — со стандартного ввода, путь — её аргумент
     return bool(TOOL.match(word))
 
 
-def cutter(link: str, known: dict) -> str:
-    """Чем звено режет поданный ему вывод; не режет — пусто."""
-    name, *rest = command(link[LEAD.match(link).end():], known) or [""]
-    needs = CUTTERS.get(re.split(r"[\\/]", name.lower())[-1].removesuffix(".exe"))
-    if needs is None:
+def cutter(link: str, known: dict) -> str | None:
+    """Чем звено режет поданный ему вывод; не режет — пусто, а подаёт дальше своё — None."""
+    link = link[LEAD.match(link).end():]
+    name, *rest = command(link, known, WRAPPERS - DIGESTS) or [""]
+    if base(name) == "xargs" and base((command(link, known) or ["echo"])[0]) in ("echo", "printf"):
         return ""
+    needs = CUTTERS.get(base(name))
+    if needs is None:
+        return None if base(name) in DIGESTS else ""
     for word in rest:
         if needs and re.fullmatch(needs, word, re.DOTALL):
             return f"{name} {word.split()[0]}"
@@ -322,14 +354,17 @@ def find_cuts(cmd: str) -> tuple[str, list[int]]:
     """
     cut_by, places, known = "", [], {}
     for links in pipelines(cmd):
-        cuts = [cutter(text, known) for _start, text in links]
-        for i, (start, text) in enumerate(links):
+        after = ""                      # чем режут вывод звена дальше по конвейеру
+        for start, text in reversed(links):
             lead = LEAD.match(text).end()
-            after = next(filter(None, cuts[i + 1:]), "")
             if after and invoked(text[lead:], known):
                 cut_by = cut_by or after
                 places.append(start + lead)
-        alone = words(links[0][1]) if len(links) == 1 else []
+            here = cutter(text, known)
+            after = "" if here is None else here or after
+        alone = words(text[lead:]) if len(links) == 1 else []       # `if …; then S=каталог; fi` — тоже присваивание
+        if alone and alone[0] in DECLARES:
+            alone = [word for word in alone[1:] if not word.startswith("-")]
         if all(ASSIGNMENT.match(word) for word in alone):       # `S=каталог; python $S/имя.py | head`
             for name, _, value in (word.partition("=") for word in alone):
                 known[name] = expanded(value, known)[:1000]     # без предела `a=$a$a` сорок раз подряд съела бы память

@@ -364,6 +364,15 @@ def main() -> int:
     ok &= case("⑧ --annexes --apply кладёт приложение ключу «same» без --adopt",
               dst8.is_file() and dst8.read_text(encoding="utf-8") == annex8,
               f"файл {dst8}: {'совпадает' if dst8.is_file() and dst8.read_text(encoding='utf-8') == annex8 else 'НЕ совпадает/нет'}")
+    after = {}
+    for force in (False, True):         # приложение контур правил сам: без ключа оно остаётся, с --annex-force становится пакетным
+        dst8.write_text("приложение, которое контур правил сам\n", encoding="utf-8")
+        conn8, pconn8 = contour_conn(circuit_db8), rfp_mod.open_pack_db(pack_dir8)
+        rfp_mod.cmd_annexes(conn8, circuit_db8, pconn8, pack_dir8, {}, {}, ["universal"], set(), True, "BITE", force)
+        conn8.close(); pconn8.close()
+        after[force] = dst8.read_text(encoding="utf-8")
+    ok &= case("⑧ --annexes поверх своего приложения контура: без --annex-force оно цело, с ним — пакетное",
+              after[True] == annex8 and after[False].startswith("приложение, которое контур"), f"после вызовов: {after}")
 
     # ── ⑧-бис ВСТРЕЧНЫЙ: текст правила в контуре свой — приложение пакета не о нём, и --annex-force его не кладёт ──
     key8b = PREFIX + "own-text"

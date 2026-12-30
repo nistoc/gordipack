@@ -105,7 +105,9 @@ OLD_SERVICE = {"feed|card": (
                                          "машинный слой НЕ СОБРАН: служба контура не ответила (")),
     (f"unread-notes.py --role {ME} --explain", 0, ("служба контура не ответила: ",))),
     # прочие запросы ленты такая служба знает: подтверждение чтения обязано остановиться и на одном незнакомом
-    "feed-batch": ((f"read-messages.py --role {ME} --ack aaaa-bbbb", NO_SERVICE, ()),)}
+    "feed-batch": ((f"read-messages.py --role {ME} --ack aaaa-bbbb", NO_SERVICE, ()),),
+    # служба прошлого выпуска не знает ровно этих двух
+    "feed-debt|feed-calls": ((f"role-brief.py --role {ME}", NO_SERVICE, ()), ("session_start.py", 0, ("🧭 MEZO, старт чата: сводка не снята — ",)))}
 
 # Открыл базу сам — строка «файл программы: база»; запустил службу — строка «служба: команда»
 HOOK = '''import os

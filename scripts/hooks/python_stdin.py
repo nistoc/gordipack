@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import re
 
-from hooks.pipe_output import ASSIGNMENT, VALUE_FLAGS, pipelines, words
+from hooks.pipe_output import ASSIGNMENT, pipelines, words
 
 EVENTS = {"PreToolUse": "Bash"}
 
 PYTHON = re.compile(r"(?:.*[\\/])?(?:python|pypy|py)w?[\d.]*(?:\.exe)?", re.IGNORECASE)
+VALUE_FLAGS = {"-X", "-W"}                                                  # значение стоит отдельным словом: «python -X utf8 …»
 OWN_FLAGS = re.compile(r"-(?!0)[^-cmhV?]+")                                 # -u, -I, -3; в связке без -c и -m, без справки и версии
 WRAPPERS = {"env", "nohup", "time", "sudo", "exec", "winpty", "timeout"}    # `command -v python` ищет программу, а не запускает
 WRAPPER_ARGUMENT = re.compile(r"-.*|\d+(\.\d+)?[smhd]?")                    # `timeout -k 5 110 python …`
@@ -30,7 +31,8 @@ WRAPPER_VALUE_FLAGS = {"-s", "--signal", "-u", "--unset", "-C", "--chdir"}  # `t
 REDIRECT = re.compile(r"(\d*|&)(<<<|<<-?|<>|>>|>\||[<>]&?)(.*)", re.S)
 NOTHING = {"/dev/null", "nul"}
 FUSED = re.compile(r"((?:(?<=[<>])&|[^\s<>&;|()\d])\d*)(?=[<>]|&>)")       # `-<<EOF`, `done<a.txt`; одно число перед знаком — номер потока
-HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([\w.-]+)")
+HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([^\s;&|<>()\"'\\]+)")
+SPACED_FUNCTION = re.compile(r"(?<![\w.-])([\w.-]+)[ \t]+\(\)(?=\s*\{)")       # `f () {` — то же, что `f() {`
 # строка в кавычках или знак после «\» · комментарий · любой другой знак
 PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|(?<![^\s;&|()])#[^\n]*|.""", re.S)
 BACKTICKS = re.compile(r"^`")                                              # подстановка: внутри не судят, как и внутри скобок
@@ -129,6 +131,7 @@ def waits_for_program(link: str) -> str:
 
 def handle(event: dict, contour) -> dict | None:
     cmd = outside_brackets(without_heredocs(str((event.get("tool_input") or {}).get("command") or "")))
+    cmd = SPACED_FUNCTION.sub(r"\1()", cmd)
     cmd = FUSED.sub(r"\1 ", cmd)      # знак ввода вплотную к слову shell отделяет сам: `python -<<EOF` — это `python - <<EOF`
     depth = 0
     for links in pipelines(cmd):
