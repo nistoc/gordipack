@@ -36,8 +36,6 @@
 check	bite-helper-lines.py	файл=scripts/hooks/helper_lines.py	мимо=breaks	поля=BREAKS:2,3
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
 check	bite-pipe-hook.py	файл=scripts/hooks/pipe_output.py	мимо=breaks	поля=BREAKS:2,3
-# не-прочитано: start, keep — замены по шаблону, а не поломки: час и команда сводки в ответе программы, час в метке каталога
-check	bite-session-start.py	файл=scripts/hooks/session_start.py,scripts/last_run.py,scripts/guard-all.py,scripts/drafts_cleanup.py,scripts/backlog.py,scripts/role-brief.py,scripts/mezo_stand.py,vnext/prototype/mezo_stand.py,vnext/prototype/signal-templates.py,vnext/prototype/scratch-folders.py,vnext/prototype/janitor-stands.py	не-прочитано=2	поля=BREAKS:3,4,2
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
 check	bite-python-stdin.py	файл=scripts/hooks/python_stdin.py	мимо=breaks	поля=BREAKS:2,3
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями; judge — правит текст отказа перед сравнением
@@ -194,7 +192,8 @@ check	bite-phoenix-invariant.py	файл=vnext/prototype/check-phoenix-invariant
 check	bite-phoenix-lag-entrypoint.py	файл=scripts/phoenix_lag.py	мимо=judge	поля=BREAKS:2,3
 # мимо: strip_counter — снимает AUTOINCREMENT в схеме копии базы (входные данные: база прежнего вида для шага)
 check	bite-phoenix-records-autoincrement.py	файл=scripts/migrations/20260904-phoenix-records-autoincrement.py	мимо=strip_counter
-check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py
+# без-образца: new-collector — объявляет на стенде сборщик слоя диска с новым знаком, файлов инструментов не правит
+check	bite-phoenix-service-blocks.py	файл=scripts/save-phoenix.py,scripts/read-phoenix.py	поля=BREAKS:2,3,1	без-образца=new-collector
 check	bite-pool-brief.py	файл=scripts/role-brief.py,broken_common_copy@scripts/mezo_paths.py
 check	bite-printed-forms-sources.py	файл=vnext/prototype/guard-printed-forms.py	поля=модуль:2,3
 check	bite-r15a.py	файл=scripts/mezo_paths.py

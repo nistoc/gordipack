@@ -52,10 +52,11 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402 — пути машины выводятся, не впечатаны
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 КОРЕНЬ = mezo_paths.container_root(__file__)
 БАЗА = КОРЕНЬ / ".mezosync" / "mezosync.db"
-ГЕНЕРАТОР = КОРЕНЬ / ".mezosync" / "scripts" / "export-rules.py"
+ГЕНЕРАТОР = mezo_target.script("export-rules.py")
 РАЗБОР = pathlib.Path(__file__).with_name("check-rules-mirror.py")
 НОСИТЕЛЬ = "role-roster-and-zones"      # правило без внутренних заголовков — чистый носитель
 CASES = DIFFER = 0

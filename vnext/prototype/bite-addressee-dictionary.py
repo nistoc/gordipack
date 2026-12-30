@@ -35,14 +35,15 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
 import mezo_stand  # временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 HERE = pathlib.Path(__file__).resolve().parent
 # ⚡ ПЕРЕНАЦЕЛЕНО НА ЖИВОГО ПИСАТЕЛЯ 2026-08-27 (карточка #258, вторая половина сдана):
 # словарь адресатов перенесён из прототипа в живой инструмент, и приёмка обязана
 # испытывать ТО, ЧТО РАБОТАЕТ, а не то, что было черновиком. Черновики писателя и разового переноса
 # адресатов из пакета убраны вместе со случаями ⑦а–⑦в; номера остальных случаев прежние.
-WRITER = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "write-message.py"
-READER = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "read-messages.py"
+WRITER = mezo_target.script("write-message.py")
+READER = mezo_target.script("read-messages.py")
 LIVE_DB = mezo_paths.live_db()
 CASES = DIFFER = 0
 

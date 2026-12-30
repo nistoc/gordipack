@@ -103,7 +103,7 @@ LEFT = (
     ("база в памяти: её строит и читает сама программа, службе её не видно", {"rules-from-pack.py": ("load_pack_expiry", MODULE)}),
     ("через службу, но таблица другого предмета: адреса и чаты ролей", {
         "read_mark.py": ("owners_of_chat",), "scratch-folders.py": ("history_by_transcript", "roles_by_transcript", "transcript_of"),
-        "session_start.py": ("greeting",), "signal-templates.py": ("get_address", "main"), "unread-notes.py": ("role_by_session",), "write-message.py": ("unreachable_addressees",)}),
+        "signal-templates.py": ("get_address", "main"), "unread-notes.py": ("role_by_session",), "write-message.py": ("unreachable_addressees",)}),
     ("через службу, но таблица другого предмета: соседние контуры", {
         "new-bridge-letter.py": ("neighbour_containers",), "share-rules.py": ("neighbour",), "signal-templates.py": ("neighbor_groups", "our_group"),
         "sync_backoff.py": ("_neighbour_rows",)}),

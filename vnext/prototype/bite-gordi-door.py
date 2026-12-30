@@ -30,10 +30,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # noqa: E402
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
 
 LIVE_DB = mezo_paths.live_db()
-LIVE_SCRIPTS = mezo_paths.live_scripts()
+TESTED_SCRIPTS = mezo_target.scripts_root()
 CASES = DIFFER = 0
 # Живые метки замера: время и длительность отличаются между двумя вызовами по природе.
 # Стираем их перед сравнением — иначе приёмка требовала бы от механизма остановить время.
@@ -106,10 +107,10 @@ def main() -> int:
     # Иначе механизмы не находят корень и отказывают (громкая редакция помощника, 20.08).
     container = d / ".mezosync"
     scripts = container / "scripts"
-    shutil.copytree(LIVE_SCRIPTS, scripts)
+    shutil.copytree(TESTED_SCRIPTS, scripts)
     # адрес службы испытуемого места: без него каждый вызов backlog.py в стенде отвечал кодом 69,
     # и случаи сравнивали два одинаковых отказа
-    refusal = mezo_stand.give_service(LIVE_SCRIPTS, scripts)
+    refusal = mezo_stand.give_service(TESTED_SCRIPTS, scripts)
     if refusal:
         print(f"⛔ НЕ ЗАПУСТИЛАСЬ: {refusal}")
         print("   Это ОТКАЗ мерить, а не провал: код 2.")
