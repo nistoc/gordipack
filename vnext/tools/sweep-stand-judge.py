@@ -24,7 +24,7 @@ THREADS = int(WORDS[1]) if len(WORDS) > 1 else 4
 FILE = TREE / "vnext" / "tools" / "check-stand.py"
 SOURCE = FILE.read_bytes().decode("utf-8").replace("\r\n", "\n")
 FUNCTIONS = ("literal_spans", "is_expected_text", "touched_samples", "outcome", "fell_itself", "plain_line", "failed_cases", "differences")
-NAMES = ("FAILED_LINE", "OWN_BREAK", "SHORTEST_SAMPLE", "SHOWN_DIFFERENCES")
+NAMES = ("FAILED_LINE", "NOT_FAILED", "OWN_BREAK", "SHORTEST_SAMPLE", "SHOWN_DIFFERENCES")
 
 
 def module(name: str, path: Path, argv: list):
