@@ -19,7 +19,7 @@ internal sealed class CardsTurn
     private const int Shown = 5;           // строк в перечне без --full
     private const int FastSeconds = 180;   // погашено раньше — спросить, ответ ли это
 
-    private const string Nobody = "нет", HumanOwner = "владелец", Unknown = "неизвестно";
+    private const string Nobody = "нет", HumanOwner = "владелец", Unknown = "неизвестно", NoOwner = "любая роль (хозяина у карточки нет)";
 
     /// <summary>Чей ход: кто · каким событием · с какого часа.</summary>
     internal sealed record Turn(string Who, string What, string Since);
@@ -76,7 +76,7 @@ internal sealed class CardsTurn
         _cards = db.Query(
                 $"SELECT id, role, title, status, blocked_reason, {reviewer}, created_at, updated_at FROM backlog "
                 + "WHERE ?1 IS NULL OR id = ?1", only)
-            .Select(r => new Card((long)r[0]!, PyText.Upper(Text(r[1])), Text(r[2]), Text(r[3]), Text(r[4]), PyText.Strip(Text(r[5])),
+            .Select(r => new Card((long)r[0]!, Text(r[1]) is { Length: > 0 } owner ? PyText.Upper(owner) : NoOwner, Text(r[2]), Text(r[3]), Text(r[4]), PyText.Strip(Text(r[5])),
                 Text(r[6]), Text(r[7]), events[(long)r[0]!].ToList()))
             .ToDictionary(c => c.Id);
     }
@@ -103,7 +103,7 @@ internal sealed class CardsTurn
 
     // ───────────── чей ход ─────────────
 
-    private static string AnyBut(string owner) => $"любая роль, кроме {owner}";
+    private static string AnyBut(string owner) => owner == NoOwner ? NoOwner : $"любая роль, кроме {owner}";
 
     private bool ReviewerIsRole(Card card) => _alive.Contains(PyText.Upper(card.Reviewer));
 
