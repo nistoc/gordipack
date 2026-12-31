@@ -26,6 +26,7 @@ scripts/check-rules-mirror.py
 scripts/dashboard.py
 scripts/db_opens.py
 scripts/db-q.py
+scripts/drafts_cleanup.py
 scripts/dryrun.py
 scripts/export-channels.py
 scripts/export-markdown.py
@@ -47,10 +48,12 @@ scripts/hooks/helper_lines.py
 scripts/hooks/owner_answer.py
 scripts/hooks/pipe_output.py
 scripts/hooks/python_stdin.py
+scripts/hooks/session_start.py
 scripts/hooks/shared_repo.py
 scripts/hooks/unread_digest.py
 scripts/improve.py
 scripts/init-group.py
+scripts/last_run.py
 scripts/lease.py
 scripts/local_time.py
 scripts/machine_layer.py

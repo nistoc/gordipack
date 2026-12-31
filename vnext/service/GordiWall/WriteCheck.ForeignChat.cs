@@ -19,6 +19,7 @@ internal sealed class ForeignChatCheck : IWriteCheck
         return $"этот чат ({PyText.Head(chat, 8)}…) записан за ролью {PyText.JoinStr(", ", owners)}, а пишет он от имени {hand}.\n"
                + $"   👉 назови свою роль: {item.HandKey}{PyText.Show(owners[0])}\n"
                + $"   👉 чат перевели к роли {hand} — сперва запиши это: signal-templates.py --role {hand} "
-               + "--set-address \"<имя чата [код]>\" --session-id \"<local_…>\"";
+               + "--set-address \"<имя чата [код]>\" --session-id \"<local_…>\" "
+               + "--owner-word \"«слова владельца дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC\"";
     }
 }

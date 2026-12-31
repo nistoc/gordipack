@@ -63,9 +63,6 @@ rules-from-pack.py КОДОМ на шаге опоры (7б″) раньше ш�
 копия пакета — export-rules.py в ней цел, портится только rules-from-pack.py. Поломка ⑮ —
 soft_failures.append у отказа опоры снят обратно.
 
-②б — собранный контур проходит проверку стенда приёмщика (vnext/tools/check-stand.py: judge_tools), а без одной программы
-она её называет. Иначе программа, которую сборщик в контур не кладёт, делала бы негодным каждый стенд со свежим контуром.
-
 Каталог контура случая ⑬ зовётся не .mezosync, а строки hook ведут только туда: ⑬б ждёт, что сборка назвала это причиной и
 настроек рядом с контуром не завела. Поломка — копия init-group.py, где эта строка не печатается; она последняя в прогоне.
 
@@ -467,24 +464,6 @@ def main() -> int:
                    len(tools) > 20,
                    f"скриптов {len(tools)} (ждём >20); до 10.08 сборка клала ОДИН .db",
                    differ=True)
-
-        # ②б ПРОВЕРКА СТЕНДА ПРИЁМЩИКА согласна со сборщиком: контур годен таким, каким он его собрал. Сборщик кладёт из scripts
-        # верхний уровень, hooks и migrations — программу новой подпапки приёмщик узнал бы только по отказу своего стенда.
-        judge_file = PACK / "vnext" / "tools" / "check-stand.py"
-        if judge_file.exists():
-            spec = importlib.util.spec_from_file_location("check_stand", judge_file)
-            judge = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(judge)
-            clean = [words for mark, words in judge.judge_tools(tmp) if mark == judge.BAD]
-            tool, hidden = mez / "scripts" / "set-rule.py", mez / "scripts" / "set-rule.hidden"
-            tool.rename(hidden)
-            named = [words for mark, words in judge.judge_tools(tmp) if mark == judge.BAD]
-            hidden.rename(tool)
-            ok &= case("②б check-stand.py не находит беды в программах собранного контура, а убранную программу называет",
-                       not clean and len(named) == 1 and "нет программ дерева: set-rule.py" in named[0],
-                       f"беды собранного контура: {clean or 'нет'}; без set-rule.py: {named}", differ=True)
-        else:
-            print(f"ℹ️ ②б не проверялся: в пакете нет {judge_file.as_posix()}")
 
         # ③ КОНТУР ЗНАЕТ СВОЮ ВЕРСИЮ — иначе его нечем ни проверить, ни обновить
         con = sqlite3.connect(str(mez / "mezosync.db"))

@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest"]
-        shard: [{"n": 1, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --rest --only 462,462,462,462,462,462"}]
+        os: ["windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
     defaults:
       run:
         shell: bash
@@ -54,7 +54,7 @@ jobs:
           for c in "${list[@]}"; do
             [ -z "$c" ] && continue
             set -- $c; n=$(basename "$1" .py)$(printf %s "${*:2}" | tr -c "a-zA-Z0-9" "_")
-            s=$(date +%s); timeout 3000 python pack/$c > logs/$n.txt 2>&1; code=$?
+            s=$(date +%s); timeout 1500 python pack/$c > logs/$n.txt 2>&1; code=$?
             echo "── $c: код $code, секунд $(( $(date +%s) - s )), ✅ $(grep -c '✅' logs/$n.txt), 🔴 $(grep -c '🔴' logs/$n.txt)"
             grep -a 'ПОДТВЕРДИЛОСЬ\|^ИТОГ' logs/$n.txt | cut -c1-200; if [ $code -ne 0 ] && ! grep -aq '» ПОДТВЕРДИЛОСЬ' logs/$n.txt; then bad=1; grep -n '🔴' logs/$n.txt | head -40; tail -25 logs/$n.txt; fi
           done
