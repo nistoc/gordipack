@@ -37,7 +37,7 @@ mezo_stand.py — временные рабочие каталоги прове�
 провальный прогон оставлял свои, срока у них не было. Теперь:
   · сохраняя стенд, помощник кладёт В НЕГО метку .mezo_stand_kept: полный путь скрипта ·
     его аргументы · корень MEZO_SCRIPTS_ROOT · вид исхода · путь самого стенда · час UTC ·
-    час с долями секунды · номер процесса · контур прогона (container, пусто — контура нет) · номер чата (chat) ·
+    час с долями секунды · номер процесса · контур прогона (container, пусто — контура нет) ·
     роль (role, из MEZO_ROLE; пусто — переменной нет). Пишется только на выходе — прогону, который
     судит содержимое своего стенда, она не мешает, а идущий прогон метки ещё не имеет;
   · сохраняя стенды, помощник убирает стенды ПРЕЖНЕГО прогона ТОГО ЖЕ вызова — только с
@@ -1744,33 +1744,13 @@ def _write_markers(call: dict, kind: str, why: str) -> list[Path]:
             continue
         fields = dict(call, kind=kind, stand=_real(p), reason=why, at=stamp,
                       at_ts=repr(now), pid=str(os.getpid()),
-                      container=_real(container) if container is not None else "", role=role,
-                      chat=os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+                      container=_real(container) if container is not None else "", role=role)
         body = "".join(f"{name}={value}\n" for name, value in fields.items())
         try:
             (p / KEPT_MARKER).write_text(body, encoding="utf-8")
         except OSError:
             failed.append(p)
     return failed
-
-
-def kept_by_chat(chat: str, temp=None) -> list[Path]:
-    """Стенды, сохранённые проверками этого чата больше часа назад: моложе уборка считает занятыми.
-    Имя такого каталога кончается восемью знаками tempfile.mkdtemp — по нему и отбор: в общей временной папке десятки тысяч
-    чужих каталогов."""
-    temp, now, found = Path(temp or tempfile.gettempdir()), time.time(), []
-    for name in sorted(os.listdir(temp)) if chat else ():
-        if re.search(r"[a-z0-9_]{8}$", name) and (fields := _read_marker(temp / name / KEPT_MARKER)):
-            if (fields.get("chat"), fields.get("stand")) == (chat, _real(temp / name)) and now - float(fields["at_ts"]) > SIGN_FRESH_S:
-                found.append(temp / name)
-    return found
-
-
-def name_kept(chat: str) -> None:
-    """Напечатать каталоги чата числом и готовой командой; их нет — ни слова. Зовёт backlog.py, когда чат закрыл карточку."""
-    if kept := kept_by_chat(chat):
-        print(f"🧹 проверки этого чата сохранили временных каталогов: {len(kept)}. Карточка закрыта — убери в Корзину те, что "
-              f"больше не разбираешь: {janitor_command()} --chat {chat} --apply")
 
 
 def _force_writable(func, path, _exc):

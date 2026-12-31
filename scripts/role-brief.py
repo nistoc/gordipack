@@ -26,7 +26,6 @@ role-brief.py — СОБИРАЕМЫЙ НАКАЗ РОЛИ + ПАЁК ПУЛА (
 значило бы решать за читателя, что ему не понадобится.
 """
 import argparse
-import importlib.util
 import os
 import sqlite3
 import sys
@@ -379,29 +378,6 @@ def build(conn, role, waiting_full=False, full=False, db_path=None):
             raise RuntimeError("путь базы сводки не передан — команду экзамена не составить")
         out.extend(mezo_memory.exam_lines(conn, role, db_path))
     section("экзамен памяти", memory_exam, out)
-
-    def broadcasts(out):
-        # Те же объявления называет старт чата (hooks/session_start.py). Подтверждены все — раздел молчит
-        waiting = conn.named("feed-calls-waiting", role=role).fetchall()
-        if waiting:
-            read = f"python {S}/read-broadcasts.py --role {role}"
-            out.append(f"📢 ОБЪЯВЛЕНИЯ БЕЗ ТВОЕГО ПОДТВЕРЖДЕНИЯ: {len(waiting)}, самое раннее от {waiting[0][2][:16]} UTC")
-            out.append(f"   прочти: {read} · подтверди: {read} --ack {' '.join(str(row[0]) for row in waiting)}")
-    section("объявления", broadcasts, out)
-
-    def closed_folders(out):
-        # Свою папку роль убирает сама, а у закрытого чата роли нет — о его папке говорят координатору
-        if find_coordinator(conn)[0] != role:
-            return
-        tool = mezo_memory.tool_path("scratch-folders.py")
-        spec = importlib.util.spec_from_file_location("scratch_folders", tool)
-        folders = sys.modules["scratch_folders"] = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(folders)
-        chats = folders.closed_chats(conn)
-        if chats:
-            out.append(f"🧹 ЧЕРНОВЫЕ ПАПКИ ЗАКРЫТЫХ ЧАТОВ: {len(chats)} — роли у них нет, убираешь ты. "
-                       f"Размер каждой и признаки «нужна»: python {tool.as_posix()} --contour")
-    section("папки закрытых чатов", closed_folders, out)
 
     def role_skills(out):
         every = conn.named("role-skills", role=role).fetchall()

@@ -62,7 +62,6 @@ def register_hint(db, session_id):
                  base.parent / 'vnext-tools' / 'signal-templates.py'):
         if tool.is_file():
             return ('%s --role <ТВОЯ РОЛЬ> --set-address "<твой адрес>" --session-id %s'
-                    ' --owner-word "«слова владельца дословно» ГГГГ-ММ-ДД ЧЧ:ММ UTC"'
                     % (command(tool), session_id))
     return ('инструментом signal-templates.py из пакета (каталог vnext/prototype) — '
             'в этом контуре он не установлен')

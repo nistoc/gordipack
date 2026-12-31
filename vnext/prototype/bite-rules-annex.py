@@ -111,13 +111,6 @@ def patch_force_disabled(src: str):
     return src.replace(old, new, 1), src.count(old)
 
 
-def patch_force_lost(src: str):
-    """ПОЛОМКА (В): ключ --annex-force разобран, а до cmd_annexes() не дошёл. Целится РОВНО в случай ①в."""
-    old = "                           args.annex_force)\n"
-    new = "                           False)\n"
-    return src.replace(old, new, 1), src.count(old)
-
-
 def patch_write_disabled(src: str):
     """ПОЛОМКА (Б): запись файла — не операция, а немая заглушка. place_annex() отчитывается
     об успехе, но диска не касается. Целится РОВНО в случаи ③/⑧ (успешная запись)."""
@@ -238,29 +231,6 @@ def main() -> int:
               r1b.returncode == 0 and expect_text in r1b.stdout,
               f"код {r1b.returncode} · текст приложения пакета найден в выводе: "
               f"{expect_text in r1b.stdout}")
-
-    # ── ①в ТА САМАЯ КОМАНДА, что названа в документе выпуска: программа с ключами, а не её функция (⑧ и ⑨ зовут функцию) ──
-    rfp_py, own_text = fresh_path / "scripts" / "rules-from-pack.py", "приложение, которое контур правил сам\n"
-
-    def annexes(*keys) -> tuple[int, str]:
-        annex_file_1.write_text(own_text, encoding="utf-8")
-        run = subprocess.run([sys.executable, str(rfp_py), "--annexes", *keys], capture_output=True, text=True, timeout=120,
-                             env=mezo_stand.stand_env(fresh_path.parent))
-        return run.returncode, annex_file_1.read_text(encoding="utf-8")
-
-    write = ("--actor", "COORD", "--apply")
-    shown, kept, forced = annexes("--annex-force"), annexes(*write), annexes("--annex-force", *write)
-    ok &= case("①в rules-from-pack.py --annexes: своё приложение цело без --annex-force и без --apply, с обоими — пакетное",
-              shown == kept == (0, own_text) and forced == (0, expect_text),
-              f"коды {shown[0]} · {kept[0]} · {forced[0]}; своё цело: {shown[1] == own_text} · {kept[1] == own_text}; "
-              f"стало пакетным: {forced[1] == expect_text}")
-    whole = rfp_py.read_bytes()
-    broken, n = patch_force_lost(whole.decode("utf-8").replace("\r\n", "\n"))
-    rfp_py.write_text(broken, encoding="utf-8")
-    lost = annexes("--annex-force", *write)
-    rfp_py.write_bytes(whole)
-    ok &= case("①г ПОЛОМКА (В) «ключ не дошёл» проваливает ровно случай ①в", n == 1 and lost == (0, own_text),
-              f"мест подмены {n} · код {lost[0]} · приложение {'своё (поломка поймана бы случаем ①в)' if lost[1] == own_text else 'пакетное'}")
 
     # ── ② --show: одна строка «приложение в пакете» — есть/нет ─────────────────────────
     key_yes, key_no = PREFIX + "has-annex", PREFIX + "no-annex"
@@ -394,29 +364,6 @@ def main() -> int:
     ok &= case("⑧ --annexes --apply кладёт приложение ключу «same» без --adopt",
               dst8.is_file() and dst8.read_text(encoding="utf-8") == annex8,
               f"файл {dst8}: {'совпадает' if dst8.is_file() and dst8.read_text(encoding='utf-8') == annex8 else 'НЕ совпадает/нет'}")
-    after = {}
-    for force in (False, True):         # приложение контур правил сам: без ключа оно остаётся, с --annex-force становится пакетным
-        dst8.write_text("приложение, которое контур правил сам\n", encoding="utf-8")
-        conn8, pconn8 = contour_conn(circuit_db8), rfp_mod.open_pack_db(pack_dir8)
-        rfp_mod.cmd_annexes(conn8, circuit_db8, pconn8, pack_dir8, {}, {}, ["universal"], set(), True, "BITE", force)
-        conn8.close(); pconn8.close()
-        after[force] = dst8.read_text(encoding="utf-8")
-    ok &= case("⑧ --annexes поверх своего приложения контура: без --annex-force оно цело, с ним — пакетное",
-              after[True] == annex8 and after[False].startswith("приложение, которое контур"), f"после вызовов: {after}")
-
-    # ── ⑧-бис ВСТРЕЧНЫЙ: текст правила в контуре свой — приложение пакета не о нём, и --annex-force его не кладёт ──
-    key8b = PREFIX + "own-text"
-    fx8b = root / "fx-annexes-own"
-    pack_dir8b = make_fixture_pack(fx8b, {key8b: ("тело пакета\n", "# приложение к телу пакета\n")})
-    circuit_db8b = fx8b / "circuit.db"
-    make_circuit_db(circuit_db8b, rules=[{"rule_key": key8b, "body": "тело, которое контур правил сам\n"}])
-    conn8b = contour_conn(circuit_db8b)
-    pconn8b = rfp_mod.open_pack_db(pack_dir8b)
-    rfp_mod.cmd_annexes(conn8b, circuit_db8b, pconn8b, pack_dir8b, {}, {}, ["universal"], set(), True, "BITE", True)
-    conn8b.close(); pconn8b.close()
-    dst8b = mezo_paths.annex_path(circuit_db8b, key8b)
-    ok &= case("⑧-бис ВСТРЕЧНЫЙ: правило контур правил сам — приложения нет и с --annex-force", not dst8b.exists(),
-              f"файл {dst8b}: {'создан' if dst8b.exists() else 'не создан'}")
 
     # ── ⑨ --annexes БЕЗ --apply — ничего не пишет ────────────────────────────────────
     key9 = PREFIX + "same-dry"
