@@ -247,7 +247,9 @@ def nobody(s: Stand) -> None:
     hour_kit.chats(s.root, opened=s.root.resolve(), alpha=hour_kit.window(asked, answered, f"ты — {ME}"))
     alone, by_owner, unsaid = take(), take("--source", "owner"), take("--owner-word", f"«бери роль {ME}» {hour}")
     short, wrong_hour = take(number=()), take("--owner-word", f"{said} {asked:%Y-%m-%d %H:%M} UTC")
+    signs = take("--owner-word", f"чат {ME} {hour}, «+»")
     kept = s.address() == before
+    ready, before = take("--owner-word", f"чат {ME} {hour}, {said}"), anew()
     reason, before = take("--owner-word", f"«бери роль {ME}» {hour}", "--word-hour-reason", "сказано голосом"), anew()
     filled = {"<РОЛЬ>": ME, "<различитель из ListAgents>": "a1b2c3", "«<его слова>» <ГГГГ-ММ-ДД ЧЧ:ММ> UTC": f"{said} {hour}"}
     printed = re.sub("|".join(map(re.escape, filled)), lambda blank: filled[blank[0]], unknown)
@@ -268,6 +270,8 @@ def nobody(s: Stand) -> None:
         "в тексте для нового чата — тоже": newcomer.returncode == 0 and '--owner-word "«' in newcomer.stdout,
         "и без номера сессии в команде — тоже отказ": short.returncode == 2 and "Роль чату назначает владелец" in short.stdout,
         "слова, которых в записи чата нет, не приняты": unsaid.returncode == 2,
+        "ответ из одних знаков сверить нечем — просит причину": signs.returncode == 2 and "--word-hour-reason" in signs.stdout,
+        "строка, которую программа печатает после ответа в окне, годится целиком": ready.returncode == 0,
         "с причиной — приняты, она названа": reason.returncode == 0 and "сказано голосом" in reason.stdout,
         "час вопроса вместо часа ответа — отказ с верным часом": wrong_hour.returncode == 2 and f"{answered:%H:%M}" in wrong_hour.stdout,
         "записей чатов нет — предупреждение, а не отказ": unrecorded.returncode == 0 and "⚠️" in unrecorded.stdout,
@@ -917,6 +921,9 @@ BREAKS = (
     ("адрес соседа из перечня просит слова", TAKE, 'if not chat or a.source == "listing":', "if not chat:", "①"),
     ("номер сессии роли из реестра принят за названный чатом", TAKE, '(a.session_id or "").strip(), db_path)', "new_sid, db_path)", "①"),
     ("причина, почему слов в записи нет, потеряна", TAKE, "reason=a.word_hour_reason", "reason=None", "①"),
+    ("час перед словами владельца не прочитан", TAKE, "owner_hour.mark_of(a.owner_word,", "owner_hour.mark_of(a.owner_word[a.owner_word.find('«'):],", "①"),
+    ("ответ из одних знаков принят без причины", TAKE, "reason=a.word_hour_reason, sample=OWNER_WORD_FORM)",
+     "reason=a.word_hour_reason, sample=OWNER_WORD_FORM, must=False)", "①"),
     ("в команде чату без роли программа названа коротко", HANDLER, "return (f\"python {tool('signal-templates.py')} --role {role} --set-address",
      "return (f\"python signal-templates.py --role {role} --set-address", "①"),
     ("в отказе нет формы ключа", TAKE, "{OWNER_WORD_FORM}; не назначал", "; не назначал", "①"),
