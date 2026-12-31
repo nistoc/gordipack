@@ -158,6 +158,8 @@ python -u <стенд>/gp/vnext/prototype/bite-all.py --set core --target <ст�
   # git -C <стенд>/gp add -N <новый файл>
   git -C <стенд>/gp diff HEAD --output=<правка.diff>
   git -C <стенд>/gp apply -R <правка.diff>
+  # поломка добавляла файл — снимите и его запись в index, иначе git status назовёт файл удалённым:
+  # git -C <стенд>/gp reset -q -- <новый файл>
   python <стенд>/gp/vnext/tools/check-stand.py --break <правка.diff> --run "<имя приёмки>.py"
   ```
 
