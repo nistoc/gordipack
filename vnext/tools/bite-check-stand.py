@@ -1037,6 +1037,19 @@ def edit_by_document(stand):
     assert tool.read_bytes() == whole.replace(b"\r\n", b"\n") != whole
 
 
+def edit_by_document_plain(stand):
+    """Дерево с CRLF, а git приёмщика — без core.autocrlf: в правку попали все файлы дерева, и apply -R вернул их с LF. В копии их окончания —
+    из правки, и нетронутый файл отличается от своего в дереве одними окончаниями."""
+    crlf_tree(stand)
+    not_seen_by_git(stand)
+    machine = {"config": ("core.autocrlf=false",)}
+    tool, bite = stand.tree / "scripts" / "probe_tool.py", stand.tree / "vnext" / "prototype" / "bite-probe.py"
+    whole = bite.read_bytes()
+    tool.write_bytes(tool.read_bytes().replace(ANSWER.encode("utf-8"), '"неверный"'.encode("utf-8")))
+    by_document(stand, **machine)
+    assert bite.read_bytes() == whole.replace(b"\r\n", b"\n") != whole
+
+
 def edit_plain(stand):
     """Правка, снятая git без core.autocrlf с дерева с CRLF: в ней сменились все строки всех файлов дерева, и приёмки тоже."""
     plain_patch(stand, '"неверный"')
@@ -1046,11 +1059,15 @@ def edit_endings_only(stand):
     plain_patch(stand, ANSWER)
 
 
-def plain_patch(stand, new):
-    crlf_tree(stand)
+def not_seen_by_git(stand):
     for path in stand.tree.rglob("*"):
         if path.is_file() and ".git" not in path.parts:
             os.utime(path, (1, 1))                    # иначе git поверит записанному размеру и времени и в файл не заглянет
+
+
+def plain_patch(stand, new):
+    crlf_tree(stand)
+    not_seen_by_git(stand)
     stand.patch("scripts/probe_tool.py", ANSWER, new, plain=True)
     made = (stand.root / "edit.diff").read_bytes()
     assert made.count(b"\r\n") > 5 and b"+++ b/vnext/prototype/bite-probe.py" in made
@@ -1149,6 +1166,8 @@ BREAK_CASES = {
     "noticed-away": ("то же, когда дерево вне контура", edit_and(away, edit('"неверный"')), "vnext/prototype/bite-probe.py", 0, [NOTICED], RAN),
     "noticed-document": ("поломка снята в файл командами порядка приёмки, git настроен на core.autocrlf=input", edit_by_document, "bite-probe.py", 0,
                          [NOTICED, "Строк разошлось 3"], RAN),
+    "document-plain": ("то же, git без core.autocrlf: в правке все файлы дерева", edit_by_document_plain, "bite-probe.py", 0,
+                       [NOTICED, "Строк разошлось 5", "с правкой:  кэш программ выключен: True · каталог: box · концы строк CRLF: True"], RAN),
     "missed": ("правка мимо испытуемого — не заметила", edit("правка", "вторая", "docs/заметка.md"), "bite-probe.py", 1, [MISSED, "Строк разошлось 0", "!" + LIVE], RAN),
     "missed-live": ("не заметила приёмка, которая ищет программы и в контуре, — об этом строка", edit("правка", "вторая", "docs/заметка.md"),
                     "bite-own.py", 1, [LIVE, MISSED.replace("vnext/prototype/bite-probe.py", "scripts/bite-own.py")], RAN),
@@ -1500,6 +1519,7 @@ BREAKS = {
     "копия без сборки": ("    shutil.copytree(exe.parent, target / exe.parent.relative_to(TREE))", "    (target / exe.parent.relative_to(TREE)).mkdir(parents=True)", ["copy"]),
     "нетронутые файлы правки считаются": ("files = [name for name in files if content(TREE / name) != content(copy / name)]", "files = list(files)",
                                          ["crlf-plain", "endings-only"]),
+    "окончания строк не приводятся": ('return path.read_bytes().replace(b"\\r\\n", b"\\n") if path.exists()', "return path.read_bytes() if path.exists()", ["document-plain"]),
     "пустая правка годна": ("    if not files:", "    if False:", ["endings-only"]),
     "правка судится с чужими окончаниями строк": ('checked(tree_git("apply"', 'checked(git("apply"', ["noticed-crlf"]),
     "окончания строк копии другие": ('"-c", f"core.autocrlf={crlf}", str(TREE)', '"-c", "core.autocrlf=false", str(TREE)', ["noticed-crlf"]),
