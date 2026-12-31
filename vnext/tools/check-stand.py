@@ -243,7 +243,7 @@ def about_paths_file(mezo_paths, named) -> str:
     """Что не так с файлом путей, по которому контур не нашёлся."""
     if named.outcome == mezo_paths.LOCAL_NO_FILE:
         return "файла путей нет"
-    return f"файл путей {named.file.as_posix()} называет {named.path}, где базы нет" if named.path else named.words
+    return f"файл путей {named.file.as_posix()} называет {named.path.as_posix()}, где базы нет" if named.path else named.words
 
 
 def judge_paths_file(mezo_paths, container: Path) -> list:
@@ -254,7 +254,7 @@ def judge_paths_file(mezo_paths, container: Path) -> list:
         named = mezo_paths.local_path("container", script)
         with without_container():
             try:
-                root = Path(mezo_paths.mezo_root(script)).resolve()
+                root = Path(mezo_paths.mezo_root(script))
             except SystemExit:
                 return [(BAD, f"файл путей: без ключа --db программы {folder.as_posix()} базы не найдут — {about_paths_file(mezo_paths, named)} {put}")]
         if not same_file(str(root), container / ".mezosync"):

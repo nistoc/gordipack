@@ -201,7 +201,8 @@ ANSWER = '"верный ответ испытуемой программы"'
 
 
 def git(folder: Path, *args, config=()) -> str:
-    done = subprocess.run(["git", *(x for pair in config for x in ("-c", pair)), "-C", str(folder), *args],
+    """Свою уборку git после commit не начинает: она идёт в фоне и меняет каталог .git, пока его сличают."""
+    done = subprocess.run(["git", *(x for pair in ("gc.auto=0", "maintenance.auto=false", *config) for x in ("-c", pair)), "-C", str(folder), *args],
                           capture_output=True, encoding="utf-8", errors="replace", env=clean_env())
     if done.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {done.stderr.strip()}")
@@ -713,9 +714,11 @@ def alien_paths(stand):
 
 
 def over_contour(stand):
-    """В папке TEMP лежит контур стенда, а дерево — в другом месте."""
+    """В папке TEMP лежит контур стенда, а дерево — в другом месте, и файл путей называет контур через ссылку."""
     stand.move_tree_away()
     move_box("up")(stand)
+    link_to(stand, stand.box)
+    stand.paths_json(stand.link)
     stand.env["TEMP"] = str(stand.box.parent)
 
 
@@ -1123,7 +1126,7 @@ BREAK_CASES = {
                        [OPEN + "с правкой приёмка не судила (код 2). Без правки её не гоняли; отказ может быть и не от правки — запустите приёмку на дереве без неё"], "after"),
     "exit-three": ("строка о провале есть, а код — третий: не судила", edit('"код 3"'), "bite-probe.py", 2, [OPEN + "с правкой приёмка не судила (код 3)"], "after"),
     "refused-long": ("вывод отказа длинный", edit('"долго"'), "bite-probe.py", 2,
-                     [OPEN + "с правкой приёмка не судила (код 2)", "с правкой:  отказ 27 " + "х" * 291 + "\n", "!отказ 28 "], "after"),
+                     [OPEN + "с правкой приёмка не судила (код 2)", "с правкой:  отказ 26 " + "х" * 291 + "\n", "!отказ 27 "], "after"),
     "refused-untouched": ("то же, но слов приёмки правка не задела", edit('"archived", 0', '"archived", 3'), "bite-probe.py", 2,
                           [OPEN + "с правкой приёмка не судила (код 2)", "!её строки"], "after"),
     "partial-after": ("с правкой часть случаев осталась без проверки", edit('"часть"'), "bite-probe.py", 2,
@@ -1307,7 +1310,7 @@ BREAKS = {
     "файл путей спрошен при MEZO_CONTAINER": ("        with without_container():\n            try:\n                root", "        with contextlib.nullcontext():\n            try:\n                root",
                                               ["container-set"]),
     "файл путей в другой контур годен": ('        if not same_file(str(root), container / ".mezosync"):', "        if False:", ["paths-other"]),
-    "каталог .mezosync ссылкой — другой контур": ('        if not same_file(str(root), container / ".mezosync"):', '        if root != container / ".mezosync":',
+    "каталог .mezosync ссылкой — другой контур": ('        if not same_file(str(root), container / ".mezosync"):', '        if root.resolve() != container / ".mezosync":',
                                                   ["mezosync-linked"]),
     "причина о файле путей не названа": ("где базы нет\" if named.path else named.words", "где базы нет\" if named.path else ''", ["paths-broken"]),
     "указатель годен": ("    if moved or mezo_paths.is_pointer(base):", "    if False:", ["pointer", "pointer-with-base"]),
@@ -1343,9 +1346,8 @@ BREAKS = {
                                      ["other-spelling", "other-spelling-away"]),
     "место сличается по написанию без регистра": ("        return os.path.samefile(a, b)", "        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(str(b))",
                                                  ["other-spelling", "other-spelling-away"]),
-    "контур по ссылке — другой": ("container = Path(mezo_paths.container_root(script)).resolve()", "container = Path(mezo_paths.container_root(script))", ["other-spelling-away"]),
-    "ссылка в файле путей — другой контур": ("root = Path(mezo_paths.mezo_root(script)).resolve()",
-                                             "root = Path(mezo_paths.mezo_root(script)); root = root if 'link' in root.parts else root.resolve()", ["other-spelling"]),
+    "контур по ссылке — другой": ("container = Path(mezo_paths.container_root(script)).resolve()", "container = Path(mezo_paths.container_root(script))", ["over-contour"]),
+    "ссылка в файле путей — другой контур": ('if not same_file(str(root), container / ".mezosync"):', 'if root != container / ".mezosync":', ["other-spelling", "other-spelling-away"]),
     "ссылка на место машины годна": ("    folder = Path(value).resolve()", "    folder = Path(value)", ["place-linked"]),
     "папка над деревом годна": ('{TREE: "дерево пакета", container', "{container", ["over-tree"]),
     "папка над контуром годна": ('container: "контур стенда", ', "", ["over-contour"]),
