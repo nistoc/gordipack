@@ -210,20 +210,19 @@ internal static partial class BacklogWriteBody
                          + "не назначает никто, и такая работа ждёт втрое дольше.");
                 // на чужой карточке подсказка несёт и --foreign: иначе скопированная строка ведёт в отказ
                 var foreignMark = !string.Equals(actor, ownerUpper, StringComparison.Ordinal) ? $" --foreign {PyText.Show(owner)}" : "";
-                var tool = a.Tool ?? "backlog.py";
                 if (PyText.Truthy(creator)
                     && !string.Equals(PyText.Upper(TextOf(creator, "кто завёл карточку")), actor, StringComparison.Ordinal))
                 {
                     io.Print($"   👉 карточку завела роль {PyText.Show(creator)} — по обыкновению контура "
                              + "принимает она:");
-                    io.Print($"      {tool} status {number} in_review --actor {actorArg}{foreignMark} "
+                    io.Print($"      backlog.py status {number} in_review --actor {actorArg}{foreignMark} "
                              + $"--reviewer {PyText.Show(creator)}");
                 }
                 else
                 {
                     io.Print("   👉 карточку ты завела себе — рук ей не назначено ничем. Назови "
                              + "роль ИЛИ правило словами:");
-                    io.Print($"      {tool} status {number} in_review --actor {actorArg}{foreignMark} "
+                    io.Print($"      backlog.py status {number} in_review --actor {actorArg}{foreignMark} "
                              + "--reviewer \"любая, не писавшая правку\"");
                 }
             }

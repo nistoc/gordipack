@@ -99,7 +99,6 @@ vnext/prototype/bite-rules-named.py · стенд
 vnext/prototype/bite-scratch-folders.py · стенд
 vnext/prototype/bite-seed-rules.py · стенд
 vnext/prototype/bite-send-ban-pause.py · стенд
-vnext/prototype/bite-session-start.py · стенд
 vnext/prototype/bite-set-rule-revoke.py · стенд
 vnext/prototype/bite-shared-read.py · стенд
 vnext/prototype/bite-skills-foreign-contour.py · стенд

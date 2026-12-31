@@ -22,6 +22,7 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
                 тоже не годятся.
                 MEZO_CONTAINER снята, MEZO_STAND_MAX_AGE_H — 0, MEZO_SCRIPTS_ROOT — scripts или vnext/prototype дерева,
                 MEZO_LIVE_DB — база контура стенда (не задана — «⚠️»), MEZO_TEMPLATE и MEZO_PACK_ROOT не ведут в другое дерево пакета.
+                Любой путь здесь — от корня диска: приёмки меняют рабочую папку, и другой увёл бы их в чужое место.
 Место, названное иначе — через ссылку, а в Windows и другим регистром букв, — то же место.
 Среда не та — последней строкой, после вывода о стенде, идёт готовая команда для bash, которая ставит её целиком. Её нет, пока не найден
 годный контур и когда рядом со стендом нет годного места: стенд лежит внутри другого контура или путь вышел бы длиннее 150 знаков.
@@ -36,11 +37,12 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
      поменялось — правка задела образец поломки самой приёмки, и та отказалась бы мерить. Это отказ до запуска. Задетые
      образцы других приёмок только называются. Строка, стоящая внутри строкового литерала, — ожидаемый текст, а не образец; код в
      поле {…} f-строки и литерал вместе с кавычками — образец. Слова, которых до правки в файле не было, не считаются;
-  3. гонит приёмку на копии, из каталога контура: сперва с правкой, потом без неё — и печатает рядом строки, которые разошлись: не
+  3. гонит приёмку на копии, из каталога контура: сперва с правкой, потом без неё; пути дерева в ключах --run и в MEZO_* ведут в копию,
+     путь не от корня считается от каталога контура, обратная черта читается как прямая. Печатает рядом строки, которые разошлись: не
      больше 40, от каждой 300 знаков. С правкой приёмка не судила (не «прошла» и не код 1) — второго прогона нет, напечатаны
      первые 40 непустых строк её вывода, от каждой 300 знаков; причина отказа бывает и ниже — тогда она в файле вывода.
      Выводы целиком лежат рядом с правкой: <правка>.after.txt — с ней, <правка>.before.txt — без неё; прежние стираются, как только стенд
-     признан годным, — и тогда, когда сама проба дальше отказана;
+     признан годным, — и тогда, когда сама проба дальше отказана. <правка> — имя файла без расширения: break.1 и break.2 пишут в одни файлы;
   4. убирает копию.
 Отказ до запуска, например: файла правки нет или он пуст; правка не ложится на дерево; меняет одни окончания строк; меняет саму приёмку;
 меняет исходники службы — копии нужна своя сборка, а программа её не делает; приёмок с таким именем в дереве нет или несколько: приёмка
@@ -59,6 +61,9 @@ HOMEDRIVE и HOMEPATH. Содержимого базы не проверяет: 
   - строк приёмки короче 25 знаков; образцов в файле, который правка переименовала; образцов, собранных из частей во время прогона, и
     образцов в соседних файлах, которые приёмка подключает; образца, который сам стоит внутри литерала, — куска сообщения, SQL, регулярного выражения или вложенной программы: от
     ожидаемого текста его не отличить, и отказ скажет уже приёмка;
+  - образцов с одиночным знаком возврата каретки; пути дерева, который слит с ключом (-tпуть), стоит в одном значении с другим путём или
+    начат с \\?\, — в копию такой не переводится;
+  - места среды с пробелом в конце имени: в Windows каталог внутри него не создать;
   - испытуемого, которого приёмка берёт из каталогов контура, а не из дерева: правка до него не дойдёт, и исходом будет «не заметила»
     (у приёмки с live_scripts об этом напечатана строка);
   - что без проверки осталось больше случаев, если приёмка не назвала их числом («не проверено N», «пропущено N»): обе приняты с пропуском
@@ -153,8 +158,13 @@ def tree_git(*args) -> subprocess.CompletedProcess:
 def changes_over_commit() -> tuple[list, list]:
     """Правки дерева сверх commit → (изменённые, не добавленные в git). Судится содержимое, а не ответ git status: тот зовёт изменённым и
     файл, который git apply -R вернул к прежнему тексту с другими окончаниями строк. А git status и git diff переписали бы индекс дерева."""
-    changed = tree_git("diff-index", "--numstat", "HEAD").stdout.splitlines()
-    return [line.split("\t")[2] for line in changed], tree_git("ls-files", "--others", "--exclude-standard").stdout.splitlines()
+    changed = []
+    for line in tree_git("diff-index", "--numstat", "HEAD").stdout.splitlines():
+        added, _deleted, name = line.split("\t")
+        # у двоичного файла вместо числа строк — «-», и назван он даже тогда, когда сменилось одно время файла
+        if added != "-" or tree_git("hash-object", "--", name).stdout != tree_git("rev-parse", f"HEAD:{name}").stdout:
+            changed.append(name)
+    return changed, tree_git("ls-files", "--others", "--exclude-standard").stdout.splitlines()
 
 
 # ── Годен ли стенд ──
@@ -225,7 +235,8 @@ def programs(folder: Path) -> dict:
 
 
 def builder_only() -> set:
-    """Программы scripts, которых init-group.py в контур не кладёт. Перечень — из него самого: третьей копии здесь нет."""
+    """Программы scripts, которых init-group.py в контур не кладёт. Перечень — из него самого: третьей копии здесь нет. Читается одно
+    присвоение кортежа; сменится запись — откажет bite-fresh-circuit.py: она судит этой проверкой контур, который собрал init-group.py."""
     nodes = ast.walk(ast.parse((SCRIPTS / "init-group.py").read_text(encoding="utf-8")))
     return next(set(ast.literal_eval(node.value)) for node in nodes
                 if isinstance(node, ast.Assign) and any(getattr(name, "id", None) == "BUILDER_ONLY" for name in node.targets))
@@ -370,7 +381,7 @@ def place_fault(value: str, must_exist: bool, container: Path | None = None) -> 
 
 def same_file(a: str, b: Path) -> bool:
     try:
-        return os.path.samefile(a, b)
+        return os.path.isabs(a) and os.path.samefile(a, b)
     except OSError:
         return False
 
@@ -451,12 +462,9 @@ def find_bite(words: list) -> str:
     if not words:
         raise NotProven("--run пуст: назовите приёмку")
     name = words[0]
-    if "/" in name:
-        place = (TREE / name).resolve()          # полный путь — тоже, как бы он ни был написан: из дерева приёмку гнать нельзя
-        places = [place.relative_to(TREE).as_posix()] if TREE in place.parents else []
-    else:
-        places = [f"{folder}/{name}" for folder in ("vnext/prototype", "scripts", "vnext/tools", "vnext/service/acceptance")]
-    found = [p for p in places if (TREE / p).is_file()]
+    folders = ("",) if "/" in name else ("vnext/prototype", "scripts", "vnext/tools", "vnext/service/acceptance")
+    places = [(TREE / folder / name).resolve() for folder in folders]       # как бы имя ни было написано: гнать её будут из копии
+    found = [place.relative_to(TREE).as_posix() for place in places if place.is_file() and TREE in place.parents]
     if len(found) != 1:
         raise NotProven(f"приёмки «{name}» в дереве нет" if not found else f"«{name}» — это и {' и '.join(found)}: назовите путь")
     return found.pop()
@@ -579,11 +587,11 @@ def sample_words(rows: list) -> str:
 def run_bite(copy: Path, bite: str, keys: list, container: Path, log: Path) -> tuple[int, str]:
     """Приёмка на копии; пути дерева в ключах и в MEZO_* ведут в копию. → (код, вывод)."""
     def moved(value: str) -> str:
-        if value.startswith("--") and "=" in value:
-            key, _, path = value.partition("=")
-            return f"{key}={moved(path)}"
-        place = Path(value).resolve() if os.path.isabs(value) else copy       # короткое имя Windows ведёт туда же
-        return str(copy / place.relative_to(TREE)) if TREE in (place, *place.parents) else value
+        place = (container / value).resolve()          # короткое имя Windows ведёт туда же
+        if TREE in (place, *place.parents):
+            return str(copy / place.relative_to(TREE))
+        key, equals, path = value.partition("=")
+        return f"{key}={moved(path)}" if equals else value
 
     env = {k: moved(v) if k.startswith("MEZO_") else v for k, v in os.environ.items()}
     env["PYTHONDONTWRITEBYTECODE"] = "1"         # иначе правка той же длины в ту же секунду исполнилась бы прежней

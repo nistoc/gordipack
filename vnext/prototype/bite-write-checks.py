@@ -626,8 +626,7 @@ def case_15(run):
                  ("назван владелец", f"записан за ролью {B}, а пишет он от имени {A}" in other.err),
                  ("готовый ключ", f"--role {B}\n" in other.err),
                  ("команда для переведённого чата", f"signal-templates.py --role {A} --set-address \"<имя чата [код]>\" "
-                                                    "--session-id \"<local_…>\" --owner-word \"«слова владельца дословно» "
-                                                    "ГГГГ-ММ-ДД ЧЧ:ММ UTC\"" in other.err),
+                                                    "--session-id \"<local_…>\"" in other.err),
                  ("записка одна", notes(db) == 1), ("счёт", refusals(db) == [(A, "feed:note", "foreign-chat")])], own, other)
 
 

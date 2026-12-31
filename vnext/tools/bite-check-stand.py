@@ -88,7 +88,7 @@ IN_FIELD, IN_QUOTES = "value_of_the_probe_tool + 1", '"строка вместе
 LEGEND = "легенда: FAIL — случай не прошёл"
 IN_DOC = "слова документа пробы, взятые в кавычки"
 keys = sys.argv[1:]
-named = [k.partition("=")[2] for k in keys if k.startswith("--tool=")] + ([keys[keys.index("--tool") + 1]] if "--tool" in keys else [])
+named = [k.partition("=")[2] for k in keys if k.startswith(("--tool=", "tool="))] + ([keys[keys.index("--tool") + 1]] if "--tool" in keys else [])
 tool = pathlib.Path(named[0] if named else os.path.join(os.environ["MEZO_SCRIPTS_ROOT"], "probe_tool.py"))
 spec = importlib.util.spec_from_file_location("probe_tool", tool)
 module = importlib.util.module_from_spec(spec)
@@ -293,6 +293,7 @@ def build_base(root: Path) -> None:
     (tree / "scripts" / "init-group.py").write_bytes((PACKAGE / "scripts" / "init-group.py").read_bytes().replace(b"\r\n", b"\n"))
     (tree / "vnext" / "tools" / "bite-unparsed.py").write_bytes(b"def (\n")
     (tree / "vnext" / "tools" / "bite-unreadable.py").write_bytes(b"\xff\n")
+    (tree / "docs" / "двоичный.bin").write_bytes(b"\0probe\0")
     git(tree, "init", "-q", "-b", "main")
     stand.commit()
     (tree / "docs" / "заметка.md").write_bytes("вторая строка заметки\n".encode("utf-8"))
@@ -619,6 +620,15 @@ def link_to(stand, folder):
 def other_case(path) -> str:
     """Путь, а в Windows — буквами другого регистра, вместе с именем диска."""
     return str(path).swapcase() if os.name == "nt" else str(path)
+
+
+def binary_touched(stand):
+    """У двоичного файла дерева другое время, содержимое прежнее: так бывает после touch и cp -r."""
+    os.utime(stand.tree / "docs" / "двоичный.bin", (1, 1))
+
+
+def binary_edited(stand):
+    (stand.tree / "docs" / "двоичный.bin").write_bytes(b"\0PROBE\0")
 
 
 def linked_mezosync(stand):
@@ -961,6 +971,10 @@ STAND_CASES = {
     "age-unset": ("MEZO_STAND_MAX_AGE_H не задана", with_env(MEZO_STAND_MAX_AGE_H=None), 2, ["среда: MEZO_STAND_MAX_AGE_H: не задана"], []),
     "age-other": ("MEZO_STAND_MAX_AGE_H не ноль", with_env(MEZO_STAND_MAX_AGE_H="168"), 2, ["среда: MEZO_STAND_MAX_AGE_H: 168"], []),
     "root-unset": ("MEZO_SCRIPTS_ROOT не задана", with_env(MEZO_SCRIPTS_ROOT=None), 2, ["среда: MEZO_SCRIPTS_ROOT: не задана"], []),
+    "root-relative": ("MEZO_SCRIPTS_ROOT — путь не от корня: приёмка сменит рабочую папку и уйдёт мимо", with_env(MEZO_SCRIPTS_ROOT="gp/scripts"), 2,
+                      ["среда: MEZO_SCRIPTS_ROOT: gp/scripts, а испытываются {tree}/scripts"], []),
+    "binary-touched": ("у двоичного файла сменилось одно время — это не правка", binary_touched, 0, [], []),
+    "binary-edited": ("двоичный файл изменён — назван", binary_edited, 0, [], ["сверх commit изменено файлов 1: docs/двоичный.bin — вердикт"]),
     "root-contour": ("MEZO_SCRIPTS_ROOT — каталог контура, а не дерева", with_env(MEZO_SCRIPTS_ROOT="{box}/.mezosync/scripts"), 2,
                      ["среда: MEZO_SCRIPTS_ROOT: {box}/.mezosync/scripts, а испытываются {tree}/scripts"], []),
     "root-prototype": ("MEZO_SCRIPTS_ROOT — vnext/prototype дерева: годен", with_env(MEZO_SCRIPTS_ROOT="{tree}/vnext/prototype"), 0, [], []),
@@ -1183,6 +1197,9 @@ BREAK_CASES = {
               "кэш программ выключен: True · каталог: box · концы строк CRLF: False", "сборка службы: 1 · файл путей: True", "ключей: 1 · ввод пуст: True"], RAN),
     "key-equals": ("то же ключом вида --ключ=путь", edit('"неверный"'), "bite-probe.py --tool={tree}/scripts/probe_tool.py", 0, [NOTICED], RAN),
     "key-path": ("путь дерева в ключе приёмки ведёт в копию", edit('"неверный"'), "bite-probe.py --tool {tree}/scripts/probe_tool.py", 0, [NOTICED, "ключей: 2"], RAN),
+    "key-name": ("то же ключом вида имя=путь", edit('"неверный"'), "bite-probe.py tool={tree}/scripts/probe_tool.py", 0, [NOTICED], RAN),
+    "key-relative": ("путь дерева назван от каталога контура, откуда гонится приёмка", edit('"неверный"'), "bite-probe.py --tool gp/scripts/probe_tool.py", 0,
+                     [NOTICED, "ключей: 2"], RAN),
     "env-places": ("пути дерева в MEZO_* ведут в копию, в прочих переменных — нет; знак «=» в пути — просто знак",
                    edit_and(with_env(MEZO_PROBE="{tree}/a=b", PROBE="{tree}/docs"), edit('"неверный"')), "bite-probe.py", 0,
                    [NOTICED, "\nMEZO_PROBE ведёт в копию: True\nPROBE ведёт в копию: False\n"], RAN),
@@ -1266,6 +1283,8 @@ BREAK_CASES = {
                      ["правка задевает и образцы других приёмок", "vnext/tools/bite-neighbour.py", "!bite-unparsed.py", MISSED], RAN),
     "edits-bite": ("правка меняет саму приёмку", edit("ВЕРНЫЙ", "WANTED = \"верный ", "vnext/prototype/bite-probe.py"), "bite-probe.py", 2,
                    [OPEN + "правка меняет саму приёмку vnext/prototype/bite-probe.py"], NOT_RAN),
+    "edits-bite-case": ("то же, а приёмка названа без пути, в Windows — буквами другого регистра", edit("ВЕРНЫЙ", "WANTED = \"верный ", "vnext/prototype/bite-probe.py"),
+                        other_case("bite-probe.py"), 2, [OPEN + "правка меняет саму приёмку vnext/prototype/bite-probe.py"], NOT_RAN),
     "edits-service": ("правка меняет исходники службы", edit("другая", "служба", "vnext/service/GordiWall/Program.cs"), "bite-probe.py", 2,
                       [OPEN + "правка меняет исходники службы (vnext/service/GordiWall/Program.cs)"], NOT_RAN),
     "does-not-fit": ("правка не ложится", edit_old_text, "bite-probe.py", 2, [OPEN + "правка на дерево не ложится: код 1: error: patch failed"], NOT_RAN),
@@ -1378,7 +1397,10 @@ BREAKS = {
     "окончания строк не узнаются": ('" w/crlf" in line', '" w/none" in line', ["noticed-crlf"]),
     "концы строк, как в git, — тоже перемена": ('line.startswith("i/lf") and ', "", ["noticed"]),
     "правки сверх commit молча": ("    if changed:\n        out.append", "    if False:\n        out.append", ["changed"]),
-    "изменённое — по ответу git status": ('"--numstat", "HEAD")', '"--raw", "HEAD")', ["noticed-document"]),
+    "изменённое — по ответу git status": ('tree_git("diff-index", "--numstat", "HEAD").stdout.splitlines()',
+                                          '["1\\t1\\t" + row[3:] for row in git("--no-optional-locks", "status", "--porcelain", "-uno").stdout.splitlines()]', ["noticed-document"]),
+    "двоичный файл с другим временем — правка": ('if added != "-" or ', "if True or ", ["binary-touched"]),
+    "правка двоичного файла не названа": ('if added != "-" or ', 'if added != "-" and ', ["binary-edited"]),
     "git diff вместо diff-index": ('"diff-index", "--numstat"', '"diff", "--numstat"', ["crlf"]),
     "файлы вне git молча": ("    if untracked:\n", "    if False:\n", ["untracked"]),
     "служба вне дерева годна": ("    if TREE not in exe.resolve().parents:", "    if False:", ["service-outside", "service-outside-2"]),
@@ -1423,10 +1445,11 @@ BREAKS = {
     "каталог копируется всегда": ("if not names or any(name in here[source] for name in names) else []", "", ["older-linked"]),
     "поимённо — и то, что скопировано с каталогом": ("for name in names if name not in here[source]])", "for name in names])", ["older-scripts", "older-mixed"]),
     "путь в команде без кавычек": ("    return shlex.quote(path.as_posix())", "    return path.as_posix()", ["older-away"]),
-    "место сличается по написанию": ("        return os.path.samefile(a, b)", "        return os.path.normpath(a) == os.path.normpath(str(b))",
+    "место сличается по написанию": ("os.path.samefile(a, b)", "os.path.normpath(a) == os.path.normpath(str(b))",
                                      ["other-spelling", "other-spelling-away"]),
-    "место сличается по написанию без регистра": ("        return os.path.samefile(a, b)", "        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(str(b))",
+    "место сличается по написанию без регистра": ("os.path.samefile(a, b)", "os.path.normcase(os.path.abspath(a)) == os.path.normcase(str(b))",
                                                  ["other-spelling", "other-spelling-away"]),
+    "путь не от корня — то же место": ("os.path.isabs(a) and ", "", ["root-relative"]),
     "контур по ссылке — другой": ("container = Path(mezo_paths.container_root(script)).resolve()", "container = Path(mezo_paths.container_root(script))", ["over-contour"]),
     "ссылка в файле путей — другой контур": ('if not same_file(str(root), container / ".mezosync"):', 'if root != container / ".mezosync":', ["other-spelling", "other-spelling-away"]),
     "ссылка на место машины годна": ("    folder = Path(value).resolve()", "    folder = Path(value)", ["place-linked"]),
@@ -1502,7 +1525,9 @@ BREAKS = {
     "строки отказа целиком": ('print(f"   с правкой:  {line[:300]}")', 'print(f"   с правкой:  {line}")', ["refused-long"]),
     "среда ведёт в дерево": ('moved(v) if k.startswith("MEZO_") else v', "v", ["noticed", "noticed-away"]),
     "прочие переменные ведут в копию": ('moved(v) if k.startswith("MEZO_") else v', "moved(v)", ["env-places"]),
-    "знак «=» делит и простой путь": ('if value.startswith("--") and "=" in value:', 'if "=" in value:', ["env-places"]),
+    "знак «=» делит и простой путь": ("        if TREE in (place, *place.parents):", '        if "=" not in value and TREE in (place, *place.parents):', ["env-places"]),
+    "ключ без черточек путём не ведёт": ('if equals else value', 'if equals and key.startswith("--") else value', ["key-name"]),
+    "путь от каталога контура остался в дереве": ("place = (container / value).resolve()", "place = Path(value).resolve() if os.path.isabs(value) else container", ["key-relative"]),
     "адрес сервера с концом строки": ("origin.stdout.strip())", "origin.stdout)", ["copy"]),
     "сбой без трассировки": ("        traceback.print_exc()\n", "", ["no-git-program"]),
     "нехватка программ не по порядку": ("absent = sorted(set(here[source]) - set(found) - (set(first) if source == PROTOTYPE else builder_only()))",
@@ -1511,7 +1536,7 @@ BREAKS = {
     "после суда о стенде — пустая строка": ("    if last:\n        print(last)", "    print(last)", ["good"]),
     "пустые строки отказа показаны": ("for line in after.splitlines() if line.strip()][:SHOWN_LINES]", "for line in after.splitlines()][:SHOWN_LINES]", ["refused-long"]),
     "ключи ведут в дерево": ("*map(moved, keys)]", "*keys]", ["key-path", "key-equals"]),
-    "путь после «=» ведёт в дерево": ('        if value.startswith("--") and "=" in value:', "        if False:", ["key-equals"]),
+    "путь после «=» ведёт в дерево": ("if equals else value", "if False else value", ["key-equals", "key-name"]),
     "кэш программ включён": ('    env["PYTHONDONTWRITEBYTECODE"] = "1"', '    env.pop("PYTHONDONTWRITEBYTECODE", None)', ["copy"]),
     "запуск не из контура": ("*map(moved, keys)], cwd=container,", "*map(moved, keys)], cwd=copy,", ["copy"]),
     "копия без веток сервера": ('"+refs/remotes/*:refs/remotes/*"', '"HEAD"', ["copy"]),
@@ -1591,9 +1616,9 @@ BREAKS = {
     "причина git потеряна": ('else f" ({said(inside)})"', 'else ""', ["no-git"]),
     "причина git у целого репозитория": ('why = "" if inside.returncode == 0 else', 'why =', ["no-git-inside"]),
     "дерево по ссылке — другое": ("TREE = Path(__file__).resolve()", "TREE = Path(os.path.abspath(__file__))", ["other-spelling", "other-spelling-away", "noticed-link"]),
-    "испытуемый каталог по ссылке остался в дереве": ("place = Path(value).resolve() if", "place = Path(value) if", ["noticed-link"]),
+    "испытуемый каталог по ссылке остался в дереве": ("place = (container / value).resolve()", "place = container / value", ["noticed-link"]),
     "правка ищется не от текущей папки": ("try_break(Path(args.patch).resolve()", "try_break(Path(args.patch)", ["noticed"]),
-    "ключ приёмки принят за файл дерева": ("if os.path.isabs(value) else copy", "if True else copy", ["copy"]),
+    "ключ приёмки принят за файл дерева": ("place = (container / value).resolve()", "place = (TREE / value).resolve()", ["copy"]),
     "имя приёмки — и ключ": ("find_bite(words), words[1:]", "find_bite(words), words", ["key-path"]),
     "удалённый правкой файл не читается": ('read_text(copy / name) or "")', "read_text(copy / name))", ["gone-file"]),
     "задетые слова — уже образец": ("if name != bite and any(row[4] for row in rows))", "if name != bite)", ["f-string"]),
@@ -1609,9 +1634,9 @@ BREAKS = {
     "служба спрошена у контура без программ": ("    if not folder.exists():\n        return []\n", "", ["no-tools"]),
     "корень диска годен": ("    if folder == folder.parent:", "    if False:", ["place-root"]),
     "пустая правка — просто не ложится": ("    if not patch.read_bytes():", "    if False:", ["empty-patch"]),
-    "приёмка полным путём — из дерева": ("[place.relative_to(TREE).as_posix()] if TREE in place.parents else []", "[name]", ["bite-full-path", "bite-by-link", "bite-outside"]),
-    "путь приёмки через ссылку не раскрыт": ("place = (TREE / name).resolve()", "place = TREE / name", ["bite-by-link"]),
-    "приёмка вне дерева — сбой программы": (".as_posix()] if TREE in place.parents else []", ".as_posix()]", ["bite-outside"]),
+    "приёмка полным путём — из дерева": ("[place.relative_to(TREE).as_posix() for", '[name if "/" in name else place.relative_to(TREE).as_posix() for', ["bite-full-path", "bite-by-link"]),
+    "написание приёмки не раскрыто": ("(TREE / folder / name).resolve()", "TREE / folder / name", ["bite-by-link", *(["edits-bite-case"] if os.name == "nt" else [])]),
+    "приёмка вне дерева — сбой программы": (" and TREE in place.parents]", "]", ["bite-outside"]),
     "убран один прежний вывод": ("    for path in outputs.values():", '    for path in [outputs["before"]]:', ["own-sample", "dirty-tree"]),
     "второй каталог — всегда vnext/prototype": ("second = next(place for place in here if place != source)", "second = PROTOTYPE", ["older-second"]),
     "домашняя папка в папке среды годна": ('"контур стенда", **machine}', '"контур стенда", **{p: w for p, w in machine.items() if "врем" in w}}', ["over-home"]),
