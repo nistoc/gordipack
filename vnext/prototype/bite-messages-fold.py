@@ -240,7 +240,7 @@ def main() -> int:
         for name in ("mezo_refs.py", "mezo_paths.py"):
             shutil.copy2(mezo_target.script(name), stand / name)
         for name in ("read-broadcasts.py", "write-message.py", "mezo_wall.py"):
-            src_file = mezo_paths.live_scripts(__file__) / name
+            src_file = mezo_target.scripts_root() / name
             if src_file.is_file():
                 shutil.copy2(src_file, stand / name)
 

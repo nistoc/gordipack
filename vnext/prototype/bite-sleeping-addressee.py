@@ -44,9 +44,11 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mezo_paths   # noqa: E402
 import mezo_stand   # noqa: E402
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
+import mezo_wall    # noqa: E402 — есть ли служба у места испытуемого
 
 HERE = pathlib.Path(__file__).resolve().parent
-WRITER_TOOL = mezo_paths.container_root(__file__) / ".mezosync" / "scripts" / "write-message.py"
+WRITER_TOOL = mezo_target.script("write-message.py")
 LIVE_DB = mezo_paths.live_db()
 
 # 🩸 РОЛИ ПОСЕВА (класс ошибок (107)/(127), приёмка для пакета). Раньше здесь стояли
@@ -191,8 +193,21 @@ def weaken(root, which: str) -> pathlib.Path:
     return weak_copy
 
 
+def refuse_without_service() -> None:
+    """Записку пишет и о спящем адресате судит служба. У места писателя её нет — каждый случай получил бы код 69:
+    это отказ мерить (код 2), а не провал. Нет mezo_wall.py рядом с писателем — он старше службы, она не нужна."""
+    if not WRITER_TOOL.with_name("mezo_wall.py").is_file():
+        return
+    try:
+        mezo_wall.locate(WRITER_TOOL)
+    except mezo_wall.WallError as e:
+        mezo_stand.refuse(f"⛔ НЕ ПРОВЕРЕНО: записку пишет служба, а у {WRITER_TOOL} её нет: {e}\n"
+                          "   Это отказ мерить, а не провал: код 2.")
+
+
 def main() -> int:
     ok = True
+    refuse_without_service()
     root = mezo_stand.new("bite-sleep-")
     db = root / "sand.db"
     mezo_stand.empty_db(LIVE_DB, db)

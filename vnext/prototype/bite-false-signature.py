@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mezo_paths  # пути машины ВЫВОДЯТСЯ, не впечатаны (карточка #208)
 import mezo_stand  # noqa: E402 — временный каталог убирается при успехе, сохраняется при провале
+import mezo_target  # noqa: E402 — испытуемое через общий выбор копии
 
 import subprocess
 import sys
@@ -32,7 +33,6 @@ HERE = Path(__file__).resolve().parent
 CHECKER = HERE / "check-false-signature.py"
 MIRROR = mezo_paths.container_root() / "atlas.agents-sync.db"
 LIVE_DB = mezo_paths.live_db()
-LIVE_SCRIPTS = mezo_paths.live_scripts()
 if not CHECKER.exists():
     print(f"⛔ ИСПЫТУЕМОГО НЕТ: {CHECKER} — отказ мерить, не «чисто»")
     sys.exit(mezo_stand.finish(2))
@@ -66,7 +66,7 @@ def run_checker(stand, *args):
     # Среда стенда (карточка #613): MEZO_CONTAINER — корень стенда, номер чата не передаётся.
     # Умолчания испытуемого (live_db/live_scripts) идут от MEZO_CONTAINER и под этой средой
     # смотрели бы в стенд, поэтому живая база для сверки имён приходит ЯВНО через --db,
-    # а живые скрипты для случая ⑤ — через --root. Прежде их давала среда вызывающего.
+    # а инструменты для случая ⑤ — через --root. Прежде их давала среда вызывающего.
     r = subprocess.run([sys.executable, str(CHECKER), "--db", str(LIVE_DB), *args],
                        capture_output=True, text=True, encoding="utf-8", timeout=120,
                        env=mezo_stand.stand_env(stand))
@@ -121,9 +121,8 @@ def main() -> int:
     # ── РАЗЛИЧАЮЩИЙ: на ПОЧИНЕННЫХ современных версиях ТЕХ ЖЕ файлов — молчит ──
     root2 = tmp / "now_root"
     root2.mkdir()
-    live = mezo_paths.live_scripts()
     for name in ("write-message.py", "backlog.py", "read-phoenix.py", "backup-db.py"):
-        (root2 / name).write_text((live / name).read_text(encoding="utf-8"),
+        (root2 / name).write_text(mezo_target.script(name).read_text(encoding="utf-8"),
                                   encoding="utf-8")
     code, out = run_checker(tmp, "--root", str(root2))
     ok &= case("④ на ПОЧИНЕННЫХ версиях тех же файлов признак МОЛЧИТ (различающий)",
@@ -131,10 +130,10 @@ def main() -> int:
                f"код {code}; без этого случая он проходит и когда исправен, и когда"
                " не смотрит вовсе", differ=True)
 
-    # ── ЖИВОЙ ПРОГОН: ноль ложных на здоровом контуре (критерий ⑤) ──
-    code, out = run_checker(tmp, "--root", str(LIVE_SCRIPTS))
+    # ── ВЕСЬ ИСПЫТУЕМЫЙ КАТАЛОГ: ноль ложных на здоровых инструментах (критерий ⑤) ──
+    code, out = run_checker(tmp, "--root", str(mezo_target.scripts_root()))
     n_found = out.count("🔴 [")
-    ok &= case("⑤ живой контур: ложных срабатываний НОЛЬ",
+    ok &= case(f"⑤ {mezo_target.label()}: ложных срабатываний НОЛЬ",
                code == 0 and n_found == 0,
                f"находок {n_found}; каждое сработавшее место до готовности смотрено глазами"
                " (см. закрытие карточки — список отсеянных)", differ=True)

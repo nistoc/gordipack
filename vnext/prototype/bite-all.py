@@ -67,6 +67,7 @@ def live_scripts_str() -> str:
             _LIVE_CACHE = str(mezo_paths.live_scripts())
         except SystemExit:
             _LIVE_CACHE = ""
+    # живой-каталог-умышленно: это умолчание ключа --target; копию набор называет приёмкам сам, переменной
     return _LIVE_CACHE
 
 

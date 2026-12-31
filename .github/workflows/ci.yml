@@ -781,6 +781,41 @@ jobs:
         if: matrix.part == 1
         run: python vnext/prototype/bite-db-ancestor.py
 
+      # Случай ⑥ (уборка старых стендов через настоящую Корзину) ставится только в Windows.
+      - name: Приёмка проверок перед Корзиной (bite-recycle-bin-checks.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-recycle-bin-checks.py
+
+      # Случаи У1, У5, У9 и У10 ставятся только в Windows: открытый файл там не даёт удалить каталог.
+      - name: Приёмка удаления каталогов, которое не молчит об отказе (bite-loud-cleanup.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-loud-cleanup.py
+
+      # Случаи ㉑ и ㊶ (стенд занят открытым файлом) ставятся только в Windows.
+      - name: Приёмка хранения последних стендов (bite-stand-keep-last.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-stand-keep-last.py
+
+      # Та же приёмка, что в задании python: bash здесь — из Git for Windows.
+      - name: Приёмка отказа команде, где Python ждёт программу (bite-python-stdin.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-python-stdin.py
+
+      # Короткие имена 8.3 и соединения каталогов бывают только в Windows.
+      - name: Приёмка поиска программ по настоящему пути (bite-finder-resolve.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-finder-resolve.py
+
+      # Путь другим регистром и короткое имя называют тот же файл только в Windows.
+      - name: Приёмка событий улучшений (bite-improve-events.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-improve-events.py
+
+      # Та же приёмка, что в задании python: подставной dotnet здесь — файл .cmd, короткие имена бывают только в Windows.
+      - name: Приёмка установки службы (bite-wall-install.py)
+        if: matrix.part == 1
+        run: python vnext/prototype/bite-wall-install.py
+
       # Та же приёмка, что в задании python: настоящую память Windows отдаёт вызовом GlobalMemoryStatusEx, а
       # подставной dotnet здесь — файл .cmd; на Linux ни то, ни другое не проверяется.
       - name: Приёмка проверки памяти перед сборкой службы (bite-wall-memory-check.py)
@@ -819,6 +854,27 @@ jobs:
         run: >-
           python scripts/init-group.py --name ci --path "${{ runner.temp }}/contour/.mezosync"
           --domain data-platform --roles coord core stud taxo
+
+      # Случаи ②, ③ и ④ ставятся только в Windows: путь от корня контура без буквы диска бывает там.
+      - name: Приёмка проверки напечатанных вызовов (bite-command-targets.py)
+        if: matrix.part == 2
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-command-targets.py
+
+      # На Linux приёмка отвечает «не проверено»: занятую папку строит открытый файл, а он мешает переносу только в Windows.
+      - name: Приёмка уборки черновых папок (bite-scratch-folders.py)
+        if: matrix.part == 2
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-scratch-folders.py
+
+      # Случай ⑫ (системный каталог Windows) различает только здесь.
+      - name: Приёмка поиска путей одной машины (bite-machine-paths.py)
+        if: matrix.part == 2
+        env:
+          MEZO_CONTAINER: ${{ runner.temp }}/contour
+        run: python vnext/prototype/bite-machine-paths.py
 
       # Та же приёмка, что в задании python: свёртку регистра здесь считает служба на winsqlite3.
       - name: Приёмка чтения памяти через службу (bite-memory-read.py)

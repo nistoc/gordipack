@@ -345,6 +345,9 @@
 #                выпуск о часе ответа сразу: bite-owner-word-hour.py 0 145 0 → 0 277 0 — случаи ㊻–㊾ (раздел и абзац целиком, таблица разбора) и 128 поломок;
 #                bite-owner-answer.py 0 58 0 → 0 103 0 — случаи ⑱–⑳ (готовая строка с часом ответа) и 42 поломки;
 #                bite-owner-word-keys.py 0 100 0 → 0 104 0 — час перед словами в ключе scratch-folders.py, имя ключа причины в отказе, ответ из одних знаков.
+#                выпуск о выборе испытуемого: добавлена bite-phoenix-service-blocks.py — базу и раздел памяти теперь сажает сама,
+#                числа не зависят от памяти контура. «Было» 0 15 0 — 14 случаев и строка итога. Сборщик слоя диска объявлен в
+#                файле путей контура, а файла его нет, — код 2 и 13 знаков ✅: случай ⑫ не проверен, это не провал.
 bite-actor-role-hint.py                  Г1     own  0 32 0
 bite-addressee-dictionary.py             Г2     done  0 9 0
 bite-addressee-field.py                  Г1     done  0 10 0
@@ -434,6 +437,7 @@ bite-phoenix-block-metric.py             Г1     own  0 12 0
 bite-phoenix-confirm.py                  Г1     done  0 12 0
 bite-phoenix-dry-run.py                  Г1     done  0 7 0
 bite-phoenix-invariant.py                Г1     done  0 7 0
+bite-phoenix-service-blocks.py           Г3     done  0 15 0
 bite-phoenix-truncation-named.py         Г1     done  0 8 0
 bite-pipe-hook.py                        Г1     own  0 32 0
 bite-printed-forms-sources.py            Г2     done  0 48 23
