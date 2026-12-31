@@ -140,7 +140,7 @@ def word_hour_is_question(body: str) -> bool:
     """Часом слова владельца в записке назван час вопроса, а не ответа? Находка сверки печатается здесь же.
 
     Отправленную записку не правят, поэтому сверка до записи и с отказом. «Не проверено» записку не держит."""
-    if not ("«" in body and "UTC" in body and "владел" in body.lower()):
+    if not ("«" in body and re.search(r"UTC|:\d\d(?:\.\d+)?Z\b", body) and "владел" in body.lower()):
         return False                # судить нечего — и платить за запуск проверки незачем
     wrong, said = owner_hour.ask(body)
     if said:

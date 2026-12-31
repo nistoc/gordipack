@@ -96,7 +96,8 @@
 
 ## 8. Приёмки
 
-`bite-session-start.py` — новая: 22 случая, нарочных поломок 119. `bite-pipe-hook.py` — случаи ㉕–㉛, поломок 85.
+`bite-session-start.py` — новая: 22 случая, нарочных поломок 119. Поломки на возврат базы самого стенда в их перечне нет: случай ㉒ сам
+проверяет, что копия файла базы оставила бы записку прежнего случая. `bite-pipe-hook.py` — случаи ㉕–㉛, поломок 85.
 `bite-python-stdin.py` — функция `f () {` и метка here-document не из букв, поломок 63. `bite-feed-named.py` и
 `bite-read-session.py` — три новых запроса службы: `feed-debt`, `feed-debt-pieces`, `feed-calls-waiting`. `bite-feed-commands-read.py` —
 сводка при службе прежнего выпуска, `bite-card-turn.py` — карточка без хозяина, `bite-rules-annex.py` — правило, которое контур правил сам.
