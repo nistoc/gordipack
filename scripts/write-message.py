@@ -140,7 +140,7 @@ def word_hour_is_question(body: str) -> bool:
     """Часом слова владельца в записке назван час вопроса, а не ответа? Находка сверки печатается здесь же.
 
     Отправленную записку не правят, поэтому сверка до записи и с отказом. «Не проверено» записку не держит."""
-    if not ("«" in body and re.search(r"UTC|:\d\d(?:\.\d+)?Z\b", body) and "владел" in body.lower()):
+    if not ("«" in body and "UTC" in body and "владел" in body.lower()):
         return False                # судить нечего — и платить за запуск проверки незачем
     wrong, said = owner_hour.ask(body)
     if said:
@@ -1541,11 +1541,10 @@ def main():
         if dry:
             print("   Холостой прогон — записка НЕ записана. 👉 Отправив её, скажи владельцу, чей чат")
             print("   разбудить; роль, проснувшись, записывает адрес своей рукой (signal-templates.py")
-            print("   --set-address … --session-id …; чат у роли новый — и --owner-word …).")
+            print("   --set-address … --session-id …).")
         else:
             print("   Записка ЗАПИСАНА. 👉 Скажи владельцу, чей чат разбудить; роль, проснувшись,")
-            print("   записывает адрес своей рукой (signal-templates.py --set-address … --session-id …; чат у роли новый — "
-                  "и --owner-word …).")
+            print("   записывает адрес своей рукой (signal-templates.py --set-address … --session-id …).")
 
     if msg_id is not None and not dry:
         _print_quenched(db_path, msg_id, args.body)
