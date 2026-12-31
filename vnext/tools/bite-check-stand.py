@@ -1682,8 +1682,12 @@ def expected(stand: Stand, words: str) -> str:
 
 def snapshot(root: Path) -> dict:
     """Всё, что лежит у случая: дерево, контур, каталоги среды; из .git — индекс, а у текстов — права на файл: их сменила бы уборка копии,
-    которая делит эти файлы с деревом. Файлы вывода --break сверяются отдельно."""
-    return {p.relative_to(root).as_posix(): p.stat().st_mode if "objects" in p.parts else p.read_bytes() for p in root.rglob("*") if p.is_file()
+    которая делит эти файлы с деревом. Файлы вывода --break сверяются отдельно. По ссылкам не ходит: ссылка случая ведёт на его же корень."""
+    files = []
+    for folder, folders, names in os.walk(root):
+        folders[:] = [name for name in folders if not os.path.isjunction(os.path.join(folder, name))]      # os.walk считает их папками
+        files += [Path(folder, name) for name in names]
+    return {p.relative_to(root).as_posix(): p.stat().st_mode if "objects" in p.parts else p.read_bytes() for p in files if p.is_file()
             and (".git" not in p.parts or p.name == "index" or "objects" in p.parts) and p.name not in ("edit.before.txt", "edit.after.txt")}
 
 
