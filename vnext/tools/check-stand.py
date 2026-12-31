@@ -21,11 +21,11 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
                 домашняя и не временная папка машины. Корень диска и папка, внутри которой лежат они, дерево или контур стенда,
                 тоже не годятся.
                 MEZO_CONTAINER снята, MEZO_STAND_MAX_AGE_H — 0, MEZO_SCRIPTS_ROOT — scripts или vnext/prototype дерева,
-                MEZO_LIVE_DB — база контура стенда, MEZO_TEMPLATE и MEZO_PACK_ROOT не ведут в другое дерево пакета.
+                MEZO_LIVE_DB — база контура стенда (не задана — «⚠️»), MEZO_TEMPLATE и MEZO_PACK_ROOT не ведут в другое дерево пакета.
 Место, названное иначе — через ссылку, а в Windows и другим регистром букв, — то же место.
 Среда не та — последней строкой, после вывода о стенде, идёт готовая команда для bash, которая ставит её целиком. Её нет, пока не найден
-годный контур и когда рядом со стендом нет годного места: стенд лежит внутри другого контура или путь длиннее 150 знаков.
-За первой бедой дерева, службы или контура остальное в том же шаге может быть не названо: исправили — повторите проверку.
+годный контур и когда рядом со стендом нет годного места: стенд лежит внутри другого контура или путь вышел бы длиннее 150 знаков.
+За первой бедой дерева, службы или контура остальное, в том числе в других шагах, может быть не названо: исправили — повторите проверку.
 Живой контур узнаётся по меткам .mezosync/.hook-state/ran-*: их ставят hooks, когда в контуре работает чат. Контур, где hooks
 пакета не стоят, так не узнать — тогда смотрите на напечатанный путь. Не узнаёт и папку среды, внутри которой лежат живой контур или
 чужие файлы, — и программу контура, которой в дереве нет: ветка могла её убрать или переименовать.
@@ -38,13 +38,13 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
      поле {…} f-строки и литерал вместе с кавычками — образец. Слова, которых до правки в файле не было, не считаются;
   3. гонит приёмку на копии, из каталога контура: сперва с правкой, потом без неё — и печатает рядом строки, которые разошлись: не
      больше 40, от каждой 300 знаков. С правкой приёмка не судила (не «прошла» и не код 1) — второго прогона нет, напечатаны
-     первые 40 непустых строк этого; причина отказа бывает и ниже — тогда она в файле вывода.
-     Выводы целиком лежат рядом с правкой: <правка>.after.txt — с ней, <правка>.before.txt — без неё; прежние стираются в самом начале
-     пробы, на годном стенде;
+     первые 40 непустых строк её вывода, от каждой 300 знаков; причина отказа бывает и ниже — тогда она в файле вывода.
+     Выводы целиком лежат рядом с правкой: <правка>.after.txt — с ней, <правка>.before.txt — без неё; прежние стираются, как только стенд
+     признан годным, — и тогда, когда сама проба дальше отказана;
   4. убирает копию.
-Отказ до запуска: файл правки пуст; правка не ложится на дерево; меняет саму приёмку; меняет исходники службы — копии нужна своя
-сборка, а программа её не делает; приёмки с таким именем в дереве нет: приёмка вне дерева не годится, а названная полным путём
-внутри него гонится из копии.
+Отказ до запуска, например: файла правки нет или он пуст; правка не ложится на дерево; меняет одни окончания строк; меняет саму приёмку;
+меняет исходники службы — копии нужна своя сборка, а программа её не делает; приёмок с таким именем в дереве нет или несколько: приёмка
+вне дерева не годится, а названная полным путём внутри него гонится из копии.
 
 КОДЫ. Без ключей: 0 — стенд годен · 2 — нет либо проверить не удалось. С --break: 0 — поломку заметила: без правки приёмка прошла, с правкой
 провалила случай (код 1 и строки о провале, которых без правки не было, и ни в одной не сказано, что приёмка не поставила СВОЮ нарочную
@@ -65,7 +65,7 @@ HOMEDRIVE и HOMEPATH. Содержимого базы не проверяет: 
     либо с правкой код 0.
 Разошедшиеся строки сличаются без имён временных папок, часов, длительностей и номеров процессов — их перечень в plain_line; разница только
 в них не показана, а другое изменчивое покажется разницей: например, имя папки без единой цифры. Обратное тоже бывает: любое слово из восьми
-строчных латинских букв, цифр и подчёркиваний после дефиса, подчёркивания или точки (left0001) принимается за временную папку. Пустые строки не сличаются.
+строчных латинских букв, цифр и подчёркиваний, где есть цифра, после дефиса, подчёркивания, точки или tmp (left0001) принимается за временную папку. Пустые строки не сличаются.
 Провал случая — это строка с «🔴», «❌», «ПРОВАЛ» или «FAIL»; приёмка с другим знаком получит «не доказано». «ПРОВАЛОВ: 0», итог «НЕ ПРИНЯТА»,
 счёт «поломок поймано N из M» и строка, которая начинается с «✅», — не провал случая. Прошедшая строка, где «✅» не первый, а знак провала
 есть, сойдёт за провал, если она сменилась; а провал, в чьей строке между первым знаком и «НЕ ПРИНЯТ» стоят только слова заглавными
@@ -299,6 +299,12 @@ def judge_contour(mezo_paths) -> tuple[list, Path | None]:
     out = [(GOOD, f"контур стенда: {container.as_posix()}")] + judge_paths_file(mezo_paths, container)
     if container not in TREE.parents:
         out.append((NOTE, f"дерево лежит не внутри контура: bite-target-selection.py ⑧ ⑪ провалятся и на main → раскладка шага 2"))
+    return out + judge_tools(container), container
+
+
+def judge_tools(container: Path) -> list:
+    """Программы каталогов инструментов контура — против программ дерева."""
+    out = []
     here = {folder: programs(folder) for folder in (SCRIPTS, PROTOTYPE)}
     first = programs(container / ".mezosync" / "scripts")
     for folder, source in ((container / ".mezosync" / "scripts", SCRIPTS), (container / "vnext-tools", PROTOTYPE)):
@@ -315,7 +321,7 @@ def judge_contour(mezo_paths) -> tuple[list, Path | None]:
             out.append((BAD, f"инструменты {folder.as_posix()} другой версии, чем дерево: {few(other)} → " + copying(source, folder, here, other)))
         if absent:
             out.append((BAD, f"в {folder.as_posix()} нет программ дерева: {few(absent)} → " + copying(source, folder, here, absent)))
-    return out, container
+    return out
 
 
 def machine_places() -> dict:
@@ -402,7 +408,7 @@ def ready_environment(container: Path | None) -> tuple[str, str | None]:
     if container is None:
         return "Готовая команда среды появится, когда найдётся годный контур.", None
     folder = Path(f"{container.as_posix()}-t")
-    fault = place_fault(str(folder), must_exist=False)
+    fault = place_fault(folder.as_posix(), must_exist=False) or place_fault(f"{folder.as_posix()}/bin", must_exist=False)
     if fault:
         return "", f"готовой команды среды нет: {fault} → стенд — в короткую папку вне контуров"
     place = shlex.quote(folder.as_posix())
@@ -456,11 +462,10 @@ def find_bite(words: list) -> str:
     return found.pop()
 
 
-def checked(result: subprocess.CompletedProcess, what: str) -> subprocess.CompletedProcess:
-    """Ответ git, если он удался; нет — NotProven с его словами."""
+def checked(result: subprocess.CompletedProcess, what: str) -> None:
+    """Вызов git не удался — NotProven с его словами."""
     if result.returncode != 0:
         raise NotProven(f"{what}: {said(result)}")
-    return result
 
 
 def edited_files(patch: Path) -> list:
@@ -555,9 +560,10 @@ def touched_samples(texts: list, bite: str) -> dict:
         for node in nodes:
             value = node.value if isinstance(node, ast.Constant) else None
             if isinstance(value, bytes):
-                value = value.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                value = value.decode("utf-8", errors="replace")
             if not isinstance(value, str) or len(value) < SHORTEST_SAMPLE:
                 continue
+            value = value.replace("\r\n", "\n")         # тексты файлов прочитаны без CRLF
             for name, before, after in texts:
                 was, now = before.count(value), after.count(value)
                 if was and was != now:
@@ -635,15 +641,19 @@ def differences(before: str, after: str) -> list:
     return out
 
 
-def try_break(patch: Path, words: list, container: Path, exe: Path) -> int:
+def try_break(patch: Path, run: str, container: Path, exe: Path) -> int:
     """Поломка приёмщика на полной копии → код исхода; испытать нельзя — NotProven."""
+    outputs = {when: patch.with_suffix(f".{when}.txt") for when in ("before", "after")}
+    for path in outputs.values():
+        path.unlink(missing_ok=True)             # вывод прежней пробы этой же правки читался бы как нынешний, и при отказе тоже
     if not patch.exists():
         raise NotProven(f"файла правки {patch.as_posix()} нет")
     if not patch.read_bytes():
         raise NotProven(f"файл правки {patch.as_posix()} пуст: поломки в дереве не было → внесите её и снимите в файл заново")
-    outputs = {when: patch.with_suffix(f".{when}.txt") for when in ("before", "after")}
-    for path in outputs.values():
-        path.unlink(missing_ok=True)             # вывод прежней пробы этой же правки читался бы как нынешний
+    try:
+        words = shlex.split(run.replace("\\", "/"))
+    except ValueError as e:
+        raise NotProven(f"--run не разбирается на слова: {e}") from e
     bite, keys = find_bite(words), words[1:]
     changed, untracked = changes_over_commit()
     if changed or untracked:
@@ -725,11 +735,7 @@ def main() -> int:
             return 0 if good else 2
         if not good:
             raise NotProven("стенд негоден")
-        try:
-            words = shlex.split(args.run.replace("\\", "/"))
-        except ValueError as e:
-            raise NotProven(f"--run не разбирается на слова: {e}") from e
-        return try_break(Path(args.patch).resolve(), words, container, exe)
+        return try_break(Path(args.patch).resolve(), args.run, container, exe)
     except NotProven as why:
         print(f"{not_done} — {why}")
     except Exception as e:  # noqa: BLE001 — код 1 значил бы «не заметила», а это сбой самой программы

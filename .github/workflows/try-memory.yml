@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/tools/bite-check-stand.py"}, {"n": 2, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 1/8"}, {"n": 3, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 2/8"}, {"n": 4, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 3/8"}, {"n": 5, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 4/8"}, {"n": 6, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 5/8"}, {"n": 7, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 6/8"}, {"n": 8, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 7/8"}, {"n": 9, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --plain --part 8/8"}]
+        shard: [{"n": 1, "calls": "vnext/tools/bite-check-stand.py"}, {"n": 2, "calls": "vnext/prototype/bite-fresh-circuit.py"}]
     defaults:
       run:
         shell: bash

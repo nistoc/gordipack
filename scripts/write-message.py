@@ -1541,10 +1541,11 @@ def main():
         if dry:
             print("   Холостой прогон — записка НЕ записана. 👉 Отправив её, скажи владельцу, чей чат")
             print("   разбудить; роль, проснувшись, записывает адрес своей рукой (signal-templates.py")
-            print("   --set-address … --session-id …).")
+            print("   --set-address … --session-id …; чат у роли новый — и --owner-word …).")
         else:
             print("   Записка ЗАПИСАНА. 👉 Скажи владельцу, чей чат разбудить; роль, проснувшись,")
-            print("   записывает адрес своей рукой (signal-templates.py --set-address … --session-id …).")
+            print("   записывает адрес своей рукой (signal-templates.py --set-address … --session-id …; чат у роли новый — "
+                  "и --owner-word …).")
 
     if msg_id is not None and not dry:
         _print_quenched(db_path, msg_id, args.body)

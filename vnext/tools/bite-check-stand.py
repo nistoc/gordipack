@@ -21,7 +21,7 @@ bite-all.py, испытуемой программой из нескольких
 «правка на копию не ложится», «с копии не снимается»): они достижимы только сбоем git.
 
 КОДЫ: 0 — принята · 1 — случай или поломка не держится · 2 — не запустилась: нет git, временная папка лежит внутри контура
-или её полный путь длиннее 138 знаков, образец поломки не найден ровно один раз.
+или её полный путь длиннее 137 знаков, образец поломки не найден ровно один раз.
 """
 import ast
 import concurrent.futures
@@ -47,7 +47,7 @@ import mezo_wall   # noqa: E402
 from mezo_paths import READ_GUARD_ID  # noqa: E402
 
 WORKERS = 4
-LONGEST_ROOT = 138        # длиннее — каталоги среды случаев вышли бы за предел самой программы, 150 знаков
+LONGEST_ROOT = 137        # длиннее — каталоги случаев вышли бы за предел самой программы, 150 знаков
 PLACES = ("TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "MEZO_STAND_TEST_BIN")
 LIMIT_S, ANSWER_S = 180, 30     # сроки: прогон программы на стенде · ответ на таблицу вопросов
 OTHER_PACK = ("MEZO_TEMPLATE", "MEZO_PACK_ROOT")
@@ -195,7 +195,7 @@ skipped = 2 if said == "две" else int(said == "часть" or "--partial" in 
 print(f"✅ ПРИНЯТА — пройдено 1, не проверено {skipped}; код 2" if skipped else "✅ ПРИНЯТА — пройдено 1 из 1")
 sys.exit(2 if skipped else 0)
 '''
-NEIGHBOUR = 'SAMPLE = "return value  # строка для соседней приёмки пакета"\nRAW = b"# plain line for a sample kept as bytes"\nODD = b"\\xff"\n'
+NEIGHBOUR = 'SAMPLE = "return value  # строка для соседней приёмки пакета"\nRAW = b"# plain line for a sample kept as bytes\\r\\n"\nODD = b"\\xff"\n'
 OWN = PROBE + "# ищет программы и так: LIVE_SCRIPTS\n"
 ANSWER = '"верный ответ испытуемой программы"'
 
@@ -664,6 +664,28 @@ def place_linked(stand):
     stand.env["TEMP"] = str(stand.link)
 
 
+def machine_upper(stand):
+    """В Windows TEMP — временная папка машины, написанная заглавными буквами; на Linux регистр различает папки."""
+    stand.upper = Path(str(stand.machine_temp).upper()) if os.name == "nt" else stand.machine_temp
+    stand.env["TEMP"] = str(stand.upper)
+
+
+def machine_linked(stand):
+    """В Windows каталог временных файлов машины назван ссылкой, а TEMP — тот же каталог настоящим именем."""
+    if os.name == "nt":
+        link_to(stand, stand.machine_temp.parent)
+        stand.env["LOCALAPPDATA"] = str(stand.link)
+    stand.env["TEMP"] = str(stand.machine_temp)
+
+
+def service_linked(stand):
+    """Адрес службы рядом с программами дерева написан рукой, через ссылку: ведёт в то же дерево."""
+    link_to(stand, stand.root)
+    exe = next((stand.tree / "vnext" / "service" / "wall-build").glob("*/" + mezo_wall.EXE_NAME))
+    lines = [(stand.link / exe.relative_to(stand.root)).as_posix(), (stand.tree / "scripts").resolve().as_posix(), ""]
+    (stand.tree / "scripts" / mezo_wall.ORIGIN_NAME).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
 def move_box(folder):
     """Контейнер стенда — в другой папке; дерево, если лежит в нём, — вместе с ним."""
     def prepare(stand):
@@ -673,6 +695,17 @@ def move_box(folder):
         stand.box, stand.tree = box, box / "gp" if inside else stand.tree
         stand.paths_json(box)
         stand.env.update(MEZO_SCRIPTS_ROOT=str(stand.tree / "scripts"), MEZO_LIVE_DB=str(box / ".mezosync" / "mezosync.db"))
+    return prepare
+
+
+def long_box(size):
+    """Путь контейнера стенда — ровно в столько знаков, среды у приёмщика ещё нет."""
+    def prepare(stand):
+        box = stand.root / ("d" * (size - len(str(stand.root)) - 1))
+        shutil.move(stand.box, box)
+        stand.box, stand.tree = box, box / "gp"
+        stand.paths_json(box)
+        empty_environment(stand)
     return prepare
 
 
@@ -727,6 +760,16 @@ def no_tools(stand):
     contour_without_service(stand)
     shutil.rmtree(stand.box / ".mezosync" / "scripts")
     shutil.rmtree(stand.box / "vnext-tools")
+
+
+def tools_by_document(stand):
+    """Каталоги инструментов собраны двумя командами порядка приёмки, как они в нём записаны."""
+    for folder in (".mezosync/scripts", "vnext-tools"):
+        shutil.rmtree(stand.box / folder)
+    lines = re.findall(r"^cp -r <стенд>.*$", (PACKAGE / "ACCEPTING-A-BRANCH.md").read_text(encoding="utf-8"), re.M)
+    assert len(lines) == 2, lines
+    for line in lines:
+        copy_tools(shlex.join(word.replace("<стенд>", stand.box.as_posix()) for word in shlex.split(line)))
 
 
 def place_of_length(size):
@@ -798,6 +841,8 @@ STAND_CASES = {
     "service-outside-2": ("программы vnext/prototype находят службу вне дерева", service_outside("vnext/prototype"), 2,
                           ["служба: программы {tree}/vnext/prototype находят её вне дерева — {root}/outside/"],
                           ["не добавлено в git файлов 1: vnext/prototype/wall-origin.txt"]),
+    "service-linked": ("адрес службы рядом с программами дерева написан через ссылку: служба та же, дерева", service_linked, 0, [],
+                       ["не добавлено в git файлов 1: scripts/wall-origin.txt"]),
     "origin-broken": ("файл с адресом службы рядом с программами дерева негоден", broken_origin, 2,
                       ["служба: wall-origin.txt рядом со скриптом негоден"], ["не добавлено в git файлов 1: scripts/wall-origin.txt"]),
     "contour-origin": ("инструменты контура скопированы вместе с чужим адресом службы — названо, стенд годен", contour_origin_from_elsewhere, 0, [],
@@ -841,6 +886,9 @@ STAND_CASES = {
     "ready": ("среда пуста: напечатанная команда ставит её целиком, повторный суд — годен", empty_environment, 2, EMPTY, [NO_BASE]),
     "ready-away": ("то же, когда дерево вне контура", empty_environment_away, 2, EMPTY, ["дерево лежит не внутри контура", NO_BASE]),
     "ready-space": ("то же, когда в пути стенда пробел", lambda stand: (SPACE(stand), empty_environment(stand)), 2, EMPTY, [NO_BASE]),
+    "ready-long": ("путь контейнера 144 знака: каталоги готовой команды — не длиннее 150, и она годна", long_box(144), 2, EMPTY, [NO_BASE]),
+    "long-stand": ("путь контейнера 145 знаков: каталог bin вышел бы длиннее 150, готовой команды нет", long_box(145), 2,
+                   [*EMPTY, "готовой команды среды нет: путь длиной 151 знаков, а годятся не длиннее 150: {box}-t/bin"], [NO_BASE]),
     "live": ("в контуре работали hooks чата — живой", live_contour, 2, ["контур {box} — живой"], []),
     "live-env": ("живой контур со службой из других исходников, и среда не та: команд, которые его касаются, нет", live_and_all_else, 2,
                  ["контур {box} — живой", "среда: TEMP: не задана"], []),
@@ -861,6 +909,7 @@ STAND_CASES = {
                         0, [], []),
     "built": ("контур собран init-group.py: сборщика в нём нет, vnext-tools ещё не скопирован", built_by_init_group, 0, [],
               ["в контуре нет каталога {box}/vnext-tools"]),
+    "document-tools": ("каталоги инструментов собраны командами cp из ACCEPTING-A-BRANCH.md", tools_by_document, 0, [], []),
     "older-linked": ("другой версии только программа vnext/prototype в scripts контура", linked_older(), 2,
                      ["инструменты {box}/.mezosync/scripts другой версии, чем дерево: bite-probe.py"], []),
     "older-mixed": ("другой версии программы обоих каталогов дерева, в пути пробел", lambda stand: (linked_older("probe_tool.py")(stand), SPACE(stand)), 2,
@@ -892,6 +941,10 @@ STAND_CASES = {
     "machine-temp": ("TEMP — временная папка машины", with_env(TEMP="{machine_temp}"), 2, ["среда: TEMP: {machine_temp} — временная папка этой машины"], []),
     "machine-temp-2": ("TMP — вторая временная папка машины", with_env(TMP="{other_temp}"), 2, ["среда: TMP: {other_temp} — временная папка этой машины"], []),
     "place-linked": ("TEMP — ссылка на временную папку машины", place_linked, 2, ["среда: TEMP: {link} — временная папка этой машины"], []),
+    "machine-upper": ("TEMP — временная папка машины другим регистром букв", machine_upper, 2,
+                      ["среда: TEMP: {upper} — временная папка этой машины"], []),
+    "machine-linked": ("TEMP — временная папка машины, а машина называет её ссылкой", machine_linked, 2,
+                       ["среда: TEMP: {machine_temp} — временная папка этой машины"], []),
     "over-tree": ("в папке TMPDIR лежит дерево пакета", with_env(TMPDIR="{root}"), 2, ["среда: TMPDIR: {root} — в этой папке лежит дерево пакета"], []),
     "over-contour": ("в папке TEMP лежит контур стенда, а дерево — в другой", over_contour, 2,
                      ["среда: TEMP: {root}/up — в этой папке лежит контур стенда"], ["дерево лежит не внутри контура"]),
@@ -919,9 +972,10 @@ STAND_CASES = {
 SAYS = {
     "good": ["✅ дерево: клон с историей, commit {head}, ветка main", "✅ служба: {tree}/vnext/service/wall-build/", "✅ контур стенда: {box}",
              "✅ среда: шесть мест — вне контуров, {place}", "СТЕНД ГОДЕН"],
-    "live": ["СТЕНД НЕГОДЕН: строк с ⛔ — 1; ", " → клон и копия базы — в отдельную папку вне этого контура"],
+    "live": ["СТЕНД НЕГОДЕН: строк с ⛔ — 1; ", " (есть {box}/.mezosync/.hook-state/ran-Stop). ", " → клон и копия базы — в отдельную папку вне этого контура"],
     "live-two-bases": [" → клон и копия базы — в отдельную папку вне этого контура"],
     "stand-in-contour": [" — внутри контура {root} → стенд — в короткую папку вне контуров"],
+    "long-stand": ["{box}-t/bin → стенд — в короткую папку вне контуров"],
     "no-commit": [" → клон заново: git clone --branch <ветка> <адрес> <папка>"],
     "origin-broken": [" → уберите {tree}/scripts/wall-origin.txt"],
     "contour-origin": [" → уберите {box}/.mezosync/scripts/wall-origin.txt"],
@@ -1017,12 +1071,15 @@ def log_blocked(stand):
     stand.env["PROBE_LOG"] = str(stand.root / "edit.after.txt")
 
 
+OLD_LOG = "вывод прежней пробы\n"
+
+
 def with_old_logs(change):
     """Рядом с правкой лежат выводы прежней пробы."""
     def both(stand):
         change(stand)
         for when in ("before", "after"):
-            stand.write_raw(f"edit.{when}.txt", "вывод прежней пробы\n")
+            stand.write_raw(f"edit.{when}.txt", OLD_LOG)
     return both
 
 
@@ -1069,7 +1126,7 @@ LIVE = "⚠️ приёмка ищет программы и в каталога
 MISSED = "ИТОГ: НЕ ЗАМЕТИЛА — приёмка vnext/prototype/bite-probe.py прошла и с правкой"
 OPEN = "ИТОГ: НЕ ДОКАЗАНО — "
 MANY = "с правкой:  🔴 случай 37 "
-RAN, NOT_RAN = True, False
+RAN, NOT_RAN, KEPT = True, False, "прежние"        # KEPT — выводы прежней пробы обязаны остаться
 # имя: (что проверяет, подготовка, --run, код, слова вывода («!» — таких быть не должно), запускалась ли приёмка)
 BREAK_CASES = {
     "noticed": ("поломка замечена; отличаются только строки случая и итога", edit('"неверный"'), "bite-probe.py", 0,
@@ -1198,19 +1255,22 @@ BREAK_CASES = {
                    [OPEN + "в дереве есть правки сверх commit (docs/заметка.md)"], NOT_RAN),
     "untracked-tree": ("в дереве файл не в git", edit_and(edit('"неверный"'), new_file), "bite-probe.py", 2,
                        [OPEN + "в дереве есть правки сверх commit (docs/новый.md)"], NOT_RAN),
-    "bad-stand": ("стенд негоден — поломка не ставится", edit_and(edit('"неверный"'), live_contour), "bite-probe.py", 2, [OPEN + "стенд негоден"], NOT_RAN),
+    "bad-stand": ("стенд негоден — поломка не ставится, выводы прежней пробы целы", edit_and(with_old_logs(edit('"неверный"')), live_contour), "bite-probe.py", 2,
+                  [OPEN + "стенд негоден"], KEPT),
+    "bite-backslash": ("путь приёмки в --run — с обратными чертами", edit('"неверный"'), "vnext\\prototype\\bite-probe.py", 0, [NOTICED], RAN),
     "no-bite": ("такой приёмки нет", edit('"неверный"'), "bite-nothing.py --refs", 2, [OPEN + "приёмки «bite-nothing.py» в дереве нет"], NOT_RAN),
     "two-bites": ("приёмок с таким именем несколько", edit('"неверный"'), "bite-twice.py", 2,
                   [OPEN + "«bite-twice.py» — это и vnext/prototype/bite-twice.py и scripts/bite-twice.py и vnext/tools/bite-twice.py и "
                    "vnext/service/acceptance/bite-twice.py: назовите путь"], NOT_RAN),
     "empty-run": ("--run из одного пробела", edit('"неверный"'), " ", 2, [OPEN + "--run пуст: назовите приёмку"], NOT_RAN),
-    "open-quote": ("в --run незакрытая кавычка", edit('"неверный"'), "bite-probe.py '--x", 2, [OPEN + "--run не разбирается на слова: "], NOT_RAN),
+    "open-quote": ("в --run незакрытая кавычка; выводы прежней пробы убраны", with_old_logs(edit('"неверный"')), "bite-probe.py '--x", 2, [OPEN + "--run не разбирается на слова: "], NOT_RAN),
     "log-blocked": ("вывод записать некуда: сбой программы посреди пробы — не «не заметила», копия убрана", log_blocked, "bite-probe.py", 2,
                     [OPEN + "сбой самой программы: "], NOT_RAN),
     "help": ("справка о ключах", with_env(COLUMNS="500"), "", 0,
              ["Годен ли стенд приёмки ветки, и ловит ли приёмка нарочную поломку приёмщика.", "--break ПРАВКА.diff", "нарочная поломка: файл git diff",
               "--run «ПРИЁМКА.py КЛЮЧИ»", "приёмка, которая должна поломку заметить"], NOT_RAN),
-    "empty-patch": ("файл правки пуст: её сняли с дерева, где поломки уже не было", lambda stand: stand.write_raw("edit.diff", ""), "bite-probe.py", 2,
+    "empty-patch": ("файл правки пуст: её сняли с дерева, где поломки уже не было; выводы прежней пробы убраны",
+                    with_old_logs(lambda stand: stand.write_raw("edit.diff", "")), "bite-probe.py", 2,
                     [OPEN + "файл правки {root}/edit.diff пуст: поломки в дереве не было → внесите её и снимите в файл заново"], NOT_RAN),
     "no-patch": ("файла правки нет", nothing, "bite-probe.py", 2, [OPEN + "файла правки {root}/edit.diff нет"], NOT_RAN),
 }
@@ -1246,7 +1306,7 @@ TEXT_CASES = {
     "text-failed": ("проваленный случай — строка со знаком и строки с отступом под ней; итог приёмки и прежняя строка — не случай", [
         ("провалены", "✅ ①", "🔴 ①\n  раз\n   два\n✅ ②\n  три", ["🔴 ①\n  раз\n   два"]), ("провалены", "✅ ①", "  🔴 ①\n    раз\n  ✅ ②", ["  🔴 ①\n    раз"]),
         ("провалены", "✅ ①", "🔴 ①\n🔴 ②\n  раз", ["🔴 ①", "🔴 ②\n  раз"]), *(("провалены", "✅ ①", f"✅ ①\n{line}", []) for line in ("🔴 НЕ ПРИНЯТА — пройдено 1 из 2", "ИТОГ: 🔴 НЕ ПРИНЯТА", "🔴 ИТОГ: ⛔ НЕ ПРИНЯТА", "🔴 ПРИЁМКА «БАЗА» НЕ ПРИНЯТА", "🔴 ИТОГ «ПОЛНЫЙ»: поломок поймано 3 из 4", "🔴 СБОРКА ЦЕЛИКОМ НЕ ПРИНЯТА — дошло случаев 1",
-            "случаев 1 из 2 — 🔴 БАЗА НЕ ПРИНЯТА", "❌ ПРОВЕРКА dotnet НЕ ПРИНЯТА", "⛔ ПРОВАЛЕНО И НЕ ПРИНЯТО", "ПРОВАЛЕНО И НЕ ПРИНЯТО", "✅ ② без сверки ПРОВАЛИВАЕТСЯ: строк 3", "  ✅ ② 🔴 в выводе", "🔴 нарочных поломок поймано 3 из 4", "🔴 Поломок поймано 3 из 4")),
+            "случаев 1 из 2 — 🔴 БАЗА НЕ ПРИНЯТА", "❌ ПРОВЕРКА dotnet НЕ ПРИНЯТА", "⛔ ПРОВАЛЕНО И НЕ ПРИНЯТО", "ПРОВАЛЕНО И НЕ ПРИНЯТО", "✅ ② без сверки ПРОВАЛИВАЕТСЯ: строк 3", '🔴 ② в выводе "поломок поймано 3 из 3" нет', "  ✅ ② 🔴 в выводе", "🔴 нарочных поломок поймано 3 из 4", "🔴 Поломок поймано 3 из 4")),
         *(("провалены", "✅ ①", f"✅ ①\n{line}", [line]) for line in ("🔴 ④б сборка сама сказала «НЕ ПРИНЯТА»", "🔴 ② в выводе «🔴 НЕ ПРИНЯТА»", "🔴 ② в выводе «СБОРКА НЕ ПРИНЯТА»",
             "🔴 ② ждали ✅", "🔴 НЕ ПРИНЯЛА ключ", "🔴 «ответ» НЕ ПРИНЯТ", "🔴 «НЕ ПРИНЯТ» — таков ответ", "ПРОВАЛ ② письмо не НЕ ПРИНЯТО", "🔴 ② без знака и НЕ ПРИНЯТ", "🔴 ② поломка поймана чужим случаем", "🔴 ② поломок пойдёт 4", "🔴 ② ВСЕ ПРИНЯТЫ", "🔴 ② сборка — код 1: ⛔ СБОРКА НЕ ПРИНЯТА",
             "🔴 ② в выводе «поломок поймано 3 из 3» нет")),
@@ -1263,7 +1323,7 @@ TEXT_CASES = {
         *(("своя поломка", f"🔴 {text}", True) for text in (
             "НЕ ПОСТАВЛЕНА", "поломка не поставлена", "не построена", "правка не применилась", "правка не легла", "образец найден 0 раз", "Образец встречается 2 раза",
             "приёмка не поставила поломку", "якорь не найден", "якорь встретился дважды", "образец найти не удалось", "поломка не наложилась", "поломка не собралась", "контур не собрался",
-            "служба не ставилась", "Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД", "обратный ход не запустился", "поломки не запустились", "образец не лёг", "замена не легла", "не поставлено 1", "не поставлено 01", "не поставлена 0 раз")),
+            "служба не ставилась", "Р1 НЕ ЗАПУСТИЛАСЬ — ОБРАТНЫЙ ХОД", "обратный ход не запустился", "поломки не запустились", "образец не лёг", "замена не легла", "ответ не построчный", "код не поставщика", "не поставлено 1", "не поставлено 01", "не поставлена 0 раз")),
         *(("своя поломка", f"🔴 {text}", False) for text in (
             "② ответ неверный", "② найден чужой образец", "② встречный случай: якорь", "② поставлена не та", "поломок 4", "не постарела", "не постриг", "не пример", "вовне поставлена",
             "не лезет", "в образе найден", "якобы найден", "образец на месте", "образец встроен", "образец поднайден", "поломок поймано 3 из 4", "не положена", "не налоговый", "прошло 12 из 18 · не прошло 6 · не поставлено 0", "образец ВСТРЕЧНЫЙ: чужой",
@@ -1302,6 +1362,7 @@ BREAKS = {
     "git diff вместо diff-index": ('"diff-index", "--numstat"', '"diff", "--numstat"', ["crlf"]),
     "файлы вне git молча": ("    if untracked:\n", "    if False:\n", ["untracked"]),
     "служба вне дерева годна": ("    if TREE not in exe.resolve().parents:", "    if False:", ["service-outside", "service-outside-2"]),
+    "служба через ссылку — вне дерева": ("exe.resolve().parents", "exe.parents", ["service-linked"]),
     "служба спрошена только от scripts": ("    for folder in (PROTOTYPE, SCRIPTS):\n        try:", "    for folder in (SCRIPTS,):\n        try:", ["service-outside-2"]),
     "служба спрошена только от prototype": ("    for folder in (PROTOTYPE, SCRIPTS):\n        try:", "    for folder in (PROTOTYPE,):\n        try:", ["service-outside"]),
     "служба контура не спрошена": ("    if not folder.exists():\n        return []\n", "    if True:\n        return []\n", ["contour-no-service", "contour-other-service"]),
@@ -1319,7 +1380,7 @@ BREAKS = {
     "commit не назван": ("commit {head.stdout.strip()}, ветка", "commit , ветка", ["good"]),
     "пишет в папку стенда": ("    for mark, words in lines:\n        print(", "    (TREE.parent / 'след.txt').write_text('')\n    for mark, words in lines:\n        print(", ["good"]),
     "сбой — код 1": ("    except Exception as e:  # noqa", "    except ImportError as e:  # noqa", ["no-git-program", "log-blocked"]),
-    "незакрытая кавычка — сбой": ("        except ValueError as e:", "        except ImportError as e:", ["open-quote"]),
+    "незакрытая кавычка — сбой": ("    except ValueError as e:", "        except ImportError as e:", ["open-quote"]),
     "совет о выгрузке не напечатан": ("нужна история → {CLONE}", "нужна история", ["no-git"]),
     "совет о клоне без commit не напечатан": (" → клон заново: {CLONE}", "", ["no-commit"]),
     "совет о негодном адресе службы не напечатан": ('            fix = drop_origin(mezo_wall, folder)', '            fix = None', ["origin-broken"]),
@@ -1410,7 +1471,12 @@ BREAKS = {
     "о каталогах контура молчит": ('        if "live_scripts" in', '        if "нет такого" in', ["missed-live"]),
     "о каталогах контура — всегда": ('        if "live_scripts" in read_text(TREE / bite).lower():', "        if True:", ["missed"]),
     "правка с копии не снята": ('checked(git("apply", "-R", str(patch), cwd=copy)', 'checked(git("status", cwd=copy)', ["noticed"]),
-    "вывод прежней пробы остаётся": ("        path.unlink(missing_ok=True)", "        pass", ["refused-after"]),
+    "вывод прежней пробы остаётся": ("        path.unlink(missing_ok=True)", "        pass", ["refused-after", "empty-patch", "open-quote"]),
+    "вывод прежней пробы стёрт на негодном стенде": ('            raise NotProven("стенд негоден")',
+        '            Path(args.patch).with_suffix(".after.txt").unlink()\n            raise NotProven("стенд негоден")', ["bad-stand"]),
+    "обратные черты в --run не поняты": ('run.replace("\\\\", "/")', "run", ["bite-backslash"]),
+    "образец с CRLF не узнан": ('value.replace("\\r\\n", "\\n")         #', "value  #", ["bytes-sample"]),
+    "каталог bin готовой команды не меряется": (' or place_fault(f"{folder.as_posix()}/bin", must_exist=False)', "", ["long-stand"]),
     "вывод отказа не показан": ("if line.strip()][:SHOWN_LINES]:", "if line.strip()][:0]:", ["refused-after"]),
     "вывод отказа на строку длиннее": ("if line.strip()][:SHOWN_LINES]:", "if line.strip()][:SHOWN_LINES + 1]:", ["refused-long"]),
     "строки отказа целиком": ('print(f"   с правкой:  {line[:300]}")', 'print(f"   с правкой:  {line}")', ["refused-long"]),
@@ -1496,7 +1562,7 @@ BREAKS = {
     "готовая команда не снимает MEZO_CONTAINER": ("unset MEZO_CONTAINER {", "unset {", ["ready", "ready-away"]),
     "готовая команда не снимает адрес другого дерева": ("unset MEZO_CONTAINER {' '.join(OTHER_PACK)};", "unset MEZO_CONTAINER;", ["ready", "ready-away"]),
     "готовая команда — не последняя строка": ("        print(last)\n", "        print(last + '\\nконец')\n", ["ready", "ready-away"]),
-    "готовая команда ведёт внутрь контура": ("    fault = place_fault(str(folder), must_exist=False)\n    if fault:", "    fault = place_fault(str(folder), must_exist=False)\n    if False:",
+    "готовая команда ведёт внутрь контура": ("must_exist=False)\n    if fault:", "must_exist=False)\n    if False:",
                                              ["stand-in-contour"]),
     "каталог среды — внутри контура": ('folder = Path(f"{container.as_posix()}-t")', 'folder = Path(f"{container.as_posix()}/t")', ["ready", "ready-away"]),
     "имён показано на одно больше": ("names[:3]", "names[:4]", ["untracked"]),
@@ -1556,9 +1622,8 @@ def run_text_case(folder: Path, key: str, program: str) -> list:
 def said_by(stand: Stand, text: str) -> str:
     """Вывод, где каталог случая — «<R>», каким бы путём, коротким или полным, он ни был напечатан. Значения переменных программа печатает
     как есть, и в Windows там обратные черты: они заменены прямыми. Другие обратные черты остаются, и слова случая с ними не сойдутся."""
-    for value in sorted(stand.env.values(), key=len, reverse=True):
-        value = value.encode("utf-8", errors="replace").decode("utf-8")
-        text = text.replace(value, value.replace("\\", "/")) if ":\\" in value else text
+    for value in {value.encode("utf-8", errors="replace").decode("utf-8") for value in stand.env.values() if ":\\" in value}:
+        text = re.sub(r"(?:(?<=[:,] )|(?<=\())" + re.escape(value) + r"(?!\\)", value.replace("\\", "/"), text)
     for name in (stand.root.resolve().as_posix(), stand.root.as_posix()):
         text = text.replace(name, "<R>")
     return text
@@ -1637,7 +1702,7 @@ def run_stand_case(stand: Stand, key: str) -> list:
     faults += [f"в выводе лишнее: {odd!r}" for odd in (" → None", "\n\n") if odd in out]
     faults += [f"обратная черта: {line[:200]}" for line in out.splitlines() if ":\\" in line and not line.startswith("  File ")]
     ready = (out.splitlines() or [""])[-1]
-    if ready.startswith("unset ") != (any(w.startswith("среда: ") for w in bad) and key not in ("no-contour-env", "live-env", "stand-in-contour")):
+    if ready.startswith("unset ") != (any(w.startswith("среда: ") for w in bad) and key not in ("no-contour-env", "live-env", "stand-in-contour", "long-stand")):
         faults.append(f"последняя строка — «{ready[:80]}»")
     commands = [line.rsplit(" → ", 1)[1] for line in out.splitlines() if " → cp " in line]
     for command in commands:
@@ -1665,8 +1730,10 @@ def run_break_case(stand: Stand, key: str) -> list:
     faults = [] if got == code else [f"код {got}, а нужен {code}"]
     logs = {when: stand.root / f"edit.{when}.txt" for when in ("before", "after")}
     for when, path in logs.items():
-        if path.is_file() != (ran is RAN or ran == when):
+        if path.is_file() != (ran in (RAN, KEPT, when)):
             faults.append(f"файл вывода {path.name} {'есть' if path.is_file() else 'не записан'}")
+        elif ran == KEPT and path.read_text(encoding="utf-8") != OLD_LOG:
+            faults.append(f"вывод прежней пробы {path.name} изменён")
     text = out + (logs["before"].read_text(encoding="utf-8") if logs["before"].is_file() else "")
     if ran is RAN and logs["after"].is_file() and "концы строк CRLF" not in logs["after"].read_text(encoding="utf-8"):
         faults.append("в файле вывода с правкой нет строк приёмки")
