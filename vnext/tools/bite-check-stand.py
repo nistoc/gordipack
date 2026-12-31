@@ -228,7 +228,8 @@ class Stand:
                         MEZO_LIVE_DB=str(self.box / ".mezosync" / "mezosync.db"))
         if os.name == "nt":
             self.home, self.machine_temp, self.other_temp = home, root / "local" / "Temp", Path(os.environ["SYSTEMROOT"], "Temp")
-            self.env.update(HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):], LOCALAPPDATA=str(root / "local"))
+            self.env.update(HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):], LOCALAPPDATA=str(root / "local"),
+                            PROBE_DISK=home.anchor)     # значение «C:\» — начало любого пути: said_by не вправе принять его за целое
         else:
             import pwd
             self.home, self.machine_temp, self.other_temp = Path(pwd.getpwuid(os.getuid()).pw_dir), Path("/tmp"), Path("/var/tmp")
@@ -1380,7 +1381,7 @@ BREAKS = {
     "commit не назван": ("commit {head.stdout.strip()}, ветка", "commit , ветка", ["good"]),
     "пишет в папку стенда": ("    for mark, words in lines:\n        print(", "    (TREE.parent / 'след.txt').write_text('')\n    for mark, words in lines:\n        print(", ["good"]),
     "сбой — код 1": ("    except Exception as e:  # noqa", "    except ImportError as e:  # noqa", ["no-git-program", "log-blocked"]),
-    "незакрытая кавычка — сбой": ("    except ValueError as e:", "        except ImportError as e:", ["open-quote"]),
+    "незакрытая кавычка — сбой": ("    except ValueError as e:", "    except ImportError as e:", ["open-quote"]),
     "совет о выгрузке не напечатан": ("нужна история → {CLONE}", "нужна история", ["no-git"]),
     "совет о клоне без commit не напечатан": (" → клон заново: {CLONE}", "", ["no-commit"]),
     "совет о негодном адресе службы не напечатан": ('            fix = drop_origin(mezo_wall, folder)', '            fix = None', ["origin-broken"]),
@@ -1623,7 +1624,7 @@ def said_by(stand: Stand, text: str) -> str:
     """Вывод, где каталог случая — «<R>», каким бы путём, коротким или полным, он ни был напечатан. Значения переменных программа печатает
     как есть, и в Windows там обратные черты: они заменены прямыми. Другие обратные черты остаются, и слова случая с ними не сойдутся."""
     for value in {value.encode("utf-8", errors="replace").decode("utf-8") for value in stand.env.values() if ":\\" in value}:
-        text = re.sub(r"(?:(?<=[:,] )|(?<=\())" + re.escape(value) + r"(?!\\)", value.replace("\\", "/"), text)
+        text = re.sub(r"(?:(?<=[:,] )|(?<=\())" + re.escape(value) + r"(?![\\/\w.~-])", value.replace("\\", "/"), text)
     for name in (stand.root.resolve().as_posix(), stand.root.as_posix()):
         text = text.replace(name, "<R>")
     return text
