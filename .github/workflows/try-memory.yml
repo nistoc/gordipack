@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --rest --only 530;vnext/tools/sweep-stand-judge.py pack 4 --plain --only 255"}]
+        os: ["ubuntu-latest"]
+        shard: [{"n": 1, "calls": "vnext/tools/sweep-stand-judge.py pack 4 --rest --only 462,462,462,462,462,462"}]
     defaults:
       run:
         shell: bash
