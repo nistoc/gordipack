@@ -75,7 +75,8 @@ check	bite-brief-views.py	файл=scripts/guard-all.py	мимо=set_with	пол
 check	bite-card-selfcontained.py	файл=vnext/prototype/measure-card-selfcontained.py
 # файл: приёмка гоняет обе одинаковые копии (vnext/prototype и scripts) — названа первая, которую строит её текст
 check	bite-check-rules-mirror.py	файл=vnext/prototype/check-rules-mirror.py
-check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py
+# мимо: main — правки берутся из двух таблиц поломок разом, их образцы читаются полями
+check	bite-check-wall-refusal.py	файл=vnext/service/acceptance/check-wall.py	мимо=main	поля=BREAKS:2,3;STAND_BREAKS:2,3
 # мимо: breaks — замены берутся из таблицы BREAKS, её образцы читаются полями
 check	bite-checks-read.py	файл=scripts/guard-all.py,scripts/guard-cursor-segments.py,scripts/guard-stub-expectations.py,scripts/verify-install.py,scripts/mezo_read.py,vnext/prototype/guard-rule-expiry.py,vnext/prototype/guard-memory-section-refs.py,vnext/prototype/guard-role-sessions-live.py,vnext/prototype/check-dangling-refs.py	мимо=breaks	поля=BREAKS:3,4,2
 # раз: main — «return check_shared_helpers()» стоит в guard-scripts-drift.py трижды текстуально одинаково, а какой из трёх вызовов исполняется, решает среда стенда; случай ⑤ заменяет все три без счёта, чтобы поломка не била мимо
