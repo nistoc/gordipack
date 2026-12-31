@@ -282,7 +282,7 @@ BREAKS = {
     "first-sign-cut": (JUDGE, "start = max([0] + [m.end()", "start = max([1] + [m.end()", {"②"}),
     "one-place-twice": (JUDGE, "            if bounds in seen:\n", "            if False:\n", {"②"}),
     "neighbour-sentence-in": (JUDGE, "if m.end() <= mark.start()]", "if m.end() < mark.start()]", {"⑥", "㊾"}),
-    "note-judged-by-lines": (WRITER, 'if not ("«" in body and "UTC" in body and "владел" in body.lower()):',
+    "note-judged-by-lines": (WRITER, r'if not ("«" in body and re.search(r"UTC|:\d\d(?:\.\d+)?Z\b", body) and "владел" in body.lower()):',
                              'if not any("«" in x and "UTC" in x and "владел" in x.lower() for x in body.splitlines()):', {"㊱"}),
     "note-day-lost": (JUDGE, "if a.day else dt.datetime.now(UTC).date()", "if a.day else dt.date(2100, 1, 1)", {"㊱"}),
     "refusal-not-held": (WRITER, "            if not _hour_reason:\n", "            if False:\n", {"㊱", "㊷"}),
@@ -337,7 +337,22 @@ BREAKS = {
     "said-text-limit": (JUDGE, "SAID_LIMIT_S if a.said or a.key else ", "", {"㊺"}),
     "said-asker-hurries": (ASKER, 'timeout=TEXT_LIMIT_S if form == "--file" else SAID_LIMIT_S', "timeout=TEXT_LIMIT_S", {"㊺"}),
     "empty-root-as-read": (JUDGE, '"" if files else f"записей', '"" if base.is_dir() else f"записей', {"㊺"}),
-    "always-launched": (WRITER, '    if not ("«" in body and "UTC" in body and "владел" in body.lower()):', "    if False:", {"㊶"}),
+    "always-launched": (WRITER, r'    if not ("«" in body and re.search(r"UTC|:\d\d(?:\.\d+)?Z\b", body) and "владел" in body.lower()):', "    if False:", {"㊶"}),
+    "hour-of-the-record-not-launched": (WRITER, r're.search(r"UTC|:\d\d(?:\.\d+)?Z\b", body)', '"UTC" in body', {"㊱"}),
+    "straight-quotes-as-chevrons": (JUDGE, r'return re.sub(r"\s+", " ", text.replace("Ё", "Е")', r'return re.sub(r"\s+", " ", re.sub("[«»\"]", "", text).replace("Ё", "Е")', {"⑦"}),
+    "date-asked-of-one-hour-only": (JUDGE, 'line.endswith("назови дату")) else', 'line.endswith("назови дату") and len(place["hours"]) == 1) else', {"⑦"}),
+    "abbreviation-is-not-an-end": (JUDGE, r'_ENDED = r"[.!?;]\s+', r'_ENDED = r"(?<!\bсм)[.!?;]\s+', {"㊾"}),
+    "row-of-dots-is-not-an-end": (JUDGE, r'_ENDED = r"[.!?;]\s+', r'_ENDED = r"(?<!\.\.)[.!?;]\s+', {"㊾"}),
+    "number-of-a-point-is-not-a-start": (JUDGE, r'SENTENCE_START = re.compile(r"[.!?]\s', r'SENTENCE_START = re.compile(r"(?<!\s\d)[.!?]\s', {"㊾"}),
+    "cut-before-an-underline": (JUDGE, "(?=[А-ЯЁA-Z*«])", "(?=[А-ЯЁA-Z*«_])", {"㊾"}),
+    "cut-before-a-backtick": (JUDGE, "(?=[А-ЯЁA-Z*«])", "(?=[А-ЯЁA-Z*«`])", {"㊾"}),
+    "sentence-starts-after-a-semicolon": (JUDGE, r'SENTENCE_START = re.compile(r"[.!?]\s', r'SENTENCE_START = re.compile(r"[.!?;]\s', {"㊾"}),
+    "sentence-starts-after-bold": (JUDGE, r'SENTENCE_START = re.compile(r"[.!?]\s', r'SENTENCE_START = re.compile(r"[.!?](?:\*\*)?\s', {"㊾"}),
+    "sentence-starts-with-bold": (JUDGE, r'[.!?]\s(?=[А-ЯЁA-Z«])', r'[.!?]\s(?=[А-ЯЁA-Z«*])', {"㊾"}),
+    "paragraph-only-with-its-section": (JUDGE, "for part in BLANK.split(text) if about_owner(part)]",
+                                        "for part in BLANK.split(text) if about_owner(part) and not any(part in a for a in areas)]", {"㊾"}),
+    "header-under-any-headings": (JUDGE, r"\A((?:#[^\n]*\n)?\W*)20", r"\A((?:#[^\n]*\n)*\W*)20", {"㊼"}),
+    "heading-is-a-sentence": (JUDGE, "for para in PARAGRAPH.split(text):", r'for para in PARAGRAPH.split(re.sub(r"(?m)^(#{1,6} [^\n]*)\n", r"\1\n\n", text)):', {"㊾"}),
 }
 
 
@@ -515,8 +530,12 @@ def case_both(run) -> tuple:
 
 def case_midnight(run) -> tuple:
     where = place(run, "midnight")
-    chats(where, alpha=[*window("2026-03-09 23:40:10", "2026-03-09 23:59:30"), *window("09:28:42", "09:34:46", "Расширить до трёх", "call-2")])
-    return wants(run, where, [("Выбор владельца: «Сузить до одной», 23:40 UTC, и «Расширить до трёх», 09:34 UTC.", 0,
+    chats(where, alpha=[*window("2026-03-09 23:40:10", "2026-03-09 23:59:30"), *window("09:28:42", "09:34:46", "Расширить до трёх", "call-2"),
+                         *window("08:00:10", "08:05:30", "да» и «нет, так", "call-3")])
+    return wants(run, where, [("Слово владельца 08:05 UTC: «да\" и \"нет, так».", 2, "нет в записях чатов"),
+                              ("Слово владельца есть. Получено в 23:40 UTC: «Сузить до одной». Второе в 09:34 UTC: «Расширить до трёх».", 0,
+                               "2026-03-09 23:59:30 UTC; назови дату"),
+                              ("Выбор владельца: «Сузить до одной», 23:40 UTC, и «Расширить до трёх», 09:34 UTC.", 0,
                                "2026-03-09 23:59:30 UTC; назови дату"),
                               ("Выбор владельца 23:59 UTC: «Сузить до одной».", 0, "сошлось 1"),
                               ("Выбор владельца 23:40 UTC: «Сузить до одной».", 0, "2026-03-09 23:59:30 UTC; назови дату"),
@@ -909,6 +928,7 @@ def case_wide_edges(run) -> tuple:
         (f"🕐 {DAY} 09:28 UTC · COORD\nСлово владельца: «Оставить обе».\n", 0, "судить нечего"),
         (f"🕐 {DAY} 09:28 UTC · отвечает **COORD**\nСлово владельца: «Оставить обе».\n", 0, "судить нечего"),
         (f"# Слово владельца {DAY} 09:28 UTC · COORD\n\n«Оставить обе».\n", 1, "Замена: 09:34:46 UTC"),
+        (f"# Итог\n## Слово владельца\n{DAY} 09:28 UTC · COORD\n\nДословно: «Оставить обе».\n", 1, "Замена: 09:34:46 UTC"),
         (f"# Слово владельца 09:28 UTC: «Оставить обе»\n🕐 {DAY} 09:40 UTC · COORD\n", 1, "Замена: 09:34:46 UTC"),
         (f"Слово владельца есть.\n{DAY} 09:28 UTC · COORD получил ответ. Дословно: «Оставить обе».\n", 1, "Замена: 09:34:46 UTC"),
         (f"{DAY} 09:28 UTC — слово владельца. Дословно: «Оставить обе».\n", 1, "Замена: 09:34:46 UTC"),
@@ -1007,6 +1027,13 @@ TABLE = [
     *(("места", f"Вопрос 09:34 UTC, см. {then} слово владельца 09:28 UTC: «Сузить»", [["= " + TWO_DAYS.replace("28", "34"), "= " + TWO_DAYS]])
       for then in ("план,", "§2,", "2,", "(там же)")),
     ("места", "Слово владельца — «новый!» 09:28 UTC и «Сузить»", [["= " + TWO_DAYS]]),
+    ("места", "Записано в 09:34 UTC, 2. Слово владельца 09:28 UTC: «Сузить»", [["= " + TWO_DAYS]]),
+    ("места", "# План на 2026-03-08\nСлово владельца 09:28 UTC: «Сузить»", [["=+ 2026-03-08 09:28:00"]]),
+    *(("места", f"{before} 09:28 UTC: «Сузить»", [["= " + TWO_DAYS.replace("28", "34"), "= " + TWO_DAYS]]) for before in (
+        "Отвечено в 09:34 UTC; Слово владельца", "**Отвечено в 09:34 UTC.** Слово владельца", "Отвечено в 09:34 UTC. **Слово владельца**")),
+    ("куски", "## Слово владельца\n\nСлово владельца в 09:28 UTC: «Сузить».\n\nОтвет — 09:34 UTC.",
+     [["= " + TWO_DAYS, "= " + TWO_DAYS.replace("28", "34")], ["= " + TWO_DAYS]]),
+    ("предложения", "см. Б", ["см", "Б"]), ("предложения", "а... Б", ["а..", "Б"]), ("предложения", "а. _Б", ["а. _Б"]), ("предложения", "а. `Б", ["а. `Б"]),
     ("куски", "Слово владельца:\n- а\n- б\n- 09:28 UTC 2026-03-08\n- «Сузить»", [["=+ 2026-03-08 09:28:00"]]),
     ("куски", "## Слово владельца\n\n#тег\n\nВ 09:28 UTC.\n\n«Сузить»\n", [["= " + TWO_DAYS]]),
     ("куски", "```\n" + "код\n" * 20 + "```\n\n## Слово владельца\n\nВ 09:28 UTC.\n\n«Сузить»\n\n## Дальше\n\nНичего.\n", [["= " + TWO_DAYS]]),
@@ -1084,12 +1111,13 @@ def case_refused(run) -> tuple:
     r, dry = send(run, where, db, tool, "--body", text), send(run, where, db, tool, "--body", text, "--dry-run")
     hour = re.search(r"[\d-]{10} [\d:]{5} UTC", text)[0]
     apart = [send(run, where, db, tool, "--body", note) for note in (
-        f"## Слово владельца\n\nОтвет получен {hour}.\n\n- «Сузить до одной».\n", f"Слово владельца получено {hour}.\nДословно: «Сузить до одной».\n")]
+        f"## Слово владельца\n\nОтвет получен {hour}.\n\n- «Сузить до одной».\n", f"Слово владельца получено {hour}.\nДословно: «Сузить до одной».\n",
+        f"Слово владельца {hour[:10]}T{hour[11:16]}:00Z: «Сузить до одной».\n")]
     same = kit.unchanged(db, before)
     right = send(run, where, db, tool, "--body", with_hour(text, answer))
     left = list((where / "tmp").glob("*.md"))
     return told([(f"код {r.code}", r.code == 1), (f"замена {answer}", f"Замена: {answer[11:]}" in r.err),
-                 *((f"час и слова в соседних предложениях: код {x.code}", x.code == 1 and f"Замена: {answer[11:]}" in x.err) for x in apart),
+                 *((f"час и слова в соседних предложениях или час из записи чата: код {x.code}", x.code == 1 and f"Замена: {answer[11:]}" in x.err) for x in apart),
                  ("о верном часе ни слова", "час слова" not in right.err and "час не сошёлся" not in right.err),
                  (f"во временной папке осталось тел записок: {len(left)}", not left),
                  ("сказано, как обойти", "записка НЕ записана" in r.err and "--word-hour-reason" in r.err),
@@ -1131,12 +1159,19 @@ def case_not_judged(run) -> tuple:
     fallen = send(run, where, db, writer(run, judge_text="raise RuntimeError('нарочный сбой')\n"), "--body", text + " Вторая.")
     lost = send(run, where, db, writer(run), "--body", text.replace("Сузить до одной", "Расширить до трёх"))
     missed = send(run, where, db, writer(run), "--body", with_hour(text, f"{between:%Y-%m-%d %H:%M} UTC"))
+    midnight, apart = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0), "Слово владельца есть. Получено в 23:20 UTC. Дословно: «{}».\n"
+    folder = chats(where, beta=window(midnight - timedelta(minutes=40), midnight - timedelta(minutes=20), "Отложить", "call-2"))
+    undated = send(run, where, db, writer(run), "--body", apart.format("Отложить"))
+    (folder / "shut.jsonl").mkdir()
+    unread = send(run, where, db, writer(run), "--body", apart.format("Расширить до трёх"))
     return told([(f"проверки нет: код {none.code}", none.code == 0 and UNCHECKED + f"{JUDGE} не найден" in none.err),
                  (f"упала: код {fallen.code}", fallen.code == 0 and UNCHECKED in fallen.err and "нарочный сбой" in fallen.err),
                  (f"цитаты нет: код {lost.code}", lost.code == 0 and UNCHECKED + "цитаты «Расширить до трёх» нет" in lost.err),
                  (f"час ни с чем не сошёлся: код {missed.code}", missed.code == 0 and "⚠️ час не сошёлся ни с вопросом, ни с ответом: "
                   in missed.err and answer in missed.err),
-                 (f"записок {len(bodies(db))}", len(bodies(db)) == 4)], none, fallen, lost, missed)
+                 (f"вчерашний час вопроса без даты: код {undated.code}", undated.code == 0 and "назови дату" in undated.err),
+                 (f"запись чата не прочитана: код {unread.code}", unread.code == 0 and UNCHECKED in unread.err),
+                 (f"записок {len(bodies(db))}", len(bodies(db)) == 6)], none, fallen, lost, missed, undated, unread)
 
 
 def case_limit(run) -> tuple:
