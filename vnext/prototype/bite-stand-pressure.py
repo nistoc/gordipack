@@ -97,7 +97,7 @@ BREAKS = {
     # «не измерено» читается как нехватка
     "unmeasured-as-short": [("            return PRESSURE_UNMEASURED", "            return PRESSURE_SHORT")],
     # без нехватки удаляет мимо Корзины: удаление насовсем идёт при любом замере
-    "no-shortage-permanent": [("        if current.state != mezo_stand.PRESSURE_SHORT:", "        if False:")],
+    "no-shortage-permanent": [("        if not short or current.state != mezo_stand.PRESSURE_SHORT:", "        if False:")],
     # порядок не от больших — от самых маленьких
     "order-not-largest": [("(-sizes[d], d.name)", "(sizes[d], d.name)")],
     # стенды другого существующего контура не держатся: идут в общий порядок удаления
