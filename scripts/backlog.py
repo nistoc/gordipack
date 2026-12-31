@@ -47,10 +47,8 @@ denied by the Claude Code auto mode classifier. Reason: Blocked by classifier.»
 """
 
 import argparse
-import os
 import re
 import sqlite3
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -259,9 +257,6 @@ def build_write_request(a):
         "python": sys.executable, "env_role": os.environ.get("MEZO_ROLE"),
         # Чей это чат: служба сверит номер с рукой, которой пишут (--actor)
         "chat": os.environ.get("CLAUDE_CODE_SESSION_ID"),
-        # Этот вызов — для готовых команд в ответе службы: полный путь и база, если она не своя
-        "tool": f"python {Path(__file__).resolve().as_posix()}" + (
-            "" if Path(a.db).resolve() == Path(__file__).resolve().parent.parent / "mezosync.db" else f" --db {Path(a.db).as_posix()}"),
     }
 
 
@@ -277,16 +272,6 @@ def write_with_turn(mezo_wall, a) -> int:
         sys.stderr.write(f"⚠️ ход НЕ передан: служба прежнего выпуска ключа --turn не знает. Остальное на карточке записано, "
                          f"повторять вызов не нужно. Поставь службу этого выпуска, а пока скажи роли {a.turn} запиской.\n")
     return code
-
-
-def name_own_stands():
-    """Карточка закрыта — временные каталоги, сохранённые проверками этого чата для разбора, больше не нужны.
-    Отдельным процессом: mezo_stand.py пишет в базы учебных контуров, а клиенту службы такой модуль подключать нельзя — с ним отказ
-    записи мимо службы не включается (migrations/20261203-wall-write-guard.py), и сборка нового контура останавливается."""
-    if chat := os.environ.get("CLAUDE_CODE_SESSION_ID", ""):
-        sys.stdout.flush()
-        subprocess.run([sys.executable, "-X", "utf8", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import mezo_stand; "
-                        "mezo_stand.name_kept(sys.argv[2])", str(Path(__file__).resolve().parent), chat], stdin=subprocess.DEVNULL)
 
 
 READ_CMDS = {"show", "list", "queue", "news"}
@@ -630,8 +615,6 @@ def main():
             print(f"  (давно ли сохранена память, узнать не удалось: {e}; чинит update-tools.py --apply)")
         else:
             mezo_memory.print_save_reminder(__file__, a.db, hand.upper())
-            if getattr(a, "new_status", None) in ("done", "failed"):
-                name_own_stands()
     sys.exit(code)
 
 

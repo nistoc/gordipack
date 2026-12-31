@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -101,7 +102,7 @@ class Bench:
         con.commit()
         con.close()
         self.clean = root / "как-посеяно.db"
-        mezo_stand.snapshot_db(self.db, self.clean)
+        shutil.copyfile(self.db, self.clean)
 
     def call(self, program: Path, *args, hand=ROLE, text=True):
         done = subprocess.run([sys.executable, "-X", "utf8", str(program), "--db", str(self.db), *map(str, args)],
@@ -172,7 +173,7 @@ def judge(root: Path, tool: Path, show: bool = True) -> tuple[list[str], str]:
         done = bench.archive(*SEAT, "--move-lines", *args, hand=hand)
         same = bench.state() == before
         if not same:            # не отказал — следующие случаи судят прежний раздел, а не обрывки этого
-            mezo_stand.snapshot_db(bench.clean, bench.db)      # не копией файла: журнал WAL прошлого случая остался бы рядом
+            shutil.copyfile(bench.clean, bench.db)
         case(number, name, done.returncode == 1 and same and all(w in done.stderr for w in words),
              f"база прежняя: {same} · {told(done)}")
 
