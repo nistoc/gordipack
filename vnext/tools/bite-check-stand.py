@@ -100,7 +100,7 @@ print(f"час 2026-12-{os.urandom(1)[0] % 20 + 10} {os.urandom(1)[0] % 14 + 10}
 print(f"снято {os.urandom(1)[0] % 14 + 10}:{os.urandom(1)[0] % 50 + 10} · {os.urandom(1)[0] % 50 + 10} мин · процесс {os.getpid()}")
 print(f"каталог bite-{module.FOLDER} · случаев {module.COUNT} с ошибкой")
 print("кэш программ выключен:", sys.dont_write_bytecode, "· каталог:", pathlib.Path.cwd().name, "· концы строк CRLF:", b"\\r\\n" in tool.read_bytes())
-print("ключей:", len(keys), "· ввод пуст:", not sys.stdin.read())
+print("ключей:", len(keys), "· ввод пуст:", not sys.stdin.read(), "· программа названа ключом:", bool(named))
 sys.stdout.flush()
 sys.stdout.buffer.write(b"\\xff\\n")          # не UTF-8: пробу такая строка не роняет
 sys.stdout.buffer.flush()
@@ -631,6 +631,26 @@ def binary_edited(stand):
     (stand.tree / "docs" / "двоичный.bin").write_bytes(b"\0PROBE\0")
 
 
+def undiffed_touched(stand):
+    """Текст, который лежит в git с CRLF и который .gitattributes велит не сличать; у него сменилось одно время."""
+    (stand.tree / ".gitattributes").write_bytes(b"docs/crlf.txt -diff\n")
+    stand.commit()
+    os.utime(stand.tree / "docs" / "crlf.txt", (1, 1))
+
+
+def base_in_tree(stand):
+    """База контура лежит в самом дереве пакета."""
+    (stand.tree / ".mezosync").mkdir()
+    shutil.copy(stand.box / ".mezosync" / "mezosync.db", stand.tree / ".mezosync")
+
+
+def base_in_docs(stand):
+    """База лежит глубже в дереве, и ведёт к ней файл путей."""
+    stand.move_tree_away()
+    shutil.copytree(stand.box / ".mezosync", stand.tree / "docs" / ".mezosync")
+    stand.paths_json(stand.tree / "docs")
+
+
 def linked_mezosync(stand):
     """Каталог .mezosync контура — ссылка: сам он лежит в другом месте."""
     away, stand.link = stand.root / "mz", stand.box / ".mezosync"
@@ -891,6 +911,8 @@ STAND_CASES = {
     "stand-in-contour": ("стенд лежит внутри другого контура: каталогу среды места нет, готовой команды тоже", stand_in_contour, 2,
                          [*(f"среда: {name}: {{place}}{'/bin' if name == PLACES[-1] else ''} — внутри контура {{root}}" for name in PLACES),
                           "готовой команды среды нет: {place} — внутри контура {root}"], []),
+    "base-in-tree": ("база лежит в самом дереве", base_in_tree, 2, ["контур {tree} лежит в самом дереве пакета"], ["не добавлено в git"]),
+    "base-in-tree-2": ("то же, в подкаталоге дерева", base_in_docs, 2, ["контур {tree}/docs лежит в самом дереве пакета"], ["не добавлено в git"]),
     "container-set": ("MEZO_CONTAINER ведёт в другой контур: контур стенда назван верно, переменная — беда", other_container, 2,
                       ["среда: MEZO_CONTAINER: задана ({root}/other)"], []),
     "away": ("дерево вне контура, путь — файлом: годен, случаи о раскладке названы", away, 0, [], ["дерево лежит не внутри контура"]),
@@ -975,6 +997,7 @@ STAND_CASES = {
                       ["среда: MEZO_SCRIPTS_ROOT: gp/scripts, а испытываются {tree}/scripts"], []),
     "binary-touched": ("у двоичного файла сменилось одно время — это не правка", binary_touched, 0, [], []),
     "binary-edited": ("двоичный файл изменён — назван", binary_edited, 0, [], ["сверх commit изменено файлов 1: docs/двоичный.bin — вердикт"]),
+    "undiffed-touched": ("то же у текста с CRLF в git, который .gitattributes велит не сличать", undiffed_touched, 0, [], []),
     "root-contour": ("MEZO_SCRIPTS_ROOT — каталог контура, а не дерева", with_env(MEZO_SCRIPTS_ROOT="{box}/.mezosync/scripts"), 2,
                      ["среда: MEZO_SCRIPTS_ROOT: {box}/.mezosync/scripts, а испытываются {tree}/scripts"], []),
     "root-prototype": ("MEZO_SCRIPTS_ROOT — vnext/prototype дерева: годен", with_env(MEZO_SCRIPTS_ROOT="{tree}/vnext/prototype"), 0, [], []),
@@ -1198,12 +1221,14 @@ BREAK_CASES = {
              ["с правкой:  ветка сервера: True · адрес: https://example.invalid/pack.git · commit в истории: 2 · правок: 1",
               "кэш программ выключен: True · каталог: box · концы строк CRLF: False", "сборка службы: 1 · файл путей: True", "ключей: 1 · ввод пуст: True"], RAN),
     "key-equals": ("то же ключом вида --ключ=путь", edit('"неверный"'), "bite-probe.py --tool={tree}/scripts/probe_tool.py", 0, [NOTICED], RAN),
+    "key-equals-up": ("то же, путь начат с «папка/..»: ключ не пропадает", edit('"неверный"'), "bite-probe.py --tool=docs/../gp/scripts/probe_tool.py", 0,
+                      [NOTICED, "программа названа ключом: True"], RAN),
     "key-path": ("путь дерева в ключе приёмки ведёт в копию", edit('"неверный"'), "bite-probe.py --tool {tree}/scripts/probe_tool.py", 0, [NOTICED, "ключей: 2"], RAN),
     "key-name": ("то же ключом вида имя=путь", edit('"неверный"'), "bite-probe.py tool={tree}/scripts/probe_tool.py", 0, [NOTICED], RAN),
     "key-relative": ("путь дерева назван от каталога контура, откуда гонится приёмка", edit('"неверный"'), "bite-probe.py --tool gp/scripts/probe_tool.py", 0,
                      [NOTICED, "ключей: 2"], RAN),
     "env-places": ("пути дерева в MEZO_* ведут в копию, в прочих переменных — нет; знак «=» в пути — просто знак",
-                   edit_and(with_env(MEZO_PROBE="{tree}/a=b", PROBE="{tree}/docs"), edit('"неверный"')), "bite-probe.py", 0,
+                   edit_and(with_env(MEZO_PROBE="{tree}/a=gp", PROBE="{tree}/docs"), edit('"неверный"')), "bite-probe.py", 0,
                    [NOTICED, "\nMEZO_PROBE ведёт в копию: True\nPROBE ведёт в копию: False\n"], RAN),
     "bite-full-path": ("приёмка названа полным путём", edit('"неверный"'), "{tree}/vnext/prototype/bite-probe.py", 0, [NOTICED], RAN),
     "bite-by-link": ("приёмка названа путём через ссылку, а в Windows и другим регистром: гонится всё равно из копии", edit_and(linked_root, edit('"неверный"')),
@@ -1403,6 +1428,10 @@ BREAKS = {
     "изменённое — по ответу git status": ('tree_git("diff-index", "--numstat", "HEAD").stdout.splitlines()',
                                           '["1\\t1\\t" + row[3:] for row in git("--no-optional-locks", "status", "--porcelain", "-uno").stdout.splitlines()]', ["noticed-document"]),
     "двоичный файл с другим временем — правка": ('if added != "-" or ', "if True or ", ["binary-touched"]),
+    "текст с CRLF в git — правка": (' for raw in ((), ("--no-filters",))]', " for raw in ((),)]", ["undiffed-touched"]),
+    "контур в самом дереве годен": ("    if container.is_relative_to(TREE):", "    if False:", ["base-in-tree"]),
+    "контур в подкаталоге дерева годен": ("    if container.is_relative_to(TREE):", "    if container == TREE:", ["base-in-tree-2"]),
+    "ключ со знаком «=» пропал": ("        if inner != path:", "        if inner != path and TREE not in (container / value).resolve().parents:", ["key-equals-up"]),
     "правка двоичного файла не названа": ('if added != "-" or ', 'if added != "-" and ', ["binary-edited"]),
     "git diff вместо diff-index": ('"diff-index", "--numstat"', '"diff", "--numstat"', ["crlf"]),
     "файлы вне git молча": ("    if untracked:\n", "    if False:\n", ["untracked"]),
@@ -1530,8 +1559,8 @@ BREAKS = {
     "строки отказа целиком": ('print(f"   с правкой:  {line[:300]}")', 'print(f"   с правкой:  {line}")', ["refused-long"]),
     "среда ведёт в дерево": ('moved(v) if k.startswith("MEZO_") else v', "v", ["noticed", "noticed-away"]),
     "прочие переменные ведут в копию": ('moved(v) if k.startswith("MEZO_") else v', "moved(v)", ["env-places"]),
-    "знак «=» делит и простой путь": ("        if TREE in (place, *place.parents):", '        if "=" not in value and TREE in (place, *place.parents):', ["env-places"]),
-    "ключ без черточек путём не ведёт": ('if equals else value', 'if equals and key.startswith("--") else value', ["key-name"]),
+    "знак «=» делит и простой путь": ("if TREE in (place, *place.parents) else value", 'if "=" not in value and TREE in (place, *place.parents) else value', ["env-places"]),
+    "ключ без черточек путём не ведёт": ("if equals and key ==", 'if equals and key.startswith("--") and key ==', ["key-name"]),
     "путь от каталога контура остался в дереве": ("place = (container / value).resolve()", "place = Path(value).resolve() if os.path.isabs(value) else container", ["key-relative"]),
     "адрес сервера с концом строки": ("origin.stdout.strip())", "origin.stdout)", ["copy"]),
     "сбой без трассировки": ("        traceback.print_exc()\n", "", ["no-git-program"]),
@@ -1541,7 +1570,8 @@ BREAKS = {
     "после суда о стенде — пустая строка": ("    if last:\n        print(last)", "    print(last)", ["good"]),
     "пустые строки отказа показаны": ("for line in after.splitlines() if line.strip()][:SHOWN_LINES]", "for line in after.splitlines()][:SHOWN_LINES]", ["refused-long"]),
     "ключи ведут в дерево": ("*map(moved, keys)]", "*keys]", ["key-path", "key-equals"]),
-    "путь после «=» ведёт в дерево": ("if equals else value", "if False else value", ["key-equals", "key-name"]),
+    "путь после «=» ведёт в дерево": ("if equals and key ==", "if False and key ==", ["key-equals", "key-name"]),
+    "«=» в имени папки — конец ключа": ("if equals and key == Path(key).name else path", "if equals else path", ["env-places"]),
     "кэш программ включён": ('    env["PYTHONDONTWRITEBYTECODE"] = "1"', '    env.pop("PYTHONDONTWRITEBYTECODE", None)', ["copy"]),
     "запуск не из контура": ("*map(moved, keys)], cwd=container,", "*map(moved, keys)], cwd=copy,", ["copy"]),
     "копия без веток сервера": ('"+refs/remotes/*:refs/remotes/*"', '"HEAD"', ["copy"]),

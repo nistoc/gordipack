@@ -64,7 +64,8 @@ rules-from-pack.py КОДОМ на шаге опоры (7б″) раньше ш�
 soft_failures.append у отказа опоры снят обратно.
 
 ②б — собранный контур проходит проверку стенда приёмщика (vnext/tools/check-stand.py: judge_tools), а без одной программы
-она её называет. Иначе программа, которую сборщик в контур не кладёт, делала бы негодным каждый стенд со свежим контуром.
+она её называет. Иначе программа, которую сборщик в контур не кладёт, делала бы негодным каждый стенд со свежим контуром. И обратно:
+перечень таких программ, который проверка читает у сборщика, — ровно то, чего он не положил: лишняя в нём спрятала бы нехватку.
 
 Каталог контура случая ⑬ зовётся не .mezosync, а строки hook ведут только туда: ⑬б ждёт, что сборка назвала это причиной и
 настроек рядом с контуром не завела. Поломка — копия init-group.py, где эта строка не печатается; она последняя в прогоне.
@@ -480,9 +481,11 @@ def main() -> int:
             tool.rename(hidden)
             named = [words for mark, words in judge.judge_tools(tmp) if mark == judge.BAD]
             hidden.rename(tool)
+            left, listed = set(judge.programs(judge.SCRIPTS)) - set(judge.programs(mez / "scripts")), judge.builder_only()
             ok &= case("②б check-stand.py не находит беды в программах собранного контура, а убранную программу называет",
-                       not clean and len(named) == 1 and "нет программ дерева: set-rule.py" in named[0],
-                       f"беды собранного контура: {clean or 'нет'}; без set-rule.py: {named}", differ=True)
+                       not clean and len(named) == 1 and "нет программ дерева: set-rule.py" in named[0] and left == listed,
+                       f"беды собранного контура: {clean or 'нет'}; без set-rule.py: {named}; сборщик не положил {sorted(left)}, "
+                       f"проверка читает у него {sorted(listed)}", differ=True)
         else:
             print(f"ℹ️ ②б не проверялся: в пакете нет {judge_file.as_posix()}")
 

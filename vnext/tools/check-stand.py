@@ -13,7 +13,7 @@ r"""check-stand.py — годен ли стенд приёмки ветки, и 
   служба ...... собрана из нынешних исходников дерева и находится его программами;
   контур ...... программы дерева находят его без MEZO_CONTAINER — и по базе в папке выше, и по файлу путей: программа, которой
                 база не названа ключом --db, смотрит только в файл путей; база одна и лежит на своём месте, а не указатель на неё;
-                это контур стенда, а не живой; в каталогах его инструментов (.mezosync/scripts, vnext-tools) все программы дерева,
+                это контур стенда, а не живой, и лежит он не в самом дереве; в каталогах его инструментов (.mezosync/scripts, vnext-tools) все программы дерева,
                 той же версии; нет только сборщика контура init-group.py — не беда: себя он в контур не кладёт. Каталога нет целиком —
                 это «⚠️»: приёмки, которым он нужен, откажут или провалятся ложно. Рядом — команда bash, которая каталог поправит;
   среда ....... TEMP, TMP, TMPDIR, HOME, USERPROFILE и MEZO_STAND_TEST_BIN ведут в отдельный каталог: он есть (каталог
@@ -61,9 +61,10 @@ HOMEDRIVE и HOMEPATH. Содержимого базы не проверяет: 
   - строк приёмки короче 25 знаков; образцов в файле, который правка переименовала; образцов, собранных из частей во время прогона, и
     образцов в соседних файлах, которые приёмка подключает; образца, который сам стоит внутри литерала, — куска сообщения, SQL, регулярного выражения или вложенной программы: от
     ожидаемого текста его не отличить, и отказ скажет уже приёмка;
-  - образцов с одиночным знаком возврата каретки; пути дерева, который слит с ключом (-tпуть), стоит в одном значении с другим путём или
-    начат с \\?\, — в копию такой не переводится;
-  - места среды с пробелом в конце имени: в Windows каталог внутри него не создать;
+  - образцов с одиночным знаком возврата каретки; пути дерева, который стоит внутри более длинного слова (-tпуть, @путь, имя:путь) или в
+    одном значении с другим путём либо начат с \\?\, — в копию такой не переводится;
+  - места среды с пробелом в конце имени: в Windows каталог внутри него не создать; места среды, начатого с \\?\: домашней папкой,
+    временной или контуром его не признаёт;
   - испытуемого, которого приёмка берёт из каталогов контура, а не из дерева: правка до него не дойдёт, и исходом будет «не заметила»
     (у приёмки с live_scripts об этом напечатана строка);
   - что без проверки осталось больше случаев, если приёмка не назвала их числом («не проверено N», «пропущено N»): обе приняты с пропуском
@@ -161,8 +162,10 @@ def changes_over_commit() -> tuple[list, list]:
     changed = []
     for line in tree_git("diff-index", "--numstat", "HEAD").stdout.splitlines():
         added, _deleted, name = line.split("\t")
-        # у двоичного файла вместо числа строк — «-», и назван он даже тогда, когда сменилось одно время файла
-        if added != "-" or tree_git("hash-object", "--", name).stdout != tree_git("rev-parse", f"HEAD:{name}").stdout:
+        # у двоичного файла вместо числа строк — «-», и назван он даже тогда, когда сменилось одно время файла; так же назван и текст, который
+        # .gitattributes велит не сличать, а он может лежать в git и с CRLF
+        now = [tree_git("hash-object", *raw, "--", name).stdout for raw in ((), ("--no-filters",))]
+        if added != "-" or tree_git("rev-parse", f"HEAD:{name}").stdout not in now:
             changed.append(name)
     return changed, tree_git("ls-files", "--others", "--exclude-standard").stdout.splitlines()
 
@@ -236,7 +239,7 @@ def programs(folder: Path) -> dict:
 
 def builder_only() -> set:
     """Программы scripts, которых init-group.py в контур не кладёт. Перечень — из него самого: третьей копии здесь нет. Читается одно
-    присвоение кортежа; сменится запись — откажет bite-fresh-circuit.py: она судит этой проверкой контур, который собрал init-group.py."""
+    присвоение кортежа; сменится запись — откажет bite-fresh-circuit.py: она сличает перечень с тем, чего init-group.py не положил."""
     nodes = ast.walk(ast.parse((SCRIPTS / "init-group.py").read_text(encoding="utf-8")))
     return next(set(ast.literal_eval(node.value)) for node in nodes
                 if isinstance(node, ast.Assign) and any(getattr(name, "id", None) == "BUILDER_ONLY" for name in node.targets))
@@ -280,6 +283,8 @@ def not_a_stand(mezo_paths, container: Path) -> list:
     if mark:
         return [(BAD, f"контур {where} — живой: в нём работают чаты (есть {mark.as_posix()}). Приёмки писали бы в его базу "
                       "→ клон и копия базы — в отдельную папку вне этого контура (шаги 1 и 2)")]
+    if container.is_relative_to(TREE):                  # любое слово в ключах приёмки сошло бы за путь дерева
+        return [(BAD, f"контур {where} лежит в самом дереве пакета → база — в папке над деревом (шаг 2)")]
     base = container / ".mezosync" / "mezosync.db"
     moved = mezo_paths.astray(base)
     if moved or mezo_paths.is_pointer(base):
@@ -587,11 +592,13 @@ def sample_words(rows: list) -> str:
 def run_bite(copy: Path, bite: str, keys: list, container: Path, log: Path) -> tuple[int, str]:
     """Приёмка на копии; пути дерева в ключах и в MEZO_* ведут в копию. → (код, вывод)."""
     def moved(value: str) -> str:
-        place = (container / value).resolve()          # короткое имя Windows ведёт туда же
-        if TREE in (place, *place.parents):
-            return str(copy / place.relative_to(TREE))
         key, equals, path = value.partition("=")
-        return f"{key}={moved(path)}" if equals else value
+        # «=» после имени ключа, а не в имени папки: «--tool=a/../gp» и целиком — путь дерева, а ключ пропал бы
+        inner = moved(path) if equals and key == Path(key).name else path
+        if inner != path:
+            return f"{key}={inner}"
+        place = (container / value).resolve()          # короткое имя Windows ведёт туда же
+        return str(copy / place.relative_to(TREE)) if TREE in (place, *place.parents) else value
 
     env = {k: moved(v) if k.startswith("MEZO_") else v for k, v in os.environ.items()}
     env["PYTHONDONTWRITEBYTECODE"] = "1"         # иначе правка той же длины в ту же секунду исполнилась бы прежней
