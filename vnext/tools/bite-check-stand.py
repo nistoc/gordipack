@@ -1310,7 +1310,7 @@ BREAKS = {
     "файл путей спрошен при MEZO_CONTAINER": ("        with without_container():\n            try:\n                root", "        with contextlib.nullcontext():\n            try:\n                root",
                                               ["container-set"]),
     "файл путей в другой контур годен": ('        if not same_file(str(root), container / ".mezosync"):', "        if False:", ["paths-other"]),
-    "каталог .mezosync ссылкой — другой контур": ('        if not same_file(str(root), container / ".mezosync"):', '        if root != container / ".mezosync":',
+    "каталог .mezosync ссылкой — другой контур": ('        if not same_file(str(root), container / ".mezosync"):', '        if root.resolve() != container / ".mezosync":',
                                                   ["mezosync-linked"]),
     "причина о файле путей не названа": ("где базы нет\" if named.path else named.words", "где базы нет\" if named.path else ''", ["paths-broken"]),
     "указатель годен": ("    if moved or mezo_paths.is_pointer(base):", "    if False:", ["pointer", "pointer-with-base"]),
