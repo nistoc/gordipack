@@ -19,6 +19,7 @@ WORKFLOW = PACK / ".github" / "workflows" / "ci.yml"
 COMMON = {"python": 4, "windows": 1}                # сколько шагов с командой идёт во всех частях задания
 WITHOUT_CONTOUR = {
     "bite-read-session.py": "контура нет — берёт программы и схему из пакета, это её случай",
+    "bite-session-start.py": "контура нет — берёт программы и схему из пакета",
     "bite-read-guard.py": "контур строит сама, а живую базу называет только в образцах поломок",
 }
 

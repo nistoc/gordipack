@@ -212,11 +212,11 @@ class Stand:
         shutil.copytree(exe.parent, self.neighbour / "service")
         mezo_wall.write_origin(self.neighbour / "scripts", self.neighbour / "service" / exe.name)
         self.near, self.near_clean = self.neighbour / "mezosync.db", root / "near-clean.db"
-        shutil.copyfile(self.clean, self.near_clean)
+        mezo_stand.snapshot_db(self.clean, self.near_clean)
         self.write(self.near_clean, ["UPDATE rules SET body = 'текст соседа', locked_by = 'coord', basis = 'слово соседа', authorized = "
                                      "'владелец соседа', source_ref = 'письмо', expiry_kind = 'until_event', expiry_cond = 'до переезда' "
                                      "WHERE rule_key = 'stand-rule'"])
-        shutil.copyfile(self.near_clean, self.near)
+        mezo_stand.snapshot_db(self.near_clean, self.near)
         self.origins = {p: p.read_bytes() for p in root.rglob("wall-origin.txt")}
         self.fresh()
 
@@ -231,15 +231,15 @@ class Stand:
 
     def fresh(self, *statements) -> None:
         """Чистая база стенда с посевом случая и такая же копия для эталона."""
-        shutil.copyfile(self.clean, self.db)
+        mezo_stand.snapshot_db(self.clean, self.db)      # не копией файла: журнал WAL прошлого случая остался бы рядом
         self.write(self.db, statements)
-        shutil.copyfile(self.db, self.copy)
+        mezo_stand.snapshot_db(self.db, self.copy)
 
     def fresh_near(self, *statements) -> None:
         """Чистая база соседа с посевом случая и такая же копия для эталона."""
-        shutil.copyfile(self.near_clean, self.near)
+        mezo_stand.snapshot_db(self.near_clean, self.near)
         self.write(self.near, statements)
-        shutil.copyfile(self.near, self.copy)
+        mezo_stand.snapshot_db(self.near, self.copy)
 
     def packed(self) -> tuple:
         """Перенос каталогом: ответ программы, текст APPLY.txt и команды из него по ключам правил."""
