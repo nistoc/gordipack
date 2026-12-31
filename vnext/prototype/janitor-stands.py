@@ -141,6 +141,10 @@ def main() -> int:
                          "без этого ключа возраст не учитывается)")
     ap.add_argument("--all", action="store_true",
                     help="не смотреть на возраст — взять все найденные")
+    ap.add_argument("--chat", default=None, metavar="НОМЕР",
+                    help="только каталоги, сохранённые проверками этого чата больше часа назад, без порога возраста и "
+                         "всегда в Корзину, даже при нехватке места; "
+                         "команду с номером печатает backlog.py, когда чат закрывает карточку")
     ap.add_argument("--apply", action="store_true",
                     help="исполнить план: ненужные — в Корзину; при нехватке места на диске стенды без "
                          "признаков — насовсем, от самых больших, до порога. Без этого указания утилита "
@@ -180,17 +184,19 @@ def main() -> int:
         return 2
 
     temp = Path(a.temp_dir)
+    own = mezo_stand.kept_by_chat(a.chat, temp) if a.chat is not None else None
+    a.all = a.all or own is not None        # свои каталоги закрытой работы возраста не ждут
     now = time.time()
     limit = a.older_than_hours * 3600
     disk = mezo_stand.measure_disk(temp)
     memory = mezo_stand.measure_memory()
-    short = disk.state == mezo_stand.PRESSURE_SHORT
+    short = disk.state == mezo_stand.PRESSURE_SHORT and own is None     # каталоги чата — только в Корзину: так обещает его команда
     age_off = short and not age_named and not a.all     # правило: при нехватке — немедленно, не дожидаясь срока
 
     found, reserved, links = [], [], []
     ages = {}
     for d in temp.iterdir() if temp.is_dir() else []:
-        if not d.is_dir() or not any(d.name.startswith(p) for p in prefixes):
+        if not d.is_dir() or not any(d.name.startswith(p) for p in prefixes) or (own is not None and d not in own):
             continue
         if d.name.lower() in RESERVED_NAMES:
             reserved.append(d)
@@ -206,7 +212,9 @@ def main() -> int:
         ages[d] = age
     candidates = [d for d in found if age_off or a.all or ages[d] > limit]
 
-    if a.all:
+    if own is not None:
+        threshold = f"сохранены чатом {a.chat} больше часа назад"
+    elif a.all:
         threshold = "все, независимо от возраста"
     elif age_off:
         threshold = (f"возраст не учитывается: места на диске мало — правило велит убирать ненужное немедленно, "
@@ -362,7 +370,7 @@ def main() -> int:
     freed = 0  # только удалённые целиком: у неудалённого часть файлов могла остаться
     current = disk
     for stand in order:
-        if current.state != mezo_stand.PRESSURE_SHORT:
+        if not short or current.state != mezo_stand.PRESSURE_SHORT:
             break
         probe = stand.with_name(f"{stand.name}{mezo_stand._REMOVING}{os.getpid()}")
         try:
@@ -390,14 +398,15 @@ def main() -> int:
                                 if chosen else (0, [], []))
     moved = [d for d in chosen if d not in busy_b and d not in refused_b]
 
-    if disk.state == mezo_stand.PRESSURE_SHORT:
+    if short:
         print(f"\n🗑 УДАЛЕНО НАСОВСЕМ: {len(deleted) if deleted else 'НОЛЬ'} каталогов · "
               f"освобождено {freed / 1024 ** 3:.2f} ГБ"
               + (f" · НЕ УДАЛОСЬ: {len(failed)}" if failed else "")
               + (" (подставной замер приёмки)" if disk.test else ""))
     else:
         print("\n🗑 насовсем не удалено ничего: "
-              + ("места на диске достаточно" if disk.state == mezo_stand.PRESSURE_OK else
+              + ("каталоги чата уходят только в Корзину" if own is not None else
+                 "места на диске достаточно" if disk.state == mezo_stand.PRESSURE_OK else
                  "место на диске не измерено — по неизмеренному насовсем не удаляю"))
     print(f"🧺 В КОРЗИНУ: {n_bin if n_bin else 'НОЛЬ'} каталогов ({_gb(moved, sizes)} ГБ)"
           + (" — проверочная Корзина вместо настоящей" if test_bin else "")
@@ -405,7 +414,7 @@ def main() -> int:
           + (f" · Корзина не взяла, не тронуто: {len(refused_b)}" if refused_b else "")
           + (f" · оставлено по правилам Корзины и возраста: {len(kept_now)}" if kept_now else "")
           + (f" · нужных по признакам не тронуто: {len(held)}" if held else ""))
-    if disk.state == mezo_stand.PRESSURE_SHORT:
+    if short:
         after = mezo_stand.measure_disk(temp)
         free_after = mezo_stand.gb_text(after.value) if after.value is not None else "не измерено"
         print(f"📝 для записки: удалено НАСОВСЕМ {len(deleted)} стендов, освобождено "
