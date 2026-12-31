@@ -119,7 +119,7 @@ MARK = re.compile(r"(?<![^\W_])(?:слов\w{0,3}|(?:выбор|ответ)(?:\w
 QUOTED = re.compile(r"«[^«»]*»")
 HOUR = re.compile(r"(?<![\d:.])(\d{1,2}):(\d\d)(?::(\d\d))?(?:\s?[–—-]\s?(\d{1,2}):(\d\d)(?::(\d\d))?)?(?![\d:])")
 UTC_NEAR = 45               # «23:53 и 23:56 UTC»: одно «UTC» на несколько часов
-ZONE = re.compile(r"UTC|(?:(?<=:\d\d)|(?<=\.\d{3}))Z\b")       # «2026-12-04T23:56:31.123Z» — так час лежит в записи чата; «сборка 12Z» — не час
+ZONE = re.compile(r"UTC|(?<=:\d\d)(?:\.\d+)?Z\b")       # «2026-12-04T23:56:31.123Z» — так час лежит в записи чата; «сборка 12Z» — не час
 DATE = re.compile(r"(20\d\d)-(\d\d)-(\d\d)|(?<![\d.])(\d{1,2})\.(\d\d)(?:\.(20\d\d))?(?!\.?\d)")
 _DATE_BEFORE = r"(?:в\s+)?(?:(?:20\d\d-\d\d-\d\d|\d{1,2}\.\d\d(?:\.20\d\d)?)[,\sT]*)?(?:в\s+)?$"
 BY_HOUR = re.compile(r"(?:\bк|\bдо|≤|не\s+позже|верхн\w+(?:\s+границ\w+)?)\s*" + _DATE_BEFORE, re.I)
@@ -137,7 +137,7 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$", re.M)
 FENCED = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)      # «#» в блоке кода — не заголовок
 BLANK = re.compile(r"\n\s*\n")
 # час самой записки в её первых строках: «🕐 2026-12-04 23:56 UTC · CORE»; не роль за точкой — час события, а не записки
-HEADER = re.compile(r"\A(?:#[^\n]*\n)?\W*20\d\d-\d\d-\d\d \d\d:\d\d UTC(?= · (?:(?:пишет|отвечает|передаёт|передает) )?\W{0,3}(?:[A-Za-z]|[А-ЯЁ]{2}))")
+HEADER = re.compile(r"\A((?:#[^\n]*\n)?\W*)20\d\d-\d\d-\d\d \d\d:\d\d UTC(?= · (?:(?:пишет|отвечает|передаёт|передает) )?\W{0,3}(?:[A-Za-z]|[А-ЯЁ]{2}))")
 
 
 def norm(text: str) -> str:
@@ -252,7 +252,7 @@ def wide_places(text: str, day: dt.date, source: str) -> list:
 def places_of(text: str, day: dt.date, source: str = "") -> list:
     """Места текста, которые можно судить: предложение с меткой, цитатой и часом; за ними — разделы и абзацы целиком."""
     places = []
-    text = HEADER.sub(" ", LABEL.sub(" ", QUOTE_SIGN.sub("", SIGNATURE.sub("", text.replace("\r", "")))))
+    text = HEADER.sub(r"\1 ", LABEL.sub(" ", QUOTE_SIGN.sub("", SIGNATURE.sub("", text.replace("\r", "")))))
     for para in PARAGRAPH.split(text):
         line = re.sub(r"\s+", " ", para)
         plain = hidden(line)
