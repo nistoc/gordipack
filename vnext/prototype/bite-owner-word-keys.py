@@ -227,14 +227,18 @@ def outcomes(run, name: str) -> tuple:
     if not sample:
         unasked = "ℹ️ слово владельца с записью чата не сверялось — "
         takes("слова без кавычек", "", unasked + "нет слов владельца", words="записка #7")
+        takes("ответ из одних знаков", "", unasked + "нет слов владельца", words="«+»")
         takes("дата без часа", "", unasked + "нет часа", at=day)
     else:
-        refuses("слова без кавычек", "нет слов владельца в «ёлочках»", sample, words='"Сузить до одной"', at=s.answer)
+        refuses("слова без кавычек", "нет слов владельца в «ёлочках»", sample, REASON, words='"Сузить до одной"', at=s.answer)
+        refuses("ответ из одних знаков", "нет слов владельца в «ёлочках»", sample, REASON, words="«+»", at=s.answer)
         refuses("дата без часа", *(("нет часа", sample) if name != "folders" else ("НЕТ ЧАСА UTC",)), at=day, code=1 if name != "folders" else 2)
     takes("слова без кавычек, причина названа", KEPT, "⚠️ судить нечего", words='"Сузить до одной"', more=VOICE)
     takes("час неточный, причина названа", KEPT, "⚠️ час не сверить", at=about, more=VOICE)
     takes("слов нет в записях, причина названа", KEPT, "⚠️ слов владельца", words=NEVER, more=VOICE)
     takes("час ответа", "")
+    if name == "folders":
+        takes("готовая строка: час перед словами", "", words=f"чат {OWNER}", at=f"{clock(s.answer)}, {WORDS}")
     return told(checks, *(r for r, (_name, ok) in zip(runs, checks) if not ok))
 
 
@@ -522,7 +526,7 @@ def case_key(run) -> tuple:
         (f"чат A {a}, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS} {a}", None, 0, "сошлось 1"), (f"чат A, {WORDS}", bare, 0, "сошлось 1"),
         (f"чат A {s.answer:%Y-%m-%dT%H:%M:%S}.120Z, {WORDS}", None, 0, "сошлось 1"), (f"чат A {a.lower()}, {WORDS} · {a}", None, 0, "сошлось 1"),
         (f"чат A {s.answer:%d.%m %H:%M} UTC, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS}", f"{s.answer:%d.%m.%Y в %H:%M:%S} UTC", 0, "сошлось 1"),
-        (f"чат A {s.answer + 2 * 1440 * MINUTE:%d.%m %H:%M} UTC, {WORDS}", None, 3, "нет в записях чатов"),
+        (f"чат A {s.answer + 3 * 1440 * MINUTE:%d.%m %H:%M} UTC, {WORDS}", None, 3, "нет в записях чатов"),
         (f"чат <A> {a}, {WORDS} · {s.answer:%Y-%m-%d %H:%M:%S} UTC", None, 0, "сошлось 1"),
         (f"чат A {clock(s.answer + MINUTE)}, {WORDS}", None, 0, "сошлось 1"), (f"чат A {clock(s.answer - MINUTE)}, {WORDS}", None, 1, "не сошёлся"),
         *((f"чат A {clock(s.answer + n * MINUTE)}, {WORDS}", None, 1, "не сошёлся") for n in (2, -1499)),          # окно поиска — 25 часов
@@ -589,7 +593,7 @@ def case_words(run) -> tuple:
     b, c, d = (clock(s.answer + n * MINUTE) for n in (5, 8, 10))
     table = [(f"чат A {hour}, {words}", None, code, "сошлось 1" if code == 0 else "нет в записях чатов") for hour, words, code in (
         (a, "«Берём вариант «А»»", 0), (a, '«БЕРЕМ вариант "А" (рекомендую)»', 0), (a, "«вариант А · а кнопку»", 0), (a, "«1, 3, 6 и 8»", 0),
-        (a, "«Берём … оставить ещё»", 0), (a, f"{NEVER} и «оставить ещё»", 0), (a, "запрос «название» и «оставить ещё", 3),
+        (a, "«Берём … оставить ещё»", 0), (a, "«Берём …»", 0), (a, f"{NEVER} и «оставить ещё»", 0), (a, "запрос «название» и «оставить ещё", 3),
         (a, "«Убрать кнопку «Готово» и прод»", 3), (a, "«Берём … снести прод»", 3), (a, "«оставить ещё … Берём»", 3), (a, "«ерём вариант»", 3),
         (a, "«1, 3»", 3), (b, "«1, 3»", 0), (b, "«1»", 3), (c, "«Нет»", 3),
         (c, "«МезоСинк»", 0), (c, "«мезосинк»", 0), (c, "«не он»", 0), (d, "«Закрыть окно»", 0), (d, "«окно … закрыть»", 3), (d, "«окно закрыть»", 3),
@@ -601,7 +605,7 @@ def case_words(run) -> tuple:
 
 def case_edges(run) -> tuple:
     s = Spot(run, "edges", talk=False)
-    ahead = s.answer + 2 * 1440 * MINUTE
+    ahead = s.answer + 3 * 1440 * MINUTE
     ahead += (f"{ahead:%d.%m}" == "29.02") * 1440 * MINUTE          # такого дня в прошлом году нет
     last_year = ahead.replace(year=ahead.year - 1)
     hour_kit.chats(s.where, opened=s.where, alpha=[hour_kit.typed(last_year, "Прошлогодний ответ", **hour_kit.HUMAN),
@@ -760,7 +764,8 @@ BREAKS = {
     "window-longer": (JUDGE, "SAID_NEAR = dt.timedelta(hours=25)", "SAID_NEAR = dt.timedelta(hours=26)", set("⑯")),
     "future-in-an-hour": (JUDGE, "dt.datetime.now(UTC) + dt.timedelta(minutes=1)", "dt.datetime.now(UTC) + dt.timedelta(minutes=60)", set("⑯")),
     "year-ignored": (JUDGE, "int(m[1] or m[6] or today.year)", "today.year", set("⑳")),
-    "far-date-moved": (JUDGE, "if not (m[1] or m[6]) and date > today:", "if date > today:", set("⑳")),
+    # сутки запаса: перед полуночью UTC «ещё не наступивший» час случая ⑯ стоит уже на завтрашней дате; будущие даты обоих случаев — через трое суток
+    "far-date-moved": (JUDGE, "if not (m[1] or m[6]) and date > today:", "if date > today + dt.timedelta(days=1):", set("⑳")),
     "date-inside-number": (JUDGE, "(?<![\\w.-])(?<!\\d:)(?:(20", "(?:(20", set("⑳")),
     "utc-after-space": (JUDGE, "(?:\\s?UTC|Z)(?!", "(?:\\sUTC|Z)(?!", set("⑳")),
     "hyphen-is-offset": (JUDGE, "|\\s?[+−–-]\\d|", "|\\s?[+−–-]|", set("⑳")),
@@ -787,6 +792,9 @@ BREAKS = {
     "any-piece-enough": (JUDGE, "        if place < 0:\n            return False\n", "        if place < 0:\n            return part != parts[0]\n", set("⑲")),
     "short-as-part": (JUDGE, '    if quote["short"]:\n', "    if False:\n", set("⑧⑲")),
     "form-without-words": (RIGHTS, 'OWNER_SOURCE = "чат РОЛЬ, «слова владельца дословно»"', 'OWNER_SOURCE = "чат РОЛЬ"', set("①②⑱")),
+    "plus-is-a-word": (JUDGE, r'SIGNS = re.compile(r"[\W_]+")', r'SIGNS = re.compile(r"[^\w+]+|_+")', set("①②③④⑤⑥")),
+    "trailing-dots-lost": (JUDGE, "SKIPPED.split(line[start + 1:end - 1])) if w]\n        if parts:", "SKIPPED.split(line[start + 1:end - 1]))]\n        if any(parts):", set("⑲")),
+    "reason-key-not-named": (ASKER, "точного часа нет — добавь {REASON_KEY}", "точного часа нет", set("①②③④⑤")),
     "reason-for-inexact-lost": (ASKER, "code == NO_FORM and must) and not reason:", "code == NO_FORM and must):", set("①②③④⑤⑥")),
     "partner-is-owner": (ASKER, "(?<!\\w)владел", "владел", set("⑪")),
     "offset-ignored": (JUDGE, "(?!\\w|\\s?[+−–-]\\d|\\s?\\+\\s\\d)", "(?!\\w)", set("⑯⑳")),
@@ -809,6 +817,7 @@ BREAKS = {
     "comma-than-lost": (JUDGE, "(?:,?\\s+чем)?", "(?:\\s+чем)?", set("⑯")),
     "or-earlier-lost": (JUDGE, "|или\\s+(?:раньше|ранее|позже|позднее))", ")", set("⑯⑳")),
     "comma-refused": (JUDGE, "(?:T|,?\\s(?:в\\s)?)", "(?:T|\\s(?:в\\s)?)", set("⑯")),
+    "folder-hour-after-words-only": (FOLDERS, "if not OWNER_WORD_TIME.search(word):", 'if not OWNER_WORD_TIME.search(word[word.rfind("»") + 1:]):', set("⑤")),
     "undated-folder-hour": (FOLDERS, 'OWNER_WORD_TIME = re.compile(r"\\d{4}-\\d{2}-\\d{2}[ T]', 'OWNER_WORD_TIME = re.compile(r"(?:\\d{4}-\\d{2}-\\d{2}[ T])?', set("⑤")),
     "repo-owner-is-owner": (ASKER, "(?<![\\w-])owner", "owner", set("⑪")),
     "other-chat-always": (ASKER, ' if "Замена: " in told else ""', "", set("⑰")),

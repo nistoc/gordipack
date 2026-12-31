@@ -9,20 +9,31 @@ Windows висит до своего срока; `< /dev/null` не спасае
 Программа подана, и вызов проходит: файл, -c, -m, канал перед Python, heredoc, `< файл`. Проходит и то, что печатает и
 выходит само: -h, -V, `py -0`, любой ключ с двух чёрточек.
 
-Обхода нет: отказ печатает формы, которые проходят всегда. Лучше пропустить вызов, который повиснет, чем отказать верной
-команде, поэтому внутри кавычек, скобок, `{ }`, `if`, `case`, цикла и функции не судят: программу туда мог подать канал,
-стоящий снаружи. Не видит обработчик и Python после незнакомого слова (`uv run python -`, `$PY -`), и ввода, которого
-`python -i файл.py` ждёт после файла; команды PowerShell сюда не приходят.
+Обхода нет: отказ печатает формы, которые проходят всегда. Лучше пропустить вызов, который повиснет, чем отказать
+верной команде, поэтому внутри кавычек, скобок, `{ }`, `if`, `case`, цикла и функции не судят: программу туда мог
+подать канал, стоящий снаружи. Подстановку в двойных кавычках судят: `x="$(python -)"` получит отказ.
+
+До конца команды обработчик молчит с того места, где стоит `exec` со знаком `<`, кавычки внутри кавычек
+(`"$(ls "$x")"`), `function f() {` или одинокая скобка в `${x:-(}`, и на строках после `<<`, если это не here-document
+или в его метке пробел: `# <<EOF`, `$((1<<2))`, `<<'E F'`. Программой он считает всякий ввод, кроме /dev/null:
+`< /dev/stdin`, `<&0`, `{fd}<файл`; подано и то и другое (`cat файл | python - </dev/null`) — тоже. Не видит он и
+Python после незнакомого слова (`uv run python -`, `$PY -`), и ключей `python $КЛЮЧИ -`, `python -uX utf8 -`,
+`py -V:3 -`, `python --`, и ввода, которого `python -i файл.py` ждёт после файла; команды PowerShell сюда не приходят.
+
+Лишний отказ бывает, когда программа подана снаружи, а группу открывает `for((…))`, `if((…))`, `time -p {`, `coproc {`
+или в скобках стоит `case`; когда ввод подал `exec` внутри `if` или функции; когда среди аргументов есть `${x:-(}`.
+Получит его и вызов, который не ждёт, а кончится ошибкой: `python ''`, `python -z`.
 """
 from __future__ import annotations
 
 import re
 
-from hooks.pipe_output import ASSIGNMENT, VALUE_FLAGS, pipelines, words
+from hooks.pipe_output import ASSIGNMENT, pipelines, words
 
 EVENTS = {"PreToolUse": "Bash"}
 
 PYTHON = re.compile(r"(?:.*[\\/])?(?:python|pypy|py)w?[\d.]*(?:\.exe)?", re.IGNORECASE)
+VALUE_FLAGS = {"-X", "-W"}                                                  # значение стоит отдельным словом: «python -X utf8 …»
 OWN_FLAGS = re.compile(r"-(?!0)[^-cmhV?]+")                                 # -u, -I, -3; в связке без -c и -m, без справки и версии
 WRAPPERS = {"env", "nohup", "time", "sudo", "exec", "winpty", "timeout"}    # `command -v python` ищет программу, а не запускает
 WRAPPER_ARGUMENT = re.compile(r"-.*|\d+(\.\d+)?[smhd]?")                    # `timeout -k 5 110 python …`
@@ -30,10 +41,11 @@ WRAPPER_VALUE_FLAGS = {"-s", "--signal", "-u", "--unset", "-C", "--chdir"}  # `t
 REDIRECT = re.compile(r"(\d*|&)(<<<|<<-?|<>|>>|>\||[<>]&?)(.*)", re.S)
 NOTHING = {"/dev/null", "nul"}
 FUSED = re.compile(r"((?:(?<=[<>])&|[^\s<>&;|()\d])\d*)(?=[<>]|&>)")       # `-<<EOF`, `done<a.txt`; одно число перед знаком — номер потока
-HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([\w.-]+)")
+HEREDOC = re.compile(r"(?<!<)<<(-?)\s*[\"'\\]?([^\s;&|<>()\"'\\]+)")
+SPACED_FUNCTION = re.compile(r"(?<![\w.-])([\w.-]+)[ \t]+\(\)(?=\s*\{)")       # `f () {` — то же, что `f() {`
 # строка в кавычках или знак после «\» · комментарий · любой другой знак
-PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|((?<![^\s;&|()])#[^\n]*)|.""", re.S)
-CONFUSING = re.compile(r"\\[\"']|^`")                                       # соседний разбор принял бы такую кавычку за конец строки
+PIECE = re.compile(r"""("(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\.)|(?<![^\s;&|()])#[^\n]*|.""", re.S)
+BACKTICKS = re.compile(r"^`")                                              # подстановка: внутри не судят, как и внутри скобок
 CUT_SUBSTITUTION = re.compile(r'\$\([^()]*"$')                              # `"$(basename "$x")"`: кавычки внутри кавычек
 OPENS = re.compile(r"\{|if|for|while|until|select|case|function|\S*\(\)\{")
 CLOSES = re.compile(r"\}|fi|done|esac")
@@ -49,6 +61,7 @@ def without_heredocs(cmd: str) -> str:
             tabs, end = ends[0]
             if (line.lstrip("\t") if tabs else line) == end:
                 ends.pop(0)
+                kept.append(line)       # по этой строке pipelines узнаёт, что текст кончился
             continue
         kept.append(line)
         ends = HEREDOC.findall(line)
@@ -56,13 +69,13 @@ def without_heredocs(cmd: str) -> str:
 
 
 def outside_brackets(cmd: str) -> str:
-    """Команда без комментариев и без того, что стоит в скобках: апостроф в «# don't» и «;» в скобках сбили бы деление на звенья."""
+    """Команда без того, что стоит в скобках: «;» в них сбила бы деление на звенья; скобка в комментарии — не скобка."""
     kept, depth = [], 0
     for piece in PIECE.finditer(cmd):
-        text, comment = piece.groups()
+        text = piece[1]
         depth = max(0, depth - (piece[0] == ")"))
-        if not depth and not comment:
-            kept.append('"…"' if text and CONFUSING.search(text) else piece[0])
+        if not depth:
+            kept.append('"…"' if text and (BACKTICKS.search(text) or CUT_SUBSTITUTION.search(text)) else piece[0])
         if text and CUT_SUBSTITUTION.search(text):
             kept.append(" <…")      # где строка кончится, без разбора shell не узнать: эту команду считаем верной, дальше не судим
             break
@@ -127,16 +140,17 @@ def waits_for_program(link: str) -> str:
 
 
 def handle(event: dict, contour) -> dict | None:
-    cmd = without_heredocs(str((event.get("tool_input") or {}).get("command") or ""))
-    cmd = re.sub(r"\\\r?\n|(?<=\|)(?:&|\s*\n)", " ", outside_brackets(cmd))        # команда продолжается на следующей строке
+    cmd = outside_brackets(without_heredocs(str((event.get("tool_input") or {}).get("command") or "")))
+    cmd = SPACED_FUNCTION.sub(r"\1()", cmd)
     cmd = FUSED.sub(r"\1 ", cmd)      # знак ввода вплотную к слову shell отделяет сам: `python -<<EOF` — это `python - <<EOF`
     depth = 0
     for links in pipelines(cmd):
-        if EXEC_INPUT.match(cmd[slice(*links[0])]):
+        _start, first = links[0]
+        if EXEC_INPUT.match(first):
             break
-        call = "" if depth else waits_for_program(cmd[slice(*links[0])])    # следующим звеньям программу подаёт канал
-        for link in links:
-            depth = max(0, depth + nesting(cmd[slice(*link)]))
+        call = "" if depth else waits_for_program(first)    # следующим звеньям программу подаёт канал
+        for _start, link in links:
+            depth = max(0, depth + nesting(link))
         if call:
             return {"deny": (
                 f"⛔ «{call}» ЗАПУЩЕН БЕЗ ПРОГРАММЫ. Python ждёт её со стандартного ввода, там ничего нет, и в Windows команда висит, "
