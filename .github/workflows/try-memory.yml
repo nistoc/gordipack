@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["windows-latest"]
-        shard: [{"n": 1, "calls": "vnext/prototype/try-check-wall.py --all"}]
+        os: ["ubuntu-latest", "windows-latest"]
+        shard: [{"n": 1, "calls": "vnext/prototype/sweep-hour-judge.py pack judge --part 1/6"}, {"n": 2, "calls": "vnext/prototype/sweep-hour-judge.py pack judge --part 2/6"}, {"n": 3, "calls": "vnext/prototype/sweep-hour-judge.py pack judge --part 3/6"}, {"n": 4, "calls": "vnext/prototype/sweep-hour-judge.py pack judge --part 4/6"}, {"n": 5, "calls": "vnext/prototype/sweep-hour-judge.py pack judge --part 5/6"}, {"n": 6, "calls": "vnext/prototype/sweep-hour-judge.py pack judge --part 6/6"}, {"n": 7, "calls": "vnext/prototype/sweep-hour-judge.py pack regex --part 1/5"}, {"n": 8, "calls": "vnext/prototype/sweep-hour-judge.py pack regex --part 2/5"}, {"n": 9, "calls": "vnext/prototype/sweep-hour-judge.py pack regex --part 3/5"}, {"n": 10, "calls": "vnext/prototype/sweep-hour-judge.py pack regex --part 4/5"}, {"n": 11, "calls": "vnext/prototype/sweep-hour-judge.py pack regex --part 5/5"}, {"n": 12, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 1/4"}, {"n": 13, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 2/4"}, {"n": 14, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 3/4"}, {"n": 15, "calls": "vnext/prototype/sweep-hour-judge.py pack answer --part 4/4"}]
     defaults:
       run:
         shell: bash
@@ -54,7 +54,7 @@ jobs:
           for c in "${list[@]}"; do
             [ -z "$c" ] && continue
             set -- $c; n=$(basename "$1" .py)$(printf %s "${*:2}" | tr -c "a-zA-Z0-9" "_")
-            s=$(date +%s); timeout 1500 python pack/$c > logs/$n.txt 2>&1; code=$?
+            s=$(date +%s); timeout 3000 python pack/$c > logs/$n.txt 2>&1; code=$?
             echo "── $c: код $code, секунд $(( $(date +%s) - s )), ✅ $(grep -c '✅' logs/$n.txt), 🔴 $(grep -c '🔴' logs/$n.txt)"
             grep -a 'ПОДТВЕРДИЛОСЬ\|^ИТОГ' logs/$n.txt | cut -c1-200; if [ $code -ne 0 ] && ! grep -aq '» ПОДТВЕРДИЛОСЬ' logs/$n.txt; then bad=1; grep -n '🔴' logs/$n.txt | head -40; tail -25 logs/$n.txt; fi
           done
