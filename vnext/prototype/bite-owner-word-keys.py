@@ -526,7 +526,7 @@ def case_key(run) -> tuple:
         (f"чат A {a}, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS} {a}", None, 0, "сошлось 1"), (f"чат A, {WORDS}", bare, 0, "сошлось 1"),
         (f"чат A {s.answer:%Y-%m-%dT%H:%M:%S}.120Z, {WORDS}", None, 0, "сошлось 1"), (f"чат A {a.lower()}, {WORDS} · {a}", None, 0, "сошлось 1"),
         (f"чат A {s.answer:%d.%m %H:%M} UTC, {WORDS}", None, 0, "сошлось 1"), (f"{WORDS}", f"{s.answer:%d.%m.%Y в %H:%M:%S} UTC", 0, "сошлось 1"),
-        (f"чат A {s.answer + 2 * 1440 * MINUTE:%d.%m %H:%M} UTC, {WORDS}", None, 3, "нет в записях чатов"),
+        (f"чат A {s.answer + 3 * 1440 * MINUTE:%d.%m %H:%M} UTC, {WORDS}", None, 3, "нет в записях чатов"),
         (f"чат <A> {a}, {WORDS} · {s.answer:%Y-%m-%d %H:%M:%S} UTC", None, 0, "сошлось 1"),
         (f"чат A {clock(s.answer + MINUTE)}, {WORDS}", None, 0, "сошлось 1"), (f"чат A {clock(s.answer - MINUTE)}, {WORDS}", None, 1, "не сошёлся"),
         *((f"чат A {clock(s.answer + n * MINUTE)}, {WORDS}", None, 1, "не сошёлся") for n in (2, -1499)),          # окно поиска — 25 часов
@@ -605,7 +605,7 @@ def case_words(run) -> tuple:
 
 def case_edges(run) -> tuple:
     s = Spot(run, "edges", talk=False)
-    ahead = s.answer + 2 * 1440 * MINUTE
+    ahead = s.answer + 3 * 1440 * MINUTE
     ahead += (f"{ahead:%d.%m}" == "29.02") * 1440 * MINUTE          # такого дня в прошлом году нет
     last_year = ahead.replace(year=ahead.year - 1)
     hour_kit.chats(s.where, opened=s.where, alpha=[hour_kit.typed(last_year, "Прошлогодний ответ", **hour_kit.HUMAN),
@@ -764,7 +764,8 @@ BREAKS = {
     "window-longer": (JUDGE, "SAID_NEAR = dt.timedelta(hours=25)", "SAID_NEAR = dt.timedelta(hours=26)", set("⑯")),
     "future-in-an-hour": (JUDGE, "dt.datetime.now(UTC) + dt.timedelta(minutes=1)", "dt.datetime.now(UTC) + dt.timedelta(minutes=60)", set("⑯")),
     "year-ignored": (JUDGE, "int(m[1] or m[6] or today.year)", "today.year", set("⑳")),
-    "far-date-moved": (JUDGE, "if not (m[1] or m[6]) and date > today:", "if date > today:", set("⑳")),
+    # сутки запаса: перед полуночью UTC «ещё не наступивший» час случая ⑯ стоит уже на завтрашней дате; будущие даты обоих случаев — через трое суток
+    "far-date-moved": (JUDGE, "if not (m[1] or m[6]) and date > today:", "if date > today + dt.timedelta(days=1):", set("⑳")),
     "date-inside-number": (JUDGE, "(?<![\\w.-])(?<!\\d:)(?:(20", "(?:(20", set("⑳")),
     "utc-after-space": (JUDGE, "(?:\\s?UTC|Z)(?!", "(?:\\sUTC|Z)(?!", set("⑳")),
     "hyphen-is-offset": (JUDGE, "|\\s?[+−–-]\\d|", "|\\s?[+−–-]|", set("⑳")),
