@@ -981,6 +981,8 @@ STAND_CASES = {
     "base-unset": ("MEZO_LIVE_DB не задана — названо, стенд годен", with_env(MEZO_LIVE_DB=None), 0, [], ["среда: MEZO_LIVE_DB не задана"]),
     "base-other": ("MEZO_LIVE_DB — не база стенда", with_env(MEZO_LIVE_DB="{tree}/scripts/probe_tool.py"), 2,
                    ["среда: MEZO_LIVE_DB: {tree}/scripts/probe_tool.py — не база контура стенда {box}/.mezosync/mezosync.db"], []),
+    "base-missing": ("MEZO_LIVE_DB ведёт туда, где файла нет", with_env(MEZO_LIVE_DB="{root}/нет/mezosync.db"), 2,
+                     ["среда: MEZO_LIVE_DB: {root}/нет/mezosync.db — не база контура стенда {box}/.mezosync/mezosync.db"], []),
 }
 
 # слова сверх строк о беде; кавычки вокруг путей сверяются, только когда названы
@@ -1208,6 +1210,7 @@ BREAK_CASES = {
                      "{link}/box/gp/vnext/prototype/bite-probe.py", 0, [NOTICED], RAN),
     "bite-outside": ("приёмка с тем же именем вне дерева", edit_and(bite_outside, edit('"неверный"')), "{root}/bite-probe.py", 2,
                      [OPEN + "приёмки «{root}/bite-probe.py» в дереве нет"], NOT_RAN),
+    "bite-folder": ("вместо приёмки назван каталог", edit('"неверный"'), "vnext/prototype", 2, [OPEN + "приёмки «vnext/prototype» в дереве нет"], NOT_RAN),
     "fails-before": ("приёмка не проходит и без правки", edit('"неверный"'), "bite-probe.py --fail", 2,
                      [OPEN + "и без правки приёмка не прошла (код 1)"], RAN),
     "refused-before": ("отказалась мерить приёмка только без правки", refuses_without_edit, "bite-probe.py", 2,
@@ -1449,6 +1452,8 @@ BREAKS = {
                                      ["other-spelling", "other-spelling-away"]),
     "место сличается по написанию без регистра": ("os.path.samefile(a, b)", "os.path.normcase(os.path.abspath(a)) == os.path.normcase(str(b))",
                                                  ["other-spelling", "other-spelling-away"]),
+    "места нет — то же место": ("os.path.samefile(a, b)\n    except OSError:\n        return False", "os.path.samefile(a, b)\n    except OSError:\n        return True",
+                                ["base-missing"]),
     "путь не от корня — то же место": ("os.path.isabs(a) and ", "", ["root-relative"]),
     "контур по ссылке — другой": ("container = Path(mezo_paths.container_root(script)).resolve()", "container = Path(mezo_paths.container_root(script))", ["over-contour"]),
     "ссылка в файле путей — другой контур": ('if not same_file(str(root), container / ".mezosync"):', 'if root != container / ".mezosync":', ["other-spelling", "other-spelling-away"]),
@@ -1636,6 +1641,7 @@ BREAKS = {
     "пустая правка — просто не ложится": ("    if not patch.read_bytes():", "    if False:", ["empty-patch"]),
     "приёмка полным путём — из дерева": ("[place.relative_to(TREE).as_posix() for", '[name if "/" in name else place.relative_to(TREE).as_posix() for', ["bite-full-path", "bite-by-link"]),
     "написание приёмки не раскрыто": ("(TREE / folder / name).resolve()", "TREE / folder / name", ["bite-by-link", *(["edits-bite-case"] if os.name == "nt" else [])]),
+    "каталог сойдёт за приёмку": ("if place.is_file() and TREE", "if place.exists() and TREE", ["bite-folder"]),
     "приёмка вне дерева — сбой программы": (" and TREE in place.parents]", "]", ["bite-outside"]),
     "убран один прежний вывод": ("    for path in outputs.values():", '    for path in [outputs["before"]]:', ["own-sample", "dirty-tree"]),
     "второй каталог — всегда vnext/prototype": ("second = next(place for place in here if place != source)", "second = PROTOTYPE", ["older-second"]),
